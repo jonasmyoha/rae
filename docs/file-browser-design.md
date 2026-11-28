@@ -571,7 +571,7 @@ Step 7c:
   change anything gives copies and takes nothing.
 - A folder under a held drag opens after 0.7 s and is then selected; a canceled drag does not go back. What
   was dropped is selected only in the deepest column, so a column beyond it stays open.
-- Not by a finger yet (step 7g left it to a task of its own).
+- By a finger: step 7i.
 
 Step 7d, the sidebar (pick and save, and touch are tasks of their own):
 
@@ -645,7 +645,7 @@ Step 7g, touch and one column (`TouchSystem`):
   its divider is hidden (a swipe from the edge would take it), there is no preview column and no sidebar. Back pops
   the last column (`popColumn`), and so does a finger that goes 60 points to the right from within 20 points of the
   left edge. A finger that only moved the strip brings it back to the column shown.
-- Left for a task of its own: drags by a finger (a long press that moves).
+- Drags by a finger are step 7i.
 - Case 1723; the picture is `checks/uiFileBrowser` with `RAE_FILE_TOUCH=1`.
 
 Step 7h, the sidebar as a page:
@@ -656,3 +656,15 @@ Step 7h, the sidebar as a page:
   column. Back on the page does nothing; a mouse puts the sidebar back beside the columns at the width it was left.
 - A touched browser's sidebar rows are the scene `fileSidebarRowTouch` (44 points, icons of 24, text of 17).
 - Case 1724; the picture is `checks/uiFileBrowser` with `RAE_FILE_TOUCH=1` (the narrow browser above).
+
+Step 7i, drags by a finger:
+
+- A touched row is a DragSource for a finger. A finger held on a source that also has a menu (an `OnSecondaryClick`)
+  drags only once it moves after the hold (`ui/DragSystem`): held still it is the menu, a move after the menu opened
+  closes it and drags; a finger that moves at once scrolls the rows (a scroll root takes a finger's press on such a
+  source too, and lets go of it when the drag begins).
+- In one column a drag held 0.7 s within 20 points of the left edge pops a column, and at the first column shows the
+  sidebar's page, again each 0.7 s it stays there; a folder under the finger there does not open, and the strip does
+  not scroll under the drag. Let go on a folder's row or on a place, what is dragged is moved there as by a mouse.
+- Case 1725.
+

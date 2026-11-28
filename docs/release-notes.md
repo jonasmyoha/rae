@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.169, 2026-11-29: file drags by a finger
+
+- A finger drags a file in the file browser: held on a row and then moved (held still it is the menu, which a move
+  then closes). In one column a drag held at the left edge goes to the column before, or the sidebar's page, so a
+  file can be carried to a folder above or a place (docs/file-browser-design.md §18 step 7i, case 1725).
+- lib/ui: a finger held on a DragSource that also has an `OnSecondaryClick` drags only once it moves after the hold;
+  a scroll root takes a finger's press on a hold-first DragSource, so a finger that moves at once scrolls it.
+
 ## 0.4.168, 2026-11-29: the file browser's sidebar as a page in one column
 
 - A touched file browser that shows one column at a time shows its sidebar as a page before the first column:

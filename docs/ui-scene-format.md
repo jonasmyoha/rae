@@ -1940,7 +1940,9 @@ For cards and other things a game drags, a `DragSource` also has:
 - `startPoints` (5): how far a press moves before it is a drag.
 - `holdSeconds` (0.4): how long a finger is held still before it drags; a finger that moves first
   scrolls. 0: a finger drags as soon as it moves `startPoints`, as a mouse does (for a source that is
-  not in a scroll root).
+  not in a scroll root). On a source that also has an `OnSecondaryClick`, a finger held still is the
+  menu (the long press), and it drags once it moves `startPoints` after the hold; the menu, if it
+  opened, closes.
 - `follow` (false) and `followLayer` ("hud"): the node itself follows the pointer while it is dragged,
   its offset from the pointer kept (its `RuntimeOffset` is moved), raised into `followLayer` (a
   `LayerTag`), and put back with its own offset and layer when the drag ends. No label is drawn.

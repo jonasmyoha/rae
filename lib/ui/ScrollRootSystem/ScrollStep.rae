@@ -6,6 +6,7 @@ open ui/Ecs
 open ui/AnimationComponents
 open ui/Components
 open ui/DragComponents
+open ui/InputKind
 open ui/InputSystem
 open ui/Transform
 open ui/ScrollPhysics
@@ -314,9 +315,10 @@ func stepScrollRoot(
   # release clicks nothing under the finger.
   # (a press on what can be dragged is ui/DragSystem's)
   # (and one on a ValueSlider is the slider's: a drag across the root moves the value, not the root)
-  if input.pointer.pressed and inside and takesPress and world.drag.phase is UiDragPhase.idle and isNone(
-    this: uiValueSliderAt(world: world, uiSystems: uiSystems, input: input)
-  ) {
+  if input.pointer.pressed and inside and takesPress and (world.drag.phase is UiDragPhase.idle or fingerWaitsToDrag(
+    world: world
+    input: input
+  )) and isNone(this: uiValueSliderAt(world: world, uiSystems: uiSystems, input: input)) {
     drag.dragging = true
     drag.active = false
     drag.pressPointer = pointer
@@ -326,6 +328,10 @@ func stepScrollRoot(
     drag.d0 = 0.0
     drag.d1 = 0.0
     drag.d2 = 0.0
+  }
+  # (a finger held long enough on what it drags: the drag has the press, not the root)
+  if drag.dragging and drag.active is false and (world.drag.phase is UiDragPhase.asked or world.drag.phase is UiDragPhase.dragging) {
+    drag.dragging = false
   }
   if drag.dragging and drag.active is false and input.pointer.down {
     # one root drags at a time: of two that could, the one whose axis the pointer moved further
@@ -521,4 +527,16 @@ func scrollRootDragging(world: view UiWorld, entityId: view EntityId) ret Bool {
     ret false
   }
   ret componentView(this: world.scrollDrags, entityId: entityId).dragging
+}
+
+# A finger's press on a DragSource that drags only once held (ui/DragSystem): until then a move
+# scrolls, so the root follows the press too
+func fingerWaitsToDrag(world: view UiWorld, input: view UiInput) ret Bool {
+  if world.drag.phase is not UiDragPhase.pressed or input.pointer.kind is not InputKind.touch {
+    ret false
+  }
+  if componentHas(this: world.dragSources, entityId: world.drag.source) is false {
+    ret false
+  }
+  ret componentView(this: world.dragSources, entityId: world.drag.source).holdSeconds > 0.0
 }

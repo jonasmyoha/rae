@@ -1,0 +1,827 @@
+# Drags of a file browser by a finger (docs/file-browser-design.md §18 step 7i), by scripted touch:
+# a
+# finger held still on a row is the menu, moved after the hold it drags (and the menu closes); one
+# that moves at once scrolls; held at the left edge of one column the drag pops a column, at the
+# first one shows the sidebar's page; dropped on a folder above or on a place, the file is moved.
+import Files
+import SdfText
+import Sys
+open app3d/UiShell
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/Event
+open ui/Components
+open ui/DividerSystem
+open ui/DragComponents
+open ui/DragSystem
+open ui/Ecs
+open ui/InputKind
+open ui/InputSystem
+open ui/KeyFocusSystem
+open ui/ListSelectionSystem
+open ui/ListViewSystem
+open ui/MenuComponents
+open ui/MenuSystem
+open ui/RenderSystem
+open ui/Scene
+open ui/SceneInstance
+open ui/SceneLoader
+open ui/ScrollBarSystem
+open ui/ScrollRootSystem
+open ui/Theme
+open ui/ThemeParse
+open ui/Transform
+open ui/UiSystems
+open ui/fileBrowser/BrowserPlaces
+open ui/fileBrowser/FileBrowser
+open ui/fileBrowser/FileBrowserComponents
+open ui/fileBrowser/FileBrowserNodes
+open ui/fileBrowser/NavigationSystem
+open ui/fileBrowser/OperationsSystem
+open ui/fileBrowser/PlacesThread
+open ui/textFieldSystem/TextFieldSystem
+
+const assets: String = "../examples/104_ui_hello/assets/"
+
+type App {
+  world: UiWorld
+  uiSystems: UiSystems
+  input: UiInput
+  resources: Gpu2dUi
+  scenes: SceneRegistry
+  files: FileBrowserSystems
+  phone: EntityId
+  wide: EntityId
+  base: String
+  lines: List(String) = {}
+  dragKeys: DragKeys = {}
+  osDrop: OsDrop = {}
+}
+
+func frame(app: mod App, pointer: view UiPointerState) {
+  app.input.nowSeconds = app.input.nowSeconds + 0.02
+  updateUiInputWith(
+    input: app.input
+    world: app.world
+    uiSystems: app.uiSystems
+    pointer: pointer
+    wheel: 0.0
+  )
+  menuSystem(
+    world: app.world
+    uiSystems: app.uiSystems
+    input: app.input
+    keys: MenuKeys {}
+  )
+  var changed: Bool = dividerSystem(
+    world: app.world
+    uiSystems: app.uiSystems
+    input: app.input
+    keys: DividerKeys {}
+  )
+  changed = scrollBarSystem(world: app.world, uiSystems: app.uiSystems, input: app.input)
+  changed = dragSystem(
+    world: app.world
+    uiSystems: app.uiSystems
+    input: app.input
+    keys: app.dragKeys
+    osDrop: app.osDrop
+  )
+  changed = keyFocusSystem(world: app.world, uiSystems: app.uiSystems, input: app.input)
+  changed = textFieldSystem(
+    world: app.world
+    textFieldSystem: app.uiSystems.textField
+    actions: app.world.uiActions
+    input: TextInputFrame { typed: "", backspaces: 0, enter: false, tapped: false }
+    now: app.input.nowSeconds
+  )
+  listSelectionSystem(
+    world: app.world
+    uiSystems: app.uiSystems
+    input: app.input
+    keys: ListSelectionKeys {}
+  )
+  changed = fileBrowserUpdate(
+    systems: app.files
+    world: app.world
+    uiSystems: app.uiSystems
+    scenes: app.scenes
+    keys: BrowserKeys {}
+    input: app.input
+    windowFocused: true
+  )
+  loop var i: Int = 0, i < eventCount(FileActivated, this: app.files.fileActivated), ++i {
+    let event: FileActivated = eventAt(FileActivated, this: app.files.fileActivated, i: i)
+    var names: List(String) = {}
+    loop let path: view String in event.paths {
+      names.add(value: Files.nameOf(path: path))
+    }
+    app.lines.add(value: "   opened {names.join(sep: " ")}")
+  }
+  loop var i: Int = 0, i < eventCount(OperationDone, this: app.files.operationDone), ++i {
+    let event: OperationDone = eventAt(OperationDone, this: app.files.operationDone, i: i)
+    var text: String = ""
+    loop let result: view ItemResult in event.results {
+      text = "{text} {Files.nameOf(path: result.source)} into {Files.nameOf(
+        path: parentOf(path: result.target)
+      )}"
+    }
+    app.lines.add(value: "   done {event.kind}:{text}")
+  }
+  changed = updateScrollRoots(
+    world: app.world
+    uiSystems: app.uiSystems
+    input: app.input
+    deltaTime: 0.02
+  )
+  changed = scrollToRowSystem(world: app.world, uiSystems: app.uiSystems)
+  changed = fileBrowserRows(
+    systems: app.files
+    world: app.world
+    uiSystems: app.uiSystems
+    scenes: app.scenes
+    res: app.resources
+  )
+  listViewSystem(world: app.world, uiSystems: app.uiSystems, scenes: app.scenes)
+  runUiSystems(world: app.world, uiSystems: app.uiSystems, res: app.resources)
+  releaseDeadEntities(world: app.world, uiSystems: app.uiSystems)
+}
+
+func nodeOf(world: view UiWorld, nodeId: view String) ret EntityId {
+  if let raw: Int = findNodeInPage(world: world, pageId: "p", nodeId: nodeId) {
+    ret nodeEntityId(world: world, index: raw)
+  }
+  ret noEntity()
+}
+
+func boxOf(app: view App, entityId: view EntityId) ret WorldRect {
+  ret worldRectOf(
+    wt: componentView(this: app.uiSystems.transform2d.worldTransforms, entityId: entityId)
+    cr: componentView(this: app.uiSystems.layout.computedRects, entityId: entityId)
+  )
+}
+
+# The pointer at (x, y), held or not, of a kind
+func pointTo(
+  app: mod App
+  x: view Float
+  y: view Float
+  down: view Bool
+  kind: view InputKind
+) {
+  var state: UiPointerState = uiPointerScriptFrame(
+    previous: app.input.pointer
+    x: x
+    y: y
+    down: down
+    kind: kind
+  )
+  state.clicks = 1
+  frame(app: app, pointer: state)
+}
+
+func idle(app: mod App) {
+  pointTo(
+    app: app
+    x: app.input.pointer.x
+    y: app.input.pointer.y
+    down: false
+    kind: app.input.pointer.kind
+  )
+}
+
+func busy(app: view App) ret Bool {
+  loop let job: view OperationJob in app.files.operations.jobs {
+    if job.state is OperationJobState.running or job.state is OperationJobState.waiting {
+      ret true
+    }
+  }
+  ret app.files.listing.jobs.length + app.files.listing.waiting.length + app.files.places.jobs.length > 0
+}
+
+func settle(app: mod App) {
+  var quiet: Int = 0
+  loop var i: Int = 0, i < 4000 and quiet < 12, ++i {
+    idle(app: app)
+    quiet = quiet + 1
+    if busy(app: app) {
+      quiet = 0
+      sleep(ms: 1)
+    }
+  }
+}
+
+# A press and its release at (x, y): a tap, or a click
+func tapAt(
+  app: mod App
+  x: view Float
+  y: view Float
+  kind: view InputKind
+) {
+  pointTo(
+    app: app
+    x: x
+    y: y
+    down: false
+    kind: kind
+  )
+  pointTo(
+    app: app
+    x: x
+    y: y
+    down: true
+    kind: kind
+  )
+  pointTo(
+    app: app
+    x: x
+    y: y
+    down: false
+    kind: kind
+  )
+  settle(app: app)
+}
+
+func tapNode(app: mod App, entityId: view EntityId, kind: view InputKind) {
+  let box: WorldRect = boxOf(app: app, entityId: entityId)
+  tapAt(
+    app: app
+    x: box.x + box.w * 0.5
+    y: box.y + box.h * 0.5
+    kind: kind
+  )
+}
+
+func listOf(app: view App, browser: view EntityId, place: view Int) ret EntityId {
+  ret listOfColumn(
+    systems: app.files
+    column: columnAt(systems: app.files, browser: browser, place: place)
+  )
+}
+
+func rowHeightOf(app: view App, list: view EntityId) ret Float {
+  ret componentView(this: app.world.listViews, entityId: list).itemHeight
+}
+
+# The middle of the row of `name` in the column at `place`
+func rowAt(
+  app: view App
+  browser: view EntityId
+  place: view Int
+  name: view String
+) ret WorldRect {
+  let column: EntityId = columnAt(systems: app.files, browser: browser, place: place)
+  let list: EntityId = listOfColumn(systems: app.files, column: column)
+  let box: WorldRect = boxOf(app: app, entityId: list)
+  let index: Int = entryIndex(systems: app.files, column: column, name: name)
+  let height: Float = rowHeightOf(app: app, list: list)
+  # (the part of the strip in view)
+  let window: WorldRect = boxOf(
+    app: app
+    entityId: componentView(this: app.files.browsers, entityId: browser).stripWindow
+  )
+  var left: Float = box.x
+  if left < window.x {
+    left = window.x
+  }
+  ret WorldRect {
+    x: left + 60.0
+    y: box.y + index.toFloat() * height + height * 0.5
+    w: 0.0
+    h: 0.0
+  }
+}
+
+func tapRow(
+  app: mod App
+  browser: view EntityId
+  place: view Int
+  name: view String
+  kind: view InputKind
+) {
+  let at: WorldRect = rowAt(
+    app: app
+    browser: browser
+    place: place
+    name: name
+  )
+  tapAt(
+    app: app
+    x: at.x
+    y: at.y
+    kind: kind
+  )
+}
+
+# A finger held still on a row for 0.7 s
+func longPress(app: mod App, browser: view EntityId, name: view String) {
+  let place: Int = browserColumns(systems: app.files, browser: browser).length - 1
+  let at: WorldRect = rowAt(
+    app: app
+    browser: browser
+    place: place
+    name: name
+  )
+  loop var i: Int = 0, i < 36, ++i {
+    pointTo(
+      app: app
+      x: at.x
+      y: at.y
+      down: i > 0
+      kind: InputKind.touch
+    )
+  }
+  pointTo(
+    app: app
+    x: at.x
+    y: at.y
+    down: false
+    kind: InputKind.touch
+  )
+  settle(app: app)
+}
+
+# A finger from the browser's left edge 120 points to the right
+func swipeFromEdge(app: mod App, browser: view EntityId) {
+  let window: WorldRect = boxOf(
+    app: app
+    entityId: componentView(this: app.files.browsers, entityId: browser).stripWindow
+  )
+  let y: Float = window.y + window.h * 0.5
+  loop var i: Int = 0, i <= 8, ++i {
+    pointTo(
+      app: app
+      x: window.x + 4.0 + i.toFloat() * 15.0
+      y: y
+      down: true
+      kind: InputKind.touch
+    )
+  }
+  pointTo(
+    app: app
+    x: window.x + 124.0
+    y: y
+    down: false
+    kind: InputKind.touch
+  )
+  # (the strip the finger moved comes to rest)
+  loop var i: Int = 0, i < 150, ++i {
+    idle(app: app)
+  }
+  settle(app: app)
+}
+
+func flagText(on: view Bool, text: view String) ret String {
+  if on {
+    ret "{text}"
+  }
+  ret ""
+}
+
+# What a browser shows: its columns with their widths, rows and selection, and how it is shown
+func show(app: mod App, browser: view EntityId, step: view String) {
+  log("{step}")
+  loop let line: view String in app.lines {
+    log("{line}")
+  }
+  app.lines.clear()
+  let mine: view OpenBrowser = componentView(this: app.files.browsers, entityId: browser)
+  var position: Float = 0.0
+  if componentHas(this: app.world.scrollStates, entityId: mine.strip) {
+    position = componentView(this: app.world.scrollStates, entityId: mine.strip).y
+  }
+  var look: String = "mouse"
+  if mine.touchShown {
+    look = "touch"
+  }
+  let select: String = "{flagText(
+    on: componentView(this: app.world.actives, entityId: mine.select).value
+    text: " Select button"
+  )}"
+  let page: Bool = mine.pageShown
+  log(
+    "   {look}{flagText(on: page, text: ", the sidebar's page")}{flagText(
+      on: mine.oneColumn
+      text: ", one column"
+    )}{flagText(on: mine.selecting, text: ", selecting")}{select}, strip at {position}"
+  )
+  loop let column: view EntityId in mine.columns {
+    let held: view FileColumn = componentView(this: app.files.columns, entityId: column)
+    var names: List(String) = {}
+    loop let entry: view FileEntry in componentView(this: app.files.entries, entityId: column).entries {
+      names.add(value: "{entry.name}")
+    }
+    let width: Float = componentView(this: app.world.rects, entityId: held.body).size.x
+    var folder: String = Files.nameOf(path: held.folder)
+    if held.folder is app.base {
+      folder = "base"
+    }
+    log(
+      "   {folder} ({width} wide, rows {rowHeightOf(app: app, list: held.list)}): {names.join(
+        sep: " "
+      )} [{listSelectedKeys(world: app.world, list: held.list).join(sep: " ")}]"
+    )
+  }
+}
+
+# The checks the rows of the last column show
+func checksText(app: view App, browser: view EntityId) ret String {
+  let column: EntityId = deepestColumn(systems: app.files, browser: browser)
+  let list: EntityId = listOfColumn(systems: app.files, column: column)
+  var parts: List(String) = {}
+  if let data: view ListViewData = componentView(this: app.world.listViewDatas, entityId: list) {
+    loop let row: view ListViewRow in data.rows {
+      parts.add(
+        value: "{listRowValue(row: row, key: "name")}:{listRowValue(row: row, key: "checking")}/{listRowValue(
+          row: row
+          key: "checked"
+        )}"
+      )
+    }
+  }
+  ret parts.join(sep: " ")
+}
+
+func menuText(app: view App) ret String {
+  if app.world.menu.open is false {
+    ret "none"
+  }
+  var parts: List(String) = {}
+  loop let item: view MenuItem in app.world.menu.request.items {
+    if item.separator is false {
+      parts.add(value: "{item.text}")
+    }
+  }
+  ret parts.join(sep: ", ")
+}
+
+func makeApp(base: view String) ret App {
+  let scene: Scene = parseScene(source: embedText(file: "Page.raescene"))
+  let resources: Gpu2dUi = {
+    textFont: SdfText.loadSdfFont(
+      jsonPath: "{assets}Roboto-Regular.mtsdf.json"
+      rawAtlasPath: "{assets}Roboto-Regular.mtsdf.raw"
+    )
+    iconFont: SdfText.loadSdfFont(
+      jsonPath: "{assets}Roboto-Regular.mtsdf.json"
+      rawAtlasPath: "{assets}Roboto-Regular.mtsdf.raw"
+    )
+    theme: parseTheme(scene: scene)
+    activeTheme: lightTheme()
+  }
+  var app: App = {
+    world: createUiWorld()
+    uiSystems: createUiSystems()
+    input: createUiInput()
+    resources: resources
+    scenes: createSceneRegistry()
+    files: createFileBrowsers()
+    phone: noEntity()
+    wide: noEntity()
+    base: "{base}"
+  }
+  registerFileBrowserScenes(scenes: app.scenes)
+  app.files.places.showVolumes = false
+  setKnownFolders(
+    systems: app.files
+    known: List(KnownFolder) {
+      KnownFolder { name: "Home", icon: "mat:home", folder: "{base}" }
+      KnownFolder { name: "Documents", icon: "mat:description", folder: "{base}/Documents" }
+    }
+  )
+  seedWorldTheme(world: app.world, res: app.resources)
+  app.world.layoutW = 1100.0
+  app.world.layoutH = 600.0
+  app.input.nowSeconds = 100.0
+  let root: EntityId = loadSceneIntoPage(
+    world: app.world
+    uiSystems: app.uiSystems
+    scene: scene
+    pageId: "p"
+  )
+  app.phone = openFileBrowser(
+    systems: app.files
+    world: app.world
+    uiSystems: app.uiSystems
+    scenes: app.scenes
+    host: nodeOf(world: app.world, nodeId: "Phone")
+    root: "{base}"
+    options: BrowserOptions { showPreview: false, showSidebar: true, allowAboveRoot: true }
+  )
+  app.wide = openFileBrowser(
+    systems: app.files
+    world: app.world
+    uiSystems: app.uiSystems
+    scenes: app.scenes
+    host: nodeOf(world: app.world, nodeId: "Wide")
+    root: "{base}"
+    options: BrowserOptions { showPreview: false }
+  )
+  log("diagnostics {app.world.sceneDiagnostics.length}")
+  ret app
+}
+
+func back(app: mod App, browser: view EntityId) {
+  tapNode(
+    app: app
+    entityId: componentView(this: app.files.browsers, entityId: browser).back
+    kind: InputKind.touch
+  )
+}
+
+# The sidebar's rows as they are shown, the marked one in brackets, with its pane's width and height
+func sidebarText(app: view App, browser: view EntityId) ret String {
+  let sidebar: view BrowserSidebar = componentView(this: app.files.sidebars, entityId: browser)
+  if componentView(this: app.world.actives, entityId: sidebar.pane).value is false {
+    ret "hidden"
+  }
+  var parts: List(String) = {}
+  var rowHeight: Float = 0.0
+  if componentHas(this: app.world.childrens, entityId: sidebar.list) {
+    loop let node: view EntityId in componentView(this: app.world.childrens, entityId: sidebar.list).ids {
+      let name: EntityId = nodeIn(world: app.world, root: node, nodeId: "FileSidebarName")
+      if isNone(this: name) {
+        continue
+      }
+      rowHeight = componentView(this: app.world.rects, entityId: node).size.y
+      let here: EntityId = nodeIn(world: app.world, root: node, nodeId: "FileSidebarHere")
+      let text: String = componentView(this: app.world.texts, entityId: name).text
+      if componentView(this: app.world.actives, entityId: here).value {
+        parts.add(value: "[{text}]")
+      } else {
+        parts.add(value: own text)
+      }
+    }
+  }
+  ret "{parts.join(sep: " ")} ({componentView(this: app.world.rects, entityId: sidebar.pane).size.x} wide, rows {rowHeight})"
+}
+
+func placeRowOf(app: view App, browser: view EntityId, title: view String) ret EntityId {
+  loop var i: Int = 0, i < componentCount(this: app.files.placeRows), ++i {
+    let node: EntityId = componentEntityAt(this: app.files.placeRows, i: i)
+    let row: view PlaceRow = componentView(this: app.files.placeRows, entityId: node)
+    if row.browser is browser and row.place.title is title {
+      ret node
+    }
+  }
+  ret noEntity()
+}
+
+func shown(app: mod App, step: view String) {
+  show(app: app, browser: app.phone, step: step)
+  log("   sidebar: {sidebarText(app: app, browser: app.phone)}")
+}
+
+func parentOf(path: view String) ret String {
+  ret Files.folderOf(path: path)
+}
+
+# A finger down at (x, y), held still for `seconds`
+func holdAt(
+  app: mod App
+  x: view Float
+  y: view Float
+  seconds: view Float
+) {
+  let frames: Int = (seconds / 0.02) as Int
+  loop var i: Int = 0, i <= frames, ++i {
+    pointTo(
+      app: app
+      x: x
+      y: y
+      down: true
+      kind: InputKind.touch
+    )
+  }
+}
+
+# The held finger moves to (x, y) in eight frames
+func moveTo(app: mod App, x: view Float, y: view Float) {
+  let fromX: Float = app.input.pointer.x
+  let fromY: Float = app.input.pointer.y
+  loop var i: Int = 1, i <= 8, ++i {
+    let part: Float = i.toFloat() / 8.0
+    pointTo(
+      app: app
+      x: fromX + (x - fromX) * part
+      y: fromY + (y - fromY) * part
+      down: true
+      kind: InputKind.touch
+    )
+  }
+}
+
+func lift(app: mod App) {
+  pointTo(
+    app: app
+    x: app.input.pointer.x
+    y: app.input.pointer.y
+    down: false
+    kind: InputKind.touch
+  )
+  settle(app: app)
+  loop var i: Int = 0, i < 150, ++i {
+    idle(app: app)
+  }
+  settle(app: app)
+}
+
+func dragText(app: view App) ret String {
+  if app.world.drag.phase is not UiDragPhase.dragging {
+    ret "no drag"
+  }
+  ret "drags \"{app.world.drag.payload.label}\""
+}
+
+# The tree of a folder on the disk, names in order
+func diskText(folder: view String) ret String {
+  var names: List(String) = {}
+  loop let entry: view FileEntry in Files.readFolder(folder: folder).entries {
+    var name: String = "{entry.name}"
+    if entry.kind is EntryKind.folder {
+      name = "{name}({diskText(folder: "{folder}/{entry.name}")})"
+    }
+    names.add(value: own name)
+  }
+  loop var i: Int = 0, i < names.length, ++i {
+    loop var j: Int = i + 1, j < names.length, ++j {
+      let first: String = names.copyAtFallback(index: i, fallback: "")
+      let second: String = names.copyAtFallback(index: j, fallback: "")
+      if second.compare(other: first) < 0 {
+        names.set(index: i, value: second)
+        names.set(index: j, value: first)
+      }
+    }
+  }
+  ret names.join(sep: " ")
+}
+
+func edgeX(app: view App) ret Float {
+  ret boxOf(
+    app: app
+    entityId: componentView(this: app.files.browsers, entityId: app.phone).stripWindow
+  ).x + 6.0
+}
+
+func phoneSteps(app: mod App) {
+  let phone: EntityId = app.phone
+  tapRow(
+    app: app
+    browser: phone
+    place: 0
+    name: "Documents"
+    kind: InputKind.touch
+  )
+  shown(app: app, step: "a finger: into Documents, one column")
+  var at: WorldRect = rowAt(
+    app: app
+    browser: phone
+    place: 1
+    name: "letter.txt"
+  )
+  holdAt(
+    app: app
+    x: at.x
+    y: at.y
+    seconds: 0.2
+  )
+  moveTo(app: app, x: at.x, y: at.y - 60.0)
+  let list: EntityId = listOf(app: app, browser: phone, place: 1)
+  log(
+    "a finger that moves at once: {dragText(app: app)}, menu {menuText(app: app)}, the rows scrolled {componentView(
+      this: app.world.scrollStates
+      entityId: list
+    ).y < 0.0}"
+  )
+  lift(app: app)
+  setScrollPosition(
+    world: app.world
+    uiSystems: app.uiSystems
+    entityId: list
+    position: 0.0
+  )
+  settle(app: app)
+  holdAt(
+    app: app
+    x: at.x
+    y: at.y
+    seconds: 0.7
+  )
+  log("held still: {dragText(app: app)}, menu {menuText(app: app)}")
+  moveTo(app: app, x: at.x + 40.0, y: at.y + 10.0)
+  log("then moved: {dragText(app: app)}, menu {menuText(app: app)}")
+  moveTo(app: app, x: edgeX(app: app), y: at.y + 10.0)
+  holdAt(
+    app: app
+    x: edgeX(app: app)
+    y: at.y + 10.0
+    seconds: 0.9
+  )
+  shown(app: app, step: "held at the left edge: the column before")
+  let archive: WorldRect = rowAt(
+    app: app
+    browser: phone
+    place: 0
+    name: "Archive"
+  )
+  moveTo(app: app, x: archive.x + 30.0, y: archive.y)
+  holdAt(
+    app: app
+    x: archive.x + 30.0
+    y: archive.y
+    seconds: 0.1
+  )
+  lift(app: app)
+  shown(app: app, step: "let go on Archive: moved there")
+  log("   disk: {diskText(folder: app.base)}")
+  tapRow(
+    app: app
+    browser: phone
+    place: 0
+    name: "Archive"
+    kind: InputKind.touch
+  )
+  at = rowAt(
+    app: app
+    browser: phone
+    place: 1
+    name: "letter.txt"
+  )
+  holdAt(
+    app: app
+    x: at.x
+    y: at.y
+    seconds: 0.45
+  )
+  moveTo(app: app, x: at.x + 40.0, y: at.y + 10.0)
+  log("held, moved before the menu: {dragText(app: app)}, menu {menuText(app: app)}")
+  moveTo(app: app, x: edgeX(app: app), y: at.y + 10.0)
+  holdAt(
+    app: app
+    x: edgeX(app: app)
+    y: at.y + 10.0
+    seconds: 1.6
+  )
+  shown(
+    app: app
+    step: "held at the edge twice as long: the column before, then the sidebar's page"
+  )
+  let place: WorldRect = boxOf(
+    app: app
+    entityId: placeRowOf(app: app, browser: phone, title: "Documents")
+  )
+  moveTo(app: app, x: place.x + 40.0, y: place.y + place.h * 0.5)
+  holdAt(
+    app: app
+    x: place.x + 40.0
+    y: place.y + place.h * 0.5
+    seconds: 0.1
+  )
+  lift(app: app)
+  shown(app: app, step: "let go on the place Documents: moved there")
+  log("   disk: {diskText(folder: app.base)}")
+}
+
+func main() {
+  var temporary: String = Sys.getEnv(name: "TMPDIR")
+  if temporary.length() is 0 {
+    temporary = "/tmp"
+  }
+  if temporary.endsWith(suffix: "/") {
+    temporary = temporary.sub(start: 0, len: temporary.length() - 1)
+  }
+  let base: String = "{temporary}/rae-file-finger-{nowNs()}"
+  let madeBase: Bool = Sys.makeDir(path: base)
+  let madeDocuments: Bool = Sys.makeDir(path: "{base}/Documents")
+  let madeArchive: Bool = Sys.makeDir(path: "{base}/Archive")
+  var names: List(String) = { "Documents/letter.txt", "Documents/notes.txt", "a.txt" }
+  # (enough rows for the column to scroll)
+  loop var i: Int = 10, i < 22, ++i {
+    names.add(value: "Documents/z{i}.txt")
+  }
+  loop let name: view String in names {
+    let written: Bool = Sys.writeFile(path: "{base}/{name}", content: name)
+  }
+  var app: App = makeApp(base: base)
+  app.files.operations.rules = OperationRules { trashFolder: "{base}/trash", onlyIn: "{base}" }
+  settle(app: app)
+  phoneSteps(app: app)
+  let ended: Bool = closeFileBrowsers(
+    systems: app.files
+    world: app.world
+    uiSystems: app.uiSystems
+  )
+  log("ended {ended}")
+  removeTree(folder: base)
+}
+
+func removeTree(folder: view String) {
+  loop let entry: view FileEntry in Files.readFolder(folder: folder).entries {
+    if entry.kind is EntryKind.folder {
+      removeTree(folder: "{folder}/{entry.name}")
+    } else {
+      let gone: Bool = Sys.delete(path: "{folder}/{entry.name}")
+    }
+  }
+  let gone: Bool = Sys.delete(path: folder)
+}

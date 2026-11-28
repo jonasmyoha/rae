@@ -30,6 +30,7 @@ open ui/InputSystem
 open ui/Layer
 open ui/LayerCapture
 open ui/ListSelectionSystem
+open ui/MenuSystem
 open ui/BindingComponents
 open ui/Scene
 open ui/SceneInstance
@@ -165,7 +166,7 @@ func dragSystem(
 }
 
 # A press on a DragSource, until it moves
-func stepDragPress(world: mod UiWorld, uiSystems: view UiSystems, input: view UiInput) {
+func stepDragPress(world: mod UiWorld, uiSystems: mod UiSystems, input: view UiInput) {
   if input.pointer.pressed {
     world.drag.phase = UiDragPhase.idle
     let source: EntityId = dragSourceAt(world: world, uiSystems: uiSystems, input: input)
@@ -181,7 +182,13 @@ func stepDragPress(world: mod UiWorld, uiSystems: view UiSystems, input: view Ui
   if world.drag.phase is not UiDragPhase.pressed {
     ret
   }
-  if input.pointer.down is false or world.menu.open or isAlive(
+  # a finger held on a source that has a menu too: held still it is the menu (ui/InputSystem's long
+  # press), moved after the hold it drags, and the menu closes
+  let menuFirst: Bool = input.pointer.kind is InputKind.touch and componentHas(
+    this: world.onSecondaryClicks
+    entityId: world.drag.source
+  )
+  if input.pointer.down is false or (world.menu.open and menuFirst is false) or isAlive(
     world: world
     entityId: world.drag.source
   ) is false {
@@ -207,13 +214,15 @@ func stepDragPress(world: mod UiWorld, uiSystems: view UiSystems, input: view Ui
   var begins: Bool = far
   if input.pointer.kind is InputKind.touch and holdSeconds > 0.0 {
     # a finger that moves scrolls; one held still drags (with no hold time, it drags as a mouse)
-    begins = input.nowSeconds - world.drag.pressSeconds >= holdSeconds
-    if far and begins is false {
+    let held: Bool = input.nowSeconds - world.drag.pressSeconds >= holdSeconds
+    if far and held is false {
       world.drag.phase = UiDragPhase.idle
       ret
     }
+    begins = held and (far or menuFirst is false)
   }
   if begins {
+    closeMenu(world: world, uiSystems: uiSystems)
     world.drag.phase = UiDragPhase.asked
     let event: DragEvent = {
       kind: DragEventKind.begin

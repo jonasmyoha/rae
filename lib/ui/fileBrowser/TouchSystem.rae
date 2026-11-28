@@ -9,6 +9,7 @@ open ecs/ComponentTable
 open ecs/Entity
 open ecs/Event
 open ui/Components
+open ui/DragComponents
 open ui/Ecs
 open ui/InputKind
 open ui/InputSystem
@@ -31,6 +32,9 @@ const swipeEdgePoints: Float = 20.0
 
 const swipePoints: Float = 60.0
 
+# A drag held this long at the left edge of one column pops it (as a folder under a drag opens)
+const dragEdgeSeconds: Float64 = 0.7
+
 # A program's say (a device that is only touched): rows and columns as for a finger, or not
 func setBrowserTouch(systems: mod FileBrowserSystems, browser: view EntityId, touch: view Bool) {
   if componentHas(this: systems.browsers, entityId: browser) {
@@ -51,6 +55,13 @@ func fileTouchSystem(
   loop var i: Int = 0, i < componentCount(this: systems.browsers), ++i {
     let browser: EntityId = componentEntityAt(this: systems.browsers, i: i)
     changed = stepPointer(
+      systems: systems
+      world: world
+      uiSystems: uiSystems
+      input: input
+      browser: browser
+    ) or changed
+    changed = stepDragEdge(
       systems: systems
       world: world
       uiSystems: uiSystems
@@ -406,4 +417,51 @@ func showPage(
     }
     held.size = paneWidth
   }
+}
+
+# A drag held at the left edge of one column pops it, and at the first column shows the sidebar's
+# page, so what is dragged can be carried to a folder above or a place
+func stepDragEdge(
+  systems: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  input: view UiInput
+  browser: view EntityId
+) ret Bool {
+  let mine: view OpenBrowser = componentView(this: systems.browsers, entityId: browser)
+  let window: WorldRect = boxOfNode(uiSystems: uiSystems, entityId: mine.stripWindow)
+  let held: Bool = world.drag.phase is UiDragPhase.dragging and world.drag.external is false and mine.oneColumn and mine.sidebarPage is false
+  let atEdge: Bool = held and boxHas(box: window, x: world.drag.x, y: world.drag.y) and world.drag.x < window.x + swipeEdgePoints
+  let at: Float64 = mine.dragEdgeAt
+  # (one column stays in place: a drag near the strip's edge would scroll it, ui/DragSystem)
+  if held {
+    componentMod(this: systems.browsers, entityId: browser).reveal = mine.columns.length - 1
+  }
+  if atEdge {
+    # a folder under the finger at the edge does not open (ui/fileBrowser/FileDragSystem): the edge
+    # goes the other way
+    systems.dragOpenFolder = ""
+    systems.dragOpenAt = -1.0
+  }
+  if atEdge is false {
+    if at >= 0.0 {
+      componentMod(this: systems.browsers, entityId: browser).dragEdgeAt = -1.0
+    }
+    ret false
+  }
+  if at < 0.0 {
+    componentMod(this: systems.browsers, entityId: browser).dragEdgeAt = input.nowSeconds + dragEdgeSeconds
+    ret false
+  }
+  if input.nowSeconds < at {
+    ret false
+  }
+  # (and again after as long, while it is held there)
+  componentMod(this: systems.browsers, entityId: browser).dragEdgeAt = input.nowSeconds + dragEdgeSeconds
+  ret popColumn(
+    systems: systems
+    world: world
+    uiSystems: uiSystems
+    browser: browser
+  ) or openSidebarPage(systems: systems, browser: browser)
 }
