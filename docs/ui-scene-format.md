@@ -1522,10 +1522,14 @@ code) is a hard line break; `"\r\n"` counts as one break, and so does a lone
   an end-aligned one ends each line at the node's right. A style that centers
   vertically (`vAlign`, or `OpticalAlign.centerY`) centers the block of lines.
 - A text that wraps (`wrapWidthMode: NodeWidth`) breaks at a hard break too and
-  wraps each part on its own.
+  wraps each part on its own. Its `Size.h: Hug` height is its wrapped lines at
+  the node's width (the width layout gave it last; its authored width before the
+  first layout), measured again when its text or its width changes, so a longer
+  text set later grows the node and a parent that hugs it.
 
 Case 1525 measures two- and three-line texts and draws start-aligned and
-centered ones in one frame.
+centered ones in one frame. Case 1722 grows a wrapped prompt in a hugging card
+from one line to four and six, and back.
 
 ## 44. `ZoomBehavior`: how a node acts as its canvas zooms
 
@@ -1640,8 +1644,15 @@ side panel is a group of them.
   the gesture `secondary`.
 - **The buttons themselves**: `UiInput.pointer.middle` and `.secondary` (held, pressed, released,
   clicks); in a game's world `worldPointer(captures:, pointerId: pointerIdSecondary)`.
+- **Set by data, like `OnClick`.** A `ListView` binding and a scene-instance override name
+  `OnSecondaryClick` with the field `actionId` or `label`, so each row has its own menu:
+  `{"nodeId": "MessageBubble", "component": "OnSecondaryClick", "field": "actionId", "itemField":
+  "id", "prefix": "message.menu."}`. As with `OnClick`, a row scene's node declares the component
+  (`"OnSecondaryClick": {}` is enough) for the binding to fill; a skeleton row (no row scene) gets
+  it made.
 
-Case 1577 checks it with simulated mouse events and scripted fingers.
+Case 1577 checks it with simulated mouse events and scripted fingers, and case 1721 a chat's
+bubbles bound from their messages.
 
 ## 47. Menus
 
