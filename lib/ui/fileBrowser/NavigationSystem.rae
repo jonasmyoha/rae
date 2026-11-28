@@ -376,6 +376,20 @@ func popColumn(
   ret true
 }
 
+# One column at a time, at the first column: the sidebar is shown as the page before it; false when
+# the browser has no sidebar or shows it already
+func openSidebarPage(systems: mod FileBrowserSystems, browser: view EntityId) ret Bool {
+  let mine: mod OpenBrowser = componentMod(this: systems.browsers, entityId: browser)
+  if mine.oneColumn is false or mine.sidebarPage or componentHas(
+    this: systems.sidebars
+    entityId: browser
+  ) is false {
+    ret false
+  }
+  mine.sidebarPage = true
+  ret true
+}
+
 # Drop the columns from `place` on; the keys of one of them go to the column before
 func dropColumnsFrom(
   systems: mod FileBrowserSystems

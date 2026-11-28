@@ -265,13 +265,18 @@ func stepBarClicks(
       } else if button.button is BrowserButton.back and componentView(
         this: systems.browsers
         entityId: button.browser
-      ).oneColumn and popColumn(
+      ).sidebarPage {
+        # the sidebar's page is the first: there is nothing before it
+      } else if button.button is BrowserButton.back and componentView(
+        this: systems.browsers
+        entityId: button.browser
+      ).oneColumn and (popColumn(
         systems: systems
         world: world
         uiSystems: uiSystems
         browser: button.browser
-      ) {
-        # one column at a time: Back is the column before
+      ) or openSidebarPage(systems: systems, browser: button.browser)) {
+        # one column at a time: Back is the column before, or the sidebar's page before the first
       } else if button.button is BrowserButton.back or button.button is BrowserButton.forward {
         var step: Int = 1
         if button.button is BrowserButton.back {

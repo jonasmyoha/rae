@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.168, 2026-11-29: the file browser's sidebar as a page in one column
+
+- A touched file browser that shows one column at a time shows its sidebar as a page before the first column:
+  Back or a swipe from the left edge at the first column shows the places as wide as the browser, and a tap on
+  one goes there. Sidebar rows on touch are 44 points (docs/file-browser-design.md §18 step 7h, case 1724).
+- In one column, a change of the browser's width keeps the last column in view.
+
 ## 0.4.167, 2026-11-28: the file browser by a finger, one column at a time
 
 - A file browser touched by a finger has rows of 44 points with icons of 28; a tap opens a file, a long

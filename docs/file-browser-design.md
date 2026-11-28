@@ -645,6 +645,14 @@ Step 7g, touch and one column (`TouchSystem`):
   its divider is hidden (a swipe from the edge would take it), there is no preview column and no sidebar. Back pops
   the last column (`popColumn`), and so does a finger that goes 60 points to the right from within 20 points of the
   left edge. A finger that only moved the strip brings it back to the column shown.
-- Left for tasks of their own: the sidebar as a page of its own before the first column (it is hidden in one column
-  for now), and drags by a finger (a long press that moves).
+- Left for a task of its own: drags by a finger (a long press that moves).
 - Case 1723; the picture is `checks/uiFileBrowser` with `RAE_FILE_TOUCH=1`.
+
+Step 7h, the sidebar as a page:
+
+- In one column the sidebar is not beside the strip but a page of its own before the first column
+  (`OpenBrowser.sidebarPage`): Back or a swipe from the left edge at the first column shows it as wide as the
+  browser (`openSidebarPage`), and a tap on a place goes there (as a click on the sidebar always does) and shows its
+  column. Back on the page does nothing; a mouse puts the sidebar back beside the columns at the width it was left.
+- A touched browser's sidebar rows are the scene `fileSidebarRowTouch` (44 points, icons of 24, text of 17).
+- Case 1724; the picture is `checks/uiFileBrowser` with `RAE_FILE_TOUCH=1` (the narrow browser above).

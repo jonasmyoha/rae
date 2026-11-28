@@ -16,7 +16,8 @@
 #
 # With RAE_FILE_TOUCH=1 every browser is shown as for a finger: rows of 44 points, the Select
 # button,
-# and the narrow ones (340 points) one column at a time; the narrow one below in Select mode.
+# and the narrow ones (340 points) one column at a time: the one above shows its sidebar as a page,
+# the one below is in Select mode.
 #
 # The behavior is checked in compiler/tests/cases/1592_file_browser. Exit 0 when it drew.
 import Gpu2d
@@ -151,7 +152,8 @@ func openAt(
       pickName: "cover 2.png"
       pickExtensions: List(String) { "png", "jpg" }
       openCountTint: true
-      showSidebar: node is "Wide"
+      # (on touch the narrow one above shows its sidebar's page)
+      showSidebar: node is "Wide" or Sys.getEnv(name: "RAE_FILE_TOUCH") is "1"
       allowAboveRoot: true
       pinned: List(String) { "/Projects/Film", "/Projects/A folder with quite a long name" }
     }
@@ -396,6 +398,11 @@ func stepHalf(half: mod Half, scenes: view SceneRegistry, frames: view Int) {
       )
       keys: List(String) { "Film", "cover.png" }
     )
+  }
+  if frames is 30 and half.large is false and isNone(this: half.narrow) is false and Sys.getEnv(
+    name: "RAE_FILE_TOUCH"
+  ) is "1" {
+    let shown: Bool = openSidebarPage(systems: half.files, browser: half.narrow)
   }
   if frames is 2 and half.large is false {
     focusFileBrowser(systems: half.files, world: half.world, browser: half.wide)

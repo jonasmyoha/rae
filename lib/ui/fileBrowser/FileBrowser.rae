@@ -78,6 +78,7 @@ func registerFileBrowserScenes(scenes: mod SceneRegistry) {
     "fileLargePreview"
     "fileTrailPart"
     "fileSidebarRow"
+    "fileSidebarRowTouch"
     "fileSidebarTitle"
     "fileRename"
     "fileOperation"
@@ -122,6 +123,7 @@ func openFileBrowser(
   browser.strip = nodeIn(world: world, root: scene, nodeId: "FileBrowserStrip")
   browser.stripWindow = nodeIn(world: world, root: scene, nodeId: "FileBrowserWindow")
   browser.select = nodeIn(world: world, root: scene, nodeId: "FileBrowserSelect")
+  browser.main = nodeIn(world: world, root: scene, nodeId: "FileBrowserMain")
   browser.pathAction = "fileBrowser.path.{systems.browsersMade}"
   if componentHas(this: world.textFields, entityId: browser.pathField) {
     componentMod(this: world.textFields, entityId: browser.pathField).actionId = "{browser.pathAction}"

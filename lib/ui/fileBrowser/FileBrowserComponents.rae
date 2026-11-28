@@ -168,6 +168,11 @@ type OpenBrowser {
   swipeX: Float = -1.0
   swipeY: Float = 0.0
   lookStamp: Int = 0
+  # One column at a time: the sidebar is shown as a page of its own before the first column, and
+  # what the nodes show of that (with the main part, the strip and its bar)
+  sidebarPage: Bool = false
+  pageShown: Bool = false
+  main: EntityId = noEntity()
 }
 
 enum ColumnState {
@@ -299,6 +304,10 @@ type BrowserSidebar {
   stale: Bool = true
   placesSeen: Int = -1
   rootSeen: String = ""
+  # its rows are a finger's (ui/fileBrowser/TouchSystem), and its divider's limit while it is a page
+  # (below 0 it is not)
+  touchSeen: Bool = false
+  maxBeside: Float = -1.0
   # The folder whose row is marked
   marked: String = "-"
 }

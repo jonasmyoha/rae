@@ -283,7 +283,8 @@ func showSidebar(
   let folder: String = browserFolder(systems: systems, browser: browser)
   let root: String = "{componentView(this: systems.browsers, entityId: browser).root}"
   let sidebar: view BrowserSidebar = componentView(this: systems.sidebars, entityId: browser)
-  let fill: Bool = sidebar.stale or sidebar.placesSeen is not systems.places.stamp or sidebar.rootSeen is not root
+  let touch: Bool = componentView(this: systems.browsers, entityId: browser).touchShown
+  let fill: Bool = sidebar.stale or sidebar.placesSeen is not systems.places.stamp or sidebar.rootSeen is not root or sidebar.touchSeen is not touch
   if fill is false and sidebar.marked is folder {
     ret false
   }
@@ -326,6 +327,13 @@ func fillSidebar(
   places: view List(SidebarPlace)
 ) {
   let list: EntityId = componentView(this: systems.sidebars, entityId: browser).list
+  # rows for a finger, 44 points, on touch
+  let touch: Bool = componentView(this: systems.browsers, entityId: browser).touchShown
+  var rowScene: String = "fileSidebarRow"
+  if touch {
+    rowScene = "fileSidebarRowTouch"
+  }
+  componentMod(this: systems.sidebars, entityId: browser).touchSeen = touch
   var old: List(EntityId) = {}
   if componentHas(this: world.childrens, entityId: list) {
     let children: view Children = componentView(this: world.childrens, entityId: list)
@@ -359,7 +367,7 @@ func fillSidebar(
         world: world
         uiSystems: uiSystems
         scenes: scenes
-        key: "fileSidebarRow"
+        key: rowScene
         parent: list
       )
       if isNone(this: node) {

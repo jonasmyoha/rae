@@ -66,6 +66,17 @@ func fileTouchSystem(
         changed = true
       }
     }
+    # a place tapped on the sidebar's page: its column is shown (ui/fileBrowser/SidebarSystem opens
+    # it)
+    if let row: PlaceRow = componentCopy(this: systems.placeRows, entityId: action.entityId) {
+      if action.actionId is not "fileBrowser.placeMenu" and componentView(
+        this: systems.browsers
+        entityId: row.browser
+      ).sidebarPage {
+        componentMod(this: systems.browsers, entityId: row.browser).sidebarPage = false
+        changed = true
+      }
+    }
     changed = tapOpens(
       systems: systems
       world: world
@@ -121,7 +132,7 @@ func stepPointer(
       let mine: mod OpenBrowser = componentMod(this: systems.browsers, entityId: browser)
       mine.touch = touch
       mine.swipeX = -1.0
-      if touch and mine.oneColumn and pointer.pressed and shown.w >= 0.0 and pointer.x < shown.x + swipeEdgePoints {
+      if touch and mine.oneColumn and mine.sidebarPage is false and pointer.pressed and shown.w >= 0.0 and pointer.x < shown.x + swipeEdgePoints {
         mine.swipeX = pointer.x
         mine.swipeY = pointer.y
       }
@@ -145,12 +156,13 @@ func stepPointer(
     down = -down
   }
   if fromX >= 0.0 and across >= swipePoints and down < across {
+    # the column before, or at the first the sidebar's page
     ret popColumn(
       systems: systems
       world: world
       uiSystems: uiSystems
       browser: browser
-    )
+    ) or openSidebarPage(systems: systems, browser: browser)
   }
   # a finger that moved the strip: it goes back to the column shown
   let columns: Int = browserColumns(systems: systems, browser: browser).length
@@ -274,17 +286,22 @@ func layOutBrowser(
   }
   var changed: Bool = false
   let one: Bool = mine.touchShown and box.w < oneColumnBelow
-  if one is not mine.oneColumn {
+  # the sidebar's page is only of one column at a time
+  let page: Bool = one and mine.sidebarPage
+  if one is not mine.oneColumn or page is not mine.pageShown {
     let set: mod OpenBrowser = componentMod(this: systems.browsers, entityId: browser)
     set.oneColumn = one
+    set.sidebarPage = page
+    set.pageShown = page
     set.reveal = mine.columns.length - 1
-    if componentHas(this: systems.sidebars, entityId: browser) {
-      let sidebar: view BrowserSidebar = componentView(this: systems.sidebars, entityId: browser)
-      let pane: EntityId = sidebar.pane
-      let divider: EntityId = sidebar.divider
-      showNode(world: world, entityId: pane, shown: one is false)
-      showNode(world: world, entityId: divider, shown: one is false)
-    }
+    showPage(
+      systems: systems
+      world: world
+      browser: browser
+      one: one
+      page: page
+      width: box.w
+    )
     changed = true
   }
   let options: view BrowserOptions = mine.options
@@ -336,7 +353,57 @@ func layOutBrowser(
         width: width
       )
       changed = true
+      # (the browser's width changed: the column shown is the last still)
+      if one {
+        componentMod(this: systems.browsers, entityId: browser).reveal = mine.columns.length - 1
+      }
     }
   }
   ret changed
+}
+
+# One column at a time shows the strip or the sidebar's page, as wide as the browser; else the
+# sidebar beside the strip, as wide as it was left
+func showPage(
+  systems: mod FileBrowserSystems
+  world: mod UiWorld
+  browser: view EntityId
+  one: view Bool
+  page: view Bool
+  width: view Float
+) {
+  showNode(
+    world: world
+    entityId: componentView(this: systems.browsers, entityId: browser).main
+    shown: page is false
+  )
+  if componentHas(this: systems.sidebars, entityId: browser) is false {
+    ret
+  }
+  let sidebar: view BrowserSidebar = componentView(this: systems.sidebars, entityId: browser)
+  let pane: EntityId = sidebar.pane
+  let divider: EntityId = sidebar.divider
+  var paneWidth: Float = sidebar.width
+  if page {
+    paneWidth = width
+  }
+  showNode(world: world, entityId: pane, shown: one is false or page)
+  showNode(world: world, entityId: divider, shown: one is false)
+  if componentHas(this: world.rects, entityId: pane) {
+    componentMod(this: world.rects, entityId: pane).size.x = paneWidth
+  }
+  # (the divider holds the pane's width, within its limit, which a page has not; the sidebar keeps
+  # the width it was left at)
+  let maxBeside: Float = sidebar.maxBeside
+  if componentHas(this: world.dividers, entityId: divider) {
+    let held: mod Divider = componentMod(this: world.dividers, entityId: divider)
+    if page and maxBeside < 0.0 {
+      componentMod(this: systems.sidebars, entityId: browser).maxBeside = held.max
+      held.max = 0.0
+    } else if page is false and maxBeside >= 0.0 {
+      held.max = maxBeside
+      componentMod(this: systems.sidebars, entityId: browser).maxBeside = -1.0
+    }
+    held.size = paneWidth
+  }
 }
