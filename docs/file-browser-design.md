@@ -668,3 +668,12 @@ Step 7i, drags by a finger:
   not scroll under the drag. Let go on a folder's row or on a place, what is dragged is moved there as by a mouse.
 - Case 1725.
 
+Step 8, the example (`examples/155_fileBrowser`):
+
+- The app is the page, the theme and `FilePanes` (one pane or two, side by side or stacked, the divider, Tab,
+  F5/F6 to the other pane, what is remembered); everything else is lib. The frame of the input side is
+  `fileBrowserFrame` (`ui/fileBrowser/FileBrowserFrame`), for any app.
+- What it keeps is a `SavedPanes` (the split, the divider, each pane's `fileBrowserState`) as JSON in
+  `RAE_FILE_BROWSER_STATE_DIR`, and the window's place (`ui/WindowGeometry`).
+- Left: the scripted headless gate and the memory test (queued), and text in the preview column (queued, lib).
+

@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.170, 2026-11-29: a file browser example with a split view
+
+- `examples/155_fileBrowser`: a file browser app in columns over lib/ui/fileBrowser, one pane or a split view
+  (side by side or stacked, a divider, Tab between the panes, F5/F6 copy or move the selection to the other
+  pane); it keeps its panes, folders, divider, column widths and window place, and idles at about 0 % CPU.
+- `ui/fileBrowser/FileBrowserFrame`: `fileBrowserFrame` runs the input-side systems a browser needs in their
+  order, with `fileBrowserFrameKeysFromDevice()`; an app calls it after `updateUiInput`.
+
 ## 0.4.169, 2026-11-29: file drags by a finger
 
 - A finger drags a file in the file browser: held on a row and then moved (held still it is the menu, which a move

@@ -1,0 +1,18 @@
+{
+  "type": "Scene", "version": 2, "sceneId": "fileBrowserApp", "root": "Page",
+  "nodes": {
+    "Page": {"Rect": {"x": 0, "y": 0, "w": 1200, "h": 760}, "Shape": {"kind": "Rect", "fill": "surface", "radius": 0}, "Layout": {"type": "Vertical", "gap": 0}, "Children": ["Toolbar", "Panes"]},
+    "Toolbar": {"Rect": {"x": 0, "y": 0, "w": 1200, "h": 40}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fixed"}}, "Layout": {"type": "Horizontal", "gap": 8, "alignCross": "Center"}, "Padding": {"l": 10, "t": 0, "r": 10, "b": 0}, "Shape": {"kind": "Rect", "fill": "surfaceAlt", "radius": 0}, "Children": ["SplitButton", "StackButton", "ToolbarHint"]},
+    "SplitButton": {"Rect": {"x": 0, "y": 0, "w": 70, "h": 28}, "Size": {"w": {"mode": "Hug"}, "h": {"mode": "Fixed"}}, "Layout": {"type": "Stack"}, "Padding": {"l": 12, "t": 0, "r": 12, "b": 0}, "Shape": {"kind": "RoundedRect", "fill": "surface", "radius": 6}, "OnClick": {"actionId": "app.split", "label": "Split"}, "Children": ["SplitText"]},
+    "SplitText": {"Rect": {"x": 0, "y": 0, "w": 40, "h": 20}, "Size": {"w": {"mode": "Hug"}, "h": {"mode": "Fixed"}}, "Text": {"text": "Split", "styleId": "body", "styleOverride": {"size": 14}}},
+    "StackButton": {"Rect": {"x": 0, "y": 0, "w": 70, "h": 28}, "Size": {"w": {"mode": "Hug"}, "h": {"mode": "Fixed"}}, "Layout": {"type": "Stack"}, "Padding": {"l": 12, "t": 0, "r": 12, "b": 0}, "Shape": {"kind": "RoundedRect", "fill": "surface", "radius": 6}, "OnClick": {"actionId": "app.stack", "label": "Stacked"}, "Active": {"value": false}, "Children": ["StackText"]},
+    "StackText": {"Rect": {"x": 0, "y": 0, "w": 40, "h": 20}, "Size": {"w": {"mode": "Hug"}, "h": {"mode": "Fixed"}}, "Text": {"text": "Stacked", "styleId": "body", "styleOverride": {"size": 14}}},
+    "ToolbarHint": {"Rect": {"x": 0, "y": 0, "w": 600, "h": 20}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fixed"}}, "Text": {"text": "", "styleId": "muted", "styleOverride": {"size": 13}, "cut": "end"}},
+    "Panes": {"Rect": {"x": 0, "y": 0, "w": 1200, "h": 720}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Layout": {"type": "Horizontal", "gap": 0}, "Children": ["FirstPane", "PaneDivider", "SecondPane"]},
+    "FirstPane": {"Rect": {"x": 0, "y": 0, "w": 600, "h": 720}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Layout": {"type": "Vertical", "gap": 0}, "Padding": {"l": 2, "t": 2, "r": 2, "b": 2}, "Shape": {"kind": "Rect", "fill": "surface", "radius": 0}, "Children": ["FirstFiles"]},
+    "FirstFiles": {"Rect": {"x": 0, "y": 0, "w": 596, "h": 716}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Layout": {"type": "Vertical", "gap": 0}, "Overflow": {"mode": "Clip"}},
+    "PaneDivider": {"Rect": {"x": 0, "y": 0, "w": 5, "h": 720}, "Size": {"w": {"mode": "Fixed"}, "h": {"mode": "Fill"}}, "Shape": {"kind": "Rect", "fill": "outline", "radius": 0}, "Divider": {"axis": "x", "size": 600, "min": 260, "rest": 260, "activeFill": "accent"}, "Active": {"value": false}},
+    "SecondPane": {"Rect": {"x": 0, "y": 0, "w": 595, "h": 720}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Layout": {"type": "Vertical", "gap": 0}, "Padding": {"l": 2, "t": 2, "r": 2, "b": 2}, "Shape": {"kind": "Rect", "fill": "surface", "radius": 0}, "Active": {"value": false}, "Children": ["SecondFiles"]},
+    "SecondFiles": {"Rect": {"x": 0, "y": 0, "w": 591, "h": 716}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Layout": {"type": "Vertical", "gap": 0}, "Overflow": {"mode": "Clip"}}
+  }
+}

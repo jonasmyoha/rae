@@ -1,0 +1,130 @@
+# One frame of the input side of a program whose UI holds file browsers (docs/file-browser-design.md
+# §2): the systems a browser needs, in the order they must run, between updateUiInput and the
+# layout. A program with nothing else to put between them calls:
+#
+#     updateUiInput(input: input, world: world, uiSystems: uiSystems)
+#     let changed: Bool = fileBrowserFrame(systems: files, world: world, uiSystems: uiSystems,
+#       scenes: scenes, res: gpuUi, input: input, keys: fileBrowserFrameKeysFromDevice(),
+#       windowFocused: Gpu2d.windowFocused(), deltaTime: deltaTime)
+#     runScheduledUiSystems(...)
+#
+# and then reads files' events (fileActivated, operationDone, ...). A program with its own systems
+# runs them itself in this order instead.
+import Gpu2d
+open ui/Components
+open ui/DividerSystem
+open ui/DragComponents
+open ui/DragSystem
+open ui/Ecs
+open ui/InputSystem
+open ui/KeyFocusSystem
+open ui/ListSelectionSystem
+open ui/ListViewSystem
+open ui/MenuSystem
+open ui/RenderSystem
+open ui/SceneInstance
+open ui/ScrollBarSystem
+open ui/ScrollRootSystem
+open ui/UiSystems
+open ui/fileBrowser/FileBrowser
+open ui/fileBrowser/FileBrowserComponents
+open ui/fileBrowser/KeysSystem
+open ui/textFieldSystem/TextFieldSystem
+
+# This frame's keys and what the OS dropped, for each system that reads them
+type FileBrowserFrameKeys {
+  menu: MenuKeys = {}
+  divider: DividerKeys = {}
+  drag: DragKeys = {}
+  osDrop: OsDrop = {}
+  text: TextInputFrame = { typed: "", backspaces: 0, enter: false, tapped: false }
+  list: ListSelectionKeys = {}
+  browser: BrowserKeys = {}
+}
+
+# The keys of the device this frame
+func fileBrowserFrameKeysFromDevice() ret FileBrowserFrameKeys {
+  ret FileBrowserFrameKeys {
+    menu: menuKeysFromDevice()
+    divider: dividerKeysFromDevice()
+    drag: dragKeysFromDevice()
+    osDrop: Gpu2d.readOsDrop()
+    text: readTextInputFrame(tapped: false)
+    list: listKeysFromDevice()
+    browser: browserKeysFromDevice()
+  }
+}
+
+# The frame after updateUiInput and before the layout; true when something changed, so that there is
+# a frame to draw
+func fileBrowserFrame(
+  systems: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  scenes: view SceneRegistry
+  res: view Gpu2dUi
+  input: mod UiInput
+  keys: view FileBrowserFrameKeys
+  windowFocused: view Bool
+  deltaTime: view Float
+) ret Bool {
+  menuSystem(
+    world: world
+    uiSystems: uiSystems
+    input: input
+    keys: keys.menu
+  )
+  var changed: Bool = dividerSystem(
+    world: world
+    uiSystems: uiSystems
+    input: input
+    keys: keys.divider
+  )
+  changed = scrollBarSystem(world: world, uiSystems: uiSystems, input: input) or changed
+  changed = dragSystem(
+    world: world
+    uiSystems: uiSystems
+    input: input
+    keys: keys.drag
+    osDrop: keys.osDrop
+  ) or changed
+  changed = keyFocusSystem(world: world, uiSystems: uiSystems, input: input) or changed
+  changed = textFieldSystem(
+    world: world
+    textFieldSystem: uiSystems.textField
+    actions: world.uiActions
+    input: keys.text
+    now: input.nowSeconds
+  ) or changed
+  listSelectionSystem(
+    world: world
+    uiSystems: uiSystems
+    input: input
+    keys: keys.list
+  )
+  changed = fileBrowserUpdate(
+    systems: systems
+    world: world
+    uiSystems: uiSystems
+    scenes: scenes
+    keys: keys.browser
+    input: input
+    windowFocused: windowFocused
+  ) or changed
+  changed = updateScrollRoots(
+    world: world
+    uiSystems: uiSystems
+    input: input
+    deltaTime: deltaTime
+  ) or changed
+  changed = scrollToRowSystem(world: world, uiSystems: uiSystems) or changed
+  changed = fileBrowserRows(
+    systems: systems
+    world: world
+    uiSystems: uiSystems
+    scenes: scenes
+    res: res
+  ) or changed
+  listViewSystem(world: world, uiSystems: uiSystems, scenes: scenes)
+  ret changed
+}

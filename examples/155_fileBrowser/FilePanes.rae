@@ -1,0 +1,415 @@
+# The app's panes: one file browser, or two in a split view, side by side or stacked, with a divider
+# between them. Both panes are the same lib/ui/fileBrowser systems over two browser entities; this
+# module only says where they are, which has the keys, and what goes from one to the other.
+import Gpu2d
+import Keys
+import Sdl3
+open app3d/UiShell
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/Event
+open ui/Components
+open ui/Ecs
+open ui/InputSystem
+open ui/KeyFocusSystem
+open ui/PaneComponents
+open ui/SceneInstance
+open ui/ScrollRootSystem
+open ui/UiSystems
+open ui/fileBrowser/FileBrowser
+open ui/fileBrowser/FileBrowserComponents
+open ui/fileBrowser/NavigationSystem
+open ui/fileBrowser/OperationsSystem
+
+# The keys of the app (the browser's own are lib/ui/fileBrowser/KeysSystem's)
+const helpText: String = "Tab: the other pane   F3: split   F4: stacked   F5: copy there   F6: move there"
+
+# The panes, a resource of the app
+type FilePanes {
+  first: EntityId
+  # opened by the split, closed when it ends
+  second: EntityId = noEntity()
+  split: Bool = false
+  stacked: Bool = false
+  # which pane has the keys: 0 the first, 1 the second
+  focused: Int = 0
+  # the first pane's width (side by side) or height (stacked)
+  paneSize: Float = 600.0
+  # what the nodes show of it, so that they change only when it does
+  shownSplit: Bool = false
+  shownStacked: Bool = false
+  # (-2: not shown yet)
+  shownFocused: Int = -2
+}
+
+# What the app keeps of its panes between runs
+type SavedPanes {
+  split: Bool = false
+  stacked: Bool = false
+  focused: Int = 0
+  paneSize: Float = 600.0
+  first: FileBrowserState = {}
+  second: FileBrowserState = {}
+}
+
+func paneOptions() ret BrowserOptions {
+  ret BrowserOptions { showSidebar: true, showSearch: true, allowAboveRoot: true }
+}
+
+# A browser in the node `host`, at what was saved of it (or at `folder` when nothing was)
+func openPane(
+  files: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  scenes: view SceneRegistry
+  host: view String
+  state: view FileBrowserState
+  folder: view String
+) ret EntityId {
+  var root: String = "{state.root}"
+  if root.length() is 0 {
+    root = "{folder}"
+  }
+  let browser: EntityId = openFileBrowser(
+    systems: files
+    world: world
+    uiSystems: uiSystems
+    scenes: scenes
+    host: nodeEntityFor(world: world, nodeId: host)
+    root: root
+    options: paneOptions()
+  )
+  var wanted: FileBrowserState = state
+  if wanted.folder.length() is 0 {
+    wanted.folder = "{folder}"
+  }
+  let restored: Bool = restoreFileBrowser(
+    systems: files
+    world: world
+    uiSystems: uiSystems
+    scenes: scenes
+    browser: browser
+    state: wanted
+  )
+  ret browser
+}
+
+func openPanes(
+  files: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  scenes: view SceneRegistry
+  saved: view SavedPanes
+  home: view String
+) ret FilePanes {
+  var panes: FilePanes = {
+    first: openPane(
+      files: files
+      world: world
+      uiSystems: uiSystems
+      scenes: scenes
+      host: "FirstFiles"
+      state: saved.first
+      folder: home
+    )
+    stacked: saved.stacked
+    paneSize: saved.paneSize
+  }
+  if saved.split {
+    panes.split = true
+    panes.second = openPane(
+      files: files
+      world: world
+      uiSystems: uiSystems
+      scenes: scenes
+      host: "SecondFiles"
+      state: saved.second
+      folder: browserFolder(systems: files, browser: panes.first)
+    )
+  }
+  panes.focused = saved.focused
+  if panes.split is false {
+    panes.focused = 0
+  }
+  focusFileBrowser(
+    systems: files
+    world: world
+    browser: paneBrowser(panes: panes, index: panes.focused)
+  )
+  ret panes
+}
+
+func savedPanes(
+  files: view FileBrowserSystems
+  world: view UiWorld
+  panes: view FilePanes
+) ret SavedPanes {
+  var saved: SavedPanes = {
+    split: panes.split
+    stacked: panes.stacked
+    focused: panes.focused
+    paneSize: panes.paneSize
+    first: fileBrowserState(systems: files, world: world, browser: panes.first)
+  }
+  if panes.split {
+    saved.second = fileBrowserState(systems: files, world: world, browser: panes.second)
+  }
+  ret saved
+}
+
+func paneBrowser(panes: view FilePanes, index: view Int) ret EntityId {
+  if index is 1 and panes.split {
+    ret panes.second
+  }
+  ret panes.first
+}
+
+# The split on or off; a pane it opens starts at the other's folder
+func toggleSplit(
+  files: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  scenes: view SceneRegistry
+  panes: mod FilePanes
+) {
+  if panes.split {
+    closeFileBrowser(
+      systems: files
+      world: world
+      uiSystems: uiSystems
+      browser: panes.second
+    )
+    panes.second = noEntity()
+    panes.split = false
+    panes.focused = 0
+    focusFileBrowser(systems: files, world: world, browser: panes.first)
+    ret
+  }
+  panes.split = true
+  panes.second = openPane(
+    files: files
+    world: world
+    uiSystems: uiSystems
+    scenes: scenes
+    host: "SecondFiles"
+    state: FileBrowserState {}
+    folder: browserFolder(systems: files, browser: panes.first)
+  )
+  panes.focused = 1
+  focusFileBrowser(systems: files, world: world, browser: panes.second)
+}
+
+# The selection of the pane with the keys, copied or moved into the other's folder: an ordinary
+# operation of the other browser, so it asks and is undone as any other
+func sendToOther(
+  files: mod FileBrowserSystems
+  world: view UiWorld
+  panes: view FilePanes
+  asMove: view Bool
+) ret Bool {
+  if panes.split is false {
+    ret false
+  }
+  let from: EntityId = paneBrowser(panes: panes, index: panes.focused)
+  let to: EntityId = paneBrowser(panes: panes, index: 1 - panes.focused)
+  let column: EntityId = selectedColumn(systems: files, world: world, browser: from)
+  if isNone(this: column) {
+    ret false
+  }
+  let paths: List(String) = pathsInColumn(systems: files, world: world, column: column)
+  ret putFiles(
+    systems: files
+    browser: to
+    folder: browserFolder(systems: files, browser: to)
+    paths: paths
+    asMove: asMove
+    byVolume: false
+    selected: true
+  )
+}
+
+# This frame's keys of the app
+type PaneKeys {
+  other: Bool = false
+  split: Bool = false
+  stack: Bool = false
+  copyThere: Bool = false
+  moveThere: Bool = false
+}
+
+func paneKeysFromDevice() ret PaneKeys {
+  ret PaneKeys {
+    other: Sdl3.isKeyPressed(key: Keys.keyTab)
+    split: Sdl3.isKeyPressed(key: Keys.keyF3)
+    stack: Sdl3.isKeyPressed(key: Keys.keyF4)
+    copyThere: Sdl3.isKeyPressed(key: Keys.keyF5)
+    moveThere: Sdl3.isKeyPressed(key: Keys.keyF6)
+  }
+}
+
+# Which browser has the keys now (noEntity() none): the one of the column that has them
+func browserWithKeys(
+  files: view FileBrowserSystems
+  world: view UiWorld
+  uiSystems: view UiSystems
+) ret EntityId {
+  let column: EntityId = columnWithKeys(systems: files, world: world, uiSystems: uiSystems)
+  if isNone(this: column) {
+    ret noEntity()
+  }
+  ret componentView(this: files.columns, entityId: column).browser
+}
+
+# One frame of the panes: the keys and the buttons, the divider, and what the nodes show; true when
+# something changed
+func panesSystem(
+  files: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  scenes: view SceneRegistry
+  panes: mod FilePanes
+  keys: view PaneKeys
+) ret Bool {
+  var changed: Bool = false
+  # (a field that is typed in keeps Tab and the F keys to itself)
+  let typing: Bool = isNone(this: browserWithKeys(files: files, world: world, uiSystems: uiSystems)) and isNone(
+    this: keyHolder(world: world, uiSystems: uiSystems)
+  ) is false
+  if keys.split or uiActionFired(world: world, actionId: "app.split") {
+    toggleSplit(
+      files: files
+      world: world
+      uiSystems: uiSystems
+      scenes: scenes
+      panes: panes
+    )
+    changed = true
+  }
+  if panes.split and (keys.stack or uiActionFired(world: world, actionId: "app.stack")) {
+    panes.stacked = not panes.stacked
+    # the divider in the middle again
+    panes.paneSize = world.layoutW * 0.5
+    if panes.stacked {
+      panes.paneSize = (world.layoutH - 40.0) * 0.5
+    }
+    changed = true
+  }
+  if keys.other and panes.split and typing is false {
+    panes.focused = 1 - panes.focused
+    focusFileBrowser(
+      systems: files
+      world: world
+      browser: paneBrowser(panes: panes, index: panes.focused)
+    )
+    changed = true
+  }
+  if typing is false and (keys.copyThere or keys.moveThere) {
+    changed = sendToOther(
+      files: files
+      world: world
+      panes: panes
+      asMove: keys.moveThere
+    ) or changed
+  }
+  # a click in a pane gives it the keys
+  let holder: EntityId = browserWithKeys(files: files, world: world, uiSystems: uiSystems)
+  if panes.split and isNone(this: holder) is false {
+    var focused: Int = 0
+    if holder is panes.second {
+      focused = 1
+    }
+    panes.focused = focused
+  }
+  let divider: EntityId = nodeEntityFor(world: world, nodeId: "PaneDivider")
+  loop var i: Int = 0, i < eventCount(DividerEvent, this: world.dividerEvents), ++i {
+    let event: DividerEvent = eventAt(DividerEvent, this: world.dividerEvents, i: i)
+    if event.divider is divider {
+      panes.paneSize = event.size
+    }
+  }
+  ret showPanes(world: world, panes: panes) or changed
+}
+
+# The nodes as the panes are: the second pane and the divider, the direction, the first pane's size,
+# and the mark of the pane with the keys
+func showPanes(world: mod UiWorld, panes: mod FilePanes) ret Bool {
+  var focused: Int = panes.focused
+  if panes.split is false {
+    focused = -1
+  }
+  if panes.split is panes.shownSplit and panes.stacked is panes.shownStacked and focused is panes.shownFocused {
+    ret false
+  }
+  panes.shownSplit = panes.split
+  panes.shownStacked = panes.stacked
+  panes.shownFocused = focused
+  setNodeActive(world: world, nodeId: "SecondPane", value: panes.split)
+  setNodeActive(world: world, nodeId: "PaneDivider", value: panes.split)
+  setNodeActive(world: world, nodeId: "StackButton", value: panes.split)
+  var splitText: String = "Split"
+  if panes.split {
+    splitText = "One pane"
+  }
+  setNodeText(world: world, nodeId: "SplitText", value: splitText)
+  var stackText: String = "Stacked"
+  if panes.stacked {
+    stackText = "Side by side"
+  }
+  setNodeText(world: world, nodeId: "StackText", value: stackText)
+  let row: EntityId = nodeEntityFor(world: world, nodeId: "Panes")
+  if componentHas(this: world.layouts, entityId: row) {
+    var kind: LayoutType = LayoutType.horizontal
+    if panes.stacked {
+      kind = LayoutType.vertical
+    }
+    componentMod(this: world.layouts, entityId: row).kind = kind
+  }
+  sizePanes(world: world, panes: panes)
+  var firstSlot: String = "surface"
+  var secondSlot: String = "surface"
+  if focused is 0 {
+    firstSlot = "accent"
+  } else if focused is 1 {
+    secondSlot = "accent"
+  }
+  setNodeFillSlot(world: world, nodeId: "FirstPane", slot: firstSlot)
+  setNodeFillSlot(world: world, nodeId: "SecondPane", slot: secondSlot)
+  ret true
+}
+
+# The first pane fills the window alone; split, the divider holds its size along the direction
+func sizePanes(world: mod UiWorld, panes: view FilePanes) {
+  let first: EntityId = nodeEntityFor(world: world, nodeId: "FirstPane")
+  let divider: EntityId = nodeEntityFor(world: world, nodeId: "PaneDivider")
+  let fill: SizeAxis = { mode: SizeMode.fill }
+  let fixed: SizeAxis = { mode: SizeMode.fixed }
+  var firstSize: Size = { w: fill, h: fill }
+  var lineSize: Size = { w: fixed, h: fill }
+  var axis: ScrollAxis = ScrollAxis.x
+  if panes.split and panes.stacked {
+    firstSize = Size { w: fill, h: fixed }
+    lineSize = Size { w: fill, h: fixed }
+    axis = ScrollAxis.y
+  } else if panes.split {
+    firstSize = Size { w: fixed, h: fill }
+  }
+  componentSet(this: world.sizes, entityId: first, data: firstSize)
+  componentSet(this: world.sizes, entityId: divider, data: lineSize)
+  if componentHas(this: world.rects, entityId: divider) {
+    let line: mod Rect = componentMod(this: world.rects, entityId: divider)
+    line.size = Vec2 { x: 5.0, y: 5.0 }
+  }
+  if componentHas(this: world.rects, entityId: first) and panes.split {
+    let pane: mod Rect = componentMod(this: world.rects, entityId: first)
+    if panes.stacked {
+      pane.size.y = panes.paneSize
+    } else {
+      pane.size.x = panes.paneSize
+    }
+  }
+  if componentHas(this: world.dividers, entityId: divider) {
+    let held: mod Divider = componentMod(this: world.dividers, entityId: divider)
+    held.axis = axis
+    held.size = panes.paneSize
+  }
+}

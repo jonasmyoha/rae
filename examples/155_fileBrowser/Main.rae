@@ -1,0 +1,256 @@
+# 155: a file browser in columns (lib/ui/fileBrowser), one pane or a split view of two. The app is
+# only wiring: the browsers, their frame, the thumbnails and the operations are lib's; the panes
+# are FilePanes. What it was left at (the panes, their folders, the divider, the column widths and
+# the window's place) is kept in RAE_FILE_BROWSER_STATE_DIR (".rae" by default).
+#
+#   compiler/bin/rae run examples/155_fileBrowser/Main.rae
+#
+# RAE_FILE_BROWSER_ROOT is the folder a first run opens (the home folder by default).
+import AppLinks
+import Files
+import Gpu2d
+import Sys
+import ui/Scene
+open HotReload
+open Gpu2dCanvas
+open Thumbnails
+open app3d/UiShell
+open ecs/Entity
+open ecs/Event
+open ecs/Schedule
+open ui/AnimationSystem
+open ui/Components
+open ui/Ecs
+open ui/EventLoop
+open ui/InputSystem
+open ui/Pipeline
+open ui/RenderSystem
+open ui/SceneFile
+open ui/SceneInstance
+open ui/SceneLoader
+open ui/ThumbnailSystem
+open ui/UiSystems
+open ui/WindowGeometry
+open ui/fileBrowser/FileBrowser
+open ui/fileBrowser/FileBrowserComponents
+open ui/fileBrowser/FileBrowserFrame
+
+const windowW: Int = 1200
+
+const windowH: Int = 760
+
+# What the app was left at is written this long after it last changed
+const saveAfterSeconds: Float64 = 1.0
+
+func stateDir() ret String {
+  let chosen: String = Sys.getEnv(name: "RAE_FILE_BROWSER_STATE_DIR")
+  if chosen.length() > 0 {
+    ret chosen
+  }
+  ret dir()
+}
+
+func statePath() ret String {
+  ret "{stateDir()}/fileBrowser.155.json"
+}
+
+func loadSaved() ret SavedPanes {
+  if let text: String = Sys.readFile(path: statePath()) {
+    if text.length() > 0 {
+      ret SavedPanes.fromJson(json: text)
+    }
+  }
+  ret SavedPanes {}
+}
+
+func save(files: view FileBrowserSystems, world: view UiWorld, panes: view FilePanes) {
+  let made: Bool = Sys.makeDir(path: stateDir())
+  let saved: SavedPanes = savedPanes(files: files, world: world, panes: panes)
+  let written: Bool = Sys.writeFile(path: statePath(), content: saved.toJson())
+}
+
+func homeFolder() ret String {
+  let chosen: String = Sys.getEnv(name: "RAE_FILE_BROWSER_ROOT")
+  if chosen.length() > 0 {
+    ret chosen
+  }
+  ret Sys.getEnv(name: "HOME")
+}
+
+# A file opened (a double click, Return or Command-O): the system's program for it opens it
+func openActivated(files: mod FileBrowserSystems) {
+  loop var i: Int = 0, i < eventCount(FileActivated, this: files.fileActivated), ++i {
+    let event: FileActivated = eventAt(FileActivated, this: files.fileActivated, i: i)
+    loop let path: view String in event.paths {
+      countOpened(systems: files, path: path)
+      if Gpu2d.headlessRequested() {
+        log("[fileBrowser] opened {Files.nameOf(path: path)}")
+      } else {
+        let opened: Bool = AppLinks.openUrl(url: "file://{path}")
+      }
+    }
+  }
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: windowW, height: windowH, title: "155: a file browser")
+  let headless: Bool = Gpu2d.headlessRequested()
+  var windowGeometry: WindowGeometry = createWindowGeometry(
+    dir: stateDir()
+    name: "window.155_fileBrowser.geometry"
+  )
+  if headless is false {
+    let unusedRestored: Bool = restoreWindowGeometry(windowGeometry: windowGeometry)
+  }
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let gpuUi: Gpu2dUi = loadUiAssets(
+    dir: "examples/104_ui_hello/assets/"
+    textFontName: "Roboto-Regular"
+    iconFontName: "MaterialIconsRound-Regular"
+    themeFile: "../../155_fileBrowser/assets/Theme.raescene"
+  )
+  let scene: Scene = loadSceneFile(path: "examples/155_fileBrowser/assets/Page.raescene")
+  if scene.ok is false {
+    log("[fileBrowser] the page did not load: {scene.errorMsg}")
+    Gpu2d.closeWindow()
+    ret 1
+  }
+  var world: UiWorld = create()
+  var uiSystems: UiSystems = createUiSystems()
+  seedWorldTheme(world: world, res: gpuUi)
+  syncDesignResolution()
+  world.layoutW = windowExtentW()
+  world.layoutH = windowExtentH()
+  loadScene(world: world, uiSystems: uiSystems, scene: scene)
+  setNodeText(world: world, nodeId: "ToolbarHint", value: helpText)
+  var scenes: SceneRegistry = createSceneRegistry()
+  registerFileBrowserScenes(scenes: scenes)
+  var files: FileBrowserSystems = createFileBrowsers()
+  var thumbnails: ThumbnailCache = createThumbnails(settings: ThumbnailSettings {})
+  var panes: FilePanes = openPanes(
+    files: files
+    world: world
+    uiSystems: uiSystems
+    scenes: scenes
+    saved: loadSaved()
+    home: homeFolder()
+  )
+  var schedule: Schedule = createUiPipeline(world: world)
+  var input: UiInput = createUiInput()
+  var renderedOnce: Bool = false
+  var lastFrame: Float64 = Gpu2d.nowSeconds()
+  # when what the app was left at is to be written (below 0: it is written)
+  var saveAt: Float64 = -1.0
+  loop not Gpu2d.pollClose() {
+    var changed: Bool = resizeUiToWindow(world: world, uiSystems: uiSystems, res: gpuUi)
+    let previousHovered: EntityId = input.hoveredEntityId
+    let previousPressed: EntityId = input.pressedEntityId
+    updateUiInput(input: input, world: world, uiSystems: uiSystems)
+    let hadActions: Bool = uiActionCount(world: world) > 0
+    let now: Float64 = Gpu2d.nowSeconds()
+    let deltaTime: Float = (now - lastFrame) as Float
+    lastFrame = now
+    changed = fileBrowserFrame(
+      systems: files
+      world: world
+      uiSystems: uiSystems
+      scenes: scenes
+      res: gpuUi
+      input: input
+      keys: fileBrowserFrameKeysFromDevice()
+      windowFocused: Gpu2d.windowFocused()
+      deltaTime: deltaTime
+    ) or changed
+    changed = panesSystem(
+      files: files
+      world: world
+      uiSystems: uiSystems
+      scenes: scenes
+      panes: panes
+      keys: paneKeysFromDevice()
+    ) or changed
+    openActivated(files: files)
+    runScheduledUiSystems(
+      schedule: schedule
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+    )
+    changed = thumbnailSystem(
+      world: world
+      uiSystems: uiSystems
+      cache: thumbnails
+      canvas: canvas
+      pixelScale: Gpu2d.dpr()
+    ) or changed
+    let inputChanged: Bool = input.hoveredEntityId is not previousHovered or input.pressedEntityId is not previousPressed or input.pointer.down
+    if changed or hadActions {
+      saveAt = now + saveAfterSeconds
+    }
+    if saveAt >= 0.0 and now >= saveAt {
+      save(files: files, world: world, panes: panes)
+      saveAt = -1.0
+    }
+    if headless is false {
+      updateWindowGeometry(windowGeometry: windowGeometry, now: now, resized: Gpu2d.windowResized())
+    }
+    let animating: Bool = animationInFlight(world: world, uiSystems: uiSystems) or thumbnailsWaiting(
+      cache: thumbnails
+    )
+    let needsRender: Bool = changed or hadActions or inputChanged or animating or renderedOnce is false
+    if Gpu2d.shouldRenderFrame(appNeedsRender: needsRender) {
+      Gpu2d.beginFrame(
+        canvas: canvas
+        r: 0.09
+        g: 0.11
+        b: 0.14
+        a: 1.0
+      )
+      renderSystemGpu2d(
+        world: world
+        uiSystems: uiSystems
+        res: gpuUi
+        canvas: canvas
+      )
+      Gpu2d.endFrame(canvas: canvas)
+      if Gpu2d.lastPresentOk() or headless {
+        renderedOnce = true
+      }
+    } else {
+      # idle: block until an event, a listing's answer (it wakes the loop), or the next thing that
+      # is due (a folder to open, a spinner, the state to write, the window's place)
+      var deadline: Float = 0.0
+      let browsersDue: Float64 = fileBrowserDeadline(systems: files)
+      if browsersDue >= 0.0 {
+        deadline = (browsersDue - input.nowSeconds) as Float
+        if deadline < 0.001 {
+          deadline = 0.001
+        }
+      }
+      if saveAt >= 0.0 {
+        deadline = earliestDeadlineSeconds(first: deadline, second: (saveAt - now) as Float + 0.001)
+      }
+      deadline = earliestDeadlineSeconds(
+        first: deadline
+        second: windowGeometryDeadlineSeconds(windowGeometry: windowGeometry, now: now)
+      )
+      Gpu2d.waitEvents(timeoutSeconds: nextWaitTimeoutSeconds(
+        visible: Gpu2d.renderableNow()
+        animating: animating
+        mouseDown: false
+        pollWatcher: false
+        frameSeconds: 0.016667
+        heartbeatSeconds: deadline
+      ))
+    }
+  }
+  save(files: files, world: world, panes: panes)
+  if headless is false {
+    flushWindowGeometry(windowGeometry: windowGeometry)
+  }
+  let ended: Bool = closeFileBrowsers(systems: files, world: world, uiSystems: uiSystems)
+  stopThumbnails(cache: thumbnails)
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  ret 0
+}
