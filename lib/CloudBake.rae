@@ -183,12 +183,19 @@ func ensureCloudBake(
       "lib/cloud_volume.wgsl"
       "lib/cloud_bake.wgsl"
     ])
-    bake.pipeline = createFullscreenPipelineFrom(
+    # the tile's four rays are four draws that add up (cloud_bake.wgsl)
+    var spec: RenderPipelineSpec = fullscreenPipelineSpec(format: WGPUTextureFormat_RGBA16Float)
+    spec.alphaBlend = true
+    spec.additive = true
+    if let pipeline: RenderPipelineId = createRenderPipeline(
       resources: resources
       shader: bakeShader
       vertexEntry: "vsTile"
-      format: WGPUTextureFormat_RGBA16Float
-    )
+      fragmentEntry: "fs"
+      spec: spec
+    ) {
+      bake.pipeline = pipeline
+    }
   }
   if not (bake.boundField is slab.fieldView) {
     retireCloudBakeBinds(bake: bake, resources: resources)
@@ -309,14 +316,15 @@ func drawCloudBake(
       if i is 0 {
         writes = cloudTimingPass(cloudTiming: cloudTiming, name: "cloud bake")
       }
-      runFullscreenInBatchInstance(
+      runFullscreenInBatchInstances(
         encoder: encoder
         resources: resources
         pipeline: bake.pipeline
         bind: bake.bind
         target: textureViewHandle(resources: resources, id: bake.tileView)
         timestampWrites: writes
-        instance: index
+        instance: index * 4
+        count: 4
       )
       let origin: WGPUOrigin3D = {
         x: (index % row) * cloudBakeTile + bake.work.target * bake.side

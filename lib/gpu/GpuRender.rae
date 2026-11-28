@@ -420,6 +420,10 @@ type RenderPipelineSpec {
   # alpha (One / OneMinusSrcAlpha — the 2D box pass) instead of straight
   # (SrcAlpha / OneMinusSrcAlpha — water, transparents).
   premultiplied: Bool
+  # With alphaBlend: true, the source is added to the target in every channel
+  # (One / One), alpha too: work split over several draws that add up
+  # (CloudBake's rays). premultiplied is then not read.
+  additive: Bool
   depthFormat: Int32
   depthWrite: Bool
   depthCompare: Int32
@@ -546,20 +550,37 @@ func createRenderPipelineSource(
         sourceFactor = WGPUBlendFactor_One
       }
       var blends: List(WGPUBlendState) = List.create(WGPUBlendState, cap: 1)
-      blends.add(
-        value: {
-          color: {
-            operation: WGPUBlendOperation_Add
-            srcFactor: sourceFactor
-            dstFactor: WGPUBlendFactor_OneMinusSrcAlpha
+      if spec.additive {
+        blends.add(
+          value: {
+            color: {
+              operation: WGPUBlendOperation_Add
+              srcFactor: WGPUBlendFactor_One
+              dstFactor: WGPUBlendFactor_One
+            }
+            alpha: {
+              operation: WGPUBlendOperation_Add
+              srcFactor: WGPUBlendFactor_One
+              dstFactor: WGPUBlendFactor_One
+            }
           }
-          alpha: {
-            operation: WGPUBlendOperation_Add
-            srcFactor: WGPUBlendFactor_One
-            dstFactor: WGPUBlendFactor_OneMinusSrcAlpha
+        )
+      } else {
+        blends.add(
+          value: {
+            color: {
+              operation: WGPUBlendOperation_Add
+              srcFactor: sourceFactor
+              dstFactor: WGPUBlendFactor_OneMinusSrcAlpha
+            }
+            alpha: {
+              operation: WGPUBlendOperation_Add
+              srcFactor: WGPUBlendFactor_One
+              dstFactor: WGPUBlendFactor_OneMinusSrcAlpha
+            }
           }
-        }
-      )
+        )
+      }
       var targets: List(WGPUColorTargetState) = List.create(
         WGPUColorTargetState
         cap: spec.colorFormats.length

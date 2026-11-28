@@ -32,6 +32,7 @@ func fullscreenPipelineSpec(format: copy Int32) ret RenderPipelineSpec {
     colorFormats: own colorFormats
     alphaBlend: false
     premultiplied: false
+    additive: false
     depthFormat: 0
     depthWrite: false
     depthCompare: WGPUCompareFunction_Always
@@ -188,6 +189,34 @@ func runFullscreenInBatchInstance(
   instance: view Int
 ) unsafe {
   unsafe {
+    runFullscreenInBatchInstances(
+      encoder: encoder
+      resources: resources
+      pipeline: pipeline
+      bind: bind
+      target: target
+      timestampWrites: timestampWrites
+      instance: instance
+      count: 1
+    )
+  }
+}
+
+# runFullscreenInBatchInstance drawn `count` times in the one pass, the
+# instances `instance` to `instance + count - 1`: with an additive pipeline
+# (RenderPipelineSpec.additive) a long fragment's work split into shorter ones
+# that add up in the target
+func runFullscreenInBatchInstances(
+  encoder: copy Ptr
+  resources: view GpuResources
+  pipeline: view RenderPipelineId
+  bind: view BindGroupId
+  target: copy Ptr
+  timestampWrites: copy Ptr
+  instance: view Int
+  count: view Int
+) unsafe {
+  unsafe {
     if target is webgpuNull() or encoder is webgpuNull() {
       ret
     }
@@ -215,7 +244,7 @@ func runFullscreenInBatchInstance(
       pipeline: pipeline
       bindGroup: bind
       vertexCount: 3
-      instanceCount: 1
+      instanceCount: count
       firstVertex: 0
       firstInstance: instance
     )

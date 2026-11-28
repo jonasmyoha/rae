@@ -4,7 +4,9 @@
 # gbuffer's frame resources are for water), the texture is copied to a buffer
 # and read back through a ReadbackId, and the pixels are compared to the known
 # color. Then the pipeline retires and the external is released without the
-# manager touching the adopter's buffer. Exit code 0 = every check passed.
+# manager touching the adopter's buffer. An additive pipeline (spec.additive)
+# draws the same color twice over it: each channel reads twice its value.
+# Exit code 0 = every check passed.
 import Sdl3
 open webgpu/Context
 open webgpu/Webgpu
@@ -72,6 +74,144 @@ func byteAt(bytes: view List(UInt8), index: view Int) ret Int {
 # The adopter: this check owns a raw uniform buffer (the adopter's obligation,
 # exactly as the gbuffer owns its frame resources for water). The handle lives
 # in a List(Ptr) so it never appears as a bare Ptr outside unsafe blocks.
+# The additive blend (RenderPipelineSpec.additive): the uniform color
+# (51,102,153,255) drawn twice, the first over a clear to transparent black,
+# reads (102,204,255,255); the alpha blends would read 51 for red.
+func checkAdditive(
+  resources: mod GpuResources
+  adopted: view ExternalId
+  vertexBuffer: view BufferId
+  indexBuffer: view BufferId
+  texture: view TextureId
+  textureView: view TextureViewId
+  pixels: view BufferId
+) ret Bool {
+  var attributes: List(VertexAttributeSpec) = List.create(VertexAttributeSpec, cap: 1)
+  attributes.add(value: { format: WGPUVertexFormat_Float32x2, offset: 0, location: 0 })
+  var colorFormats: List(Int32) = List.create(Int32, cap: 1)
+  colorFormats.add(value: WGPUTextureFormat_RGBA8Unorm)
+  let spec: RenderPipelineSpec = {
+    vertexStride: 8
+    attributes: own attributes
+    colorFormats: own colorFormats
+    alphaBlend: true
+    premultiplied: false
+    additive: true
+    depthFormat: 0
+    depthWrite: false
+    depthCompare: WGPUCompareFunction_Always
+    cullMode: WGPUCullMode_None
+    sampleCount: 1
+  }
+  if let pipeline: RenderPipelineId = createRenderPipelineSource(
+    resources: resources
+    wgsl: shaderSource()
+    vertexEntry: "vs"
+    fragmentEntry: "fs"
+    spec: spec
+    constants: noShaderConstants()
+  ) {
+    var entries: List(ResourceRef) = List.create(ResourceRef, cap: 1)
+    entries.add(value: externalRef(id: adopted))
+    if let bindGroup: BindGroupId = createRenderBindGroup(
+      resources: resources
+      pipeline: pipeline
+      entries: entries
+    ) {
+      let cleared: RenderTarget = renderTarget(
+        colorView: textureViewRef(id: textureView)
+        clear: true
+        r: 0.0
+        g: 0.0
+        b: 0.0
+        a: 0.0
+      )
+      let kept: RenderTarget = renderTarget(
+        colorView: textureViewRef(id: textureView)
+        clear: false
+        r: 0.0
+        g: 0.0
+        b: 0.0
+        a: 0.0
+      )
+      if var recording: Recording = beginRecording(resources: resources) {
+        if recordDrawIndexed(
+          recording: recording
+          resources: resources
+          target: cleared
+          pipeline: pipeline
+          bindGroup: bindGroup
+          vertexBuffer: bufferRef(id: vertexBuffer)
+          indexBuffer: bufferRef(id: indexBuffer)
+          indexCount: 3
+        ) is false {
+          ret fail(message: "additive: the first draw")
+        }
+        if recordDrawIndexed(
+          recording: recording
+          resources: resources
+          target: kept
+          pipeline: pipeline
+          bindGroup: bindGroup
+          vertexBuffer: bufferRef(id: vertexBuffer)
+          indexBuffer: bufferRef(id: indexBuffer)
+          indexCount: 3
+        ) is false {
+          ret fail(message: "additive: the second draw")
+        }
+        if recordCopyTextureToBuffer(
+          recording: recording
+          resources: resources
+          texture: texture
+          buffer: pixels
+          bytesPerRow: 256
+        ) is false {
+          ret fail(message: "additive: the copy")
+        }
+        if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+          if awaitSubmission(resources: resources, id: submission) is not 1 {
+            ret fail(message: "additive: the submission")
+          }
+          retireSubmission(resources: resources, id: submission)
+          if let read: ReadbackId = startReadback(
+            resources: resources
+            buffer: pixels
+            offset: 0
+            size: 1024
+          ) {
+            if awaitReadback(resources: resources, id: read) is not 1 {
+              ret fail(message: "additive: the readback")
+            }
+            var bytes: List(UInt8) = List.create(UInt8, cap: 1024)
+            var z: Int = 0
+            loop z < 1024 {
+              bytes.add(value: 0 as UInt8)
+              z = z + 1
+            }
+            if copyReadback(resources: resources, id: read, destination: bytes) is false {
+              ret fail(message: "additive: the readback copy")
+            }
+            retireReadback(resources: resources, id: read)
+            let red: Int = byteAt(bytes: bytes, index: 0)
+            let green: Int = byteAt(bytes: bytes, index: 1)
+            let blue: Int = byteAt(bytes: bytes, index: 2)
+            let alpha: Int = byteAt(bytes: bytes, index: 3)
+            if red is not 102 or green is not 204 or blue is not 255 or alpha is not 255 {
+              ret fail(
+                message: "additive: pixel 0,0 = {red},{green},{blue},{alpha}, not 102,204,255,255"
+              )
+            }
+            let retired: Bool = retireBindGroup(resources: resources, id: bindGroup)
+            let gone: Bool = retireRenderPipeline(resources: resources, id: pipeline)
+            ret retired and gone
+          }
+        }
+      }
+    }
+  }
+  ret fail(message: "additive: setup")
+}
+
 type Adopter {
   handles: List(Ptr)
 }
@@ -211,6 +351,7 @@ func main() ret Int {
                 colorFormats: own colorFormats
                 alphaBlend: false
                 premultiplied: false
+                additive: false
                 depthFormat: 0
                 depthWrite: false
                 depthCompare: WGPUCompareFunction_Always
@@ -320,6 +461,18 @@ func main() ret Int {
                         log(
                           "render pipeline, adopted external uniform, indexed draw, texture copy and pixel readback OK"
                         )
+                        if checkAdditive(
+                          resources: resources
+                          adopted: adopted
+                          vertexBuffer: vertexBuffer
+                          indexBuffer: indexBuffer
+                          texture: texture
+                          textureView: textureView
+                          pixels: pixels
+                        ) is false {
+                          ret 1
+                        }
+                        log("additive blend: two draws add up OK")
                         # Lifetime: retire the pipeline (bind group keeps its own reference),
                         # release the external.
                         if retireRenderPipeline(resources: resources, id: pipeline) is false {
