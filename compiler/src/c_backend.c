@@ -1477,46 +1477,6 @@ AstTypeRef* try_as_type_arg(CFuncContext* ctx, const AstExpr* val) {
     return tr;
 }
 
-// #651: synthesize an AstTypeRef carrying a sema-resolved TypeInfo, preserving
-// the `opt` / `view` / `mod` qualifier. Used as a fallback for generic
-// opt-returning calls (`map.get(k)`, `list.copyAt(i)`) whose template return
-// type param inference otherwise drops the `opt` — leaving none-checks,
-// interpolation and `if let` to mis-treat a `rae_opt_<T>` as a RaeAny box.
-static const AstTypeRef* infer_tr_from_resolved(CFuncContext* ctx, const TypeInfo* ti) {
-    if (!ti) return NULL;
-    AstTypeRef* tr = arena_alloc(ctx->compiler_ctx->ast_arena, sizeof(AstTypeRef));
-    memset(tr, 0, sizeof(*tr));
-    if (ti->kind == TYPE_REF) {
-        bool is_mod = ti->as.ref.is_mod;
-        ti = ti->as.ref.base;
-        /* an optional reference (`opt view T`, what viewAt answers): its payload by
-         * name, with both marks, or its text formatted the pointer as the value */
-        if (ti && ti->kind == TYPE_OPT && ti->as.opt.base && ti->as.opt.base->kind != TYPE_VOID
-            && ti->as.opt.base->kind != TYPE_GENERIC_PARAM) {
-            AstTypeRef* named = sema_type_ref_of(ctx->compiler_ctx, ti->as.opt.base);
-            named->is_opt = true;
-            named->is_view = !is_mod;
-            named->is_mod = is_mod;
-            return named;
-        }
-        tr->is_view = !is_mod;
-        tr->is_mod = is_mod;
-        if (ti && ti->kind == TYPE_OPT) { tr->is_opt = true; }
-        tr->resolved_type = (TypeInfo*)ti;
-        return tr;
-    }
-    /* an optional by its payload's name: without one, a generic T that is an
-     * optional was an Any */
-    if (ti->kind == TYPE_OPT && ti->as.opt.base && ti->as.opt.base->kind != TYPE_VOID
-        && ti->as.opt.base->kind != TYPE_GENERIC_PARAM) return sema_type_ref_of(ctx->compiler_ctx, (TypeInfo*)ti);
-    /* ... and a plain type by its own: `same(value: task.get())` bound T to a
-     * type without a name, and its C function answered an int64_t */
-    if (ti->kind != TYPE_OPT && ti->kind != TYPE_GENERIC_PARAM && ti->kind != TYPE_VOID)
-        return sema_type_ref_of(ctx->compiler_ctx, (TypeInfo*)ti);
-    if (ti->kind == TYPE_OPT) tr->is_opt = true;
-    tr->resolved_type = (TypeInfo*)ti;
-    return tr;
-}
 
 // The type the first argument of enumFromName, enumName, enumMembers and enumCount
 // names: a name, or a type written out in an instance (`List(Int)`). Arena-allocated.
@@ -2023,6 +1983,14 @@ static const AstTypeRef* c_type_ref_of_sema(CFuncContext* ctx, const TypeInfo* t
 /* The type of `expr` is sema's (docs/generic-instances-design.md step 9), but for a binding the backend
  * made itself. NULL then, and the backend works it out (infer_expr_type_ref_checked). */
 static const AstTypeRef* c_type_from_sema(CFuncContext* ctx, const AstExpr* expr) {
+  /* a call that answers nothing: a type that says so (its resolved type, void), as the
+   * statement and argument paths ask whether a call has a value */
+  if (expr->kind == AST_EXPR_CALL && expr->resolved_type && expr->resolved_type->kind == TYPE_VOID) {
+    AstTypeRef* nothing = arena_alloc(ctx->compiler_ctx->ast_arena, sizeof(AstTypeRef));
+    memset(nothing, 0, sizeof(*nothing));
+    nothing->resolved_type = (TypeInfo*)expr->resolved_type;
+    return nothing;
+  }
   /* a binding the backend makes itself keeps the type it gave it */
   if (expr->kind == AST_EXPR_IDENT) {
     const AstTypeRef* local = get_local_type_ref(ctx, expr->as.ident);
@@ -2268,10 +2236,6 @@ static const AstTypeRef* infer_expr_type_ref_once(CFuncContext* ctx, const AstEx
                     ? expr->decl_link->as.func_decl.returns->type : NULL;
                 if (crt) return crt;
             }
-            // Unresolved generic free-function call (no decl_link): fall back to
-            // the sema-resolved type so opt-returning calls keep their `opt`.
-            if (expr->resolved_type)
-                return infer_tr_from_resolved(ctx, expr->resolved_type);
             // A generic call with its type argument spelled at the call site
             // (`keepGeneric(V: Holder, value: ...)`) has no decl_link and no
             // sema type here. Its result is the callee's return type with that
@@ -2411,14 +2375,7 @@ static const AstTypeRef* infer_expr_type_ref_once(CFuncContext* ctx, const AstEx
                     if ((expr->resolved_type->kind == TYPE_STRUCT || expr->resolved_type->kind == TYPE_GENERIC_INST)
                         && expr->resolved_type->as.structure.decl)
                         return sema_type_ref_of(ctx->compiler_ctx, expr->resolved_type);
-                    return infer_tr_from_resolved(ctx, expr->resolved_type);
                 }
-            }
-            if (str_eq_cstr(expr->as.method_call.method_name, "tryGet") && expr->resolved_type
-                && expr->resolved_type->kind == TYPE_OPT) {
-                const TypeInfo* receiver = expr->as.method_call.object ? expr->as.method_call.object->resolved_type : NULL;
-                while (receiver && receiver->kind == TYPE_REF) receiver = receiver->as.ref.base;
-                if (receiver && receiver->kind == TYPE_TASK) return infer_tr_from_resolved(ctx, expr->resolved_type);
             }
             const AstDecl* mdecl = (expr->decl_link && expr->decl_link->kind == AST_DECL_FUNC)
                                  ? expr->decl_link : NULL;
