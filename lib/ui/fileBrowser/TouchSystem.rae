@@ -1,0 +1,342 @@
+# The file browser by a finger (docs/file-browser-design.md §13). Whether a browser is touched is
+# decided by each press on it (ui/InputKind): a finger's shows rows of 44 points with icons of 28, a
+# tap opens a file (a folder opens when it is selected, as ever), a long press is the menu
+# (ui/InputSystem), and the Select button shows a check on each row, which a tap turns on and off.
+# Below 600 points of the browser's own width, on touch only, one column is shown at a time: it is
+# the same strip with each column as wide as the browser, opening a folder pushes its column, and
+# Back or a swipe from the left edge pops it. With a mouse nothing of this changes.
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/Event
+open ui/Components
+open ui/Ecs
+open ui/InputKind
+open ui/InputSystem
+open ui/ListSelectionSystem
+open ui/SceneInstance
+open ui/SelectionComponents
+open ui/Transform
+open ui/UiSystems
+open ui/fileBrowser/FileBrowserComponents
+open ui/fileBrowser/FileBrowserNodes
+open ui/fileBrowser/NavigationSystem
+open ui/fileBrowser/SearchSystem
+open ui/fileBrowser/SelectionSystem
+
+# Narrower than this, in points, a touched browser shows one column at a time
+const oneColumnBelow: Float = 600.0
+
+# A swipe that pops begins this near the left edge and goes this far to the right, in points
+const swipeEdgePoints: Float = 20.0
+
+const swipePoints: Float = 60.0
+
+# A program's say (a device that is only touched): rows and columns as for a finger, or not
+func setBrowserTouch(systems: mod FileBrowserSystems, browser: view EntityId, touch: view Bool) {
+  if componentHas(this: systems.browsers, entityId: browser) {
+    componentMod(this: systems.browsers, entityId: browser).touch = touch
+  }
+}
+
+# In fileBrowserUpdate, after the selection: the presses, the Select button, the taps that open, a
+# swipe from the edge, and the rows' look
+func fileTouchSystem(
+  systems: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  scenes: view SceneRegistry
+  input: view UiInput
+) ret Bool {
+  var changed: Bool = false
+  loop var i: Int = 0, i < componentCount(this: systems.browsers), ++i {
+    let browser: EntityId = componentEntityAt(this: systems.browsers, i: i)
+    changed = stepPointer(
+      systems: systems
+      world: world
+      uiSystems: uiSystems
+      input: input
+      browser: browser
+    ) or changed
+  }
+  loop var i: Int = 0, i < eventCount(UiAction, this: world.uiActions), ++i {
+    let action: UiAction = eventAt(UiAction, this: world.uiActions, i: i)
+    if let button: ButtonOfBrowser = componentCopy(this: systems.buttons, entityId: action.entityId) {
+      if button.button is BrowserButton.select {
+        toggleSelecting(systems: systems, world: world, browser: button.browser)
+        changed = true
+      }
+    }
+    changed = tapOpens(
+      systems: systems
+      world: world
+      uiSystems: uiSystems
+      scenes: scenes
+      action: action
+    ) or changed
+  }
+  # a new look once the finger is up, so that a tap is on the row it was pressed on
+  if input.pointer.down is false {
+    loop var i: Int = 0, i < componentCount(this: systems.browsers), ++i {
+      let browser: EntityId = componentEntityAt(this: systems.browsers, i: i)
+      changed = showTouchLook(systems: systems, world: world, browser: browser) or changed
+    }
+  }
+  ret changed
+}
+
+# Where a node is on the screen; a width below 0 when it has not been laid out
+func boxOfNode(uiSystems: view UiSystems, entityId: view EntityId) ret WorldRect {
+  if isNone(this: entityId) or componentHas(
+    this: uiSystems.layout.computedRects
+    entityId: entityId
+  ) is false or componentHas(this: uiSystems.transform2d.worldTransforms, entityId: entityId) is false {
+    ret WorldRect { x: 0.0, y: 0.0, w: -1.0, h: -1.0 }
+  }
+  ret worldRectOf(
+    wt: componentView(this: uiSystems.transform2d.worldTransforms, entityId: entityId)
+    cr: componentView(this: uiSystems.layout.computedRects, entityId: entityId)
+  )
+}
+
+func boxHas(box: view WorldRect, x: view Float, y: view Float) ret Bool {
+  ret box.w >= 0.0 and x >= box.x and x < box.x + box.w and y >= box.y and y < box.y + box.h
+}
+
+# A press on the browser says whether it is touched; one at the left edge may begin a swipe, whose
+# release pops the column
+func stepPointer(
+  systems: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  input: view UiInput
+  browser: view EntityId
+) ret Bool {
+  let pointer: view UiPointerState = input.pointer
+  let scene: EntityId = componentView(this: systems.browsers, entityId: browser).scene
+  let window: EntityId = componentView(this: systems.browsers, entityId: browser).stripWindow
+  if pointer.pressed or pointer.secondary.pressed {
+    if boxHas(box: boxOfNode(uiSystems: uiSystems, entityId: scene), x: pointer.x, y: pointer.y) {
+      let touch: Bool = pointer.kind is InputKind.touch
+      let shown: WorldRect = boxOfNode(uiSystems: uiSystems, entityId: window)
+      let mine: mod OpenBrowser = componentMod(this: systems.browsers, entityId: browser)
+      mine.touch = touch
+      mine.swipeX = -1.0
+      if touch and mine.oneColumn and pointer.pressed and shown.w >= 0.0 and pointer.x < shown.x + swipeEdgePoints {
+        mine.swipeX = pointer.x
+        mine.swipeY = pointer.y
+      }
+    }
+    ret false
+  }
+  if pointer.released is false {
+    ret false
+  }
+  let mine: view OpenBrowser = componentView(this: systems.browsers, entityId: browser)
+  let fromX: Float = mine.swipeX
+  let fromY: Float = mine.swipeY
+  let one: Bool = mine.oneColumn and mine.touch
+  componentMod(this: systems.browsers, entityId: browser).swipeX = -1.0
+  if one is false {
+    ret false
+  }
+  let across: Float = pointer.x - fromX
+  var down: Float = pointer.y - fromY
+  if down < 0.0 {
+    down = -down
+  }
+  if fromX >= 0.0 and across >= swipePoints and down < across {
+    ret popColumn(
+      systems: systems
+      world: world
+      uiSystems: uiSystems
+      browser: browser
+    )
+  }
+  # a finger that moved the strip: it goes back to the column shown
+  let columns: Int = browserColumns(systems: systems, browser: browser).length
+  componentMod(this: systems.browsers, entityId: browser).reveal = columns - 1
+  ret false
+}
+
+# The Select button: into Select mode or out of it, with nothing checked
+func toggleSelecting(systems: mod FileBrowserSystems, world: mod UiWorld, browser: view EntityId) {
+  let mine: mod OpenBrowser = componentMod(this: systems.browsers, entityId: browser)
+  mine.selecting = not mine.selecting
+  mine.lookStamp += 1
+  let column: EntityId = deepestColumn(systems: systems, browser: browser)
+  let list: EntityId = listOfColumn(systems: systems, column: column)
+  if selectedCount(world: world, list: list) > 0 {
+    setListSelection(world: world, list: list, keys: List(String) {})
+  }
+}
+
+# A finger's tap on a file opens it (not in Select mode, and not in a browser that picks)
+func tapOpens(
+  systems: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  scenes: view SceneRegistry
+  action: view UiAction
+) ret Bool {
+  if isSecondaryAction(world: world, action: action) {
+    ret false
+  }
+  let row: ListRowAt = listRowAt(world: world, uiSystems: uiSystems, entityId: action.entityId)
+  let column: EntityId = columnOfEvent(systems: systems, list: row.list)
+  if row.index < 0 or isNone(this: column) {
+    ret false
+  }
+  let browser: EntityId = componentView(this: systems.columns, entityId: column).browser
+  let mine: view OpenBrowser = componentView(this: systems.browsers, entityId: browser)
+  if mine.touch is false or mine.selecting or mine.options.mode is not BrowserMode.browse {
+    ret false
+  }
+  let key: String = shownKey(uiSystems: uiSystems, row: row)
+  if selectedCount(world: world, list: row.list) is not 1 or firstSelectedName(
+    world: world
+    list: row.list
+  ) is not key {
+    ret false
+  }
+  if entryOpensAsFolder(systems: systems, column: column, name: key) {
+    ret false
+  }
+  activateSelection(
+    systems: systems
+    world: world
+    uiSystems: uiSystems
+    scenes: scenes
+    column: column
+  )
+  ret true
+}
+
+# The rows as for a finger or for a mouse, when that changed
+func showTouchLook(
+  systems: mod FileBrowserSystems
+  world: mod UiWorld
+  browser: view EntityId
+) ret Bool {
+  let mine: view OpenBrowser = componentView(this: systems.browsers, entityId: browser)
+  let touch: Bool = mine.touch
+  if touch is mine.touchShown {
+    ret false
+  }
+  let rowHeight: Float = mine.options.rowHeight
+  loop let column: view EntityId in browserColumns(systems: systems, browser: browser) {
+    showRowLook(
+      world: world
+      list: listOfColumn(systems: systems, column: column)
+      touch: touch
+      rowHeight: rowHeight
+    )
+  }
+  let changed: mod OpenBrowser = componentMod(this: systems.browsers, entityId: browser)
+  changed.touchShown = touch
+  changed.lookStamp += 1
+  if touch is false {
+    changed.selecting = false
+  }
+  ret true
+}
+
+# In fileBrowserRows, before the chrome: one column at a time or not, each column as wide as the
+# browser while it is, the Select button, and whether a tap checks
+func fileTouchLayout(
+  systems: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+) ret Bool {
+  var changed: Bool = false
+  loop var i: Int = 0, i < componentCount(this: systems.browsers), ++i {
+    let browser: EntityId = componentEntityAt(this: systems.browsers, i: i)
+    changed = layOutBrowser(
+      systems: systems
+      world: world
+      uiSystems: uiSystems
+      browser: browser
+    ) or changed
+  }
+  ret changed
+}
+
+func layOutBrowser(
+  systems: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  browser: view EntityId
+) ret Bool {
+  let source: view OpenBrowser = componentView(this: systems.browsers, entityId: browser)
+  let mine: OpenBrowser = source
+  let box: WorldRect = boxOfNode(uiSystems: uiSystems, entityId: mine.scene)
+  if box.w < 0.0 {
+    ret false
+  }
+  var changed: Bool = false
+  let one: Bool = mine.touchShown and box.w < oneColumnBelow
+  if one is not mine.oneColumn {
+    let set: mod OpenBrowser = componentMod(this: systems.browsers, entityId: browser)
+    set.oneColumn = one
+    set.reveal = mine.columns.length - 1
+    if componentHas(this: systems.sidebars, entityId: browser) {
+      let sidebar: view BrowserSidebar = componentView(this: systems.sidebars, entityId: browser)
+      let pane: EntityId = sidebar.pane
+      let divider: EntityId = sidebar.divider
+      showNode(world: world, entityId: pane, shown: one is false)
+      showNode(world: world, entityId: divider, shown: one is false)
+    }
+    changed = true
+  }
+  let options: view BrowserOptions = mine.options
+  let selectable: Bool = options.selection is ListSelectMode.multiple and (options.mode is BrowserMode.browse or options.mode is BrowserMode.pickFiles)
+  showNode(world: world, entityId: mine.select, shown: mine.touchShown and selectable)
+  var text: String = "Select"
+  if mine.selecting {
+    text = "Done"
+  }
+  setNodeText(
+    world: world
+    entityId: nodeIn(world: world, root: mine.select, nodeId: "FileBrowserSelectText")
+    text: text
+  )
+  let window: WorldRect = boxOfNode(uiSystems: uiSystems, entityId: mine.stripWindow)
+  loop var place: Int = 0, place < mine.columns.length, ++place {
+    let column: EntityId = mine.columns.copyAtFallback(index: place, fallback: noEntity())
+    let held: view FileColumn = componentView(this: systems.columns, entityId: column)
+    let list: EntityId = held.list
+    let body: EntityId = held.body
+    let divider: EntityId = held.divider
+    if componentHas(this: world.listSelections, entityId: list) and componentView(
+      this: world.listSelections
+      entityId: list
+    ).clickToggles is not mine.selecting {
+      componentMod(this: world.listSelections, entityId: list).clickToggles = mine.selecting
+    }
+    # one column at a time has no divider to drag (a swipe from the edge would take it)
+    showNode(world: world, entityId: divider, shown: one is false)
+    var width: Float = window.w
+    if one is false {
+      width = mine.widths.copyAtFallback(index: place, fallback: 0.0)
+      if isResults(systems: systems, column: column) {
+        width = mine.resultsWidth
+      }
+      if width <= 0.0 {
+        width = options.columnWidth
+      }
+    }
+    if (one or changed) and window.w > 0.0 and componentHas(this: world.rects, entityId: body) and componentView(
+      this: world.rects
+      entityId: body
+    ).size.x is not width {
+      setColumnWidth(
+        world: world
+        uiSystems: uiSystems
+        body: body
+        divider: divider
+        width: width
+      )
+      changed = true
+    }
+  }
+  ret changed
+}

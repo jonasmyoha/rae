@@ -157,6 +157,17 @@ type OpenBrowser {
   barShown: String = ""
   # The change of its authored component that it was opened from (-1: opened by the program)
   authoredStamp: Int = -1
+  # Touch (ui/fileBrowser/TouchSystem): the last press on it was a finger's, and the rows are
+  # shown so; the Select button and its mode, in which a tap checks a row; one column at a time;
+  # a swipe from the left edge (its start, x below 0 none); counts up when the rows' look changes
+  touch: Bool = false
+  touchShown: Bool = false
+  select: EntityId = noEntity()
+  selecting: Bool = false
+  oneColumn: Bool = false
+  swipeX: Float = -1.0
+  swipeY: Float = 0.0
+  lookStamp: Int = 0
 }
 
 enum ColumnState {
@@ -319,7 +330,13 @@ type ListOfColumn {
   column: EntityId
 }
 
-enum BrowserButton { back, forward, trail, retry }
+enum BrowserButton {
+  back
+  forward
+  trail
+  retry
+  select
+}
 
 type ButtonOfBrowser {
   browser: EntityId

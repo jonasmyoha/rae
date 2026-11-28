@@ -280,6 +280,14 @@ func openColumn(
   if componentHas(this: world.listViews, entityId: column.list) {
     componentMod(this: world.listViews, entityId: column.list).itemHeight = options.rowHeight
   }
+  if componentView(this: systems.browsers, entityId: browser).touchShown {
+    showRowLook(
+      world: world
+      list: column.list
+      touch: true
+      rowHeight: options.rowHeight
+    )
+  }
   componentSet(
     this: systems.columnOfList
     entityId: column.list
@@ -313,6 +321,59 @@ func setColumnWidth(
   if componentHas(this: world.dividers, entityId: divider) {
     componentMod(this: world.dividers, entityId: divider).size = width
   }
+}
+
+# The rows of a column's list as for a finger (44 points, icons of 28) or for a mouse
+func showRowLook(
+  world: mod UiWorld
+  list: view EntityId
+  touch: view Bool
+  rowHeight: view Float
+) {
+  if componentHas(this: world.listViews, entityId: list) is false {
+    ret
+  }
+  let listView: mod ListView = componentMod(this: world.listViews, entityId: list)
+  if touch {
+    listView.itemSceneId = "fileRowTouch"
+    listView.itemHeight = touchRowHeight
+  } else {
+    listView.itemSceneId = "fileRow"
+    listView.itemHeight = rowHeight
+  }
+}
+
+# A row for a finger, in points
+const touchRowHeight: Float = 44.0
+
+# One column at a time: the last goes, and the one before shows nothing selected; false when there
+# is one column only
+func popColumn(
+  systems: mod FileBrowserSystems
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  browser: view EntityId
+) ret Bool {
+  let columns: List(EntityId) = browserColumns(systems: systems, browser: browser)
+  if columns.length < 2 {
+    ret false
+  }
+  let before: EntityId = columns.copyAtFallback(index: columns.length - 2, fallback: noEntity())
+  dropColumnsFrom(
+    systems: systems
+    world: world
+    uiSystems: uiSystems
+    browser: browser
+    place: columns.length - 1
+  )
+  let list: EntityId = listOfColumn(systems: systems, column: before)
+  if selectedCount(world: world, list: list) > 0 {
+    setListSelection(world: world, list: list, keys: List(String) {})
+  }
+  let mine: mod OpenBrowser = componentMod(this: systems.browsers, entityId: browser)
+  mine.reveal = columns.length - 2
+  mine.openAt = -1.0
+  ret true
 }
 
 # Drop the columns from `place` on; the keys of one of them go to the column before

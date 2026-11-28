@@ -64,6 +64,7 @@ open ui/fileBrowser/RowsSystem
 open ui/fileBrowser/SearchSystem
 open ui/fileBrowser/SelectionSystem
 open ui/fileBrowser/SidebarSystem
+open ui/fileBrowser/TouchSystem
 open ui/fileBrowser/WatchSystem
 
 # The browser's scenes, those the app has not registered itself under the same name
@@ -72,6 +73,7 @@ func registerFileBrowserScenes(scenes: mod SceneRegistry) {
     "fileBrowser"
     "fileColumn"
     "fileRow"
+    "fileRowTouch"
     "filePreview"
     "fileLargePreview"
     "fileTrailPart"
@@ -119,6 +121,7 @@ func openFileBrowser(
   browser.pathField = nodeIn(world: world, root: scene, nodeId: "FileBrowserPathField")
   browser.strip = nodeIn(world: world, root: scene, nodeId: "FileBrowserStrip")
   browser.stripWindow = nodeIn(world: world, root: scene, nodeId: "FileBrowserWindow")
+  browser.select = nodeIn(world: world, root: scene, nodeId: "FileBrowserSelect")
   browser.pathAction = "fileBrowser.path.{systems.browsersMade}"
   if componentHas(this: world.textFields, entityId: browser.pathField) {
     componentMod(this: world.textFields, entityId: browser.pathField).actionId = "{browser.pathAction}"
@@ -142,6 +145,12 @@ func openFileBrowser(
     entityId: browser.trail
     browser: host
     button: BrowserButton.trail
+  )
+  noteButton(
+    systems: systems
+    entityId: browser.select
+    browser: host
+    button: BrowserButton.select
   )
   componentSet(this: systems.browsers, entityId: host, data: own browser)
   let history: BrowserHistory = { memory: createStringMap(FolderMemory, cap: 16) }
@@ -216,6 +225,13 @@ func fileBrowserUpdate(
     world: world
     uiSystems: uiSystems
     scenes: scenes
+  ) or changed
+  changed = fileTouchSystem(
+    systems: systems
+    world: world
+    uiSystems: uiSystems
+    scenes: scenes
+    input: input
   ) or changed
   # (an Escape that ends a search does nothing else)
   var left: BrowserKeys = keys
@@ -308,6 +324,7 @@ func fileBrowserRows(
   scenes: view SceneRegistry
   res: view Gpu2dUi
 ) ret Bool {
+  let laidOut: Bool = fileTouchLayout(systems: systems, world: world, uiSystems: uiSystems)
   let around: Bool = fileChromeSystem(
     systems: systems
     world: world
@@ -322,7 +339,7 @@ func fileBrowserRows(
       column: componentEntityAt(this: systems.renames, i: i)
     )
   }
-  ret fileRowsSystem(systems: systems, world: world, uiSystems: uiSystems) or around
+  ret fileRowsSystem(systems: systems, world: world, uiSystems: uiSystems) or around or laidOut
 }
 
 # When the browsers need a frame though nothing happens (a folder to open, a spinner to show), in

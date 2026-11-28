@@ -136,6 +136,19 @@ func showPreviewColumn(
   if options.showPreview is false {
     ret false
   }
+  # one column at a time has no preview column (ui/fileBrowser/TouchSystem)
+  if componentView(this: systems.browsers, entityId: browser).oneColumn {
+    if isNone(this: componentView(this: systems.previews, entityId: browser).node) {
+      ret false
+    }
+    dropPreviewNode(
+      systems: systems
+      world: world
+      uiSystems: uiSystems
+      browser: browser
+    )
+    ret true
+  }
   let shown: String = "{componentView(this: systems.previews, entityId: browser).shown}"
   if shown is content.stamp {
     ret false

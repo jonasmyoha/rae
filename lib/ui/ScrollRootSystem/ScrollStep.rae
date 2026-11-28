@@ -273,6 +273,10 @@ func stepScrollRoot(
     # rests at its start, or at its end when anchored there (and its end is
     # then in view, so it holds it as the content grows).
     drag.dragging = false
+    # a drag that was on when the content came to fit lets go with the finger
+    if input.pointer.down is false {
+      drag.active = false
+    }
     if root.anchor is ScrollAnchor.end {
       drag.pinnedToEnd = true
     }

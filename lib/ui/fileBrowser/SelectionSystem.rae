@@ -66,6 +66,26 @@ func takeListEvent(
   column: view EntityId
   event: view ListEvent
 ) {
+  let browser: EntityId = componentView(this: systems.columns, entityId: column).browser
+  let selecting: Bool = componentView(this: systems.browsers, entityId: browser).selecting
+  let touch: Bool = componentView(this: systems.browsers, entityId: browser).touch
+  # Select mode (ui/fileBrowser/TouchSystem): a tap checks a row, and opens nothing
+  if event.kind is ListEventKind.selectionChanged and selecting {
+    let mine: mod OpenBrowser = componentMod(this: systems.browsers, entityId: browser)
+    mine.lookStamp += 1
+    dropColumnsFrom(
+      systems: systems
+      world: world
+      uiSystems: uiSystems
+      browser: browser
+      place: componentView(this: systems.columns, entityId: column).place + 1
+    )
+    ret
+  }
+  # (a finger's tap opened it already)
+  if event.kind is ListEventKind.rowActivated and event.byKey is false and touch {
+    ret
+  }
   if event.kind is ListEventKind.selectionChanged {
     showColumnSelection(
       systems: systems

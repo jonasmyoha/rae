@@ -17,6 +17,8 @@ enum ListSelectMode { none, single, multiple }
 type ListSelection {
   mode: ListSelectMode = ListSelectMode.multiple
   findField: String = ""
+  # A click toggles its row, as with Command held, and opens nothing (a Select mode on touch)
+  clickToggles: Bool = false
 }
 
 # On a node of a row's scene: the color slots it has while the row is selected, and while it is in a

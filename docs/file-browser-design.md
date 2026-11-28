@@ -571,7 +571,7 @@ Step 7c:
   change anything gives copies and takes nothing.
 - A folder under a held drag opens after 0.7 s and is then selected; a canceled drag does not go back. What
   was dropped is selected only in the deepest column, so a column beyond it stays open.
-- Not by a finger yet.
+- Not by a finger yet (step 7g left it to a task of its own).
 
 Step 7d, the sidebar (pick and save, and touch are tasks of their own):
 
@@ -630,3 +630,21 @@ Step 7f, pick and save:
 - An answer makes its folder recent (step 7d); the folder the browser was at is in `fileBrowserState`.
 - Cases 1629 (the thread, under ThreadSanitizer) and 1630; the picture is `checks/uiFileBrowser` with
   `RAE_FILE_PICK=1`.
+
+Step 7g, touch and one column (`TouchSystem`):
+
+- Whether a browser is touched is decided by each press on it (`OpenBrowser.touch`); a program that knows the device
+  is only touched says so with `setBrowserTouch`. The new look comes once the finger is up, so a tap lands on the row
+  it was pressed on. A touched browser's rows are the scene `fileRowTouch` (44 points, icons of 28, text of 17);
+  the list rebuilds its rows when its `itemSceneId` changes (lib/ui ListView).
+- A tap on a file opens it (`FileActivated`) in a browser that browses; in one that picks, a tap selects. A folder
+  opens when it is selected, as with a mouse. A long press is the menu, through lib/ui's long press.
+- The Select button (in the bar, for a finger only, where several may be selected) shows a check on each row; a tap
+  turns a row's on and off (`ListSelection.clickToggles`) and opens nothing. Done ends it with nothing checked.
+- Below 600 points of the browser's own width, on touch, `oneColumn`: each column is as wide as the strip's window,
+  its divider is hidden (a swipe from the edge would take it), there is no preview column and no sidebar. Back pops
+  the last column (`popColumn`), and so does a finger that goes 60 points to the right from within 20 points of the
+  left edge. A finger that only moved the strip brings it back to the column shown.
+- Left for tasks of their own: the sidebar as a page of its own before the first column (it is hidden in one column
+  for now), and drags by a finger (a long press that moves).
+- Case 1723; the picture is `checks/uiFileBrowser` with `RAE_FILE_TOUCH=1`.

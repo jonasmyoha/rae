@@ -737,6 +737,13 @@ func stepListPress(
   if index < 0 {
     ret
   }
+  # (a list whose clicks toggle is changed by the click alone)
+  if componentHas(this: world.listSelections, entityId: list) and componentView(
+    this: world.listSelections
+    entityId: list
+  ).clickToggles {
+    ret
+  }
   let selected: Bool = listRowSelected(uiSystems: uiSystems, list: list, index: index)
   if primary is false {
     if selected is false {
@@ -800,17 +807,21 @@ func stepListClick(
     ret
   }
   let done: Bool = uiSystems.listSelection.pressDone and uiSystems.listSelection.pressList is click.list and uiSystems.listSelection.pressKey is click.key
-  if done is false {
+  var toggles: Bool = false
+  if componentHas(this: world.listSelections, entityId: click.list) {
+    toggles = componentView(this: world.listSelections, entityId: click.list).clickToggles
+  }
+  if done is false or toggles {
     let picked: Bool = pickListRow(
       world: world
       uiSystems: uiSystems
       list: click.list
       index: index
-      toggle: keys.toggle
-      extend: keys.extend
+      toggle: keys.toggle or toggles
+      extend: keys.extend and not toggles
     )
   }
-  if click.clicks is 2 and not keys.toggle and not keys.extend {
+  if click.clicks is 2 and not keys.toggle and not keys.extend and not toggles {
     sendListEvent(
       uiSystems: uiSystems
       kind: ListEventKind.rowActivated

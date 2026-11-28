@@ -260,7 +260,19 @@ func stepBarClicks(
     }
     if let button: ButtonOfBrowser = componentCopy(this: systems.buttons, entityId: action.entityId) {
       changed = true
-      if button.button is BrowserButton.back or button.button is BrowserButton.forward {
+      if button.button is BrowserButton.select {
+        # (ui/fileBrowser/TouchSystem)
+      } else if button.button is BrowserButton.back and componentView(
+        this: systems.browsers
+        entityId: button.browser
+      ).oneColumn and popColumn(
+        systems: systems
+        world: world
+        uiSystems: uiSystems
+        browser: button.browser
+      ) {
+        # one column at a time: Back is the column before
+      } else if button.button is BrowserButton.back or button.button is BrowserButton.forward {
         var step: Int = 1
         if button.button is BrowserButton.back {
           step = -1

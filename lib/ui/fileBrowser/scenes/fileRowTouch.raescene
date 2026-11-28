@@ -1,0 +1,16 @@
+{
+  "type": "Scene", "version": 2, "sceneId": "fileRowTouch", "root": "FileRow",
+  "nodes": {
+    "FileRow": {"Rect": {"x": 0, "y": 0, "w": 393, "h": 44}, "bundles": ["fileRow"], "SelectionStyle": {"muted": "surfaceAlt"}, "DragSource": {"kind": "file"}, "DropTarget": {"kinds": "files ownFiles"}, "OnClick": {"actionId": "fileBrowser.row", "label": "File"}, "OnSecondaryClick": {"actionId": "fileBrowser.rowMenu", "label": "Show the file's menu"}, "Children": ["FileRowTint", "FileRowTintStrong", "FileRowDrop", "FileRowLine"]},
+    "FileRowDrop": {"Rect": {"x": 0, "y": 0, "w": 393, "h": 44}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Shape": {"kind": "RoundedRect", "stroke": "accent", "strokeWidth": 2, "radius": 8}, "Active": {"value": false}},
+    "FileRowTint": {"Rect": {"x": 0, "y": 0, "w": 393, "h": 44}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Shape": {"kind": "RoundedRect", "fill": "accent", "radius": 8}, "Opacity": {"value": 0.12}, "Active": {"value": false}},
+    "FileRowTintStrong": {"Rect": {"x": 0, "y": 0, "w": 393, "h": 44}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Shape": {"kind": "RoundedRect", "fill": "accent", "radius": 8}, "Opacity": {"value": 0.25}, "Active": {"value": false}},
+    "FileRowLine": {"Rect": {"x": 0, "y": 0, "w": 393, "h": 44}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Opacity": {"value": 1.0}, "Layout": {"type": "Horizontal", "gap": 12, "alignCross": "Center"}, "Padding": {"l": 16, "t": 0, "r": 12, "b": 0}, "Children": ["FileRowChecks", "FileRowIcon", "FileRowName", "FileRowArrow"]},
+    "FileRowChecks": {"Rect": {"x": 0, "y": 0, "w": 24, "h": 24}, "Size": {"w": {"mode": "Fixed"}, "h": {"mode": "Fixed"}}, "Layout": {"type": "Stack"}, "Active": {"value": false}, "Children": ["FileRowCheckRing", "FileRowCheck"]},
+    "FileRowCheckRing": {"Rect": {"x": 0, "y": 0, "w": 24, "h": 24}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Sprite": {"textureKey": "mat:radio_button_unchecked", "scaleMode": "Fit", "tint": "textMuted"}},
+    "FileRowCheck": {"Rect": {"x": 0, "y": 0, "w": 24, "h": 24}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fill"}}, "Sprite": {"textureKey": "mat:check_circle", "scaleMode": "Fit", "tint": "accent"}, "Active": {"value": false}},
+    "FileRowIcon": {"Rect": {"x": 0, "y": 0, "w": 28, "h": 28}, "Size": {"w": {"mode": "Fixed"}, "h": {"mode": "Fixed"}}, "Sprite": {"textureKey": "mat:insert_drive_file", "scaleMode": "Fit", "tint": "textMuted"}, "Thumbnail": {"icon": "mat:insert_drive_file"}},
+    "FileRowName": {"Rect": {"x": 0, "y": 0, "w": 200, "h": 24}, "Size": {"w": {"mode": "Fill"}, "h": {"mode": "Fixed"}}, "Text": {"text": "", "styleId": "body", "styleOverride": {"size": 17}, "cut": "middle"}, "SelectionStyle": {"selected": "accentText", "muted": ""}},
+    "FileRowArrow": {"Rect": {"x": 0, "y": 0, "w": 20, "h": 20}, "Size": {"w": {"mode": "Fixed"}, "h": {"mode": "Fixed"}}, "Sprite": {"textureKey": "mat:chevron_right", "scaleMode": "Fit", "tint": "textMuted"}, "Active": {"value": false}}
+  }
+}

@@ -13,6 +13,7 @@ open ui/fileBrowser/FileBrowserPaths
 open ui/fileBrowser/FileKinds
 open ui/fileBrowser/NavigationSystem
 open ui/fileBrowser/PickSystem
+open ui/ListSelectionSystem
 
 # Opened this often a file has the stronger tint
 const oftenOpened: Int = 10
@@ -46,7 +47,8 @@ func fillColumnRows(
 ) ret Bool {
   let mine: view FileColumn = componentView(this: systems.columns, entityId: column)
   let list: EntityId = mine.list
-  let stamp: Int = mine.entriesStamp + systems.openCountsStamp
+  let browserNow: view OpenBrowser = componentView(this: systems.browsers, entityId: mine.browser)
+  let stamp: Int = mine.entriesStamp + systems.openCountsStamp + browserNow.lookStamp
   let stale: Bool = mine.rowsStamp is not stamp
   let browser: EntityId = mine.browser
   let count: Int = componentView(this: systems.entries, entityId: column).entries.length
@@ -83,6 +85,14 @@ func fillColumnRows(
   let options: BrowserOptions = browserOptions(systems: systems, browser: browser)
   let tinted: Bool = options.openCountTint
   let folder: String = folderOfColumn(systems: systems, column: column)
+  # Select mode: each row has its check, filled when it is selected
+  let selecting: Bool = componentView(this: systems.browsers, entityId: browser).selecting
+  var checked: StringMap(Int) = createStringMap(Int, cap: 8)
+  if selecting {
+    loop let key: view String in listSelectedKeys(world: world, list: list) {
+      checked.set(k: key, value: 1)
+    }
+  }
   var rows: List(ListViewRow) = {}
   loop var i: Int = wanted.first, i < wanted.first + wanted.count, ++i {
     if let entry: view FileEntry = componentView(this: systems.entries, entityId: column).entries.viewAt(
@@ -94,6 +104,8 @@ func fillColumnRows(
         entry: entry
         tinted: tinted
         fits: entryFits(kinds: systems.kinds, options: options, entry: entry)
+        selecting: selecting
+        checked: checked.has(k: entry.name)
       ))
     }
   }
@@ -123,6 +135,8 @@ func rowOfEntry(
   entry: view FileEntry
   tinted: view Bool
   fits: view Bool
+  selecting: view Bool
+  checked: view Bool
 ) ret ListViewRow {
   # what may not be picked is muted
   var strength: String = "1"
@@ -161,6 +175,8 @@ func rowOfEntry(
       "tint"
       "tintStrong"
       "strength"
+      "checking"
+      "checked"
     }
     values: List(String) {
       "{entry.name}"
@@ -173,6 +189,8 @@ func rowOfEntry(
       flag(on: opened >= someOpened and opened < oftenOpened)
       flag(on: opened >= oftenOpened)
       own strength
+      flag(on: selecting)
+      flag(on: selecting and checked)
     }
   }
 }

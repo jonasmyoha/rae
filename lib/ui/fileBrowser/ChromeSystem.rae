@@ -519,8 +519,17 @@ func columnWidthNow(
   column: view EntityId
 ) ret Float {
   let body: EntityId = componentView(this: systems.columns, entityId: column).body
+  let divider: EntityId = componentView(this: systems.columns, entityId: column).divider
+  # (and the divider's point, when it is shown)
+  var line: Float = 1.0
+  if componentHas(this: world.actives, entityId: divider) and componentView(
+    this: world.actives
+    entityId: divider
+  ).value is false {
+    line = 0.0
+  }
   if componentHas(this: world.rects, entityId: body) {
-    ret componentView(this: world.rects, entityId: body).size.x + 1.0
+    ret componentView(this: world.rects, entityId: body).size.x + line
   }
   ret 0.0
 }

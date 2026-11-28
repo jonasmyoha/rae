@@ -361,6 +361,16 @@ func listViewSyncEntity(
         i = i + 1
       }
     }
+    # rows of another item scene than the list's now are built anew
+    if componentHas(this: uiSystems.listRows.listsSeen, entityId: entityId) and componentView(
+      this: uiSystems.listRows.listsSeen
+      entityId: entityId
+    ).itemSceneId is not lv.itemSceneId {
+      loop let stale: view EntityId in pool {
+        destroyEntitySubtree(world: world, uiSystems: uiSystems, root: stale)
+      }
+      pool.clear()
+    }
 
     # Shrink: destroy surplus rows from the tail.
     var poolCount: Int = pool.length
@@ -562,12 +572,14 @@ func listViewSyncChanged(
       scenes: scenes
     )
   }
-  let seen: ListSyncSeen = listSyncSeenNow(
+  var seen: ListSyncSeen = listSyncSeenNow(
     world: world
     uiSystems: uiSystems
     entityId: entityId
     scenes: scenes
   )
+  # (only when it synced: a new item scene changes the list's generation)
+  seen.itemSceneId = "{componentView(this: world.listViews, entityId: entityId).itemSceneId}"
   componentSet(this: uiSystems.listRows.listsSeen, entityId: entityId, data: seen)
 }
 

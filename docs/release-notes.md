@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.167, 2026-11-28: the file browser by a finger, one column at a time
+
+- A file browser touched by a finger has rows of 44 points with icons of 28; a tap opens a file, a long
+  press is the menu, and a Select button checks rows by taps. Below 600 points of its own width, on touch,
+  it shows one column at a time: a folder pushes its column, Back or a swipe from the left edge pops it.
+  With a mouse nothing changes (docs/file-browser-design.md §13 and §18 step 7g, case 1723,
+  `checks/uiFileBrowser` with `RAE_FILE_TOUCH=1`).
+- lib/ui: `ListSelection.clickToggles` (a click toggles its row and opens nothing); a ListView rebuilds
+  its rows when its `itemSceneId` changes; a scroll root whose content came to fit during a drag lets go
+  of the drag with the finger (it kept every later press as claimed, so no tap clicked).
+
 ## 0.4.166, 2026-11-28: sema moves a call's written type argument
 
 - A type written as a call's first argument (`createList(Int, cap: 4)`, a copy's `List(V)`) is
