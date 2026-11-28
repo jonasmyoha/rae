@@ -1825,8 +1825,8 @@ bool emit_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out, int parent_pre
             }
             // Type-on-LHS dot-call (new generic-call syntax): `Type.fn(...)`
             // where `Type` is a primitive or user-defined type and no local
-            // binding shadows it. Lowers to `fn(<type-arg>, args)` so the
-            // hoist pass in c_call.c picks Type up as the generic arg.
+            // binding shadows it. Lowers to `fn(args)` with Type as its type argument
+            // (generic_args), as sema moves a type written first.
             // Mirrors the three accepted spellings:
             //   createList(type: String, initialCap: 4)
             //   createList(String, initialCap: 4)
@@ -1839,14 +1839,21 @@ bool emit_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out, int parent_pre
                 call.as.call.callee = arena_alloc(ctx->compiler_ctx->ast_arena, sizeof(AstExpr));
                 call.as.call.callee->kind = AST_EXPR_IDENT;
                 call.as.call.callee->as.ident = expr->as.method_call.method_name;
-                // Prepend the type as the first positional arg. The hoist
-                // pass in emit_call_expr will move it into generic_args.
-                AstCallArg* type_arg = arena_alloc(ctx->compiler_ctx->ast_arena, sizeof(AstCallArg));
-                type_arg->name = (Str){0};
-                type_arg->value = expr->as.method_call.object;
-                type_arg->next = expr->as.method_call.args;
-                call.as.call.args = type_arg;
-                call.as.call.generic_args = expr->as.method_call.generic_args;
+                // The type is the call's type argument; with type arguments already written it
+                // goes first among the value arguments, as it is written.
+                AstTypeRef* type_written = expr->as.method_call.generic_args ? NULL
+                    : try_as_type_arg(ctx, expr->as.method_call.object);
+                if (type_written) {
+                    call.as.call.args = expr->as.method_call.args;
+                    call.as.call.generic_args = type_written;
+                } else {
+                    AstCallArg* type_arg = arena_alloc(ctx->compiler_ctx->ast_arena, sizeof(AstCallArg));
+                    type_arg->name = (Str){0};
+                    type_arg->value = expr->as.method_call.object;
+                    type_arg->next = expr->as.method_call.args;
+                    call.as.call.args = type_arg;
+                    call.as.call.generic_args = expr->as.method_call.generic_args;
+                }
                 ctx->discard_result = discard; emit_call_expr(ctx, &call, out); break;
             }
             if (!obj_has_value && fn_exists) {

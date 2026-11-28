@@ -1018,7 +1018,7 @@ static AstExpr* finish_call(Parser* parser, AstExpr* callee, const Token* start_
   //   createList(String, initialCap: 4)
   //   String.createList(initialCap: 4)
   //
-  // See c_backend.c::hoist_type_arg_if_present.
+  // Sema moves a type written first into the call's generic_args (sema_analyze_expr).
   if (parser_check(parser, TOK_LPAREN)) {
     const Token* lp = parser_peek(parser);
     parser_error(parser, lp,

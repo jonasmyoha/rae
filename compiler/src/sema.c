@@ -28,6 +28,8 @@ static const char* s_current_decl_origin = NULL;
 // Void in TypeInfo, so the type ref is the only place its name survives).
 static const AstParam* s_current_params = NULL;
 static const AstIdentifierPart* s_current_generic_params = NULL;
+/* the function whose body is being analyzed (an instance's copy: its template and type arguments) */
+static const AstFuncDecl* s_current_func = NULL;
 
 // #815: the file a diagnostic should name. After merge_module_graph the merged
 // AstModule's file_path is only the LAST-loaded file, so in a multi-file project
@@ -3782,9 +3784,11 @@ static void sema_analyze_decl_inner(CompilerContext* ctx, AstModule* module, Sym
                 const char* saved_origin = s_current_decl_origin;
                 const AstParam* saved_params = s_current_params;
                 const AstIdentifierPart* saved_gparams = s_current_generic_params;
+                const AstFuncDecl* saved_func = s_current_func;
                 s_current_decl_origin = decl->origin_file;
                 s_current_params = decl->as.func_decl.params;
                 s_current_generic_params = decl->as.func_decl.generic_params;
+                s_current_func = &decl->as.func_decl;
                 const AstReturnItem* saved_results = s_current_results;
                 s_current_results = decl->as.func_decl.returns && decl->as.func_decl.returns->next
                     ? decl->as.func_decl.returns : NULL;
@@ -3796,6 +3800,7 @@ static void sema_analyze_decl_inner(CompilerContext* ctx, AstModule* module, Sym
                 s_current_decl_origin = saved_origin;
                 s_current_params = saved_params;
                 s_current_generic_params = saved_gparams;
+                s_current_func = saved_func;
             }
             symbol_table_pop_scope(symbols);
             break;
@@ -7492,7 +7497,10 @@ static bool sema_resolve_create(CompilerContext* ctx, AstModule* module, SymbolT
             && (et->kind == TYPE_GENERIC_INST
                 || ((et->kind == TYPE_STRUCT || et->kind == TYPE_GENERIC_INST)
                     && et->as.structure.generic_count > 0));
-        if (expr->as.call.args && sema_arg_is_type_name(symbols, expr->as.call.args->value)) {
+        /* a type written first, still among the arguments, or already moved into the call's
+         * type arguments (sema_analyze_expr; a pending create has none of its own) */
+        bool moved_type = expr->as.call.generic_args != NULL;
+        if (moved_type || (expr->as.call.args && sema_arg_is_type_name(symbols, expr->as.call.args->value))) {
             if (!expected_is_generic_inst || !sema_create_is_qualified_element(expr)) {
                 diag_error(file, (int)expr->line, (int)expr->column,
                            "'create' takes no positional type argument; write 'List(String).create(...)' "
@@ -7504,7 +7512,8 @@ static bool sema_resolve_create(CompilerContext* ctx, AstModule* module, SymbolT
             // fixes T, and it is not a VALUE argument — drop it so the arity
             // matches the constructor's value parameters (just `cap`), and T is
             // inferred from the constructed type below.
-            expr->as.call.args = expr->as.call.args->next;
+            if (moved_type) expr->as.call.generic_args = NULL;
+            else expr->as.call.args = expr->as.call.args->next;
         }
     }
     TypeInfo* target = expected;
@@ -8628,6 +8637,31 @@ static void sema_type_module_method_call(CompilerContext* ctx, AstModule* module
     }
 }
 
+/* A call the backend reads with its type still first among the arguments: the enum
+ * intrinsics, sizeof and Array; and a type written as a call, which is no call */
+static bool sema_call_is_intrinsic(SymbolTable* symbols, const AstExpr* call) {
+    if (!call->as.call.callee || call->as.call.callee->kind != AST_EXPR_IDENT) return false;
+    /* a type written as a call (`IntMapEntry(V)` in `sizeof(...)`, a copy's `List(Int)`): no call */
+    if (call->is_written_out || sema_arg_is_type_name(symbols, call->as.call.callee)) return true;
+    Str name = call->as.call.callee->as.ident;
+    return str_eq_cstr(name, "enumFromName") || str_eq_cstr(name, "enumName") || str_eq_cstr(name, "enumMembers")
+        || str_eq_cstr(name, "enumCount") || str_eq_cstr(name, "sizeof") || str_eq_cstr(name, "Array");
+}
+
+/* In an instance's copy, a type parameter the copy left as its name (one bound to an optional):
+ * its type argument, from the copy's specialization_args; NULL for anything else (as the
+ * backend's c_clone_type_parameter) */
+static const AstTypeRef* sema_clone_type_parameter(const AstExpr* value) {
+    if (!value || value->kind != AST_EXPR_IDENT || !s_current_func) return NULL;
+    const AstDecl* template_decl = s_current_func->generic_template;
+    if (!template_decl || template_decl->kind != AST_DECL_FUNC) return NULL;
+    const AstTypeRef* arg = s_current_func->specialization_args;
+    for (const AstIdentifierPart* param = template_decl->as.func_decl.generic_params; param && arg;
+         param = param->next, arg = arg->next)
+        if (str_eq(param->text, value->as.ident)) return arg;
+    return NULL;
+}
+
 static void sema_analyze_expr(CompilerContext* ctx, AstModule* module, SymbolTable* symbols, AstExpr* expr, bool is_value_pos) {
     if (!expr) return;
     sema_analyze_expr_inner(ctx, module, symbols, expr, is_value_pos);
@@ -8648,6 +8682,33 @@ static void sema_analyze_expr(CompilerContext* ctx, AstModule* module, SymbolTab
     sema_check_list_call(module, symbols, expr);
     sema_check_unnarrowed_opt(module, expr);
     sema_check_void_value(module, expr);
+    /* A type written as the first argument of a call (`createList(Int, cap: 4)`) is its type
+     * argument: moved into the call's generic_args once the call is analyzed, so the backend
+     * reads it there (until 0.4.166 the backend hoisted it itself). An intrinsic
+     * (`enumFromName(E, name:)`, `sizeof(T)`, `Array(T, cap:)`) keeps its type where it reads it. */
+    if (expr->kind == AST_EXPR_CALL && !expr->as.call.generic_args && expr->as.call.args
+        && expr->as.call.args->value) {
+        /* in an instance's copy, a type parameter it left as its name (one bound to an optional,
+         * which has no spelling as an expression) is the instance's type argument (such a call
+         * has no instance of its own: the backend binds it by name) */
+        const AstTypeRef* clone_arg = sema_clone_type_parameter(expr->as.call.args->value);
+        AstTypeRef* written = NULL;
+        if (sema_call_is_intrinsic(symbols, expr)) {
+            /* read with its type first */
+        } else if (clone_arg) {
+            written = arena_alloc(ctx->ast_arena, sizeof(AstTypeRef));
+            *written = *clone_arg;
+            written->next = NULL;
+        } else if (expr->as.call.args->value->is_written_out
+                   || sema_arg_is_type_name(symbols, expr->as.call.args->value)) {
+            /* (a type an instance's copy wrote out is one, whatever this file can name) */
+            written = sema_type_ref_of_expr(ctx, expr->as.call.args->value);
+        }
+        if (written) {
+            expr->as.call.generic_args = written;
+            expr->as.call.args = expr->as.call.args->next;
+        }
+    }
 }
 
 /* ---- the derived binary encoding (c_binary.c, docs/wasm-interfaces.md) ---- */
@@ -9303,7 +9364,7 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                     AstDecl* resolved = resolve_function_overload(ctx, module, symbols, name, expr->as.call.args, expr->as.call.generic_args, expr->line, expr->column);
                     /* A type written as the first argument of a generic extern
                      * (`rae_ext_rae_buf_get(V: Int, buf:, index:)`) is the call's type argument, as the
-                     * backend reads it (hoist_type_arg_if_present): moved there when the call then
+                     * backend reads it (sema_analyze_expr moves it): moved there when the call then
                      * resolves, and the call's type is its return type with it put in. Tried for an
                      * extern only: a resolve with type arguments makes the instance it finds. */
                     bool generic_extern = false;

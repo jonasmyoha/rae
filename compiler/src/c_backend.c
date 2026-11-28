@@ -1477,46 +1477,6 @@ AstTypeRef* try_as_type_arg(CFuncContext* ctx, const AstExpr* val) {
     return tr;
 }
 
-// Hoist a type argument out of the value-arg list into generic_args.
-// Returns a new AstExpr if the call had a hoistable type arg, or
-// NULL to signal "use expr as-is". Accepted positions:
-//   - first positional arg
-//   - any named arg called `type:`
-AstExpr* hoist_type_arg_if_present(CFuncContext* ctx, const AstExpr* expr) {
-    if (!expr || expr->kind != AST_EXPR_CALL) return NULL;
-    if (expr->as.call.generic_args) return NULL;
-    if (!expr->as.call.args) return NULL;
-
-    // Type-arg slot recognized by shape, not by hard-coded name. The
-    // first argument — positional OR named — whose value parses as a
-    // type identifier is hoisted to `generic_args`. This covers all
-    // three accepted call spellings:
-    //   createList(T: Int, cap: 4)      — named, using the param's name
-    //   createList(type: Int, cap: 4)   — legacy keyword spelling
-    //   createList(Int, cap: 4)         — positional
-    AstCallArg* type_arg_node = NULL;
-    AstTypeRef* tr = NULL;
-    if (expr->as.call.args) {
-        tr = try_as_type_arg(ctx, expr->as.call.args->value);
-        if (tr) type_arg_node = expr->as.call.args;
-    }
-    if (!type_arg_node) return NULL;
-
-    AstCallArg* new_head = NULL; AstCallArg* new_tail = NULL;
-    for (AstCallArg* a = expr->as.call.args; a; a = a->next) {
-        if (a == type_arg_node) continue;
-        AstCallArg* node = arena_alloc(ctx->compiler_ctx->ast_arena, sizeof(AstCallArg));
-        *node = *a; node->next = NULL;
-        if (!new_head) new_head = node; else new_tail->next = node;
-        new_tail = node;
-    }
-    AstExpr* new_expr = arena_alloc(ctx->compiler_ctx->ast_arena, sizeof(AstExpr));
-    *new_expr = *expr;
-    new_expr->as.call.generic_args = tr;
-    new_expr->as.call.args = new_head;
-    return new_expr;
-}
-
 // #651: synthesize an AstTypeRef carrying a sema-resolved TypeInfo, preserving
 // the `opt` / `view` / `mod` qualifier. Used as a fallback for generic
 // opt-returning calls (`map.get(k)`, `list.copyAt(i)`) whose template return
@@ -2319,9 +2279,7 @@ static const AstTypeRef* infer_expr_type_ref_once(CFuncContext* ctx, const AstEx
             // read straight off the call (`keepGeneric(...).value.items`) gets
             // the concrete field type instead of the abstract `V`.
             if (expr->as.call.callee && expr->as.call.callee->kind == AST_EXPR_IDENT) {
-                AstExpr* hoisted = hoist_type_arg_if_present(ctx, expr);
-                const AstTypeRef* type_args = hoisted ? hoisted->as.call.generic_args
-                                                      : expr->as.call.generic_args;
+                const AstTypeRef* type_args = expr->as.call.generic_args;
                 if (type_args) {
                     Str fname = expr->as.call.callee->as.ident;
                     for (size_t i = 0; i < ctx->compiler_ctx->all_decl_count; i++) {

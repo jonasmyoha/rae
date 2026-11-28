@@ -62,12 +62,9 @@ static bool type_mentions_any(const AstTypeRef* type) {
 
 static void discover_specializations_expr_impl(CFuncContext* ctx, const AstExpr* expr) {
     if (!expr) return;
-    // Normalize the new generic-call syntax so the spec-registration
-    // logic below sees `generic_args` populated, same as the legacy
-    // double-paren form. See c_backend.c::hoist_type_arg_if_present.
+    // A type argument written first is in the call's generic_args (sema moved it there).
     // #960: an enumFromName call needs its `opt E` struct-rep type emitted;
-    // its name argument is walked like any expression. Checked BEFORE the
-    // type-arg hoist below, which would move `E` out of the argument list.
+    // its name argument is walked like any expression (sema keeps `E` in the arguments).
     if (c_call_enum_name_type(expr)) {
         const AstTypeRef* ot = c_call_enum_name_opt_string_type(ctx);
         CompilerContext* cc = ctx->compiler_ctx;
@@ -136,10 +133,6 @@ static void discover_specializations_expr_impl(CFuncContext* ctx, const AstExpr*
                 }
             }
         }
-    }
-    if (expr->kind == AST_EXPR_CALL) {
-        AstExpr* hoisted = hoist_type_arg_if_present(ctx, expr);
-        if (hoisted) expr = hoisted;
     }
     switch (expr->kind) {
         case AST_EXPR_CALL: {

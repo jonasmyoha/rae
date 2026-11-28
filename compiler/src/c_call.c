@@ -647,10 +647,8 @@ bool emit_call_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out) {
         fprintf(out, "((int64_t)%lldLL)", (long long)count);
         return true;
     }
-    // Hoist a type argument out of the value-arg list if present —
-    // new generic-call syntax. See c_backend.c for the helper.
-    AstExpr* hoisted = hoist_type_arg_if_present(ctx, expr);
-    if (hoisted) expr = hoisted;
+    // A type argument written first (`createList(Int, cap: 4)`) is in generic_args already:
+    // sema moved it there (sema_analyze_expr).
 
     Str name = {0};
     if (expr->as.call.callee->kind == AST_EXPR_IDENT) {

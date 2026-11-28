@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.166, 2026-11-28: sema moves a call's written type argument
+
+- A type written as a call's first argument (`createList(Int, cap: 4)`, a copy's `List(V)`) is
+  moved into the call's type arguments by sema once the call is analyzed; the backend no longer
+  hoists it (`hoist_type_arg_if_present` is gone). The intrinsics that read their type first
+  (`enumFromName`, `enumName`, `enumMembers`, `enumCount`, `sizeof`, `Array`) and a type written
+  as a call keep it. No program's behavior changes (generic instances 9b/9's first part).
+
 ## 0.4.165, 2026-11-28: a wrapped Text's Hug height follows its text
 
 - A Text with `wrapWidthMode: NodeWidth` and `Size.h: Hug` is as tall as its wrapped lines at the
