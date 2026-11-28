@@ -890,7 +890,8 @@ bool c_spawn_arg_deepcopy_aggregate(CFuncContext* ctx, const AstTypeRef* type) {
 // at the spawn site (String, heap aggregate). Pointer-into-parent shapes
 // (mod, view-aggregate) stay on the sequential fallback.
 bool c_spawn_threadable(CFuncContext* ctx, const AstFuncDecl* f) {
-  if (!f || f->is_extern || f->generic_params || f->specialization_args) return false;
+  /* (an instance only as a spawn's target: its own thunk, below) */
+  if (!f || f->is_extern || f->generic_params) return false;
   for (const AstParam* p = f->params; p; p = p->next) {
     if (!p->type) return false;
     if (p->type->is_mod) return false;            // mod = pointer into parent
@@ -5187,9 +5188,11 @@ bool c_backend_emit_module(CompilerContext* ctx, const AstModule* module, const 
   // void*(*)(void*); the thunk unpacks the args struct, runs the function,
   // stores the result into the task, and frees the struct. Over-emitted for
   // every threadable function (RAE_UNUSED) to avoid a separate discovery pass.
-  for (size_t i = 0; i < ctx->all_decl_count; i++) {
-      const AstDecl* d = ctx->all_decls[i];
+  // A generic function's instance has one when a spawn targets it.
+  for (size_t i = 0; i < ctx->all_decl_count + ctx->spawned_instance_count; i++) {
+      const AstDecl* d = i < ctx->all_decl_count ? ctx->all_decls[i] : ctx->spawned_instances[i - ctx->all_decl_count];
       if (d->kind != AST_DECL_FUNC || str_eq_cstr(d->as.func_decl.name, "main")) continue;
+      if (i < ctx->all_decl_count && d->as.func_decl.specialization_args) continue;
       const AstFuncDecl* f = &d->as.func_decl;
       CFuncContext tctx = {.compiler_ctx = ctx, .module = module, .func_decl = f};
       if (!c_spawn_threadable(&tctx, f)) continue;

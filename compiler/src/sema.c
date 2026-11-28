@@ -12639,10 +12639,10 @@ static void sema_spawn_method_call(AstModule* module, SymbolTable* symbols, AstE
 
 /* `spawn work(value: 3)` of a generic function: a spawn needs a function whose
  * arguments and result have types of their own (its arguments are packed for
- * another thread, its result is read by `get`). So the call becomes one of a
- * plain function that has them and calls the generic one:
- *   func work__spawn_int64_t(value: copy Int) ret String { ret work<Int>(value: value) }
- * One per set of types, and from here on a spawn like any other. */
+ * another thread, its result is read by `get`). So the call targets the instance
+ * of the generic one for its types (`work<Int>`), which has them and a spawn thunk
+ * of its own, and from here on it is a spawn like any other. */
+static bool sema_type_is_concrete(const TypeInfo* t, int depth);
 static void sema_spawn_generic_call(CompilerContext* ctx, AstModule* module, SymbolTable* symbols,
                                     AstExpr* spawn, AstExpr* call) {
     if (!call || call->kind != AST_EXPR_CALL || s_current_generic_params) return;
@@ -12703,123 +12703,51 @@ static void sema_spawn_generic_call(CompilerContext* ctx, AstModule* module, Sym
         if (module) module->had_error = true;
         return;
     }
-    char name_buffer[900];
-    size_t name_at = (size_t)snprintf(name_buffer, sizeof name_buffer, "%.*s__spawn", (int)fd->name.len, fd->name.data);
+    /* The spawn targets the instance itself: a function of concrete parameters, with a spawn
+     * thunk of its own (c_backend.c), as any function a spawn names */
+    sema_ref_resolve_from(types, s_current_decl_origin);
+    TypeInfo* resolved[16];
+    size_t count = 0;
     for (const AstTypeRef* t = types; t; t = t->next) {
-        if (name_at >= sizeof name_buffer) break;
         AstTypeRef one = *t;
         one.next = NULL;
-        name_at += (size_t)snprintf(name_buffer + name_at, sizeof name_buffer - name_at, "_%s",
-                                    rae_mangle_type_specialized(ctx, NULL, NULL, &one));
-    }
-    Str name = str_from_cstr(name_buffer);
-
-    /* made already, for another spawn of it? */
-    AstDecl* wrapper = NULL;
-    size_t named = module_index_function_count(module, name);
-    for (size_t k = 0; k < named && !wrapper; k++) {
-        const AstDecl* d = module_index_function_at(module, name, named, k);
-        if (d->as.func_decl.spawns == generic) wrapper = (AstDecl*)d;
-    }
-    if (!wrapper) {
-        char* kept = arena_alloc(ctx->ast_arena, name.len + 1);
-        memcpy(kept, name.data, name.len + 1);
-        sema_ref_resolve_from(types, s_current_decl_origin);
-        wrapper = arena_alloc(ctx->ast_arena, sizeof(AstDecl));
-        *wrapper = *generic;
-        wrapper->next = NULL;
-        wrapper->resolved_type = NULL;
-        AstFuncDecl* wf = &wrapper->as.func_decl;
-        wf->name = (Str){ .data = kept, .len = name.len };
-        wf->generic_params = NULL;
-        wf->generic_template = NULL;
-        wf->specialization_args = NULL;
-        wf->labels_in_c_name = false;
-        wf->spawns = generic;
-        AstExpr* inner = arena_alloc(ctx->ast_arena, sizeof(AstExpr));
-        *inner = (AstExpr){ .kind = AST_EXPR_CALL, .line = generic->line, .column = generic->column };
-        inner->as.call.callee = arena_alloc(ctx->ast_arena, sizeof(AstExpr));
-        *inner->as.call.callee = (AstExpr){ .kind = AST_EXPR_IDENT, .line = generic->line, .column = generic->column };
-        inner->as.call.callee->as.ident = fd->name;
-        inner->as.call.generic_args = types;
-        AstParam* param_last = NULL; AstCallArg* arg_last = NULL;
-        wf->params = NULL;
-        for (const AstParam* p = fd->params; p; p = p->next) {
-            AstParam* np = arena_alloc(ctx->ast_arena, sizeof(AstParam));
-            *np = *p;
-            np->next = NULL;
-            np->type = substitute_type_ref(ctx, fd->generic_params, types, p->type);
-            if (!wf->params) wf->params = np; else param_last->next = np;
-            param_last = np;
-            AstExpr* value = arena_alloc(ctx->ast_arena, sizeof(AstExpr));
-            *value = (AstExpr){ .kind = AST_EXPR_IDENT, .line = generic->line, .column = generic->column };
-            value->as.ident = p->name;
-            if (np->type->is_own) {
-                AstExpr* moved = arena_alloc(ctx->ast_arena, sizeof(AstExpr));
-                *moved = (AstExpr){ .kind = AST_EXPR_OWN, .line = generic->line, .column = generic->column };
-                moved->as.unary.operand = value;
-                value = moved;
-            }
-            AstCallArg* arg = arena_alloc(ctx->ast_arena, sizeof(AstCallArg));
-            *arg = (AstCallArg){ .name = p->name, .value = value };
-            if (!inner->as.call.args) inner->as.call.args = arg; else arg_last->next = arg;
-            arg_last = arg;
+        TypeInfo* concrete = count < 16 ? sema_resolve_type_internal(ctx, module, symbols, &one) : NULL;
+        if (!concrete || !sema_type_is_concrete(concrete, 0)) {
+            snprintf(message, sizeof message, "cannot spawn '%.*s': its type arguments are not known here",
+                     (int)fd->name.len, fd->name.data);
+            diag_error(file, (int)spawn->line, (int)spawn->column, message);
+            if (module) module->had_error = true;
+            return;
         }
-        AstStmt* body = arena_alloc(ctx->ast_arena, sizeof(AstStmt));
-        *body = (AstStmt){ .kind = AST_STMT_EXPR, .line = generic->line, .column = generic->column };
-        if (fd->returns) {
-            wf->returns = arena_alloc(ctx->ast_arena, sizeof(AstReturnItem));
-            *wf->returns = *fd->returns;
-            wf->returns->next = NULL;
-            wf->returns->type = substitute_type_ref(ctx, fd->generic_params, types, fd->returns->type);
-            body->kind = AST_STMT_RET;
-            body->as.ret_stmt.values = arena_alloc(ctx->ast_arena, sizeof(AstReturnArg));
-            *body->as.ret_stmt.values = (AstReturnArg){ .value = inner };
-        } else {
-            body->as.expr_stmt = inner;
+        resolved[count++] = concrete;
+    }
+    AstDecl* instance = type_registry_find_specialization(ctx->type_registry, generic, resolved, count);
+    if (!instance) {
+        bool saved_defer = s_defer_instances;
+        s_defer_instances = true;
+        instance = specialize_decl(ctx, module, symbols, generic, resolved, count, call->line, call->column);
+        s_defer_instances = saved_defer;
+    }
+    if (!instance || instance->kind != AST_DECL_FUNC) return;
+    bool listed = false;
+    for (size_t i = 0; i < ctx->spawned_instance_count && !listed; i++) listed = ctx->spawned_instances[i] == instance;
+    if (!listed) {
+        if (ctx->spawned_instance_count == ctx->spawned_instance_cap) {
+            ctx->spawned_instance_cap = ctx->spawned_instance_cap ? ctx->spawned_instance_cap * 2 : 8;
+            ctx->spawned_instances = realloc(ctx->spawned_instances,
+                                             ctx->spawned_instance_cap * sizeof *ctx->spawned_instances);
         }
-        wf->body = arena_alloc(ctx->ast_arena, sizeof(AstBlock));
-        memset(wf->body, 0, sizeof(*wf->body));
-        wf->body->first = body;
-        wrapper->next = module->decls;
-        module->decls = wrapper;
-
-        const char* saved_origin = s_current_decl_origin;
-        int saved_unsafe = s_unsafe_depth, saved_loop = s_loop_depth, saved_base = s_task_scope_base, saved_defer = s_defer_depth;
-        const AstParam* saved_params = s_current_params;
-        const AstIdentifierPart* saved_generic = s_current_generic_params;
-        if (generic->origin_file) s_current_decl_origin = generic->origin_file;
-        s_unsafe_depth = 0;
-        s_loop_depth = 0;
-        s_task_scope_base = s_task_scope_count;
-        s_defer_depth = 0;
-        symbol_table_push_scope(symbols);
-        for (AstParam* p = wf->params; p; p = p->next)
-            symbol_table_define(symbols, ctx->ast_arena, p->name, NULL,
-                                sema_resolve_type_internal(ctx, module, symbols, p->type), false);
-        TypeInfo* result = wf->returns ? sema_resolve_type_internal(ctx, module, symbols, wf->returns->type) : NULL;
-        s_current_params = wf->params;
-        s_current_generic_params = NULL;
-        sema_analyze_stmt(ctx, module, symbols, body, result);
-        sema_lifecycle_post_pass(ctx, module, sema_diag_file(module), wf);
-        symbol_table_pop_scope(symbols);
-        s_current_params = saved_params;
-        s_current_generic_params = saved_generic;
-        s_current_decl_origin = saved_origin;
-        s_unsafe_depth = saved_unsafe;
-        s_loop_depth = saved_loop;
-        s_task_scope_base = saved_base;
-        s_defer_depth = saved_defer;
+        ctx->spawned_instances[ctx->spawned_instance_count++] = instance;
     }
     call->as.call.args = values;
     call->as.call.generic_args = NULL;
-    call->as.call.callee->as.ident = wrapper->as.func_decl.name;
     call->as.call.callee->decl_link = NULL;
-    call->decl_link = wrapper;
-    call->resolved_type = wrapper->as.func_decl.returns
-        ? sema_resolve_type_internal(ctx, module, symbols, wrapper->as.func_decl.returns->type)
+    call->decl_link = instance;
+    call->instance = instance;
+    call->resolved_type = instance->as.func_decl.returns
+        ? sema_resolve_type_internal(ctx, module, symbols, instance->as.func_decl.returns->type)
         : type_get_void(ctx->type_registry);
-    AstParam* p = wrapper->as.func_decl.params;
+    AstParam* p = instance->as.func_decl.params;
     for (AstCallArg* a = values; a && p; a = a->next, p = p->next)
         ensure_type_match(ctx, sema_resolve_type_internal(ctx, module, symbols, p->type), &a->value);
 }

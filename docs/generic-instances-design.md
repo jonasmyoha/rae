@@ -23,7 +23,7 @@ What sema (`sema.c`) does with generic code:
 | a template | `sema_analyze_module`: "marked as processed but not analyzed" | names (`sema_check_template_names`), unsafe obligations by name, `break`/`continue`/`ret` by shape |
 | an instance a method call or a resolved call makes | `specialize_decl` | its body is cloned and **only the first statement of it is analyzed**; the clone is not what is emitted |
 | a generic call sema leaves to the backend | `resolve_function_overload` answers nothing | its arguments; since 0.4.95 the type of its result where it lands (`sema_value_type`) |
-| a spawned generic | `sema_spawn_generic_call` | a wrapper function of concrete types, which calls the generic one |
+| a spawned generic | `sema_spawn_generic_call` | the instance for its types, which the spawn targets (with a spawn thunk of its own) |
 | `loop ... in fields(value)` | `reflect_expand_field_loop` in plain code, `reflect_instantiate_body` at emission in a template | unrolled per struct; in a template after sema, so not analyzed |
 | moves and destructors | `sema_check_specialization_flow`, run by the backend per instance | by name, with the moves the emission recorded |
 

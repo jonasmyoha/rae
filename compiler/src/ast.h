@@ -528,7 +528,6 @@ typedef struct {
   AstIdentifierPart* generic_params; // Linked list of type parameter names (e.g. T, K, V)
   AstTypeRef* specialization_args; // Concrete types used
   struct AstDecl* generic_template; // Link back
-  struct AstDecl* spawns; // the generic function this one was made for, to be spawned (sema_spawn_generic_call)
   AstProperty* properties;
   AstReturnItem* returns;
   bool labels_in_c_name; // another of the module differs only in its parameter names
@@ -739,6 +738,10 @@ typedef struct CompilerContext {
     FunctionSpecialization* specialized_funcs;
     size_t specialized_func_count;
     size_t specialized_func_cap;
+    /* The instances a spawn targets (sema_spawn_generic_call): each gets a spawn thunk */
+    const struct AstDecl** spawned_instances;
+    size_t spawned_instance_count;
+    size_t spawned_instance_cap;
 
     const char** emitted_method_names;
     size_t emitted_method_count;

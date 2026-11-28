@@ -282,8 +282,14 @@ static bool node_off_pool(WaitGraph* graph, const WaitNode* node, bool allow_sle
   return false;
 }
 
+/* The node of `decl`: an instance sema made is its template's node with the instance's types */
 static int decl_node(WaitGraph* graph, const AstDecl* decl) {
   if (!graph || !decl || decl->kind != AST_DECL_FUNC || decl->as.func_decl.generic_params) return -1;
+  if (decl->as.func_decl.specialization_args && decl->as.func_decl.generic_template) {
+    char key[1024];
+    wait_graph_specialization_key(decl->as.func_decl.specialization_args, key, sizeof key);
+    return wait_graph_node(graph, decl->as.func_decl.generic_template, key, NULL, false);
+  }
   return wait_graph_node(graph, decl, NULL, NULL, false);
 }
 

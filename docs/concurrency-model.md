@@ -387,9 +387,9 @@ spawned function a per-function pthread thunk packs the arguments and
   rvalue (call result / literal) moves;
 - POD structs (no heap → no cascade drop), `own`/`copy`/plain — by value.
 
-A spawned **generic** function is one of these per set of types: sema makes a
-plain function that has them and calls the generic one
-(`sema_spawn_generic_call`), and the spawn is of that. A spawned method is the
+A spawned **generic** function is one of these per set of types: the spawn
+targets the instance for its types (`sema_spawn_generic_call`), and the
+backend emits a spawn thunk for each instance a spawn targets. A spawned method is the
 same call with the receiver as its first argument. A spawn inside a generic
 function's body is an error (fixtures 1658, 1659).
 

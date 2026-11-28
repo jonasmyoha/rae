@@ -48,9 +48,11 @@ void c_emit_task_new(CFuncContext* ctx, const TypeInfo* result, const AstFuncDec
 void c_emit_task_drops(CompilerContext* ctx, const AstModule* module, FILE* out) {
   char (*done)[1200] = NULL;
   size_t count = 0, cap = 0;
-  for (size_t i = 0; i < ctx->all_decl_count; i++) {
-    const AstDecl* d = ctx->all_decls[i];
-    if (d->kind != AST_DECL_FUNC || d->as.func_decl.generic_params || d->as.func_decl.specialization_args) continue;
+  /* (and of every instance a spawn targets) */
+  for (size_t i = 0; i < ctx->all_decl_count + ctx->spawned_instance_count; i++) {
+    const AstDecl* d = i < ctx->all_decl_count ? ctx->all_decls[i] : ctx->spawned_instances[i - ctx->all_decl_count];
+    if (d->kind != AST_DECL_FUNC || d->as.func_decl.generic_params) continue;
+    if (i < ctx->all_decl_count && d->as.func_decl.specialization_args) continue;
     const AstFuncDecl* f = &d->as.func_decl;
     if (!f->returns || f->returns->next || !f->returns->type) continue;
     CFuncContext fctx = {.compiler_ctx = ctx, .module = module, .func_decl = f};

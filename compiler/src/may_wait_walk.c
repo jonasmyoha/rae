@@ -524,7 +524,9 @@ static void walk_expr(WalkContext* walk, const AstExpr* expr) {
           holder->callee_count = 0;
           holder->callee_cap = 0;
           const AstDecl* target = call->decl_link ? call->decl_link : (call->as.call.callee ? call->as.call.callee->decl_link : NULL);
-          edge_to_decl(walk, target, call->as.call.args, call->as.call.generic_args, NULL);
+          /* (a spawn of a generic function targets the instance sema decided) */
+          if (!edge_to_instance(walk, call, call->as.call.args, NULL))
+            edge_to_decl(walk, target, call->as.call.args, call->as.call.generic_args, NULL);
           holder = &walk->graph->nodes[walk->node];
           for (size_t i = 0; i < holder->callee_count; i++) {
             WaitNode* spawned = &walk->graph->nodes[holder->callees[i]];
