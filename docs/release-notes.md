@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.188, 2026-11-29: a nine-slice draws without seams
+
+- `canvasDrawImageKeyNineSlice` (and so a Sprite's `nineSlice`) draws one quad whose shader maps its uv through the
+  borders, instead of nine quads whose own smoothed edges let what is under the image show through as thin lines
+  where the slices met. The outer edges are smoothed as before. `checks/gpu2dNineSlice` reads the pixels along
+  the slice boundaries at fractional positions, sizes and a scaled stage (docs/gpu2d-quality.md, "A nine-slice is
+  one quad").
+
 ## 0.4.187, 2026-11-29: the C written once
 
 - The backend emits the C into memory and writes the file once, applying a dev build's `#line` pass over the

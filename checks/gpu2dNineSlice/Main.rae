@@ -1,0 +1,349 @@
+# Hardware check that a nine-slice draws without seams (Gpu2dCanvasImage
+# canvasDrawImageKeyNineSlice):
+# an opaque white 24 x 24 image with 8-pixel borders, nine-sliced over a red box, at fractional
+# positions, sizes and border scales, once in a box smaller than its borders (they shrink) and once
+# in a stage scaled by 0.83. Read back from a 512 x 320 slot (a design unit is a pixel): every
+# pixel more than 1.5 pixels inside the image's box is white, in particular on the columns and
+# rows where the slices meet, where nine separately smoothed quads let the red show through as a
+# thin line (green about 190 of 255 there). Exit code 0 = passed.
+import Gpu2d
+import Math
+open webgpu/Context
+open webgpu/WebgpuEnums
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuReadback
+open gpu/GpuRenderTransfer
+open Gpu2dCanvas
+open Gpu2dCanvasCache
+open Gpu2dCanvasImage
+
+const slotWidth: Int = 512
+
+const slotHeight: Int = 320
+
+const checkWaitTries: Int = 1000
+
+const imageSide: Int = 24
+
+const imageBorder: Float = 8.0
+
+# A nine-slice drawn: its box and the scale of its 8-pixel borders, in a stage of `stageScale`
+# moved by `stageOffset` (1 and 0: none)
+type SlicePose {
+  x: Float
+  y: Float
+  w: Float
+  h: Float
+  borderScale: Float
+  stageScale: Float
+  stageOffset: Float
+}
+
+func poses() ret List(SlicePose) {
+  ret List(SlicePose) {
+    SlicePose {
+      x: 40.3
+      y: 50.7
+      w: 201.6
+      h: 93.2
+      borderScale: 1.37
+      stageScale: 1.0
+      stageOffset: 0.0
+    }
+    SlicePose {
+      x: 17.45
+      y: 21.6
+      w: 120.35
+      h: 41.9
+      borderScale: 0.77
+      stageScale: 1.0
+      stageOffset: 0.0
+    }
+    SlicePose {
+      x: 30.6
+      y: 40.2
+      w: 15.3
+      h: 13.1
+      borderScale: 1.0
+      stageScale: 1.0
+      stageOffset: 0.0
+    }
+    SlicePose {
+      x: 40.3
+      y: 50.7
+      w: 201.6
+      h: 93.2
+      borderScale: 1.37
+      stageScale: 0.83
+      stageOffset: 10.4
+    }
+  }
+}
+
+func checkWaitForGpu() {
+  unsafe {
+    webgpuPoll(wait: 1)
+  }
+}
+
+func byteAt(bytes: view List(UInt8), index: view Int) ret Int {
+  if let value: UInt8 = bytes.copyAt(index: index) {
+    ret value as Int
+  }
+  ret -1
+}
+
+func readTexture(
+  resources: mod GpuResources
+  texture: view TextureId
+  rowBytes: view Int
+  height: view Int
+) ret opt List(UInt8) {
+  let size: Int = rowBytes * height
+  if let buffer: BufferId = createBuffer(
+    resources: resources
+    size: size
+    usage: WGPUBufferUsage_MapRead + WGPUBufferUsage_CopyDst
+  ) {
+    if var recording: Recording = beginRecording(resources: resources) {
+      if not recordCopyTextureToBuffer(
+        recording: recording
+        resources: resources
+        texture: texture
+        buffer: buffer
+        bytesPerRow: rowBytes
+      ) {
+        log("FAIL: texture copy refused")
+        ret none
+      }
+      if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+        var status: Int = 0
+        loop var tries: Int = 0, status is 0 and tries < checkWaitTries, ++tries {
+          status = pollSubmission(resources: resources, id: submission)
+          if status is 0 {
+            checkWaitForGpu()
+          }
+        }
+        retireSubmission(resources: resources, id: submission)
+        if let read: ReadbackId = startReadback(
+          resources: resources
+          buffer: buffer
+          offset: 0
+          size: size
+        ) {
+          var done: Int = 0
+          loop var tries: Int = 0, done is 0 and tries < checkWaitTries, ++tries {
+            done = pollReadback(resources: resources, id: read)
+            if done is 0 {
+              checkWaitForGpu()
+            }
+          }
+          var bytes: List(UInt8) = List.create(UInt8, cap: size)
+          loop var i: Int = 0, i < size, ++i {
+            bytes.add(value: 0)
+          }
+          let copied: Bool = copyReadback(resources: resources, id: read, destination: bytes)
+          retireReadback(resources: resources, id: read)
+          let retired: Bool = retireBuffer(resources: resources, id: buffer)
+          if copied {
+            ret bytes
+          }
+        }
+      }
+    }
+  }
+  log("FAIL: readback")
+  ret none
+}
+
+func drawPose(canvas: mod Gpu2dCanvas, pose: view SlicePose, key: view Int) ret Int {
+  let slot: Int = canvasCacheBegin(
+    canvas: canvas
+    key: key
+    width: slotWidth
+    height: slotHeight
+  )
+  Gpu2d.drawRect(
+    canvas: canvas
+    x: 0.0
+    y: 0.0
+    w: slotWidth.toFloat()
+    h: slotHeight.toFloat()
+    color: 0xFFFF0000
+  )
+  let staged: Bool = pose.stageScale is not 1.0
+  if staged {
+    canvasPushStage(
+      canvas: canvas
+      stage: CanvasStage {
+        scale: pose.stageScale
+        offsetX: pose.stageOffset
+        offsetY: pose.stageOffset
+      }
+    )
+  }
+  canvasDrawImageKeyNineSlice(
+    canvas: canvas
+    key: "slice"
+    x: pose.x
+    y: pose.y
+    w: pose.w
+    h: pose.h
+    left: imageBorder
+    top: imageBorder
+    right: imageBorder
+    bottom: imageBorder
+    borderScale: pose.borderScale
+    tint: 0xFFFFFFFF
+  )
+  if staged {
+    canvasPopStage(canvas: canvas)
+  }
+  canvasCacheEnd(canvas: canvas)
+  ret slot
+}
+
+# Every pixel well inside the image's box (in pixels: the stage applied) is white; the lowest
+# green on the slice boundaries and anywhere inside is logged
+func checkPose(
+  canvas: mod Gpu2dCanvas
+  pose: view SlicePose
+  slot: view Int
+  index: view Int
+) ret Bool {
+  let rowBytes: Int = slotWidth * 4
+  let left: Float = pose.stageOffset + pose.x * pose.stageScale
+  let top: Float = pose.stageOffset + pose.y * pose.stageScale
+  let right: Float = left + pose.w * pose.stageScale
+  let bottom: Float = top + pose.h * pose.stageScale
+  let borders: NineSliceBorders = nineSliceBorders(
+    w: pose.w
+    h: pose.h
+    left: imageBorder * pose.borderScale
+    top: imageBorder * pose.borderScale
+    right: imageBorder * pose.borderScale
+    bottom: imageBorder * pose.borderScale
+  )
+  # the columns and rows where the slices meet, in pixels
+  let seamXs: List(Float) = {
+    left + borders.left * pose.stageScale
+    right - borders.right * pose.stageScale
+  }
+  let seamYs: List(Float) = {
+    top + borders.top * pose.stageScale
+    bottom - borders.bottom * pose.stageScale
+  }
+  if let resources: mod GpuResources = canvas.gpuResources {
+    if let bytes: List(UInt8) = readTexture(
+      resources: resources
+      texture: canvasCacheTexture(canvas: canvas, slot: slot)
+      rowBytes: rowBytes
+      height: slotHeight
+    ) {
+      var lowest: Int = 255
+      var lowestOnSeam: Int = 255
+      var notWhite: Int = 0
+      var inside: Int = 0
+      loop var y: Int = 0, y < slotHeight, ++y {
+        loop var x: Int = 0, x < slotWidth, ++x {
+          let centerX: Float = x.toFloat() + 0.5
+          let centerY: Float = y.toFloat() + 0.5
+          if centerX < left + 1.5 or centerX > right - 1.5 or centerY < top + 1.5 or centerY > bottom - 1.5 {
+            continue
+          }
+          inside = inside + 1
+          let green: Int = byteAt(bytes: bytes, index: y * rowBytes + x * 4 + 1)
+          if green < lowest {
+            lowest = green
+          }
+          if green < 250 {
+            notWhite = notWhite + 1
+          }
+          var onSeam: Bool = false
+          loop let seam: Float in seamXs {
+            if Math.abs(value: centerX - seam) < 1.0 {
+              onSeam = true
+            }
+          }
+          loop let seam: Float in seamYs {
+            if Math.abs(value: centerY - seam) < 1.0 {
+              onSeam = true
+            }
+          }
+          if onSeam and green < lowestOnSeam {
+            lowestOnSeam = green
+          }
+        }
+      }
+      log(
+        "pose {index} at ({pose.x}, {pose.y}) {pose.w}x{pose.h}, borders x{pose.borderScale}, stage x{pose.stageScale}: {inside} pixels inside, {notWhite} not white, the lowest green {lowest} (on the slice boundaries {lowestOnSeam})"
+      )
+      ret inside > 0 and notWhite is 0
+    }
+  }
+  ret false
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 800, height: 600, title: "2D nine-slice check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  var handle: Int = 0
+  unsafe {
+    let pixels: Buffer(Int) = rae_ext_rae_buf_alloc(
+      size: imageSide * imageSide
+      elemSize: sizeof(Int)
+    )
+    loop var i: Int = 0, i < imageSide * imageSide, ++i {
+      rae_ext_rae_buf_set(buf: pixels, index: i, value: 0xFFFFFFFF)
+    }
+    handle = canvasRegisterImageRgba(
+      canvas: canvas
+      pixels: pixels
+      width: imageSide
+      height: imageSide
+    )
+    rae_ext_rae_buf_free(buf: pixels)
+  }
+  canvasRegisterImageKey(canvas: canvas, key: "slice", handle: handle)
+  let all: List(SlicePose) = poses()
+  var slots: List(Int) = {}
+  var frames: Int = 0
+  # a few frames, so a drawable is there; the last one is the one read back
+  loop not Gpu2d.pollClose() and frames < 3 {
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+      a: 1.0
+    )
+    slots.clear()
+    loop var i: Int = 0, i < all.length, ++i {
+      slots.add(value: drawPose(canvas: canvas, pose: all.copyAtDefault(index: i), key: 50 + i))
+    }
+    Gpu2d.endFrame(canvas: canvas)
+    frames = frames + 1
+  }
+  var passed: Bool = handle > 0
+  loop var i: Int = 0, i < all.length, ++i {
+    if not checkPose(
+      canvas: canvas
+      pose: all.copyAtDefault(index: i)
+      slot: slots.copyAtDefault(index: i)
+      index: i
+    ) {
+      passed = false
+    }
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if not passed {
+    log("FAIL: a nine-slice let the red under it show inside its box")
+    ret 1
+  }
+  log(
+    "NINE-SLICE OK: no line where the slices meet, at fractional places, sizes and a scaled stage"
+  )
+  ret 0
+}

@@ -187,6 +187,10 @@ func queueImageEx(
   canvas.imageCommands.add(value: canvas.imageMaskY)
   canvas.imageCommands.add(value: canvas.imageMaskW)
   canvas.imageCommands.add(value: canvas.imageMaskH)
+  # uImg[9], uImg[10]: a nine-slice's borders, set by canvasDrawImageKeyNineSlice (0: none)
+  loop var part: Int = 0, part < 8, ++part {
+    canvas.imageCommands.add(value: 0.0)
+  }
   canvas.imageCommandHandles.add(value: handle)
   canvas.imageCommandClips.add(value: clip)
   canvas.imageCommandMasks.add(value: canvas.imageMask)
@@ -261,8 +265,9 @@ func nineSliceBorders(
 
 # Nine-slice (#1003): the image's `left/top/right/bottom` source pixels are drawn `borderScale`
 # DESIGN units each at the destination's edges (1: as many units as pixels; 1/3 for art made at 3
-# canvas units a point, laid out in points), the middle stretches: nine sub-rect draws of one
-# texture. In a box smaller than two borders they all shrink together (nineSliceBorders).
+# canvas units a point, laid out in points), the middle stretches: one quad, whose shader maps each
+# point to the texture through the borders. In a box smaller than two borders they all shrink
+# together (nineSliceBorders).
 func canvasDrawImageKeyNineSlice(
   canvas: mod Gpu2dCanvas
   key: view String
@@ -300,35 +305,37 @@ func canvasDrawImageKeyNineSlice(
     right: right * scale
     bottom: bottom * scale
   )
-  let xs: List(Float) = { x, x + borders.left, x + w - borders.right, x + w }
-  let ys: List(Float) = { y, y + borders.top, y + h - borders.bottom, y + h }
-  let us: List(Float) = { 0.0, left / imageWidth, 1.0 - right / imageWidth, 1.0 }
-  let vs: List(Float) = { 0.0, top / imageHeight, 1.0 - bottom / imageHeight, 1.0 }
-  loop var row: Int = 0, row < 3, ++row {
-    loop var column: Int = 0, column < 3, ++column {
-      let x0: Float = xs.copyAtFallback(index: column, fallback: x)
-      let x1: Float = xs.copyAtFallback(index: column + 1, fallback: x)
-      let y0: Float = ys.copyAtFallback(index: row, fallback: y)
-      let y1: Float = ys.copyAtFallback(index: row + 1, fallback: y)
-      if x1 - x0 <= 0.0 or y1 - y0 <= 0.0 {
-        continue
-      }
-      queueImageEx(
-        canvas: canvas
-        x: x0
-        y: y0
-        w: x1 - x0
-        h: y1 - y0
-        radius: 0.0
-        handle: handle
-        tint: tint
-        u0: us.copyAtFallback(index: column, fallback: 0.0)
-        v0: vs.copyAtFallback(index: row, fallback: 0.0)
-        u1: us.copyAtFallback(index: column + 1, fallback: 1.0)
-        v1: vs.copyAtFallback(index: row + 1, fallback: 1.0)
-        tiled: false
-      )
-    }
+  # One quad whose shader maps its uv through the borders (gpu2d_image.wgsl sliceAxis): nine
+  # quads each smoothed their own edges, so where two met both were partly covered and what was
+  # under the image showed through as a thin line
+  let before: Int = canvas.imageCommands.length
+  queueImageEx(
+    canvas: canvas
+    x: x
+    y: y
+    w: w
+    h: h
+    radius: 0.0
+    handle: handle
+    tint: tint
+    u0: 0.0
+    v0: 0.0
+    u1: 1.0
+    v1: 1.0
+    tiled: false
+  )
+  if canvas.imageCommands.length > before {
+    # (the drawn borders in the quad's own units, as its size is: times the stage's scale)
+    let stageScale: Float = canvas.stageScale
+    let at: Int = before + imageUniformFloats - 8
+    canvas.imageCommands.set(index: at, value: borders.left * stageScale)
+    canvas.imageCommands.set(index: at + 1, value: borders.top * stageScale)
+    canvas.imageCommands.set(index: at + 2, value: borders.right * stageScale)
+    canvas.imageCommands.set(index: at + 3, value: borders.bottom * stageScale)
+    canvas.imageCommands.set(index: at + 4, value: left / imageWidth)
+    canvas.imageCommands.set(index: at + 5, value: top / imageHeight)
+    canvas.imageCommands.set(index: at + 6, value: right / imageWidth)
+    canvas.imageCommands.set(index: at + 7, value: bottom / imageHeight)
   }
 }
 

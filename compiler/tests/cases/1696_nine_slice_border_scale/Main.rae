@@ -45,13 +45,15 @@ func draw(scale: view Float) {
     borderScale: scale
     tint: 0xFFFFFFFF
   )
-  # the first (top-left) piece: its size is the drawn border, its uv window the source border
-  let pieces: Int = canvas.imageCommands.length / imageUniformFloats
-  let width: Float = canvas.imageCommands.copyAtDefault(index: 2)
-  let height: Float = canvas.imageCommands.copyAtDefault(index: 3)
-  let sourceWidth: Float = canvas.imageCommands.copyAtDefault(index: 14) * 90.0
+  # one quad (gpu2d_image.wgsl maps its uv through the borders): uImg[9] its drawn borders, uImg[10]
+  # the source's as fractions of the image
+  let quads: Int = canvas.imageCommands.length / imageUniformFloats
+  let at: Int = imageUniformFloats - 8
+  let width: Float = canvas.imageCommands.copyAtDefault(index: at)
+  let height: Float = canvas.imageCommands.copyAtDefault(index: at + 1)
+  let sourceWidth: Float = canvas.imageCommands.copyAtDefault(index: at + 4) * 90.0
   log(
-    "scale {rounded(value: scale)}: {pieces} pieces, corner {rounded(value: width)} x {rounded(
+    "scale {rounded(value: scale)}: {quads} quad, borders {rounded(value: width)} x {rounded(
       value: height
     )}, sampling {rounded(value: sourceWidth)} source pixels"
   )

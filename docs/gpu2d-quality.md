@@ -71,3 +71,24 @@ The 2D canvas does not use MSAA: its pipelines draw one sample a pixel (`sampleC
 rounded box, a border, an image's corner and a glyph are antialiased in their shaders (by their
 distance to the edge). There is nothing to turn off on a low tier and nothing it costs on a high
 one. A 3D renderer over the canvas (lib/gpu) has its own sample count.
+
+## A nine-slice is one quad
+
+`canvasDrawImageKeyNineSlice` (lib/Gpu2dCanvasImage/Draw.rae) used to queue nine image quads, one
+per slice. The image shader smooths each quad's own box edges: at an edge the coverage is about
+0.5, rising over a pixel. So where two slices met, both were partly covered. Together that is
+about 0.75, and what was under the image showed through as a thin line. The slices' inner edges
+also fall between pixels. Game proto4's tab pills, the deck's suit tabs, a progress bar's fill
+and the match banner all showed it, on the Mac and on an iPhone.
+
+Since 0.4.188 a nine-slice is one quad. Its uniforms carry the borders as drawn (`uImg[9]`: left,
+top, right and bottom, in the quad's own units) and in the image (`uImg[10]`, as fractions of
+it). The fragment shader maps its position to the texture through them (`gpu2d_image.wgsl`
+`sliceAxis`): the borders keep their size and the middle stretches. Only the quad's outer edges
+are smoothed, as before, and there is no inner edge to seam. Any other image has all eight values
+0, which maps as before.
+
+`checks/gpu2dNineSlice` draws a white nine-slice over red at fractional positions, sizes and border
+scales. One pose has a box smaller than its borders, another a stage scaled by 0.83. Every pixel
+more than 1.5 pixels inside must be white. With nine quads the slice boundaries read green 142 to
+153 of 255; with one quad 255.

@@ -8,9 +8,11 @@
 // the last two are the rounded clip the box pass has always had (#1003),
 // written per draw from the clip active when the image was queued; the clip's
 // vec4 ends with the color change (hue turn in radians, brightness less 1;
-// 0, 0 none: Gpu2dCanvasImage canvasSetImageColor).
+// 0, 0 none: Gpu2dCanvasImage canvasSetImageColor). A nine-slice (canvasDrawImageKeyNineSlice) is
+// one quad: uImg[9] its drawn borders (left, top, right, bottom, in the quad's own units), uImg[10]
+// the source's (as fractions of the image); all 0 for any other image, which maps as before.
 @group(0) @binding(0) var<uniform> uXform: array<vec4<f32>, 2>;
-@group(0) @binding(1) var<uniform> uImg: array<vec4<f32>, 9>;
+@group(0) @binding(1) var<uniform> uImg: array<vec4<f32>, 11>;
 // The clip in its node's own frame (Gpu2dCanvasClip): the design offset from its origin
 // taken into the frame by the 2x2, then the rounded box there, so a turned or scaled
 // node's corners stay round and the smoothing (fwidth in that frame) is about a pixel
@@ -63,6 +65,17 @@ fn vs(@builtin(vertex_index) vi: u32) -> VsOut {
   o.posD = posDesign;
   return o;
 }
+// Where `t` (0..size along one axis of the quad) falls in the image (0..1), for a nine-slice whose
+// borders are d0, d1 drawn and s0, s1 in the image: the borders keep their size, the middle
+// stretches. One quad, so no edge inside it is smoothed and the slices cannot seam. With all four
+// 0 it is t / size, the plain mapping.
+fn sliceAxis(t: f32, size: f32, d0: f32, d1: f32, s0: f32, s1: f32) -> f32 {
+  let middle = max(size - d0 - d1, 0.0001);
+  let inFirst = t / max(d0, 0.0001) * s0;
+  let inLast = 1.0 - s1 + (t - (size - d1)) / max(d1, 0.0001) * s1;
+  let inMiddle = s0 + (t - d0) / middle * (1.0 - s0 - s1);
+  return select(select(inMiddle, inLast, t > size - d1), inFirst, t < d0);
+}
 fn sdRoundBox(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
   let q = abs(p) - b + vec2<f32>(r, r);
   return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - r;
@@ -89,6 +102,14 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
   // A tiled draw (params.z) repeats the source: uv beyond 1 wraps, which the
   // clamp sampler alone would not do (no mips, so the derivative seam is moot).
   var uv = in.uv;
+  // a nine-slice: the uv window's 0..1 through its borders (uImg[9], uImg[10])
+  let drawn = uImg[9];
+  let source = uImg[10];
+  let sliced = vec2<f32>(
+    sliceAxis(in.local.x, uImg[0].z, drawn.x, drawn.z, source.x, source.z),
+    sliceAxis(in.local.y, uImg[0].w, drawn.y, drawn.w, source.y, source.w));
+  let isSlice = drawn.x + drawn.y + drawn.z + drawn.w > 0.0;
+  uv = select(uv, uImg[3].xy + sliced * uImg[3].zw, isSlice);
   if (uImg[2].z > 0.5) { uv = fract(uv); }
   var texel = textureSample(tex, samp, uv);
   if (uImg[5].z != 0.0 || uImg[5].w != 0.0) {

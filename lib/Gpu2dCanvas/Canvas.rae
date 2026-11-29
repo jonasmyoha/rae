@@ -284,8 +284,9 @@ type Gpu2dCanvas {
 # drew nothing.
 const canvasManagerCapacity: Int = 16384
 
-# rect, tint, params, uv, clip rect, clip params (#1003) — see gpu2d_image.wgsl.
-const imageUniformFloats: Int = 36
+# rect, tint, params, uv, clip rect, clip params (#1003), the clip's frame, saturation and mask, the
+# mask's rect, a nine-slice's drawn and source borders — see gpu2d_image.wgsl.
+const imageUniformFloats: Int = 44
 
 # One box primitive = 6 x vec4 (std430): rect, radius, fill, border, params, grad.
 const boxPrimFloats: Int = 24
