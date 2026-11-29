@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.181, 2026-11-29: a dev build compiles its C on several cores
+
+- A dev build (`rae run --debug`, `--profile dev`) whose C is at least 2 MB compiles it in up to 8 files at once:
+  a shared header and parts, a function `static` unless another part calls it (compiler/src/c_split.c). 106's C
+  compile goes from 4.5 s to 1.4 s, 136's from 7.3 s to 2.2 s. Release builds stay one file, and the emitted C is
+  unchanged. `RAE_C_PARTS=1` builds one file; `RAE_BUILD_PROFILE=dev` makes dev the default profile
+  (docs/split-c-compile-experiment.md).
+
 ## 0.4.180, 2026-11-29: the JSON helpers find a field's struct by the decl index
 
 - The toJson/fromJson/default emitters found a field's struct by scanning every declaration of the program

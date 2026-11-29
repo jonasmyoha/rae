@@ -43,6 +43,7 @@
 #include "rae_format.h"
 #include "rae_version.h"
 #include "rae_deps.h"
+#include "c_split.h"
 #include "dir_listing.h"
 #include "import_case.h"
 #include "module_folder.h"
@@ -266,6 +267,17 @@ static bool g_sanitize_realtime = false;
 /* `#line N "file.rae"` in the generated C (c_lines.c): a dev build and a --sanitize build have
  * them, a release build only with --line-directives; RAE_LINE_DIRECTIVES=1 or 0 says so for any */
 static bool g_profile_dev = false;
+
+/* The profile when no flag names one: RAE_BUILD_PROFILE=dev makes it dev (a suite run with dev
+ * builds), anything else or nothing release */
+static int default_build_profile(void) {
+  const char* setting = getenv("RAE_BUILD_PROFILE");
+  if (setting && strcmp(setting, "dev") == 0) {
+    g_profile_dev = true;
+    return BUILD_PROFILE_DEV;
+  }
+  return BUILD_PROFILE_RELEASE;
+}
 static bool g_line_directives_flag = false;
 
 static bool line_directives_wanted(void) {
@@ -471,7 +483,7 @@ static bool parse_run_args(int argc, char** argv, RunOptions* opts) {
   // zero-config path below flipped it to Compiled, so passing an explicit file
   // (`rae watch main.rae`) silently used the frozen VM.
   opts->target = BUILD_TARGET_COMPILED;
-  opts->profile = BUILD_PROFILE_RELEASE;
+  opts->profile = default_build_profile();
   opts->no_implicit = false;
   opts->zero_config = false;
   opts->app_argc = 0;
@@ -522,6 +534,7 @@ static bool parse_run_args(int argc, char** argv, RunOptions* opts) {
     // `--release` / `--debug` aliases mirror the common convention.
     if (strcmp(arg, "--release") == 0) {
       opts->profile = BUILD_PROFILE_RELEASE;
+      g_profile_dev = false;
       i += 1;
       continue;
     }
@@ -542,6 +555,7 @@ static bool parse_run_args(int argc, char** argv, RunOptions* opts) {
         opts->profile = BUILD_PROFILE_DEV;
       } else if (strcmp(value, "release") == 0) {
         opts->profile = BUILD_PROFILE_RELEASE;
+        g_profile_dev = false;
       } else {
         fprintf(stderr, "error: unknown profile '%s' (expected dev|release)\n", value);
         return false;
@@ -645,7 +659,7 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
   opts->project_path = NULL;
   opts->emit_c = false;
   opts->target = BUILD_TARGET_COMPILED;
-  opts->profile = BUILD_PROFILE_RELEASE;
+  opts->profile = default_build_profile();
   opts->no_implicit = false;
 
   const char* entry_from_flag = NULL;
@@ -769,6 +783,7 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
         opts->profile = BUILD_PROFILE_DEV;
       } else if (strcmp(value, "release") == 0) {
         opts->profile = BUILD_PROFILE_RELEASE;
+        g_profile_dev = false;
       } else {
         fprintf(stderr, "error: unknown profile '%s' (expected dev|release)\n", value);
         return false;
@@ -3354,13 +3369,59 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
     fprintf(stderr, "error: failed to compile the C runtime (%s/rae_runtime.c)\n", runtime_dir);
     return false;
   }
-  char cmd[PATH_MAX * 6];
+  /* A dev build's C in several files, compiled at once (c_split.c): the program's own C is then
+   * the parts' objects */
+  static char split_paths[C_SPLIT_MAX_PARTS][PATH_MAX];
+  int split_parts = g_sanitize_realtime ? 1 : c_split_parts_for(c_path, profile == BUILD_PROFILE_DEV);
+  long long split_started_ms = rae_now_ms();
+  if (split_parts > 1) split_parts = c_split_write(c_path, runtime_dir, split_parts, split_paths);
+  long long split_written_ms = rae_now_ms();
+  char program_inputs[PATH_MAX * (C_SPLIT_MAX_PARTS + 1)];
+  snprintf(program_inputs, sizeof program_inputs, "%s", c_path);
+  if (split_parts > 1) {
+    static char part_commands[C_SPLIT_MAX_PARTS][PATH_MAX * 6];
+    const char* commands[C_SPLIT_MAX_PARTS];
+    size_t used = 0;
+    program_inputs[0] = '\0';
+    for (int k = 0; k < split_parts; k++) {
+      snprintf(part_commands[k], sizeof part_commands[k],
+               "%s -std=c11 %s%s%s %s %s %s %s -I%s %s%s %s %s %s -c %s -o %s.o",
+               c_compiler, opt_flags, g_float4_scalar ? " -DRAE_FLOAT4_SCALAR" : "", cpu_flags, extra_cflags,
+               program_warnings, sdl3_flags, wgpu_flags, runtime_dir, system_flags, network_flags, box3d_flags,
+               package_flags, wamr_flags, split_paths[k], split_paths[k]);
+      commands[k] = part_commands[k];
+      used += (size_t)snprintf(program_inputs + used, sizeof program_inputs - used, "%s%s.o", k ? " " : "",
+                               split_paths[k]);
+    }
+    bool compiled = c_split_run_all(commands, split_parts);
+    split_written_ms = rae_now_ms() - split_written_ms;
+    if (!compiled) {
+      progress_end(false);
+      c_split_remove(c_path, split_parts);
+      fprintf(stderr, "error: failed to compile C output\n");
+      return false;
+    }
+  }
+  char cmd[PATH_MAX * (C_SPLIT_MAX_PARTS + 8)];
   snprintf(cmd, sizeof(cmd), "%s -std=c11 %s%s%s %s %s %s %s -I%s %s%s %s %s%s %s %s %s%s -o %s",
            c_compiler, opt_flags, g_float4_scalar ? " -DRAE_FLOAT4_SCALAR" : "", cpu_flags, extra_cflags, program_warnings, sdl3_flags, wgpu_flags, runtime_dir,
-           system_flags, network_flags, c_path, runtime_object, extra_c_files, box3d_flags, package_flags, wamr_flags,
+           system_flags, network_flags, program_inputs, runtime_object, extra_c_files, box3d_flags, package_flags, wamr_flags,
            system_libraries, out_bin);
 
+  long long link_started_ms = rae_now_ms();
   int cc_rc = system(cmd);
+  long long linked_ms = rae_now_ms();
+  /* (compiled and linked in one command, clang writes the .dSYM itself; from objects it is made here,
+   * before the objects that hold the debug information go) */
+  if (cc_rc == 0 && split_parts > 1) c_split_debug_info(out_bin);
+  if (split_parts > 1) {
+    if (!getenv("RAE_C_SPLIT_KEEP")) c_split_remove(c_path, split_parts);
+    /* RAE_BUILD_TIME: where the split build's time went */
+    if (getenv("RAE_BUILD_TIME"))
+      fprintf(stderr, "@@RAE_C_SPLIT@@ parts=%d split_ms=%lld compile_ms=%lld link_ms=%lld debug_info_ms=%lld\n",
+              split_parts, link_started_ms - split_started_ms - split_written_ms, split_written_ms,
+              linked_ms - link_started_ms, rae_now_ms() - linked_ms);
+  }
   progress_end(cc_rc == 0);
   if (cc_rc != 0) {
     fprintf(stderr, "error: failed to compile C output\n");

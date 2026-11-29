@@ -1,0 +1,27 @@
+/* The generated C of a dev build in several files, compiled in parallel (c_split.c) */
+#ifndef RAE_C_SPLIT_H
+#define RAE_C_SPLIT_H
+
+#include <limits.h>
+#include <stdbool.h>
+
+#define C_SPLIT_MAX_PARTS 16
+
+/* How many parts the C at `c_path` is compiled in: 1 (one file) unless a dev build's C is at least
+ * RAE_C_SPLIT_MIN_BYTES (default 2 000 000) long; then RAE_C_PARTS, default the cores, at most 8 */
+int c_split_parts_for(const char* c_path, bool dev);
+
+/* Writes <c_path>.h and the parts <c_path>.<k>.c (k < parts) beside the C file, the part paths into
+ * `paths`; the number of parts, 0 when it could not */
+int c_split_write(const char* c_path, const char* runtime_dir, int parts, char paths[][PATH_MAX]);
+
+/* Runs the shell commands at once (one process each); true when every one succeeded */
+bool c_split_run_all(const char* const* commands, int count);
+
+/* The .dSYM beside a binary linked from objects (on Apple; elsewhere the binary holds it) */
+void c_split_debug_info(const char* binary);
+
+/* Removes the header, the parts and their objects */
+void c_split_remove(const char* c_path, int parts);
+
+#endif

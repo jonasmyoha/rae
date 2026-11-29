@@ -1,5 +1,7 @@
 # Compiling the generated C in several files: an experiment
 
+**Dev builds do it since 0.4.181** (see "In the compiler" at the end); release builds stay one file.
+
 A program's C is one file, so the C compiler uses one core. This experiment (2026-11-29, Rae
 0.4.180, a 10-core Mac) split the C of 106_mobile_ui (294 097 lines) and 136_walker_character
 (454 990 lines) into 2, 4 and 8 files, and into one file per module. It compiled the files in
@@ -160,3 +162,59 @@ file changes.
 - **Files that follow modules** pay off only with a precompiled header (or modules grouped into a
   few dozen files) and an emit that leaves other modules' C unchanged. That comes after the dev
   split.
+
+## In the compiler (dev builds, 0.4.181)
+
+A dev build (`rae run --debug`, `--profile dev`) whose C is at least 2 MB is compiled in several
+files (`compiler/src/c_split.c`, called from `gcc_link_c_to_binary`). The backend still writes one C
+file: it is the input of the split and of the link step's include checks. Beside it the split writes
+`<c>.h` and `<c>.<k>.c`. The parts are compiled at once, one process each, then linked with the
+runtime object. `dsymutil` writes the `.dSYM` from the objects before they are deleted: clang did
+that itself when it compiled and linked in one command.
+
+- What stays in the header, `static`:
+  - a body inside a preprocessor conditional;
+  - an `inline` body;
+  - a `static` body written on one line. These are the `rae_text_*` and `rae_str_<width>_value`
+    wrappers that the runtime header's macros call, some by names built with token pasting, so
+    every part needs its own copy.
+- A moved function loses `static` when another part, the header or a runtime header names it, and so
+  do its prototypes. Otherwise it keeps `static`.
+- A body that nothing emitted reaches is left out. The roots are the functions that are not `static`,
+  what stays in the header, and the runtime headers. One file does the same: the C compiler does not
+  emit an unused `static` function, even at -O0. That matters for more than time. An unused function
+  may call a runtime function that this program does not link (`rae_ext_Gpu2d_setWindowIcon`), and
+  compiled in a part of its own that would be an undefined symbol.
+- A runtime header counts as defining only `static` functions when every head says `static` or
+  `inline`, directly or through a macro of the header or of `rae_runtime.h` (`RAE_F4_INLINE`).
+- A runtime header that defines a function that is not `static` (`runtime_emoji.h`, the Apple shims)
+  is included by part 0 only.
+- The parts are balanced by size, largest body first into the least filled part. At -O0 size is
+  cost: 136's 8 parts compiled in 2.17 to 2.47 s each, all at once. The -O2 imbalance above (13 s
+  for the JSON helpers' part) does not show at -O0. Inside a part the bodies keep their file order,
+  so the same C gives the same parts.
+- Settings:
+  - `RAE_C_PARTS=<n>` sets the number of parts (default the cores, at most 8; `1` builds one file);
+  - `RAE_C_SPLIT_MIN_BYTES=<n>` sets the size from which the C is split (default 2 000 000);
+  - `RAE_C_SPLIT_KEEP=1` leaves the parts beside the C file;
+  - `RAE_BUILD_TIME=1` prints `@@RAE_C_SPLIT@@ parts= split_ms= compile_ms= link_ms= debug_info_ms=`;
+  - `RAE_BUILD_PROFILE=dev` makes dev the profile when no flag names one (how the suite was run
+    with dev builds).
+
+Measured with `rae run --debug`, machine load 5 to 8, two runs each:
+
+| | one file | 8 parts | of which split / compile / link / .dSYM |
+|---|---|---|---|
+| 106_mobile_ui | 4.63 s, 4.51 s | 1.43 s, 1.42 s | 0.12 / 0.96 / 0.12 / 0.23 s |
+| 136_walker_character | 7.25 s, 7.26 s | 2.22 s, 2.20 s | 0.20 / 1.56 / 0.12 / 0.32 s |
+
+The programs print the same as one file. lldb sets breakpoints by Rae file and line (a generic
+instance, a loop, `main`), steps by Rae statement and shows the locals in a split build.
+
+Checks:
+
+- **The suite with every case a split dev build** (`RAE_BUILD_PROFILE=dev RAE_C_SPLIT_MIN_BYTES=0`):
+  1430 passed, 1 failed. The failure is `998_box3d_c_boxstack`, which fails as a one-file dev build
+  too. Without `-DNDEBUG`, Box3D's `B3_ASSERT` calls `b3InternalAssert`, which the release-built
+  library does not have.
+- **The normal suite:** 1592 passed, 0 failed.
