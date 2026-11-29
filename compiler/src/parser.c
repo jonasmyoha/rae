@@ -612,6 +612,10 @@ static AstParam* parse_param(Parser* parser, bool* out_is_type_param) {
   AstParam* param = parser_alloc(parser, sizeof(AstParam));
   param->name = parser_copy_str(parser, name->lexeme);
   param->type = parse_type_ref(parser);
+  param->default_value = NULL;
+  if (parser_match(parser, TOK_ASSIGN)) {
+    param->default_value = parse_expression(parser);
+  }
   param->next = NULL;
   return param;
 }

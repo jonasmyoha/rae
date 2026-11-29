@@ -1,0 +1,85 @@
+# Default parameter values (docs/default-parameters.md): a call leaves out a parameter that has a
+# default, and the arguments it gives stay in the parameters' order. Plain, receiver,
+# module-qualified and generic calls; literals, -1, an enum case, a constant (and arithmetic on
+# one), a struct literal, `none` and an `own String`.
+import Shapes
+
+const defaultCount: Int = 3
+
+enum Mode { fast, careful }
+
+type Box {
+  w: Int = 1
+  h: Int = 2
+}
+
+type Counter {
+  total: Int
+}
+
+func load(prefix: view String, facesOnly: view Bool = false) ret Int {
+  log("load {prefix} facesOnly={facesOnly}")
+  ret 1
+}
+
+func repeat(
+  text: view String
+  count: view Int = defaultCount * 2
+  mode: view Mode = Mode.fast
+  box: view Box = {}
+) {
+  log("repeat {text} count={count} fast={mode is Mode.fast} box={box.w}x{box.h}")
+}
+
+func pick(value: view Int = -1, label: view String = "none") {
+  log("pick {value} {label}")
+}
+
+func bump(this: mod Counter, by: view Int = 1) {
+  this.total = this.total + by
+}
+
+func sumFrom(this: view List(Int), start: view Int = 0, scale: view Int = 1) ret Int {
+  var total: Int = start
+  loop let item: Int in this {
+    total = total + item * scale
+  }
+  ret total
+}
+
+func label(text: own String = "default") ret String {
+  ret "[{text}]"
+}
+
+func wrap(T: type, items: view List(T)) ret Int {
+  ret total(T, items: items)
+}
+
+func main() {
+  let a: Int = load(prefix: "match.")
+  let b: Int = load(prefix: "match.", facesOnly: true)
+  repeat(text: "x")
+  repeat(text: "y", mode: Mode.careful)
+  repeat(text: "z", count: 1, box: { w: 5 })
+  repeat(text: "w", box: {})
+  pick()
+  pick(label: "only label")
+  pick(value: 7)
+  var counter: Counter = { total: 0 }
+  counter.bump()
+  counter.bump(by: 10)
+  log("total {counter.total} {a + b}")
+  let items: List(Int) = { 1, 2, 3 }
+  log("{items.sumFrom()} {items.sumFrom(scale: 10)} {items.sumFrom(start: 100, scale: 2)}")
+  log(label())
+  let mine: String = "given"
+  log(label(text: mine))
+  # a local named like the constant a default names: the default is still the constant
+  let sides: Int = 99
+  log(Shapes.describe(name: "square"))
+  log(Shapes.describe(name: "tri", count: 3, note: "pointy"))
+  log(Shapes.describe(name: "big", frame: { w: 1 }))
+  log(
+    "{total(Int, items: items)} {total(Int, items: items, start: 0)} {wrap(Int, items: items)} {sides}"
+  )
+}

@@ -2098,6 +2098,13 @@ bool emit_call_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out) {
                     a->value->kind == AST_EXPR_INTERP ||
                     a->value->kind == AST_EXPR_MATCH ||
                     a->value->kind == AST_EXPR_OBJECT ||
+                    /* `{ }` where a struct is expected: that struct's literal (c_expr.c) */
+                    (a->value->kind == AST_EXPR_COLLECTION_LITERAL && !a->value->as.collection.type
+                     && !a->value->as.collection.elements && p && p->type
+                     && !str_eq_cstr(get_base_type_name(p->type), "List")
+                     && !str_eq_cstr(get_base_type_name(p->type), "Array")
+                     && !str_eq_cstr(get_base_type_name(p->type), "Buffer")
+                     && find_type_decl(ctx, ctx->module, get_base_type_name(p->type))) ||
                     member_of_rvalue_call);
             if (needs_box) {   /* c_emit_any copies */
                 wrap_deep_copy_arg = false;

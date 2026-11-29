@@ -38,6 +38,10 @@ static void params_oneline(PrettyPrinter* pp, const void* items) {
     pp_write_str(pp, current->name);
     pp_write(pp, ": ");
     pp_write_type(pp, current->type);
+    if (current->default_value) {
+      pp_write(pp, " = ");
+      pp_expr(pp, current->default_value);
+    }
     first = false;
     current = current->next;
   }
@@ -57,6 +61,10 @@ static void params_vertical(PrettyPrinter* pp, const void* items) {
     pp_write_str(pp, current->name);
     pp_write(pp, ": ");
     pp_write_type(pp, current->type);
+    if (current->default_value) {
+      pp_write(pp, " = ");
+      pp_expr(pp, current->default_value);
+    }
     if (current->type) pp_flush_trailing_comment(pp, current->type->line, lines_before);
     pp_newline(pp);
     current = current->next;

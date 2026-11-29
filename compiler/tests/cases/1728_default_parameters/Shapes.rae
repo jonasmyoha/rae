@@ -1,0 +1,25 @@
+# The module of case 1728: defaults that name this module's constant and type, and a generic
+# function with one
+const sides: Int = 4
+
+type Frame {
+  w: Int = 10
+  h: Int = 20
+}
+
+func describe(
+  name: own String
+  count: view Int = sides
+  frame: view Frame = {}
+  note: opt view String = none
+) ret String {
+  var text: String = "{name} {count} {frame.w}x{frame.h}"
+  if let given: view String = note {
+    text = "{text} ({given})"
+  }
+  ret text
+}
+
+func total(T: type, items: view List(T), start: view Int = 100) ret Int {
+  ret start + items.length
+}

@@ -1,0 +1,9 @@
+tests/cases/1729_default_parameter_errors/Main.rae:12:36: parameter 'counter' is 'mod', so it cannot have a default: a 'mod' argument is a place the caller gives; only a 'view', 'copy' or 'own' parameter can have one
+    12 | func badMod(counter: mod Counter = {}) {
+       |                                    ^~~~
+tests/cases/1729_default_parameter_errors/Main.rae:15:35: the default of parameter 'value' must be a compile-time value: a literal, 'none', an enum case, a constant, arithmetic on them, or a struct or list literal of them
+    15 | func badCall(value: view Int = now()) {
+       |                                   ^~~~
+tests/cases/1729_default_parameter_errors/Main.rae:18:1: 'load' at line 22 takes the same named arguments as this 'load' with its default for 'facesOnly' left out, so a call could mean either; remove that overload (the default covers it) or the default
+    18 | func load(prefix: view String, facesOnly: view Bool = false) ret Int {
+       | ^~~~

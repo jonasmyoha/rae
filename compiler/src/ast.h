@@ -83,6 +83,9 @@ typedef struct AstProperty {
 typedef struct AstParam {
   Str name;
   AstTypeRef* type;
+  /* `name: view Bool = false`: what a call that leaves the parameter out passes
+   * (docs/default-parameters.md); sema writes it into such a call */
+  AstExpr* default_value;
   struct AstParam* next;
 } AstParam;
 

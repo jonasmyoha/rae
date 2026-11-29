@@ -637,6 +637,17 @@ func move(p: mod Point)       # mutable reference
 func update(p: copy Point)    # passed by value (an owned copy)
 ```
 
+#### 5.1.2 Default parameter values
+
+A `view`, `copy` or `own` parameter may have a default, written after its type:
+`func load(prefix: view String, facesOnly: view Bool = false)`. A call may leave out
+any parameter that has one; the arguments it gives keep the parameters' order, so
+`load(prefix: "x")` and `load(prefix: "x", facesOnly: true)` are the two spellings.
+The default is a compile-time value (a literal, `none`, an enum case, a constant,
+arithmetic on them, a struct or list literal of them), the same at every call. A
+`mod` parameter has none, and an overload that a call could mean as well as a
+function with its defaults left out is an error (`docs/default-parameters.md`).
+
 ### 5.2 Indexing
 
 * `[]` is reserved **exclusively for indexing**.

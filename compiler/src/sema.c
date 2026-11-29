@@ -3208,6 +3208,7 @@ static AstDecl* resolve_qualified_function(CompilerContext* ctx, AstModule* modu
 }
 
 static void sema_analyze_decl_inner(CompilerContext* ctx, AstModule* module, SymbolTable* symbols, AstDecl* decl);
+static void sema_check_default_types(CompilerContext* ctx, AstModule* module, SymbolTable* symbols, AstDecl* decl);
 
 /* Only a function is called (#52838683): `x(1.0)` with a `let x: Float`, or
  * `(a + b)(c)`, is refused here, naming the value's type, instead of reaching
@@ -3710,6 +3711,8 @@ static void sema_analyze_decl_inner(CompilerContext* ctx, AstModule* module, Sym
             // function later changes to a non-primitive type.
             if (!decl->as.func_decl.is_extern) {
                 sema_check_lifecycle_decl(ctx, module, symbols, decl);
+                /* a default is of its parameter's type, where it is written (sema_defaults.inc) */
+                if (!decl->as.func_decl.specialization_args) sema_check_default_types(ctx, module, symbols, decl);
                 // After merge + generic specialization, module->file_path
                 // is whichever file was merged last — not the file the
                 // decl actually came from. Prefer decl->origin_file when
@@ -8870,6 +8873,10 @@ static bool sema_yields_to_method(SymbolTable* symbols, const AstDecl* decl, con
     return false;
 }
 
+/* Set once a function of the program has a default parameter (sema_defaults.inc) */
+static bool s_any_param_defaults = false;
+#include "sema_defaults.inc"
+
 static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, SymbolTable* symbols, AstExpr* expr, bool is_value_pos) {
     if (!expr) return;
     switch (expr->kind) {
@@ -9123,6 +9130,13 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
         case AST_EXPR_CALL: {
             if (expr->is_written_out) {  /* a type, not a call */
                 expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols, sema_type_ref_of_expr(ctx, expr));
+                break;
+            }
+            /* `load(prefix: x)` of `load(prefix:, facesOnly: = false)`: the defaults written in */
+            if (expr->as.call.callee && expr->as.call.callee->kind == AST_EXPR_IDENT
+                && !sema_fill_defaults(ctx, module, symbols, expr->as.call.callee->as.ident, &expr->as.call.args,
+                                       SEMA_DEFAULT_PLAIN, sema_default_bare_candidate, NULL, expr->line, expr->column)) {
+                expr->resolved_type = type_get_void(ctx->type_registry);
                 break;
             }
             // #960: `enumFromName(E, name: s)` — compile-time plain function, one
@@ -9953,6 +9967,11 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                 }
                 if (modname.data) {
                 Str fname = expr->as.method_call.method_name;
+                if (!sema_fill_defaults(ctx, module, symbols, fname, &expr->as.method_call.args, SEMA_DEFAULT_PLAIN,
+                                        sema_default_module_candidate, &modname, expr->line, expr->column)) {
+                    expr->resolved_type = type_get_void(ctx->type_registry);
+                    break;
+                }
                 AstCallArg* qargs = expr->as.method_call.args;
                 AstTypeRef* qgen = expr->as.method_call.generic_args;
                 // Analyze args first so the resolver can use their types.
@@ -10112,6 +10131,16 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
             // for the resolution below / the backend.
             sema_analyze_expr(ctx, module, symbols, expr->as.method_call.object, false);
             sema_report_bad_receiver(ctx, module, symbols, expr->as.method_call.object);
+            if (expr->as.method_call.object->resolved_type) {
+                TypeInfo* receiver = expr->as.method_call.object->resolved_type;
+                if (receiver->kind == TYPE_REF) receiver = receiver->as.ref.base;
+                if (!sema_fill_defaults(ctx, module, symbols, expr->as.method_call.method_name, &expr->as.method_call.args,
+                                        SEMA_DEFAULT_RECEIVER, sema_default_receiver_candidate, receiver,
+                                        expr->line, expr->column)) {
+                    expr->resolved_type = type_get_void(ctx->type_registry);
+                    break;
+                }
+            }
             AstCallArg* marg = expr->as.method_call.args;
             while (marg) { sema_analyze_expr(ctx, module, symbols, marg->value, true); marg = marg->next; }
             if (sema_binary_method(ctx, module, symbols, expr)) break;
@@ -12431,6 +12460,7 @@ bool sema_analyze_module(CompilerContext* ctx, AstModule* module) {
         d = d->next;
     }
     sema_report_duplicate_functions(ctx, module, &symbols);
+    sema_check_param_defaults(ctx, module, &symbols);
     /* Check each original generic body once, including bodies reached only
      * through ComponentTable(any) field bindings. Stop before specialization
      * so the same lexical error is not repeated for every concrete type. */

@@ -1,0 +1,28 @@
+# The declarations a default parameter value refuses (docs/default-parameters.md): a default on a
+# `mod` parameter, one that is not a compile-time value, one of the wrong type, and an overload
+# that a call could mean as well as a function with its default left out.
+type Counter {
+  total: Int
+}
+
+func now() ret Int {
+  ret 3
+}
+
+func badMod(counter: mod Counter = {}) {
+}
+
+func badCall(value: view Int = now()) {
+}
+
+func load(prefix: view String, facesOnly: view Bool = false) ret Int {
+  ret 1
+}
+
+func load(prefix: view String) ret Int {
+  ret 2
+}
+
+func main() {
+  let count: Int = load(prefix: "a", facesOnly: true)
+}

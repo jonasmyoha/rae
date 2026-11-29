@@ -1,6 +1,7 @@
 # Why Rae has no default parameter values: a report
 
-Asked 2026-11-29. Status: a report and a proposal; nothing changed in the language.
+Asked 2026-11-29. Status: approved the same day and built in 0.4.189, with these rules; the language
+doc is `docs/default-parameters.md`.
 
 ## What happened in the game
 
@@ -118,7 +119,7 @@ func loadTextures(canvas: mod Gpu2dCanvas, prefix: view String) ret Int {
 }
 ```
 
-## Decision needed
+## Decision
 
-Adding default parameters is new syntax, which needs your approval (AGENTS.md). If you agree, the
-work is one queue task: "default parameter values", with the rules above.
+Approved on 2026-11-29 and built in 0.4.189 (`docs/default-parameters.md`). A generic parameter's
+default does not take `T.default()` yet.

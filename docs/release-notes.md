@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.189, 2026-11-29: default parameter values
+
+- A `view`, `copy` or `own` parameter may have a default, a compile-time value written after its type:
+  `func load(prefix: view String, facesOnly: view Bool = false)`. A call may leave out any parameter that has
+  one, and the arguments it gives keep the parameters' order. Sema writes the left-out defaults into the call,
+  so the C is the same as for the full call. A `mod` parameter has none, a default that is not a compile-time
+  value or not of the parameter's type is an error at the declaration, and so is an overload that a call could
+  mean as well as the defaulted function (docs/default-parameters.md, spec/rae.md §5.1.2).
+- An empty `{ }` passed to a `view` parameter of a struct type compiles (it emitted `(T){(T){...}}`).
+
 ## 0.4.188, 2026-11-29: a nine-slice draws without seams
 
 - `canvasDrawImageKeyNineSlice` (and so a Sprite's `nineSlice`) draws one quad whose shader maps its uv through the
