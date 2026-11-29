@@ -3372,9 +3372,25 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
   /* A dev build's C in several files, compiled at once (c_split.c): the program's own C is then
    * the parts' objects */
   static char split_paths[C_SPLIT_MAX_PARTS][PATH_MAX];
-  int split_parts = g_sanitize_realtime ? 1 : c_split_parts_for(c_path, profile == BUILD_PROFILE_DEV);
+  /* A release build is split too when the C compiler is clang (ThinLTO): the parts are made for it
+   * and the link takes the release inline threshold and a larger import limit, so the program runs
+   * as fast as from one file (docs/split-c-compile-experiment.md). RAE_C_THIN_LTO=0 keeps one file. */
+  bool dev_split = profile == BUILD_PROFILE_DEV;
+  const char* thin_setting = getenv("RAE_C_THIN_LTO");
+#ifdef __clang__
+  bool thin_lto = !dev_split && !(thin_setting && strcmp(thin_setting, "0") == 0);
+#else
+  bool thin_lto = false;
+  (void)thin_setting;
+#endif
+  int split_parts = g_sanitize_realtime ? 1 : c_split_parts_for(c_path, dev_split, thin_lto);
   long long split_started_ms = rae_now_ms();
-  if (split_parts > 1) split_parts = c_split_write(c_path, runtime_dir, split_parts, false, split_paths);
+  if (split_parts > 1) split_parts = c_split_write(c_path, runtime_dir, split_parts, thin_lto, split_paths);
+  if (split_parts <= 1) thin_lto = false;
+  const char* lto_compile = thin_lto ? " -flto=thin" : "";
+  const char* lto_link = thin_lto
+      ? " -flto=thin -Wl,-mllvm,-inline-threshold=400 -Wl,-mllvm,-import-instr-limit=400"
+      : "";
   long long split_written_ms = rae_now_ms();
   char program_inputs[PATH_MAX * (C_SPLIT_MAX_PARTS + 1)];
   snprintf(program_inputs, sizeof program_inputs, "%s", c_path);
@@ -3385,8 +3401,8 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
     program_inputs[0] = '\0';
     for (int k = 0; k < split_parts; k++) {
       snprintf(part_commands[k], sizeof part_commands[k],
-               "%s -std=c11 %s%s%s %s %s %s %s -I%s %s%s %s %s %s -c %s -o %s.o",
-               c_compiler, opt_flags, g_float4_scalar ? " -DRAE_FLOAT4_SCALAR" : "", cpu_flags, extra_cflags,
+               "%s -std=c11 %s%s%s%s %s %s %s %s -I%s %s%s %s %s %s -c %s -o %s.o",
+               c_compiler, opt_flags, lto_compile, g_float4_scalar ? " -DRAE_FLOAT4_SCALAR" : "", cpu_flags, extra_cflags,
                program_warnings, sdl3_flags, wgpu_flags, runtime_dir, system_flags, network_flags, box3d_flags,
                package_flags, wamr_flags, split_paths[k], split_paths[k]);
       commands[k] = part_commands[k];
@@ -3403,8 +3419,8 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
     }
   }
   char cmd[PATH_MAX * (C_SPLIT_MAX_PARTS + 8)];
-  snprintf(cmd, sizeof(cmd), "%s -std=c11 %s%s%s %s %s %s %s -I%s %s%s %s %s%s %s %s %s%s -o %s",
-           c_compiler, opt_flags, g_float4_scalar ? " -DRAE_FLOAT4_SCALAR" : "", cpu_flags, extra_cflags, program_warnings, sdl3_flags, wgpu_flags, runtime_dir,
+  snprintf(cmd, sizeof(cmd), "%s -std=c11 %s%s%s%s %s %s %s %s -I%s %s%s %s %s%s %s %s %s%s -o %s",
+           c_compiler, opt_flags, lto_link, g_float4_scalar ? " -DRAE_FLOAT4_SCALAR" : "", cpu_flags, extra_cflags, program_warnings, sdl3_flags, wgpu_flags, runtime_dir,
            system_flags, network_flags, program_inputs, runtime_object, extra_c_files, box3d_flags, package_flags, wamr_flags,
            system_libraries, out_bin);
 
@@ -3413,7 +3429,7 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
   long long linked_ms = rae_now_ms();
   /* (compiled and linked in one command, clang writes the .dSYM itself; from objects it is made here,
    * before the objects that hold the debug information go) */
-  if (cc_rc == 0 && split_parts > 1) c_split_debug_info(out_bin);
+  if (cc_rc == 0 && split_parts > 1 && dev_split) c_split_debug_info(out_bin);
   if (split_parts > 1) {
     if (!getenv("RAE_C_SPLIT_KEEP")) c_split_remove(c_path, split_parts);
     /* RAE_BUILD_TIME: where the split build's time went */

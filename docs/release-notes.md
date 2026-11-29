@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.183, 2026-11-29: a release build compiles its C on several cores too
+
+- A release build (`rae run`, `rae build`) whose C is at least 2 MB is compiled in up to 8 files with ThinLTO
+  when the C compiler is clang. The parts are made so ThinLTO inlines across them as one file does
+  (docs/split-c-compile-experiment.md). 106: 23.1 s -> 9.1 s, 136: 35.7 s -> 17.6 s. The program runs as fast:
+  the physics benchmark is within 2.2 % per scene, and 136's frame CPU is 4.10 ms either way.
+  `RAE_C_THIN_LTO=0` keeps one file.
+
 ## 0.4.182, 2026-11-29: a dev build of a Box3D program links
 
 - `rae run --debug` of a program that imports box3d failed to link: without `-DNDEBUG`, Box3D's inline `B3_ASSERT`

@@ -1,6 +1,7 @@
 # Compiling the generated C in several files: an experiment
 
-**Dev builds do it since 0.4.181** (see "In the compiler" at the end); release builds stay one file.
+**Dev builds do it since 0.4.181, release builds with ThinLTO since 0.4.183** (see "In the compiler" and
+"Release builds" at the end).
 
 A program's C is one file, so the C compiler uses one core. This experiment (2026-11-29, Rae
 0.4.180, a 10-core Mac) split the C of 106_mobile_ui (294 097 lines) and 136_walker_character
@@ -267,3 +268,35 @@ Other things tried:
 
 Dev builds keep `for_lto = false`, since -O0 inlines nothing. The release build in parts is the next
 step ([build time: release builds in several files with ThinLTO]).
+
+## Release builds (0.4.183)
+
+A release build whose C is at least 2 MB is split too when the C compiler is clang. The parts are
+made with `for_lto = true` and compiled with `-flto=thin`. The link takes `-flto=thin
+-Wl,-mllvm,-inline-threshold=400 -Wl,-mllvm,-import-instr-limit=400`. `RAE_C_THIN_LTO=0` keeps one
+file. A release build has no `-g`, so there is no `.dSYM` to write. With gcc a release build stays
+one file, because gcc has no ThinLTO.
+
+Measured with `rae run` (machine load 5 to 8), one file (`RAE_C_THIN_LTO=0`) against 8 parts:
+
+| | one file | 8 parts, ThinLTO | of which split / compile / link |
+|---|---|---|---|
+| 106_mobile_ui, C compile and link | 23.1 s | 9.1 s | 0.12 / 2.8 / 6.2 s |
+| 136_walker_character | 35.7 s | 17.6 s | 0.20 / 5.7 / 11.7 s |
+| benchmarks/physics/rae | 6.2 s | 3.0 s | 0.04 / 0.9 / 2.1 s |
+
+The program runs as fast as from one file:
+
+- **Physics**, ms per step, best of 3, checksums equal:
+
+  | | large_pyramid | many_pyramids | joint_grid | convex_pile | rain |
+  |---|---|---|---|---|---|
+  | one file | 12.60 | 25.12 | 14.04 | 16.86 | 6.04 |
+  | 8 parts | +0.3 % | −1.6 % | +2.2 % | +0.1 % | +0.9 % |
+
+- **136's frame CPU** (`RAE_FRAME_TIMING`, 600 headless frames, best 120-frame average of 3 runs):
+  4.10 ms both ways.
+- **106**, 600 headless frames: 2.82 and 2.83 s user as one file, 2.74 and 2.80 s as parts.
+- The binaries are smaller: the physics program is 626 KB against 875 KB.
+
+The ThinLTO link is now the longest step: 6 to 12 s, against 1 to 6 s for the parts.

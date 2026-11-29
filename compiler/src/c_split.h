@@ -8,9 +8,10 @@
 
 #define C_SPLIT_MAX_PARTS 16
 
-/* How many parts the C at `c_path` is compiled in: 1 (one file) unless a dev build's C is at least
- * RAE_C_SPLIT_MIN_BYTES (default 2 000 000) long; then RAE_C_PARTS, default the cores, at most 8 */
-int c_split_parts_for(const char* c_path, bool dev);
+/* How many parts the C at `c_path` is compiled in: 1 (one file) unless it is a dev build's C, or a
+ * release build's that can use ThinLTO (`thin_lto`), at least RAE_C_SPLIT_MIN_BYTES (default
+ * 2 000 000) long; then RAE_C_PARTS, default the cores, at most 8 */
+int c_split_parts_for(const char* c_path, bool dev, bool thin_lto);
 
 /* Writes <c_path>.h and the parts <c_path>.<k>.c (k < parts) beside the C file, the part paths into
  * `paths`; the number of parts, 0 when it could not. `for_lto`: the parts are made for ThinLTO,

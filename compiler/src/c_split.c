@@ -670,8 +670,8 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool f
   return ok ? parts : 0;
 }
 
-int c_split_parts_for(const char* c_path, bool dev) {
-  if (!dev) return 1;
+int c_split_parts_for(const char* c_path, bool dev, bool thin_lto) {
+  if (!dev && !thin_lto) return 1;
   long min_bytes = 2000000;
   const char* min_env = getenv("RAE_C_SPLIT_MIN_BYTES");
   if (min_env && *min_env) min_bytes = atol(min_env);
