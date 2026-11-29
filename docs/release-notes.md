@@ -4,6 +4,12 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.195, 2026-11-29: lib's forwarders that were only a default, merged (Sky)
+
+- `lib/Sky.rae`: `sunDirForHour`, `sunHeightForHour`, `sunHeightSignedForHour`, `daylightFactorForHour` and
+  `sunColorForHour` take `latitudeDeg: view Float = 0.0`; their `...ForHourAt` twins, which only passed a
+  latitude, are gone. Write `sunDirForHour(hour: h, latitudeDeg: 60.0)` for `sunDirForHourAt(...)`.
+
 ## 0.4.194, 2026-11-29: the iOS configure does not hang
 
 - tools/ios/gen-ios.sh links SDL3's and wgpu's static library of the SDK's slice (`ios-arm64`,

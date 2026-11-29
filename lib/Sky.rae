@@ -831,16 +831,10 @@ func sunDirForDate(hour: view Float, dayOfYear: view Int, latitudeDeg: view Floa
   )
 }
 
-# The equinox at a given latitude.
-func sunDirForHourAt(hour: view Float, latitudeDeg: view Float) pub ret Vec3 {
+# The equinox at a given latitude; the equator by default, where the sun passes directly
+# overhead, the clearest case to reason about.
+func sunDirForHour(hour: view Float, latitudeDeg: view Float = 0.0) ret Vec3 {
   ret sunDirForDeclination(hour: hour, declinationRad: 0.0, latitudeDeg: latitudeDeg)
-}
-
-# The equator. Kept as its own name because it is the shape every caller assumed
-# before latitude existed, and because the sun passing directly overhead is the
-# clearest case to reason about.
-func sunDirForHour(hour: view Float) pub ret Vec3 {
-  ret sunDirForHourAt(hour: hour, latitudeDeg: 0.0)
 }
 
 # How high the sun is, 0 at the horizon and 1 at the zenith. Below the horizon
@@ -859,17 +853,13 @@ func sunHeightForDate(
   ret up
 }
 
-func sunHeightForHourAt(hour: view Float, latitudeDeg: view Float) pub ret Float {
-  let d: Vec3 = sunDirForHourAt(hour: hour, latitudeDeg: latitudeDeg)
-  var up: Float = 0.0 - d.z
+func sunHeightForHour(hour: view Float, latitudeDeg: view Float = 0.0) ret Float {
+  let direction: Vec3 = sunDirForHour(hour: hour, latitudeDeg: latitudeDeg)
+  var up: Float = -direction.z
   if up < 0.0 {
     up = 0.0
   }
   ret up
-}
-
-func sunHeightForHour(hour: view Float) pub ret Float {
-  ret sunHeightForHourAt(hour: hour, latitudeDeg: 0.0)
 }
 
 # How far the sun is above the horizon, SIGNED: +1 at the zenith, negative once
@@ -883,12 +873,8 @@ func sunHeightSignedForDate(
   ret 0.0 - sunDirForDate(hour: hour, dayOfYear: dayOfYear, latitudeDeg: latitudeDeg).z
 }
 
-func sunHeightSignedForHourAt(hour: view Float, latitudeDeg: view Float) pub ret Float {
-  ret 0.0 - sunDirForHourAt(hour: hour, latitudeDeg: latitudeDeg).z
-}
-
-func sunHeightSignedForHour(hour: view Float) pub ret Float {
-  ret sunHeightSignedForHourAt(hour: hour, latitudeDeg: 0.0)
+func sunHeightSignedForHour(hour: view Float, latitudeDeg: view Float = 0.0) ret Float {
+  ret -sunDirForHour(hour: hour, latitudeDeg: latitudeDeg).z
 }
 
 # How much daylight is left, 1 in full day and near 0 at night.
@@ -931,12 +917,8 @@ func daylightFactorForElevation(up: view Float) pub ret Float {
   ret 0.02 + 0.98 * t * t
 }
 
-func daylightFactorForHourAt(hour: view Float, latitudeDeg: view Float) pub ret Float {
-  ret daylightFactorForElevation(up: sunHeightSignedForHourAt(hour: hour, latitudeDeg: latitudeDeg))
-}
-
-func daylightFactorForHour(hour: view Float) pub ret Float {
-  ret daylightFactorForHourAt(hour: hour, latitudeDeg: 0.0)
+func daylightFactorForHour(hour: view Float, latitudeDeg: view Float = 0.0) ret Float {
+  ret daylightFactorForElevation(up: sunHeightSignedForHour(hour: hour, latitudeDeg: latitudeDeg))
 }
 
 # Warm at the horizon, neutral overhead. Not a fit to anything — the Hosek
@@ -960,10 +942,6 @@ func sunColorForHeight(up: view Float) pub ret Vec3 {
   ret Vec3.create(x: r, y: g, z: b)
 }
 
-func sunColorForHourAt(hour: view Float, latitudeDeg: view Float) pub ret Vec3 {
-  ret sunColorForHeight(up: sunHeightForHourAt(hour: hour, latitudeDeg: latitudeDeg))
-}
-
-func sunColorForHour(hour: view Float) pub ret Vec3 {
-  ret sunColorForHourAt(hour: hour, latitudeDeg: 0.0)
+func sunColorForHour(hour: view Float, latitudeDeg: view Float = 0.0) ret Vec3 {
+  ret sunColorForHeight(up: sunHeightForHour(hour: hour, latitudeDeg: latitudeDeg))
 }
