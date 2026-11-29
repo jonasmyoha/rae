@@ -420,6 +420,15 @@ func createApp() ret App {
       open: true
     )
   }
+  # RAE_UI_EDITOR_FILES=1: the Files panel open at boot (FilesPanelSystem)
+  if getEnv(name: "RAE_UI_EDITOR_FILES") is "1" {
+    setEditorPanelOpen(
+      chromeSystem: chromeSystem
+      world: world
+      kind: EditorPanelKind.files
+      open: true
+    )
+  }
   var watch: FileWatch = createFileWatch(now: Gpu2d.nowSeconds())
   watchRememberMtimes(watch: watch, paths: document.watchedPaths)
 
@@ -456,6 +465,7 @@ func createApp() ret App {
       motionTokens: createMotionTokenSystem()
       headless: headless
       profiler: own profiler
+      filesPanel: createFilesPanel()
       windowGeometry: own windowGeometry
       debugOverlay: createDebugOverlay(
         button: not headless

@@ -1065,3 +1065,34 @@ of a node's on-screen rect, `"[mod:]at:<x>,<y>"` clicks raw coordinates (how
 you click empty canvas), and the run logs the resulting set. That is what the
 example gate asserts; there is deliberately no back door that sets the
 selection directly, since one would pass while the real gesture was broken.
+
+## The Files panel: embedding the file browser
+
+The Files panel (`examples/121_ui_editor/FilesPanelSystem.rae`) is the example of an app that embeds
+`lib/ui/fileBrowser` (docs/file-browser-design.md §8). F or the top bar's Files pill opens and closes it,
+beside the left panels.
+
+- **Its own world.** The browser runs in a `UiWorld` of its own, drawn after the chrome over the chrome's
+  `FilesPanel` placeholder (a `PressSink`, so the chrome takes no press there; its width is the panel's). The
+  lib systems a browser needs (list selection, text fields, drags, menus, dividers, every scroll root) then
+  act on the browser only: the editor shows the document but does not run it, and in the editor's own world
+  those systems would make the document's fields and lists live.
+- **Its input.** `ui/InputSystem` `updateUiInputWithin` gives the panel's world the device's pointer and wheel
+  only inside the panel, or while it holds a press that began there; elsewhere its pointer is nowhere. Its
+  keys are the browser's after a press in it, and then the editor's single-letter shortcuts (and O) are not
+  taken; a press elsewhere gives them back.
+- **What it shows.** One browser in several columns (never one at a time: that is for touch below 600
+  points), each column with its scrollbar and the strip with its own, rooted at the project's folder (the
+  pack's) or the document's root, showing `.raepack`, `.raescene` and pictures, with the preview column. The
+  open document's row is selected, with the columns that lead to it. Its divider resizes it; the width is
+  kept in `files.121_ui_editor` in the app's folder.
+- **What it does.** The editor's code is one system that reads the browser's events: a scene or a pack opened
+  in it (a double click, Return or Command-O) is opened as a project row or the OS picker opens one
+  (`openPath`); with unsaved edits it is refused, as showing another frame is. The OS picker stays (the Open
+  pill). When the panel opens, closes or changes width, the document is fitted into the edit area again.
+- **Hooks.** `RAE_UI_EDITOR_FILES=1` opens it at boot; `RAE_UI_EDITOR_TEST_FILES_OPEN=<path from the root>`
+  opens that file through it once its folder is listed. The example gate opens `nested/Child.raescene` this
+  way, and the same with an unsaved edit, which is refused.
+- **Not yet:** dragging a picture from the panel onto a Sprite to set its `textureKey` (it needs the editor's
+  undo first), queued.
+

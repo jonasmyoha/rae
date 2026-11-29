@@ -1,0 +1,439 @@
+# FilesPanelSystem — the Files side panel (docs/ui-editor-design.md §"The Files panel"): one
+# lib/ui/fileBrowser browser in several columns, rooted at the project and showing its packs,
+# scenes and pictures. It is the example of embedding the browser in an app:
+#
+# - The browser has a UiWorld of its own, drawn over the chrome's `FilesPanel` placeholder (a
+#   PressSink, so the chrome takes no press there). Its own world keeps the lib input systems the
+#   browser needs (lists, fields, drags, menus, dividers, scroll roots) off the document, which the
+#   editor shows but does not run.
+# - Its input is the device's only inside the panel, or while it holds a press that began there
+#   (ui/InputSystem updateUiInputWithin), and the keys are its own only after a press in it.
+# - The editor reads its events: a scene or pack opened is opened as the project rows and the
+#   OS picker open one (openPath, refused while the page has unsaved edits). The open document's
+#   row is selected, with the columns that lead to it.
+# - F and the chrome's Files pill open and close it; its divider resizes it, and the width is kept
+#   (files.121_ui_editor in dir()). At any width the columns keep their size and the strip scrolls.
+#
+# Hooks: RAE_UI_EDITOR_FILES=1 opens it at boot; RAE_UI_EDITOR_TEST_FILES_OPEN=<path from the root>
+# opens that file through the panel's own activation once its folder is listed.
+import Files
+import Gpu2d
+import Sys
+import ui/Scene
+open HotReload
+open app3d/UiShell
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/Event
+open ecs/Schedule
+open ui/Components
+open ui/Ecs
+open ui/InputSystem
+open ui/PaneComponents
+open ui/Pipeline
+open ui/RenderSystem
+open ui/Transform
+open ui/SceneFile
+open ui/SceneInstance
+open ui/SceneLoader
+open ui/UiSystems
+open ui/fileBrowser/FileBrowser
+open ui/fileBrowser/FileBrowserComponents
+open ui/fileBrowser/FileBrowserFrame
+open ui/fileBrowser/FileBrowserPaths
+open ui/fileBrowser/NavigationSystem
+
+# The divider beside the pane, in points
+const filesDividerWidth: Float = 6.0
+
+type FilesPanel {
+  gpuUi: Gpu2dUi
+  world: UiWorld
+  uiSystems: UiSystems
+  schedule: Schedule
+  input: UiInput
+  scenes: SceneRegistry
+  files: FileBrowserSystems
+  browser: EntityId = noEntity()
+  # what it shows: open, the folder it is rooted at, the document whose row is marked
+  open: Bool = false
+  root: String = ""
+  shownDocument: String = ""
+  # its keys are its own (after a press in it)
+  hasKeys: Bool = false
+  paneWidth: Float = 560.0
+  # the panel's place in the window as last laid out
+  placed: WorldRect = WorldRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+  # RAE_UI_EDITOR_TEST_FILES_OPEN, until done, and whether its folder was asked for
+  testOpen: String = ""
+  testAsked: Bool = false
+  # the placeholder's width was changed this frame
+  widthChanged: Bool = false
+}
+
+# What the panel asks of the editor this frame
+type FilesFrame {
+  changed: Bool = false
+  # a pack or a scene to open
+  openPath: String = ""
+  # the panel opened, closed or changed its width: the edit area beside it changed
+  resized: Bool = false
+}
+
+func filesStatePath() ret String {
+  ret "{dir()}/files.121_ui_editor"
+}
+
+func createFilesPanel() ret FilesPanel {
+  let gpuUi: Gpu2dUi = loadUiAssets(
+    dir: "examples/104_ui_hello/assets/"
+    textFontName: "Roboto-Regular"
+    iconFontName: "MaterialIconsRound-Regular"
+    themeFile: "../../121_ui_editor/assets/scenes/chrome/FilesTheme.raescene"
+  )
+  var panel: FilesPanel = {
+    gpuUi: own gpuUi
+    world: create()
+    uiSystems: createUiSystems()
+    schedule: createUiPipeline(world: create())
+    input: createUiInput()
+    scenes: createSceneRegistry()
+    files: createFileBrowsers()
+    testOpen: Sys.getEnv(name: "RAE_UI_EDITOR_TEST_FILES_OPEN")
+  }
+  panel.schedule = createUiPipeline(world: panel.world)
+  seedWorldTheme(world: panel.world, res: panel.gpuUi)
+  let scene: Scene = loadSceneFile(
+    path: "examples/121_ui_editor/assets/scenes/chrome/FilesPanel.raescene"
+  )
+  loadScene(world: panel.world, uiSystems: panel.uiSystems, scene: scene)
+  registerFileBrowserScenes(scenes: panel.scenes)
+  if Gpu2d.headlessRequested() is false {
+    if let kept: String = Sys.readFile(path: filesStatePath()) {
+      let width: Float = kept.trim().toFloat()
+      if width >= 320.0 {
+        panel.paneWidth = width
+      }
+    }
+  }
+  ret panel
+}
+
+# A node of the editor's chrome page
+func chromeNode(world: view UiWorld, nodeId: view String) ret EntityId {
+  if let index: Int = findNodeInPage(world: world, pageId: "chrome", nodeId: nodeId) {
+    ret nodeEntityId(world: world, index: index)
+  }
+  ret noEntity()
+}
+
+func panelNode(world: view UiWorld, nodeId: view String) ret EntityId {
+  if let raw: Int = world.nodeIds.get(k: nodeId) {
+    ret nodeEntityId(world: world, index: raw)
+  }
+  ret noEntity()
+}
+
+# Where the chrome's placeholder is; a width below 0 when it is not laid out or not shown
+func placeholderBox(editorWorld: view UiWorld, editorSystems: view UiSystems) ret WorldRect {
+  let node: EntityId = chromeNode(world: editorWorld, nodeId: "FilesPanel")
+  if isNone(this: node) or componentHas(this: editorSystems.layout.computedRects, entityId: node) is false or componentHas(
+    this: editorSystems.transform2d.worldTransforms
+    entityId: node
+  ) is false {
+    ret WorldRect { x: 0.0, y: 0.0, w: -1.0, h: -1.0 }
+  }
+  if componentHas(this: editorWorld.actives, entityId: node) and componentView(
+    this: editorWorld.actives
+    entityId: node
+  ).value is false {
+    ret WorldRect { x: 0.0, y: 0.0, w: -1.0, h: -1.0 }
+  }
+  ret worldRectOf(
+    wt: componentView(this: editorSystems.transform2d.worldTransforms, entityId: node)
+    cr: componentView(this: editorSystems.layout.computedRects, entityId: node)
+  )
+}
+
+# The browser, rooted at `root` (the project's folder), opened anew when the root moves
+func openFilesBrowser(panel: mod FilesPanel, root: view String) {
+  if isNone(this: panel.browser) is false {
+    closeFileBrowser(
+      systems: panel.files
+      world: panel.world
+      uiSystems: panel.uiSystems
+      browser: panel.browser
+    )
+    panel.browser = noEntity()
+  }
+  panel.browser = openFileBrowser(
+    systems: panel.files
+    world: panel.world
+    uiSystems: panel.uiSystems
+    scenes: panel.scenes
+    host: panelNode(world: panel.world, nodeId: "FilesPane")
+    root: root
+    options: BrowserOptions {
+      extensions: List(String) {
+        "raepack"
+        "raescene"
+        "png"
+        "jpg"
+        "jpeg"
+      }
+      returnKey: BrowserReturnKey.open
+      showPreview: true
+      columnWidth: 200.0
+      previewWidth: 220.0
+    }
+  )
+  panel.root = "{root}"
+  panel.shownDocument = ""
+}
+
+# The panel's place and the pane's width: the browser's page follows the placeholder, and the
+# placeholder the pane's width
+func placeFilesPanel(
+  panel: mod FilesPanel
+  editorWorld: mod UiWorld
+  box: view WorldRect
+) ret Bool {
+  panel.world.layoutW = editorWorld.layoutW
+  panel.world.layoutH = editorWorld.layoutH
+  let width: Float = panel.paneWidth + filesDividerWidth
+  var changed: Bool = false
+  let page: EntityId = panelNode(world: panel.world, nodeId: "FilesPage")
+  let root: EntityId = panelNode(world: panel.world, nodeId: "FilesRoot")
+  if box.x is not panel.placed.x or box.y is not panel.placed.y or box.h is not panel.placed.h or width is not panel.placed.w {
+    panel.placed = WorldRect { x: box.x, y: box.y, w: width, h: box.h }
+    if componentHas(this: panel.world.paddings, entityId: page) {
+      let padding: mod Padding = componentMod(this: panel.world.paddings, entityId: page)
+      padding.insets.l = box.x
+      padding.insets.t = box.y
+    }
+    if componentHas(this: panel.world.rects, entityId: root) {
+      let rect: mod Rect = componentMod(this: panel.world.rects, entityId: root)
+      rect.size.x = width
+      rect.size.y = box.h
+    }
+    changed = true
+  }
+  # the chrome's placeholder is as wide as the panel
+  let holder: EntityId = chromeNode(world: editorWorld, nodeId: "FilesPanel")
+  if componentHas(this: editorWorld.rects, entityId: holder) and componentView(
+    this: editorWorld.rects
+    entityId: holder
+  ).size.x is not width {
+    componentMod(this: editorWorld.rects, entityId: holder).size.x = width
+    panel.widthChanged = true
+    changed = true
+  }
+  ret changed
+}
+
+# The open document's row selected, with the columns that lead to it, when it is under the root
+func markOpenDocument(panel: mod FilesPanel, documentPath: view String) {
+  # (a test hook's own walk goes first)
+  if documentPath is panel.shownDocument or isNone(this: panel.browser) or panel.testOpen.length() > 0 {
+    ret
+  }
+  panel.shownDocument = "{documentPath}"
+  let path: String = cleanPath(path: documentPath)
+  if pathInside(folder: panel.root, path: path) is false {
+    ret
+  }
+  let restored: Bool = restoreFileBrowser(
+    systems: panel.files
+    world: panel.world
+    uiSystems: panel.uiSystems
+    scenes: panel.scenes
+    browser: panel.browser
+    state: FileBrowserState {
+      folder: parentPath(path: path)
+      selected: List(String) { lastPart(path: path) }
+    }
+  )
+}
+
+# One frame of the panel, after the chrome's layout of the last frame; `open` is whether the chrome
+# shows it, `root` the project's folder and `documentPath` the open document
+func filesPanelFrame(
+  panel: mod FilesPanel
+  editorWorld: mod UiWorld
+  editorSystems: view UiSystems
+  open: view Bool
+  root: view String
+  documentPath: view String
+  deltaTime: view Float
+) ret FilesFrame {
+  var frame: FilesFrame = {}
+  if open is false {
+    if panel.open {
+      panel.open = false
+      panel.hasKeys = false
+      frame.changed = true
+      frame.resized = true
+    }
+    ret frame
+  }
+  if panel.open is false {
+    panel.open = true
+    frame.changed = true
+    frame.resized = true
+  }
+  let folder: String = cleanPath(path: root)
+  if folder.length() > 0 and folder is not panel.root {
+    openFilesBrowser(panel: panel, root: folder)
+    frame.changed = true
+  }
+  let box: WorldRect = placeholderBox(editorWorld: editorWorld, editorSystems: editorSystems)
+  if box.w < 0.0 {
+    ret frame
+  }
+  panel.widthChanged = false
+  frame.changed = placeFilesPanel(panel: panel, editorWorld: editorWorld, box: box) or frame.changed
+  frame.resized = frame.resized or panel.widthChanged
+  let pointerOwn: Bool = updateUiInputWithin(
+    input: panel.input
+    world: panel.world
+    uiSystems: panel.uiSystems
+    x: panel.placed.x
+    y: panel.placed.y
+    width: panel.placed.w
+    height: panel.placed.h
+  )
+  if Gpu2d.pointerPressed() {
+    panel.hasKeys = pointerOwn
+  }
+  var keys: FileBrowserFrameKeys = {}
+  if panel.hasKeys {
+    keys = fileBrowserFrameKeysFromDevice()
+  }
+  frame.changed = fileBrowserFrame(
+    systems: panel.files
+    world: panel.world
+    uiSystems: panel.uiSystems
+    scenes: panel.scenes
+    res: panel.gpuUi
+    input: panel.input
+    keys: keys
+    windowFocused: Gpu2d.windowFocused()
+    deltaTime: deltaTime
+  ) or frame.changed or pointerOwn
+  # the divider beside the pane: its width, kept
+  let divider: EntityId = panelNode(world: panel.world, nodeId: "FilesDivider")
+  loop var i: Int = 0, i < eventCount(DividerEvent, this: panel.world.dividerEvents), ++i {
+    let event: DividerEvent = eventAt(DividerEvent, this: panel.world.dividerEvents, i: i)
+    if event.divider is divider {
+      panel.paneWidth = event.size
+      if event.kind is DividerEventKind.dropped and Gpu2d.headlessRequested() is false {
+        let made: Bool = Sys.makeDir(path: dir())
+        let written: Bool = Sys.writeFile(path: filesStatePath(), content: "{panel.paneWidth}")
+      }
+      frame.changed = true
+    }
+  }
+  # a pack or a scene opened (a double click, Return or Command-O)
+  loop var i: Int = 0, i < eventCount(FileActivated, this: panel.files.fileActivated), ++i {
+    let event: FileActivated = eventAt(FileActivated, this: panel.files.fileActivated, i: i)
+    loop let path: view String in event.paths {
+      if path.endsWith(suffix: ".raescene") or path.endsWith(suffix: ".raepack") {
+        frame.openPath = "{path}"
+      }
+    }
+  }
+  stepTestOpen(panel: panel, frame: frame)
+  markOpenDocument(panel: panel, documentPath: documentPath)
+  runScheduledUiSystems(
+    schedule: panel.schedule
+    world: panel.world
+    uiSystems: panel.uiSystems
+    res: panel.gpuUi
+  )
+  releaseDeadEntities(world: panel.world, uiSystems: panel.uiSystems)
+  ret frame
+}
+
+# RAE_UI_EDITOR_TEST_FILES_OPEN=<path from the root>: once its folder's column is listed, the file
+# is selected there and opened as a double click opens it
+func stepTestOpen(panel: mod FilesPanel, frame: mod FilesFrame) {
+  if panel.testOpen.length() is 0 or isNone(this: panel.browser) {
+    ret
+  }
+  let path: String = pathIn(folder: panel.root, name: panel.testOpen)
+  let folder: String = parentPath(path: path)
+  loop let column: view EntityId in browserColumns(systems: panel.files, browser: panel.browser) {
+    if folderOfColumn(systems: panel.files, column: column) is folder and entryIndex(
+      systems: panel.files
+      column: column
+      name: lastPart(path: path)
+    ) >= 0 {
+      log("[ui-editor] files panel opens {panel.testOpen}")
+      frame.openPath = "{path}"
+      panel.testOpen = ""
+      ret
+    }
+  }
+  # (its folder's column comes with the trail to it)
+  if panel.testAsked is false {
+    let restored: Bool = restoreFileBrowser(
+      systems: panel.files
+      world: panel.world
+      uiSystems: panel.uiSystems
+      scenes: panel.scenes
+      browser: panel.browser
+      state: FileBrowserState { folder: folder }
+    )
+    panel.testAsked = true
+  }
+}
+
+# Draw the panel over the chrome
+func drawFilesPanel(panel: view FilesPanel, canvas: mod Gpu2dCanvas) {
+  if panel.open {
+    renderSystemGpu2d(
+      world: panel.world
+      uiSystems: panel.uiSystems
+      res: panel.gpuUi
+      canvas: canvas
+    )
+  }
+}
+
+# The keys are the panel's: the editor's single-letter shortcuts are not
+func filesPanelHasKeys(panel: view FilesPanel) ret Bool {
+  ret panel.open and panel.hasKeys
+}
+
+func closeFilesPanel(panel: mod FilesPanel) {
+  let ended: Bool = closeFileBrowsers(
+    systems: panel.files
+    world: panel.world
+    uiSystems: panel.uiSystems
+  )
+}
+
+# The folder the panel is rooted at: the project's (its pack's folder), else the document's root
+func filesRootOf(document: view SceneDocument) ret String {
+  if document.projectPack.length() > 0 {
+    ret directoryOf(path: document.projectPack)
+  }
+  ret "{document.root}"
+}
+
+# When the panel needs a frame though nothing happens (a folder to open, a spinner), in seconds from
+# now; 0 none (the editor's wait, lib/ui/EventLoop)
+func filesPanelDeadlineSeconds(panel: view FilesPanel) ret Float {
+  if panel.open is false {
+    ret 0.0
+  }
+  let due: Float64 = fileBrowserDeadline(systems: panel.files)
+  if due < 0.0 {
+    ret 0.0
+  }
+  var seconds: Float = (due - Gpu2d.nowSeconds()) as Float
+  if seconds < 0.001 {
+    seconds = 0.001
+  }
+  ret seconds
+}

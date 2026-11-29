@@ -1087,6 +1087,40 @@ sys.exit(0 if json.load(open(sys.argv[1]))['motion']['quick']['damping']==0.8 el
             echo "  file picker (broken scene) failed:"
             cat "$TMP_OUT/render-picker-broken.log" 2>/dev/null | grep -v '^\[present\]' | sed 's/^/    /'
           fi
+          # The Files panel (examples/121_ui_editor/FilesPanelSystem.rae): RAE_UI_EDITOR_FILES=1 opens
+          # it at boot, rooted at the samples; RAE_UI_EDITOR_TEST_FILES_OPEN opens a scene of a
+          # subfolder through it as a double click does, and the reload names it. With an edit not
+          # saved (RAE_UI_EDITOR_TEST_SELECT + _SET_RECT) the same open is refused.
+          SCREENSHOT="$TMP_OUT/ui-editor-files.bmp"
+          if (cd .. && RAE_UI_EDITOR_SCENE="examples/121_ui_editor/assets/samples/MainMenu.raescene" \
+             RAE_UI_EDITOR_ROOT="examples/121_ui_editor/assets/samples" RAE_UI_EDITOR_FILES=1 \
+             RAE_UI_EDITOR_TEST_FILES_OPEN="nested/Child.raescene" \
+             RAE_UI_HEADLESS=1 RAE_HEADLESS_FRAMES=60 RAE_FIXED_DT=0.05 RAE_GPU2D_SCREENSHOT="$SCREENSHOT" \
+             perl -e 'alarm shift; exec @ARGV' 30 "$TMP_OUT/app") > "$TMP_OUT/render-files.log" 2>&1 \
+             && grep -qE '\[ui-editor\] files panel opens nested/Child.raescene' "$TMP_OUT/render-files.log" \
+             && grep -qE '\[ui-editor\] reloaded examples/121_ui_editor/assets/samples/nested/Child.raescene' "$TMP_OUT/render-files.log" \
+             && python3 tools/assert_nonblank_bmp.py "$SCREENSHOT" --min-colors=20 \
+                > "$TMP_OUT/screenshot-files.log" 2>&1; then
+            :
+          else
+            UI_EDITOR_OK=0
+            echo "  files panel open failed:"
+            cat "$TMP_OUT/render-files.log" "$TMP_OUT/screenshot-files.log" 2>/dev/null | grep -v '^\[present\]' | sed 's/^/    /'
+          fi
+          if (cd .. && RAE_UI_EDITOR_SCENE="examples/121_ui_editor/assets/samples/MainMenu.raescene" \
+             RAE_UI_EDITOR_ROOT="examples/121_ui_editor/assets/samples" RAE_UI_EDITOR_FILES=1 \
+             RAE_UI_EDITOR_TEST_FILES_OPEN="Settings.raescene" \
+             RAE_UI_EDITOR_TEST_SELECT="PlayButton" RAE_UI_EDITOR_TEST_SET_RECT="w=200" \
+             RAE_UI_HEADLESS=1 RAE_HEADLESS_FRAMES=60 RAE_FIXED_DT=0.05 \
+             perl -e 'alarm shift; exec @ARGV' 30 "$TMP_OUT/app") > "$TMP_OUT/render-files-unsaved.log" 2>&1 \
+             && grep -qE '\[ui-editor\] Settings.raescene not opened: the page has unsaved edits' "$TMP_OUT/render-files-unsaved.log" \
+             && ! grep -qE '\[ui-editor\] reloaded .*Settings.raescene' "$TMP_OUT/render-files-unsaved.log"; then
+            :
+          else
+            UI_EDITOR_OK=0
+            echo "  files panel with unsaved edits failed:"
+            grep '\[ui-editor\]' "$TMP_OUT/render-files-unsaved.log" 2>/dev/null | sed 's/^/    /'
+          fi
           # A SMALL document must not shrink the chrome: the chrome's design
           # space is the window in points and the document is fitted into the
           # edit area by the camera, so after picking a 993x130 row scene the

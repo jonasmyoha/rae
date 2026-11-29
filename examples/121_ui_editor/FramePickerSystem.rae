@@ -128,3 +128,17 @@ func framePickerSync(app: mod App) {
     }
   }
 }
+
+# A pack or a scene opened in the Files panel: opened as a picked one, unless the page has unsaved
+# edits (as showing another frame is refused)
+func openFromFiles(app: mod App, path: view String) {
+  if path is app.document.path {
+    ret
+  }
+  if documentHasUnsavedEdits(app: app) {
+    log("[ui-editor] {fileNameOf(path: path)} not opened: the page has unsaved edits; save first")
+    app.chromeSystem.statusLine = "unsaved edits: save (Cmd+S) before opening another document"
+    ret
+  }
+  openPath(app: app, path: path)
+}

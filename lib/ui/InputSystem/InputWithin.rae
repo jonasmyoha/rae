@@ -1,0 +1,49 @@
+# The device's input for a world shown in a part of the window, over another world (a panel of an
+# app drawn by a UiWorld of its own, as the UI editor's Files panel): the pointer and the wheel are
+# this world's only inside its box, or while it holds a press that began there (a drag, a divider,
+# a scroll); elsewhere its pointer is nowhere, so it hovers and presses nothing. The other world
+# reads the device as ever and keeps the box from taking its own presses (a PressSink there).
+open ui/Ecs
+open ui/UiSystems
+open ui/DragComponents
+import Gpu2d
+import Gpu2dGestures
+
+# Where a pointer that is not this world's is
+const pointerNowhere: Float = -100000.0
+
+# This frame's input for `world` within the box at (x, y), `width` x `height`; true when the pointer
+# is this world's
+func updateUiInputWithin(
+  input: mod UiInput
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  x: view Float
+  y: view Float
+  width: view Float
+  height: view Float
+) ret Bool {
+  input.nowSeconds = Gpu2d.nowSeconds()
+  let device: UiPointerState = devicePointer(input: input)
+  let inside: Bool = device.x >= x and device.x < x + width and device.y >= y and device.y < y + height
+  # the last frame's pointer was this world's and held: the press (and its release) stay here
+  let holds: Bool = input.pointer.down and input.pointer.x > pointerNowhere
+  let itsOwn: Bool = inside or holds or world.drag.phase is UiDragPhase.dragging
+  var pointer: UiPointerState = device
+  var wheel: Float = 0.0
+  input.wheelX = 0.0
+  if itsOwn {
+    wheel = Gpu2d.wheelMove()
+    input.wheelX = Gpu2dGestures.wheelMoveX()
+  } else {
+    pointer = UiPointerState { x: pointerNowhere, y: pointerNowhere, kind: device.kind }
+  }
+  updateUiInputWith(
+    input: input
+    world: world
+    uiSystems: uiSystems
+    pointer: pointer
+    wheel: wheel
+  )
+  ret itsOwn
+}

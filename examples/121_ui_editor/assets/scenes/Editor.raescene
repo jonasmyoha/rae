@@ -33,6 +33,7 @@
       "Padding": {"l": 17, "r": 44, "t": 12, "b": 12},
       "Children": [
         "LeftToggle",
+        "FilesToggle",
         "FileName",
         "BarSpacer",
         "FramePill",
@@ -317,7 +318,7 @@
         "h": {"mode": "Fill"}
       },
       "Layout": {"type": "Horizontal", "gap": 0, "alignCross": "Stretch"},
-      "Children": ["LeftPanel", "EditArea", "RightPanel"]
+      "Children": ["LeftPanel", "FilesPanel", "EditArea", "RightPanel"]
     },
     "MotionTokenPanel": {
       "Rect": {"x": 0, "y": 0, "w": 0, "h": 0},
@@ -410,6 +411,40 @@
       "Size": {
         "w": {"mode": "Fill"},
         "h": {"mode": "Hug"}
+      }
+    },
+    "FilesPanel": {
+      "Rect": {"x": 0, "y": 0, "w": 566, "h": 0},
+      "Size": {
+        "w": {"mode": "Fixed"},
+        "h": {"mode": "Fill"}
+      },
+      "PressSink": {},
+      "EditorPanel": {"panel": "files"},
+      "Active": {"value": false}
+    },
+    "FilesToggle": {
+      "bundles": ["pressable", "pill"],
+      "OnClick": {"actionId": "panel.files", "label": "Files"},
+      "Children": ["FilesToggleLabel"],
+      "PanelToggle": {"panel": "files"}
+    },
+    "FilesToggleLabel": {
+      "Rect": {"x": 0, "y": 0, "w": 44, "h": 32},
+      "Size": {
+        "w": {"mode": "Hug"},
+        "h": {"mode": "Fixed"}
+      },
+      "Text": {
+        "text": "Files",
+        "styleId": "muted",
+        "styleOverride": {"size": 19, "color": "editorButtonText"}
+      },
+      "OpticalAlign": {
+        "enabled": true,
+        "centerX": true,
+        "centerY": true,
+        "bias": {"x": 0, "y": 0}
       }
     },
     "LeftPanel": {

@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.173, 2026-11-29: a Files panel in the UI editor
+
+- `examples/121_ui_editor`: a Files side panel (F or the Files pill): one lib/ui/fileBrowser browser in several
+  columns, rooted at the project, showing packs, scenes and pictures, opening a scene or a pack as a project row
+  does (refused with unsaved edits), with the open document's row selected and a divider whose width is kept.
+  It runs in a UiWorld of its own drawn over the chrome (docs/ui-editor-design.md, "The Files panel").
+- lib/ui: `updateUiInputWithin` (ui/InputSystem) gives a world shown in a part of the window the device's input
+  there only, or while it holds a press that began there.
+
 ## 0.4.172, 2026-11-29: text in the file browser's preview
 
 - The preview column shows the first lines of a text or code file (`FileKind.text`), read on a thread

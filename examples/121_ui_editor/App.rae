@@ -519,7 +519,18 @@ func runApp(app: mod App) ret Int {
     # #44133406). Asking keyboardCaptured rather than one flag is what keeps a
     # new input from silently letting the shortcuts through again. Cmd+S and the rest below are
     # unaffected: they carry a modifier, so they cannot be typed text.
-    if keyboardCaptured(inspectorSystem: app.inspectorSystem) is false {
+    # (and while the Files panel has the keys, its rows and its search field take them)
+    let filesKeys: Bool = filesPanelHasKeys(panel: app.filesPanel)
+    if keyboardCaptured(inspectorSystem: app.inspectorSystem) is false and filesKeys is false {
+      # F: the Files panel (FilesPanelSystem)
+      if Sdl3.isKeyPressed(key: Keys.keyF) {
+        toggleEditorPanel(
+          chromeSystem: app.chromeSystem
+          world: app.world
+          kind: EditorPanelKind.files
+        )
+        changed = true
+      }
       if Sdl3.isKeyPressed(key: Keys.keyH) {
         toggleChrome(chromeSystem: app.chromeSystem, world: app.world)
         changed = true
@@ -611,7 +622,7 @@ func runApp(app: mod App) ret Int {
       testSavePath = ""
       changed = true
     }
-    var wantsDialog: Bool = Sdl3.isKeyPressed(key: Keys.keyO) or uiActionFired(
+    var wantsDialog: Bool = (Sdl3.isKeyPressed(key: Keys.keyO) and filesKeys is false) or uiActionFired(
       world: app.world
       actionId: "file.open"
     )
@@ -623,6 +634,31 @@ func runApp(app: mod App) ret Int {
     }
     if wantsDialog {
       requestOpenFileDialog(app: app)
+    }
+    # The Files panel's frame: a pack or a scene opened there is opened as a picked one
+    let filesFrame: FilesFrame = filesPanelFrame(
+      panel: app.filesPanel
+      editorWorld: app.world
+      editorSystems: app.uiSystems
+      open: editorPanelOpen(
+        chromeSystem: app.chromeSystem
+        world: app.world
+        kind: EditorPanelKind.files
+      )
+      root: filesRootOf(document: app.document)
+      documentPath: app.document.path
+      deltaTime: (now - previousNow) as Float
+    )
+    if filesFrame.changed {
+      changed = true
+    }
+    # (the edit area beside it moved: the document is fitted into it again)
+    if filesFrame.resized {
+      refit = true
+    }
+    if filesFrame.openPath.length() > 0 {
+      openFromFiles(app: app, path: filesFrame.openPath)
+      changed = true
     }
     let picked: String = Sdl3.pollFileDialogResult()
     if picked.length() > 0 {
@@ -773,6 +809,7 @@ func runApp(app: mod App) ret Int {
         res: app.gpuUi
         canvas: app.canvas
       )
+      drawFilesPanel(panel: app.filesPanel, canvas: app.canvas)
       drawDebugOverlay(
         debugOverlay: app.debugOverlay
         canvas: app.canvas
@@ -802,9 +839,9 @@ func runApp(app: mod App) ret Int {
         mouseDown: false
         pollWatcher: fileWatchNeedsPolling(watch: app.watch)
         frameSeconds: 0.016667
-        heartbeatSeconds: windowGeometryDeadlineSeconds(
-          windowGeometry: app.windowGeometry
-          now: now
+        heartbeatSeconds: earliestDeadlineSeconds(
+          first: windowGeometryDeadlineSeconds(windowGeometry: app.windowGeometry, now: now)
+          second: filesPanelDeadlineSeconds(panel: app.filesPanel)
         )
       ))
       Profile.zoneEnd(profiler: app.profiler, name: "wait")
@@ -814,6 +851,7 @@ func runApp(app: mod App) ret Int {
   if Gpu2d.headlessRequested() is false {
     flushWindowGeometry(windowGeometry: app.windowGeometry)
   }
+  closeFilesPanel(panel: app.filesPanel)
   canvasShutdown(canvas: app.canvas)
   Gpu2d.closeWindow()
   ret 0
