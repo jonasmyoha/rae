@@ -17,6 +17,7 @@ open ui/fileBrowser/OperationThread
 open ui/fileBrowser/PickThread
 open ui/fileBrowser/PlacesThread
 open ui/fileBrowser/SearchThread
+open ui/fileBrowser/TextPeekThread
 
 enum BrowserSource { disk, app }
 
@@ -260,6 +261,8 @@ type PreviewContent {
   modifiedMs: Int = 0
   picture: Bool = false
   byProgram: Bool = false
+  # its start is shown as text
+  text: Bool = false
 }
 
 type BrowserPreview {
@@ -272,6 +275,17 @@ type BrowserPreview {
   # The large preview's node, and what it shows
   large: EntityId = noEntity()
   largeShown: String = ""
+  # The start of a text file: of what (its stamp), the look that reads it, and what it read
+  textFor: String = ""
+  textNumber: Int = 0
+  text: String = ""
+}
+
+# The looks at the start of text files (ui/fileBrowser/TextPeekThread)
+type TextPeeks {
+  answers: Channel(TextPeek)
+  jobs: List(FolderJob) = {}
+  nextNumber: Int = 1
 }
 
 # A part of the trail: the folder a click on it goes to
@@ -663,6 +677,7 @@ type FileBrowserSystems {
   places: FileBrowserPlaces
   search: SearchJobs
   picking: PickLooks
+  peeks: TextPeeks
   # columns came or went since the watches were set up
   watchesStale: Bool = false
   browsersMade: Int = 0
@@ -703,6 +718,7 @@ func createFileBrowsers() ret FileBrowserSystems {
     places: FileBrowserPlaces { answers: createChannel(PlacesAnswer) }
     search: SearchJobs { answers: createChannel(SearchAnswer) }
     picking: PickLooks { answers: createChannel(NameTaken) }
+    peeks: TextPeeks { answers: createChannel(TextPeek) }
     browsers: ComponentTable.create(OpenBrowser)
     columns: ComponentTable.create(FileColumn)
     entries: ComponentTable.create(ColumnEntries)

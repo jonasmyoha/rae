@@ -1,0 +1,84 @@
+# The thread that reads the start of a text file for the preview column and the large preview
+# (docs/file-browser-design.md §1): a disk may take its time, and a file may be big. It knows no UI.
+import Sys
+import ui/EventLoop
+open Channel
+
+# How much of a file is read, at most
+const peekBytes: Int = 16384
+
+# How many of its lines are kept (the large preview shows them all, the column the first ones)
+const peekLines: Int = 120
+
+type TextPeek {
+  number: Int = 0
+  # The first lines, tabs as spaces; "" for a file that is not text (it has a zero byte)
+  text: String = ""
+}
+
+func textPeekThread(
+  answers: own Channel(TextPeek)
+  number: copy Int
+  path: own String
+  bytes: copy Int
+) ret Int {
+  answers.channelSend(value: TextPeek { number: number, text: peekText(path: path, bytes: bytes) })
+  EventLoop.wake()
+  ret 0
+}
+
+# The first lines of the file `path` of `bytes` bytes
+func peekText(path: view String, bytes: view Int) ret String {
+  var length: Int = bytes
+  if length > peekBytes {
+    length = peekBytes
+  }
+  if length <= 0 {
+    ret ""
+  }
+  let raw: String = Sys.readFileTextRange(path: path, offset: 0, len: length)
+  ret linesOfText(raw: raw, whole: length is bytes)
+}
+
+# The lines of what was read: none when it holds a zero byte (it is no text); a line cut by the end
+# of
+# what was read is left out (it may end in half a character) unless the file is `whole`
+func linesOfText(raw: view String, whole: view Bool) ret String {
+  let count: Int = raw.length()
+  loop var i: Int = 0, i < count, ++i {
+    if raw.byteAt(index: i) is 0 {
+      ret ""
+    }
+  }
+  let plain: String = raw.replace(old: "\r", new: "").replace(old: "\t", new: "    ")
+  let lines: List(String) = plain.split(sep: "\n")
+  var keep: Int = lines.length
+  if whole is false and keep > 1 {
+    keep = keep - 1
+  }
+  # (the newline that ends the last line starts no line of its own)
+  if whole and keep > 0 and lines.copyAtFallback(index: keep - 1, fallback: "x").length() is 0 {
+    keep = keep - 1
+  }
+  if keep > peekLines {
+    keep = peekLines
+  }
+  var kept: List(String) = {}
+  loop var i: Int = 0, i < keep, ++i {
+    kept.add(value: lines.copyAtFallback(index: i, fallback: ""))
+  }
+  ret kept.join(sep: "\n")
+}
+
+# The first `count` lines of a peek
+func firstLines(text: view String, count: view Int) ret String {
+  let lines: List(String) = text.split(sep: "\n")
+  if lines.length <= count {
+    ret "{text}"
+  }
+  var kept: List(String) = {}
+  loop var i: Int = 0, i < count, ++i {
+    kept.add(value: lines.copyAtFallback(index: i, fallback: ""))
+  }
+  ret kept.join(sep: "\n")
+}

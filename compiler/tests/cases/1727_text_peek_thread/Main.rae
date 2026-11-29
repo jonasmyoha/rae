@@ -1,0 +1,111 @@
+# The thread that reads the start of a text file for the file browser's preview
+# (lib/ui/fileBrowser/TextPeekThread): a short file whole, a CRLF and tab file, one longer than what
+# is read (its cut line left out), one of more lines than are kept, a file with a zero byte, an
+# empty
+# one and one that is not there. Under ThreadSanitizer too.
+import Sys
+open Channel
+open ui/fileBrowser/TextPeekThread
+
+type Peek {
+  task: Task(Int)
+}
+
+func main() {
+  var temporary: String = Sys.getEnv(name: "TMPDIR")
+  if temporary.length() is 0 {
+    temporary = "/tmp"
+  }
+  let base: String = "{temporary}/rae-text-peek-{nowNs()}"
+  let made: Bool = Sys.makeDir(path: base)
+  let short: Bool = Sys.writeFile(path: "{base}/short.txt", content: "one\ntwo\n")
+  let windows: Bool = Sys.writeFile(path: "{base}/windows.txt", content: "a\tb\r\nc\r\n")
+  # 60 lines of about 400 bytes: what is read (16 384 bytes) ends inside line 41 (from 0), left out
+  var dots: String = ""
+  loop var i: Int = 0, i < 39, ++i {
+    dots = "{dots}.........."
+  }
+  var big: String = ""
+  loop var i: Int = 0, i < 60, ++i {
+    big = "{big}{i} {dots}\n"
+  }
+  let wroteBig: Bool = Sys.writeFile(path: "{base}/big.txt", content: big)
+  var many: String = ""
+  loop var i: Int = 0, i < 500, ++i {
+    many = "{many}{i}\n"
+  }
+  let wroteMany: Bool = Sys.writeFile(path: "{base}/many.txt", content: many)
+  var zero: List(UInt8) = { 104, 105, 0, 10 }
+  let wroteZero: Bool = Sys.writeFileBytes(path: "{base}/zero.bin", bytes: zero)
+  let empty: Bool = Sys.writeFile(path: "{base}/empty.txt", content: "")
+  let names: List(String) = {
+    "short.txt"
+    "windows.txt"
+    "big.txt"
+    "many.txt"
+    "zero.bin"
+    "empty.txt"
+    "missing.txt"
+  }
+  let answers: Channel(TextPeek) = createChannel(TextPeek)
+  var peeks: List(Peek) = {}
+  loop var i: Int = 0, i < names.length, ++i {
+    let path: String = "{base}/{names.copyAtFallback(index: i, fallback: "")}"
+    var bytes: Int = 0
+    if let text: String = Sys.readFile(path: path) {
+      bytes = text.length()
+    }
+    if names.copyAtFallback(index: i, fallback: "") is "zero.bin" {
+      bytes = 4
+    }
+    let task: Task(Int) = spawn thread textPeekThread(
+      answers: answers
+      number: i
+      path: own path
+      bytes: bytes
+    )
+    peeks.add(value: Peek { task: own task })
+  }
+  var lines: List(String) = names
+  var count: Int = 0
+  loop var i: Int = 0, i < 20000 and count < names.length, ++i {
+    if answers.pending() is 0 {
+      sleep(ms: 1)
+      continue
+    }
+    let answer: TextPeek = answers.receive()
+    let kept: List(String) = answer.text.split(sep: "\n")
+    var first: String = kept.copyAtFallback(index: 0, fallback: "")
+    var last: String = kept.copyAtFallback(index: kept.length - 1, fallback: "")
+    if first.length() > 12 {
+      first = first.sub(start: 0, len: 12)
+    }
+    if last.length() > 12 {
+      last = last.sub(start: 0, len: 12)
+    }
+    var shown: Int = kept.length
+    if answer.text.length() is 0 {
+      shown = 0
+    }
+    lines.set(
+      index: answer.number
+      value: "{names.copyAtFallback(index: answer.number, fallback: "")}: {shown} lines, first \"{first}\", last \"{last}\""
+    )
+    count = count + 1
+  }
+  log("{lines.join(sep: "\n")}")
+  log(
+    "first 2 of many: {firstLines(text: linesOfText(raw: "1\n2\n3\n", whole: true), count: 2).replace(
+      old: "\n"
+      new: "|"
+    )}"
+  )
+  loop peeks.length > 0 {
+    peeks.removeAt(index: peeks.length - 1)
+  }
+  answers.freeChannel()
+  loop let name: view String in names {
+    let gone: Bool = Sys.delete(path: "{base}/{name}")
+  }
+  log("cleaned {Sys.delete(path: base)}")
+}

@@ -12,6 +12,7 @@ open ui/SceneInstance
 open ui/ThumbnailComponents
 open ui/UiSystems
 open ui/fileBrowser/FileBrowserComponents
+open ui/fileBrowser/TextPeekThread
 open ui/fileBrowser/FileBrowserNodes
 open ui/fileBrowser/FileBrowserPaths
 open ui/fileBrowser/FileKinds
@@ -54,6 +55,7 @@ func previewContent(
       bytes: entry.size
       picture: kind.picture
       byProgram: kind.byProgram
+      text: kind.text
     }
     if entry.modifiedSeconds >= 0.0 {
       content.modifiedMs = (entry.modifiedSeconds * 1000.0) as Int
@@ -101,10 +103,11 @@ func filePreviewSystem(
   uiSystems: mod UiSystems
   scenes: view SceneRegistry
 ) ret Bool {
-  var changed: Bool = false
+  var changed: Bool = takePeeks(systems: systems)
   loop var i: Int = 0, i < componentCount(this: systems.browsers), ++i {
     let browser: EntityId = componentEntityAt(this: systems.browsers, i: i)
     let content: PreviewContent = previewContent(systems: systems, world: world, browser: browser)
+    askPeek(systems: systems, browser: browser, content: content)
     changed = showPreviewColumn(
       systems: systems
       world: world
@@ -182,6 +185,10 @@ func showPreviewColumn(
     root: node
     prefix: "FilePreview"
     content: content
+    text: firstLines(
+      text: componentView(this: systems.previews, entityId: browser).text
+      count: previewLines
+    )
   )
   let preview: mod BrowserPreview = componentMod(this: systems.previews, entityId: browser)
   preview.node = node
@@ -201,7 +208,13 @@ func fillPreview(
   root: view EntityId
   prefix: view String
   content: view PreviewContent
+  text: view String
 ) {
+  showPreviewLine(
+    world: world
+    entityId: nodeIn(world: world, root: root, nodeId: "{prefix}Text")
+    text: text
+  )
   setNodeText(
     world: world
     entityId: nodeIn(world: world, root: root, nodeId: "{prefix}Name")
@@ -317,7 +330,113 @@ func showLargePreview(
     root: node
     prefix: "FileLarge"
     content: content
+    text: "{componentView(this: systems.previews, entityId: browser).text}"
+  )
+  # the start of a text file in the picture's place
+  showNode(
+    world: world
+    entityId: nodeIn(world: world, root: node, nodeId: "FileLargePicture")
+    shown: componentView(this: systems.previews, entityId: browser).text.length() is 0
   )
   componentMod(this: systems.previews, entityId: browser).largeShown = "{content.stamp}"
+  ret true
+}
+
+# ----- the start of a text file ------------------------------------------------------------------
+
+# How many lines of a text file the preview column shows (the large preview shows all it read)
+const previewLines: Int = 14
+
+# A text file shown in the preview: its start is read on a thread, once for each change of it
+func askPeek(
+  systems: mod FileBrowserSystems
+  browser: view EntityId
+  content: view PreviewContent
+) {
+  let preview: view BrowserPreview = componentView(this: systems.previews, entityId: browser)
+  if content.text is false or content.path.length() is 0 {
+    if preview.textFor.length() > 0 {
+      let cleared: mod BrowserPreview = componentMod(this: systems.previews, entityId: browser)
+      cleared.textFor = ""
+      cleared.text = ""
+      cleared.textNumber = 0
+    }
+    ret
+  }
+  if preview.textFor is content.stamp {
+    ret
+  }
+  let number: Int = systems.peeks.nextNumber
+  systems.peeks.nextNumber = number + 1
+  let asked: mod BrowserPreview = componentMod(this: systems.previews, entityId: browser)
+  asked.textFor = "{content.stamp}"
+  asked.textNumber = number
+  asked.text = ""
+  when Target.isNative {
+    let task: Task(Int) = spawn thread textPeekThread(
+      answers: systems.peeks.answers
+      number: number
+      path: "{content.path}"
+      bytes: content.bytes
+    )
+    systems.peeks.jobs.add(value: FolderJob { generation: number, task: own task })
+  } else {
+    let read: Int = textPeekThread(
+      answers: systems.peeks.answers
+      number: number
+      path: "{content.path}"
+      bytes: content.bytes
+    )
+  }
+}
+
+# What the threads read, to the previews that still want it; true when one is shown anew
+func takePeeks(systems: mod FileBrowserSystems) ret Bool {
+  var changed: Bool = false
+  loop systems.peeks.answers.pending() > 0 {
+    let answer: TextPeek = systems.peeks.answers.receive()
+    finishPeek(systems: systems, number: answer.number)
+    loop var i: Int = 0, i < componentCount(this: systems.previews), ++i {
+      let browser: EntityId = componentEntityAt(this: systems.previews, i: i)
+      let preview: mod BrowserPreview = componentMod(this: systems.previews, entityId: browser)
+      if preview.textNumber is answer.number {
+        preview.text = "{answer.text}"
+        # (filled again with it)
+        preview.shown = ""
+        preview.largeShown = ""
+        changed = true
+      }
+    }
+  }
+  ret changed
+}
+
+func finishPeek(systems: mod FileBrowserSystems, number: view Int) {
+  loop var i: Int = systems.peeks.jobs.length - 1, i >= 0, --i {
+    var mine: Bool = false
+    if let job: view FolderJob = systems.peeks.jobs.viewAt(index: i) {
+      mine = job.generation is number
+    }
+    if mine {
+      systems.peeks.jobs.removeAt(index: i)
+    }
+  }
+}
+
+# The threads end (closeFileBrowsers); false when one did not in `waitMs`
+func stopPeeks(systems: mod FileBrowserSystems, waitMs: view Int) ret Bool {
+  loop var i: Int = 0, i < waitMs and systems.peeks.jobs.length > 0, ++i {
+    loop systems.peeks.answers.pending() > 0 {
+      let answer: TextPeek = systems.peeks.answers.receive()
+      finishPeek(systems: systems, number: answer.number)
+    }
+    if systems.peeks.jobs.length > 0 {
+      sleep(ms: 1)
+    }
+  }
+  if systems.peeks.jobs.length > 0 {
+    ret false
+  }
+  systems.peeks.answers.freeChannel()
   ret true
 }

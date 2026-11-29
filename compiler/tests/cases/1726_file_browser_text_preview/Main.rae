@@ -1,0 +1,492 @@
+# Text in the file browser's preview (docs/file-browser-design.md §18, the text preview), by
+# scripted
+# clicks: the first lines of a text file in the preview column (read on a thread), cut at the
+# column's
+# width; a long file shows its first 14 lines there and more in the large preview (Space); code too;
+# a file with a zero byte, and a picture, show no text.
+import Files
+import SdfText
+import Sys
+open app3d/UiShell
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/Event
+open ui/Components
+open ui/DividerSystem
+open ui/DragComponents
+open ui/DragSystem
+open ui/Ecs
+open ui/InputKind
+open ui/InputSystem
+open ui/KeyFocusSystem
+open ui/ListSelectionSystem
+open ui/ListViewSystem
+open ui/MenuComponents
+open ui/MenuSystem
+open ui/RenderSystem
+open ui/Scene
+open ui/SceneInstance
+open ui/SceneLoader
+open ui/ScrollBarSystem
+open ui/ScrollRootSystem
+open ui/Theme
+open ui/ThemeParse
+open ui/Transform
+open ui/UiSystems
+open ui/fileBrowser/FileBrowser
+open ui/fileBrowser/FileBrowserComponents
+open ui/fileBrowser/FileBrowserNodes
+open ui/fileBrowser/NavigationSystem
+open ui/textFieldSystem/TextFieldSystem
+
+const assets: String = "../examples/104_ui_hello/assets/"
+
+type App {
+  world: UiWorld
+  uiSystems: UiSystems
+  input: UiInput
+  resources: Gpu2dUi
+  scenes: SceneRegistry
+  files: FileBrowserSystems
+  phone: EntityId
+  wide: EntityId
+  base: String
+  lines: List(String) = {}
+  keys: BrowserKeys = {}
+  dragKeys: DragKeys = {}
+  osDrop: OsDrop = {}
+}
+
+func frame(app: mod App, pointer: view UiPointerState) {
+  app.input.nowSeconds = app.input.nowSeconds + 0.02
+  updateUiInputWith(
+    input: app.input
+    world: app.world
+    uiSystems: app.uiSystems
+    pointer: pointer
+    wheel: 0.0
+  )
+  menuSystem(
+    world: app.world
+    uiSystems: app.uiSystems
+    input: app.input
+    keys: MenuKeys {}
+  )
+  var changed: Bool = dividerSystem(
+    world: app.world
+    uiSystems: app.uiSystems
+    input: app.input
+    keys: DividerKeys {}
+  )
+  changed = scrollBarSystem(world: app.world, uiSystems: app.uiSystems, input: app.input)
+  changed = dragSystem(
+    world: app.world
+    uiSystems: app.uiSystems
+    input: app.input
+    keys: app.dragKeys
+    osDrop: app.osDrop
+  )
+  changed = keyFocusSystem(world: app.world, uiSystems: app.uiSystems, input: app.input)
+  changed = textFieldSystem(
+    world: app.world
+    textFieldSystem: app.uiSystems.textField
+    actions: app.world.uiActions
+    input: TextInputFrame { typed: "", backspaces: 0, enter: false, tapped: false }
+    now: app.input.nowSeconds
+  )
+  listSelectionSystem(
+    world: app.world
+    uiSystems: app.uiSystems
+    input: app.input
+    keys: ListSelectionKeys {}
+  )
+  changed = fileBrowserUpdate(
+    systems: app.files
+    world: app.world
+    uiSystems: app.uiSystems
+    scenes: app.scenes
+    keys: app.keys
+    input: app.input
+    windowFocused: true
+  )
+  loop var i: Int = 0, i < eventCount(FileActivated, this: app.files.fileActivated), ++i {
+    let event: FileActivated = eventAt(FileActivated, this: app.files.fileActivated, i: i)
+    var names: List(String) = {}
+    loop let path: view String in event.paths {
+      names.add(value: Files.nameOf(path: path))
+    }
+    app.lines.add(value: "   opened {names.join(sep: " ")}")
+  }
+  changed = updateScrollRoots(
+    world: app.world
+    uiSystems: app.uiSystems
+    input: app.input
+    deltaTime: 0.02
+  )
+  changed = scrollToRowSystem(world: app.world, uiSystems: app.uiSystems)
+  changed = fileBrowserRows(
+    systems: app.files
+    world: app.world
+    uiSystems: app.uiSystems
+    scenes: app.scenes
+    res: app.resources
+  )
+  listViewSystem(world: app.world, uiSystems: app.uiSystems, scenes: app.scenes)
+  runUiSystems(world: app.world, uiSystems: app.uiSystems, res: app.resources)
+  releaseDeadEntities(world: app.world, uiSystems: app.uiSystems)
+}
+
+func nodeOf(world: view UiWorld, nodeId: view String) ret EntityId {
+  if let raw: Int = findNodeInPage(world: world, pageId: "p", nodeId: nodeId) {
+    ret nodeEntityId(world: world, index: raw)
+  }
+  ret noEntity()
+}
+
+func boxOf(app: view App, entityId: view EntityId) ret WorldRect {
+  ret worldRectOf(
+    wt: componentView(this: app.uiSystems.transform2d.worldTransforms, entityId: entityId)
+    cr: componentView(this: app.uiSystems.layout.computedRects, entityId: entityId)
+  )
+}
+
+# The pointer at (x, y), held or not, of a kind
+func pointTo(
+  app: mod App
+  x: view Float
+  y: view Float
+  down: view Bool
+  kind: view InputKind
+) {
+  var state: UiPointerState = uiPointerScriptFrame(
+    previous: app.input.pointer
+    x: x
+    y: y
+    down: down
+    kind: kind
+  )
+  state.clicks = 1
+  frame(app: app, pointer: state)
+}
+
+func idle(app: mod App) {
+  pointTo(
+    app: app
+    x: app.input.pointer.x
+    y: app.input.pointer.y
+    down: false
+    kind: app.input.pointer.kind
+  )
+}
+
+func busy(app: view App) ret Bool {
+  ret app.files.listing.jobs.length + app.files.listing.waiting.length > 0
+}
+
+func settle(app: mod App) {
+  var quiet: Int = 0
+  loop var i: Int = 0, i < 4000 and quiet < 12, ++i {
+    idle(app: app)
+    quiet = quiet + 1
+    if busy(app: app) {
+      quiet = 0
+      sleep(ms: 1)
+    }
+  }
+}
+
+# A press and its release at (x, y): a tap, or a click
+func tapAt(
+  app: mod App
+  x: view Float
+  y: view Float
+  kind: view InputKind
+) {
+  pointTo(
+    app: app
+    x: x
+    y: y
+    down: false
+    kind: kind
+  )
+  pointTo(
+    app: app
+    x: x
+    y: y
+    down: true
+    kind: kind
+  )
+  pointTo(
+    app: app
+    x: x
+    y: y
+    down: false
+    kind: kind
+  )
+  settle(app: app)
+}
+
+func tapNode(app: mod App, entityId: view EntityId, kind: view InputKind) {
+  let box: WorldRect = boxOf(app: app, entityId: entityId)
+  tapAt(
+    app: app
+    x: box.x + box.w * 0.5
+    y: box.y + box.h * 0.5
+    kind: kind
+  )
+}
+
+func listOf(app: view App, browser: view EntityId, place: view Int) ret EntityId {
+  ret listOfColumn(
+    systems: app.files
+    column: columnAt(systems: app.files, browser: browser, place: place)
+  )
+}
+
+func rowHeightOf(app: view App, list: view EntityId) ret Float {
+  ret componentView(this: app.world.listViews, entityId: list).itemHeight
+}
+
+# The middle of the row of `name` in the column at `place`
+func rowAt(
+  app: view App
+  browser: view EntityId
+  place: view Int
+  name: view String
+) ret WorldRect {
+  let column: EntityId = columnAt(systems: app.files, browser: browser, place: place)
+  let list: EntityId = listOfColumn(systems: app.files, column: column)
+  let box: WorldRect = boxOf(app: app, entityId: list)
+  let index: Int = entryIndex(systems: app.files, column: column, name: name)
+  let height: Float = rowHeightOf(app: app, list: list)
+  # (the part of the strip in view)
+  let window: WorldRect = boxOf(
+    app: app
+    entityId: componentView(this: app.files.browsers, entityId: browser).stripWindow
+  )
+  var left: Float = box.x
+  if left < window.x {
+    left = window.x
+  }
+  ret WorldRect {
+    x: left + 60.0
+    y: box.y + index.toFloat() * height + height * 0.5
+    w: 0.0
+    h: 0.0
+  }
+}
+
+func tapRow(
+  app: mod App
+  browser: view EntityId
+  place: view Int
+  name: view String
+  kind: view InputKind
+) {
+  let at: WorldRect = rowAt(
+    app: app
+    browser: browser
+    place: place
+    name: name
+  )
+  tapAt(
+    app: app
+    x: at.x
+    y: at.y
+    kind: kind
+  )
+}
+
+# A finger held still on a row for 0.7 s
+func makeApp(base: view String) ret App {
+  let scene: Scene = parseScene(source: embedText(file: "Page.raescene"))
+  let resources: Gpu2dUi = {
+    textFont: SdfText.loadSdfFont(
+      jsonPath: "{assets}Roboto-Regular.mtsdf.json"
+      rawAtlasPath: "{assets}Roboto-Regular.mtsdf.raw"
+    )
+    iconFont: SdfText.loadSdfFont(
+      jsonPath: "{assets}Roboto-Regular.mtsdf.json"
+      rawAtlasPath: "{assets}Roboto-Regular.mtsdf.raw"
+    )
+    theme: parseTheme(scene: scene)
+    activeTheme: lightTheme()
+  }
+  var app: App = {
+    world: createUiWorld()
+    uiSystems: createUiSystems()
+    input: createUiInput()
+    resources: resources
+    scenes: createSceneRegistry()
+    files: createFileBrowsers()
+    phone: noEntity()
+    wide: noEntity()
+    base: "{base}"
+  }
+  registerFileBrowserScenes(scenes: app.scenes)
+  seedWorldTheme(world: app.world, res: app.resources)
+  app.world.layoutW = 1100.0
+  app.world.layoutH = 600.0
+  app.input.nowSeconds = 100.0
+  let root: EntityId = loadSceneIntoPage(
+    world: app.world
+    uiSystems: app.uiSystems
+    scene: scene
+    pageId: "p"
+  )
+  app.phone = openFileBrowser(
+    systems: app.files
+    world: app.world
+    uiSystems: app.uiSystems
+    scenes: app.scenes
+    host: nodeOf(world: app.world, nodeId: "Phone")
+    root: "{base}"
+    options: BrowserOptions { showPreview: true }
+  )
+  app.wide = openFileBrowser(
+    systems: app.files
+    world: app.world
+    uiSystems: app.uiSystems
+    scenes: app.scenes
+    host: nodeOf(world: app.world, nodeId: "Wide")
+    root: "{base}"
+    options: BrowserOptions { showPreview: true }
+  )
+  log("diagnostics {app.world.sceneDiagnostics.length}")
+  ret app
+}
+
+func press(app: mod App, keys: view BrowserKeys) {
+  app.keys = keys
+  idle(app: app)
+  app.keys = BrowserKeys {}
+  settle(app: app)
+}
+
+func textOf(app: view App, root: view EntityId, nodeId: view String) ret String {
+  if isNone(this: root) {
+    ret "(none)"
+  }
+  let node: EntityId = nodeIn(world: app.world, root: root, nodeId: nodeId)
+  if isNone(this: node) or componentView(this: app.world.actives, entityId: node).value is false {
+    ret "(none)"
+  }
+  ret "{componentView(this: app.world.texts, entityId: node).text}"
+}
+
+# The preview column's text, a line of it per log line, and how many it has
+func showPreview(app: mod App, step: view String) {
+  loop let line: view String in app.lines {
+    log("{line}")
+  }
+  app.lines.clear()
+  let preview: view BrowserPreview = componentView(this: app.files.previews, entityId: app.wide)
+  let text: String = textOf(app: app, root: preview.node, nodeId: "FilePreviewText")
+  let lines: List(String) = text.split(sep: "\n")
+  log("{step}: {lines.length} lines")
+  loop var i: Int = 0, i < lines.length and i < 3, ++i {
+    log("   {lines.copyAtFallback(index: i, fallback: "")}")
+  }
+  if lines.length > 3 {
+    log("   ...")
+    log("   {lines.copyAtFallback(index: lines.length - 1, fallback: "")}")
+  }
+}
+
+func pictureShown(app: view App, root: view EntityId) ret Bool {
+  let node: EntityId = nodeIn(world: app.world, root: root, nodeId: "FileLargePicture")
+  ret componentView(this: app.world.actives, entityId: node).value
+}
+
+func steps(app: mod App) {
+  let wide: EntityId = app.wide
+  loop let name: view String in List(String) {
+    "notes.txt"
+    "long.txt"
+    "Main.rae"
+    "data.bin"
+    "photo.png"
+  } {
+    tapRow(
+      app: app
+      browser: wide
+      place: 0
+      name: name
+      kind: InputKind.mouse
+    )
+    showPreview(app: app, step: name)
+  }
+  tapRow(
+    app: app
+    browser: wide
+    place: 0
+    name: "long.txt"
+    kind: InputKind.mouse
+  )
+  press(app: app, keys: BrowserKeys { space: true })
+  let preview: view BrowserPreview = componentView(this: app.files.previews, entityId: app.wide)
+  let large: String = textOf(app: app, root: preview.large, nodeId: "FileLargeText")
+  log(
+    "the large preview of long.txt: {large.split(sep: "\n").length} lines, its picture shown {pictureShown(
+      app: app
+      root: preview.large
+    )}"
+  )
+  press(app: app, keys: BrowserKeys { escape: true })
+}
+
+func main() {
+  var temporary: String = Sys.getEnv(name: "TMPDIR")
+  if temporary.length() is 0 {
+    temporary = "/tmp"
+  }
+  if temporary.endsWith(suffix: "/") {
+    temporary = temporary.sub(start: 0, len: temporary.length() - 1)
+  }
+  let base: String = "{temporary}/rae-file-text-{nowNs()}"
+  let madeBase: Bool = Sys.makeDir(path: base)
+  let written: Bool = Sys.writeFile(
+    path: "{base}/notes.txt"
+    content: "Buy milk\n\tand bread\r\nCall about the flat, a line long enough to go past the column's width by far\n"
+  )
+  var long: String = ""
+  loop var i: Int = 1, i <= 300, ++i {
+    long = "{long}line {i}\n"
+  }
+  let wroteLong: Bool = Sys.writeFile(path: "{base}/long.txt", content: long)
+  let wroteCode: Bool = Sys.writeFile(
+    path: "{base}/Main.rae"
+    content: "let answer: Int = 42\nlog(answer)\n"
+  )
+  var binary: List(UInt8) = {
+    80
+    75
+    3
+    4
+    0
+    0
+    20
+    0
+  }
+  let wroteBinary: Bool = Sys.writeFileBytes(path: "{base}/data.bin", bytes: binary)
+  let wrotePicture: Bool = Sys.writeFile(path: "{base}/photo.png", content: "not really a picture")
+  var app: App = makeApp(base: base)
+  settle(app: app)
+  steps(app: app)
+  let ended: Bool = closeFileBrowsers(
+    systems: app.files
+    world: app.world
+    uiSystems: app.uiSystems
+  )
+  log("ended {ended}")
+  loop let name: view String in List(String) {
+    "notes.txt"
+    "long.txt"
+    "Main.rae"
+    "data.bin"
+    "photo.png"
+  } {
+    let gone: Bool = Sys.delete(path: "{base}/{name}")
+  }
+  let goneBase: Bool = Sys.delete(path: base)
+}

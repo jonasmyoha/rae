@@ -675,5 +675,14 @@ Step 8, the example (`examples/155_fileBrowser`):
   `fileBrowserFrame` (`ui/fileBrowser/FileBrowserFrame`), for any app.
 - What it keeps is a `SavedPanes` (the split, the divider, each pane's `fileBrowserState`) as JSON in
   `RAE_FILE_BROWSER_STATE_DIR`, and the window's place (`ui/WindowGeometry`).
-- Left: the scripted headless gate and the memory test (queued), and text in the preview column (queued, lib).
+- Its gate (`tools/gate.sh`) and the text preview came after; see below.
+
+The text preview:
+
+- A kind with `text` (Text: txt, md, log; Code) shows the start of its file in the preview column, under the details:
+  the first 14 lines, each cut at the column's width (a box that clips), and in the large preview all that was read,
+  in the picture's place. `TextPeekThread` (no UI, under ThreadSanitizer, case 1727) reads at most 16 KB and keeps
+  120 lines; a line cut by that end is left out, tabs are four spaces, and a file with a zero byte shows no text. It
+  is read once for each change of the file (the preview's stamp), and an answer for a file no longer shown is dropped.
+  Case 1726; examples/155_fileBrowser shows it.
 

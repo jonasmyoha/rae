@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.172, 2026-11-29: text in the file browser's preview
+
+- The preview column shows the first lines of a text or code file (`FileKind.text`), read on a thread
+  (`ui/fileBrowser/TextPeekThread`, at most 16 KB and 120 lines; a file with a zero byte is no text), cut at the
+  column's width; the large preview (Space) shows all it read in the picture's place. Cases 1726 and 1727 (the
+  thread, on the ThreadSanitizer list).
+
 ## 0.4.171, 2026-11-29: the file browser example's gate
 
 - `examples/155_fileBrowser` drives itself by a script (`RAE_FILE_BROWSER_SCRIPT=gate`, `walk`) for its gate

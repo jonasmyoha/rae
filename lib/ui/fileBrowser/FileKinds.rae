@@ -12,6 +12,8 @@ type FileKind {
   byProgram: Bool = false
   # A folder of this kind is opened as a file (a macOS bundle)
   asFile: Bool = false
+  # Its start is shown as text in the preview (ui/fileBrowser/TextPeekThread)
+  text: Bool = false
 }
 
 # Each list of extensions has a space before and after every one
@@ -25,12 +27,14 @@ func defaultFileKinds() ret List(FileKind) {
       name: "Sound"
       icon: "mat:audiotrack"
     }
-    FileKind { extensions: " txt md rtf log ", name: "Text", icon: "mat:description" }
+    FileKind { extensions: " txt md log ", name: "Text", icon: "mat:description", text: true }
+    FileKind { extensions: " rtf ", name: "Text", icon: "mat:description" }
     FileKind { extensions: " pdf ", name: "PDF document", icon: "mat:picture_as_pdf" }
     FileKind {
       extensions: " rae c h js ts py rs swift sh json wgsl raepack raescene "
       name: "Code"
       icon: "mat:code"
+      text: true
     }
     FileKind { extensions: " zip gz tar 7z rar dmg ", name: "Archive", icon: "mat:archive" }
     FileKind {

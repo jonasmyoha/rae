@@ -801,5 +801,6 @@ func closeFileBrowsers(
   let placed: Bool = stopPlaces(systems: systems, waitMs: 1000)
   let searched: Bool = stopSearches(systems: systems, waitMs: 1000)
   let looked: Bool = stopPicks(systems: systems, waitMs: 1000)
-  ret stopFileListings(systems: systems, waitMs: 1000) and polled and placed and searched and looked and ended
+  let peeked: Bool = stopPeeks(systems: systems, waitMs: 1000)
+  ret stopFileListings(systems: systems, waitMs: 1000) and polled and placed and searched and looked and peeked and ended
 }
