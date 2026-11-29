@@ -1224,7 +1224,7 @@ sys.exit(0 if json.load(open(sys.argv[1]))['motion']['quick']['damping']==0.8 el
              RAE_UI_EDITOR_TEST_SAVE="$FRAME_DIR/Coverage.raescene" \
              RAE_UI_HEADLESS=1 RAE_HEADLESS_FRAMES=8 RAE_FIXED_DT=0.05 \
              perl -e 'alarm shift; exec @ARGV' 30 "$TMP_OUT/app") > "$TMP_OUT/render-frame-save.log" 2>&1 \
-             && grep -qaF "saved $FRAME_DIR/Coverage.raescene (48 nodes, frame Tablet)" "$TMP_OUT/render-frame-save.log" \
+             && grep -qaF "saved $FRAME_DIR/Coverage.raescene (49 nodes, frame Tablet)" "$TMP_OUT/render-frame-save.log" \
              && python3 -c "
 import json,sys
 old=open(sys.argv[1]).read(); new=open(sys.argv[2]).read()
