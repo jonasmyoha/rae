@@ -428,3 +428,23 @@ b3WorldId rae_b3CreateWorldWithTasks( const b3WorldDef* def, uint64_t taskSystem
 	}
 	return b3CreateWorld( &withTasks );
 }
+
+/* Box3D's header calls b3InternalAssert from its inline functions when NDEBUG is not defined, as in
+ * a program's dev build (rae run --debug), but this library is built with NDEBUG, and then core.c
+ * leaves the function out: a dev build of a physics program did not link. Here it is, for such a
+ * library only: it hands the failed condition to Box3D's assert handler (b3SetAssertFcn; by
+ * default it prints it) and stops at a breakpoint when that asks for one, as core.c's does. The
+ * library's own code keeps its asserts off. */
+#if defined( NDEBUG ) && !defined( B3_ENABLE_ASSERT )
+extern b3AssertFcn* b3AssertHandler;
+
+int b3InternalAssert( const char* condition, const char* fileName, int lineNumber )
+{
+	int result = b3AssertHandler( condition, fileName, lineNumber );
+	if ( result )
+	{
+		B3_BREAKPOINT;
+	}
+	return result;
+}
+#endif

@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.182, 2026-11-29: a dev build of a Box3D program links
+
+- `rae run --debug` of a program that imports box3d failed to link: without `-DNDEBUG`, Box3D's inline `B3_ASSERT`
+  calls `b3InternalAssert`, which the release-built library leaves out. tools/box3d/rae_glue.c now defines it
+  in such a library: it hands the condition to Box3D's assert handler (it prints it) and stops at a breakpoint
+  when the handler asks, as Box3D's debug build does. The library's own asserts stay off. Run
+  `tools/box3d/build.sh` again, or `./rae toolchain deps box3d` (its pin changes).
+
 ## 0.4.181, 2026-11-29: a dev build compiles its C on several cores
 
 - A dev build (`rae run --debug`, `--profile dev`) whose C is at least 2 MB compiles it in up to 8 files at once:
