@@ -649,8 +649,8 @@ static bool generic_type_is_registered_twin(const AstTypeRef* other, const AstTy
     return true;
 }
 
-/* The types register_generic_type is inside right now. An already registered
- * type rescans its arguments and fields, so a type that holds itself
+/* The types register_generic_type is inside right now. A type is marked scanned only once its
+ * scan is done, so one being scanned is met again inside itself: a type that holds itself
  * (`type Node { children: List(Node) }`: Node -> List(Node) -> Node) went
  * round until the stack ran out; one that is already being scanned further up
  * stops the walk. */
@@ -659,6 +659,34 @@ static _Thread_local const AstTypeRef* g_register_generic_active[REGISTER_GENERI
 static _Thread_local int g_register_generic_active_count = 0;
 
 static void register_generic_type_scan(CompilerContext* ctx, const AstTypeRef* type);
+static bool register_generic_type_scan_parts(CompilerContext* ctx, const AstTypeRef* type, Str base);
+
+/* The entries of generic_types whose arguments and fields have been registered, by index. A type
+ * met again is not scanned again: every field is a fresh substitute_type_ref copy, so the rescan
+ * went down the whole field tree each time (1.08 million calls on 136_walker_character for a few
+ * thousand types; 59 000 now). Skipping it changed no emitted C in the examples and every case
+ * (0.4.178); an entry whose declaration was not found is left unmarked and scanned again. */
+static const CompilerContext* s_scanned_owner = NULL;
+static unsigned char* s_scanned = NULL;
+static size_t s_scanned_cap = 0;
+
+static bool generic_entry_scanned(const CompilerContext* ctx, size_t index) {
+    return s_scanned_owner == ctx && index < s_scanned_cap && s_scanned[index];
+}
+
+static void generic_entry_mark_scanned(const CompilerContext* ctx, size_t index) {
+    if (s_scanned_owner != ctx) {
+        free(s_scanned); s_scanned = NULL; s_scanned_cap = 0; s_scanned_owner = ctx;
+    }
+    if (index >= s_scanned_cap) {
+        size_t cap = s_scanned_cap ? s_scanned_cap : 1024;
+        while (cap <= index) cap *= 2;
+        s_scanned = realloc(s_scanned, cap);
+        memset(s_scanned + s_scanned_cap, 0, cap - s_scanned_cap);
+        s_scanned_cap = cap;
+    }
+    s_scanned[index] = 1;
+}
 
 void register_generic_type(CompilerContext* ctx, const AstTypeRef* type) {
     if (!type || !is_concrete_type(ctx, type)) return;
@@ -727,14 +755,23 @@ static void register_generic_type_scan(CompilerContext* ctx, const AstTypeRef* t
     const char* this_mangled = this_has_enum_arg
         ? rae_mangle_type_specialized(ctx, NULL, NULL, (AstTypeRef*)type) : NULL;
     GenericEnumTwin twin = { ctx, this_has_enum_arg, this_mangled };
-    if (generic_index_any(ctx, type, generic_type_is_registered_twin, &twin)) goto scan_args;
-    RAE_GROW1(ctx->generic_types, ctx->generic_type_count, ctx->generic_type_cap);
-    ctx->generic_types[ctx->generic_type_count++] = type;
-scan_args:
+    size_t entry = generic_index_find(ctx, type, generic_type_is_registered_twin, &twin);
+    if (entry && generic_entry_scanned(ctx, entry - 1)) return;
+    if (!entry) {
+        RAE_GROW1(ctx->generic_types, ctx->generic_type_count, ctx->generic_type_cap);
+        ctx->generic_types[ctx->generic_type_count++] = type;
+        entry = ctx->generic_type_count;
+    }
+    if (register_generic_type_scan_parts(ctx, type, base)) generic_entry_mark_scanned(ctx, entry - 1);
+}
+
+/* Registers the type's arguments and its fields; false when its declaration was not found (so a
+ * later meeting, when it may be, scans it again) */
+static bool register_generic_type_scan_parts(CompilerContext* ctx, const AstTypeRef* type, Str base) {
     for (const AstTypeRef* arg = type->generic_args; arg; arg = arg->next) register_generic_type(ctx, arg);
     bool is_list = str_eq_cstr(base, "List");
     bool is_buffer = (type->resolved_type && type->resolved_type->kind == TYPE_BUFFER) || str_eq_cstr(base, "Buffer");
-    if (is_buffer || is_list || str_eq_cstr(base, "Box")) return;
+    if (is_buffer || is_list || str_eq_cstr(base, "Box")) return true;
     // The declaration whose fields are substituted: the TEMPLATE, never an
     // already specialized copy. A copy's fields are concrete (Pair(Pair(Int))
     // has `first: Pair(Int)`), so substituting into it for Pair(Int) gave
@@ -752,7 +789,9 @@ scan_args:
                 AstTypeRef* sub = substitute_type_ref(ctx, params, args, f->type); register_generic_type(ctx, sub);
             }
         }
+        return true;
     }
+    return false;
 }
 
 const AstFuncDecl* find_function_overload(const AstModule* module, CFuncContext* ctx, Str name, const Str* param_types, uint16_t param_count, bool is_method, const AstExpr* call_expr) {

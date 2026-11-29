@@ -665,8 +665,8 @@ static void generic_index_sync(const CompilerContext* ctx) {
   }
 }
 
-bool generic_index_any(const CompilerContext* ctx, const AstTypeRef* type,
-                       GenericTypeMatch matches, void* data) {
+size_t generic_index_find(const CompilerContext* ctx, const AstTypeRef* type,
+                          GenericTypeMatch matches, void* data) {
   generic_index_sync(ctx);
   generic_index_settle(ctx);
   /* A type registered again (most calls: register_generic_type rescans fields) is usually in its
@@ -674,21 +674,26 @@ bool generic_index_any(const CompilerContext* ctx, const AstTypeRef* type,
    * every instance of one generic (all the List(...)s). The answer is the same either way. */
   for (size_t at = g_generic_index.shapeHeads[generic_shape_bucket(type)]; at;
        at = g_generic_index.shapeNext[at - 1]) {
-    if (matches(ctx->generic_types[at - 1], type, data)) return true;
+    if (matches(ctx->generic_types[at - 1], type, data)) return at;
   }
   size_t name = generic_name_bucket(type);
   for (size_t at = g_generic_index.nameHeads[name]; at; at = g_generic_index.nameNext[at - 1]) {
-    if (matches(ctx->generic_types[at - 1], type, data)) return true;
+    if (matches(ctx->generic_types[at - 1], type, data)) return at;
   }
   for (size_t at = g_generic_index.renamedHeads[name]; at; at = g_generic_index.renamedNext[at - 1]) {
-    if (matches(ctx->generic_types[at - 1], type, data)) return true;
+    if (matches(ctx->generic_types[at - 1], type, data)) return at;
   }
-  if (!type->resolved_type) return false;
+  if (!type->resolved_type) return 0;
   for (size_t at = g_generic_index.resolvedHeads[generic_resolved_bucket(type->resolved_type)]; at;
        at = g_generic_index.resolvedNext[at - 1]) {
-    if (matches(ctx->generic_types[at - 1], type, data)) return true;
+    if (matches(ctx->generic_types[at - 1], type, data)) return at;
   }
-  return false;
+  return 0;
+}
+
+bool generic_index_any(const CompilerContext* ctx, const AstTypeRef* type,
+                       GenericTypeMatch matches, void* data) {
+  return generic_index_find(ctx, type, matches, data) != 0;
 }
 
 /* sema_is_module_name: the names that qualify as a module from a given module

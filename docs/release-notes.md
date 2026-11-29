@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.178, 2026-11-29: a generic type's fields are registered once
+
+- The compiler registers a generic type's arguments and fields once, not each time it meets the type again
+  (each meeting walked the whole field tree: 1.08 million calls on 136_walker_character, now 59 000). CPU
+  time of an emit, best of five: 106_mobile_ui 1.89 s -> 1.52 s, 136 3.84 s -> 3.60 s. The emitted C of the
+  examples and every case is unchanged.
+
 ## 0.4.177, 2026-11-29: the compiler's own work on a big program, about half
 
 - `rae build` / `run` spend about half the time before the C compiler on a big program (best of three, emit

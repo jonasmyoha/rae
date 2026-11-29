@@ -26,6 +26,9 @@ const AstFuncDecl* decl_index_find_unary(const CompilerContext* ctx, bool isDrop
 /* CompilerContext.generic_types: is any registered type `matches` with
  * `type`? Only the refs that could be type_refs_equal to it are offered. */
 typedef bool (*GenericTypeMatch)(const AstTypeRef* other, const AstTypeRef* type, void* data);
+/* The entry of generic_types that matches, as its index + 1; 0 when none does */
+size_t generic_index_find(const CompilerContext* ctx, const AstTypeRef* type,
+                          GenericTypeMatch matches, void* data);
 bool generic_index_any(const CompilerContext* ctx, const AstTypeRef* type,
                        GenericTypeMatch matches, void* data);
 
