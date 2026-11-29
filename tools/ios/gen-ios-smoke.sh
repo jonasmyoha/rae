@@ -20,6 +20,8 @@
 #   - Info.plist gets NSLocalNetworkUsageDescription and NSBonjourServices
 #     only when RAE_IOS_LOCAL_NETWORK_USAGE / RAE_IOS_BONJOUR_SERVICES ask,
 #     and Bonjour without the text, or a malformed service type, is refused.
+#   - the xcframeworks are linked by the slice of the project's SDK (CMake parses no
+#     .xcframework's Info.plist), and ten configures in a row all finish;
 #   - Info.plist gets NSLocationWhenInUseUsageDescription only when
 #     RAE_IOS_LOCATION_USAGE asks, and an app without lib/Location does not
 #     link CoreLocation.
@@ -142,6 +144,30 @@ check "Bonjour services without the text are refused" \
 check "a malformed Bonjour type is refused" \
   '! RAE_IOS_BUILD_NAME=$build_name RAE_IOS_LOCAL_NETWORK_USAGE="x" RAE_IOS_BONJOUR_SERVICES="sumu" sh "$here/gen-ios.sh" "$project" > "$gen.log" 2>&1'
 rm -f "$gen.log"
+
+# The xcframeworks are linked by the slice of the project's SDK, so CMake parses no xcframework's
+# Info.plist (its configure hung there now and then); and ten configures in a row, fresh and again,
+# each finish within 120 s, for the device and the Simulator
+check "the device project links the device slices, no .xcframework" \
+  'grep -q "SDL3.xcframework/ios-arm64/libSDL3.a" "$gen/CMakeLists.txt" && grep -q "wgpu_native.xcframework/ios-arm64/libwgpu_native.a" "$gen/CMakeLists.txt" && ! grep -q "xcframework\"" "$gen/CMakeLists.txt"'
+RAE_IOS_SDK=iphonesimulator generate
+check "the Simulator project links the Simulator slices" \
+  'grep -q "SDL3.xcframework/ios-arm64-simulator/libSDL3.a" "$gen/CMakeLists.txt" && ! grep -q "ios-arm64/Headers" "$gen/CMakeLists.txt"'
+configured=0
+for round in 1 2 3 4 5 6 7 8 9 10; do
+  sdk=iphonesimulator
+  [ $((round % 4)) -eq 0 ] && sdk=iphoneos
+  # odd rounds start from no project, even ones configure the one there again
+  [ $((round % 2)) -eq 1 ] && rm -rf "$gen/proj"
+  if RAE_IOS_SDK=$sdk RAE_IOS_CONFIGURE_SECONDS=120 RAE_IOS_BUILD_NAME=$build_name \
+    sh "$here/gen-ios.sh" "$project" > "$gen.log" 2>&1 && ! grep -q "trying once more" "$gen.log"; then
+    configured=$((configured + 1))
+  else
+    cat "$gen.log" >&2
+  fi
+done
+rm -f "$gen.log"
+check "ten configures in a row finish, none stopped by the time limit ($configured of 10)" '[ "$configured" -eq 10 ]'
 
 if [ "$failures" -gt 0 ]; then
   echo "gen-ios-smoke: $failures check(s) failed"

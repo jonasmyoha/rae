@@ -50,8 +50,12 @@ icon, made the AppIcon set of a generated asset catalog (single-size; Xcode
 makes the rest).
 
 **The iOS Simulator: `RAE_IOS_SDK=iphonesimulator`.** By default the project
-is for a device (`iphoneos`). CMake links the xcframeworks' slice for the SDK it
-is configured for, so a project builds for one of the two; with
+is for a device (`iphoneos`). gen-ios.sh links the xcframeworks' slice for that
+SDK (`ios-arm64` or `ios-arm64-simulator`: its static library and its headers),
+not the `.xcframework` itself: CMake's configure would parse each xcframework's
+Info.plist, and that hung now and then for good. The configure runs under a time
+limit (`RAE_IOS_CONFIGURE_SECONDS`, 300) and is tried once more when it runs out.
+So a project builds for one of the two; with
 `RAE_IOS_SDK=iphonesimulator` it builds for the simulator, unsigned:
 `xcodebuild -project build/ios/<name>/proj/RaeApp.xcodeproj -scheme RaeApp -sdk
 iphonesimulator CODE_SIGNING_ALLOWED=NO build`, then `xcrun simctl install` and

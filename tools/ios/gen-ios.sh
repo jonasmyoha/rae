@@ -424,6 +424,22 @@ else
   compile_settings="${compile_settings}target_compile_options(\${APP} PRIVATE -w -ffp-contract=off -g)"
 fi
 
+# The SDK the project is for. RAE_IOS_SDK=iphonesimulator configures it for the iOS Simulator
+# instead of a device; one project builds for one of the two. The xcframeworks are linked by the
+# slice for that SDK (its static library and its headers), not as .xcframework: for a linked
+# .xcframework CMake's configure parses its Info.plist (cmParseXcFrameworkPlist, a plutil child),
+# and that configure hung now and then for good on game proto4's Simulator builds.
+ios_sdk=${RAE_IOS_SDK:-iphoneos}
+case "$ios_sdk" in
+  iphoneos) ios_slice=ios-arm64 ;;
+  iphonesimulator) ios_slice=ios-arm64-simulator ;;
+  *) echo "error: RAE_IOS_SDK is iphoneos or iphonesimulator, not '$ios_sdk'" >&2; exit 1 ;;
+esac
+for slice_library in "$frameworks/SDL3.xcframework/$ios_slice/libSDL3.a" \
+  "$frameworks/wgpu_native.xcframework/$ios_slice/libwgpu_native.a"; do
+  [ -f "$slice_library" ] || { echo "error: $slice_library missing — run tools/ios/build-sdl3-ios.sh and build-wgpu-ios.sh" >&2; exit 1; }
+done
+
 # 3. Emit CMakeLists.
 # OBJC as well as C: a package's device sources may be Objective-C (.m), as
 # the audio package's are (miniaudio's iOS code and AVAudioSession); and Swift
@@ -449,15 +465,13 @@ $(printf "%b" "${pkg_lines:-}")
 $(printf "%b" "$compile_settings")
 target_include_directories(\${APP} PRIVATE
   "$runtime_dir"
-  "$frameworks/SDL3.xcframework/ios-arm64/Headers"
-  "$frameworks/SDL3.xcframework/ios-arm64-simulator/Headers"
-  "$frameworks/wgpu_native.xcframework/ios-arm64/Headers"
-  "$frameworks/wgpu_native.xcframework/ios-arm64-simulator/Headers"
+  "$frameworks/SDL3.xcframework/$ios_slice/Headers"
+  "$frameworks/wgpu_native.xcframework/$ios_slice/Headers"
 $(printf "%b" "$box3d_includes"))
 
 target_link_libraries(\${APP}
-  "$frameworks/SDL3.xcframework"
-  "$frameworks/wgpu_native.xcframework"
+  "$frameworks/SDL3.xcframework/$ios_slice/libSDL3.a"
+  "$frameworks/wgpu_native.xcframework/$ios_slice/libwgpu_native.a"
   "-framework UIKit" "-framework Foundation" "-framework CoreFoundation"
   "-framework Metal" "-framework QuartzCore" "-framework CoreGraphics"
   "-framework ImageIO" "-framework CoreMotion" "-framework GameController" "-framework Network"
@@ -496,19 +510,31 @@ EOF
 
 # 4. Configure the Xcode project.
 echo "gen-ios: configuring Xcode project..."
-# RAE_IOS_SDK=iphonesimulator configures it for the iOS Simulator instead of a device: CMake
-# links the xcframeworks' slice for the SDK it is configured for, so one project builds for one
-# of the two.
-ios_sdk=${RAE_IOS_SDK:-iphoneos}
-case "$ios_sdk" in
-  iphoneos|iphonesimulator) ;;
-  *) echo "error: RAE_IOS_SDK is iphoneos or iphonesimulator, not '$ios_sdk'" >&2; exit 1 ;;
-esac
-cmake -S "$gen" -B "$gen/proj" -G Xcode \
-  -DCMAKE_SYSTEM_NAME=iOS \
-  -DCMAKE_OSX_SYSROOT="$ios_sdk" \
-  -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET="$deployment_target" >/dev/null
+# Under a time limit (RAE_IOS_CONFIGURE_SECONDS, 300 by default; a configure takes seconds), tried
+# once more when it runs out, so a hung configure cannot hold a build until its own timeout.
+configure_seconds=${RAE_IOS_CONFIGURE_SECONDS:-300}
+configure_project() {
+  perl -e 'alarm shift; exec @ARGV' "$configure_seconds" cmake -S "$gen" -B "$gen/proj" -G Xcode \
+    -DCMAKE_SYSTEM_NAME=iOS \
+    -DCMAKE_OSX_SYSROOT="$ios_sdk" \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET="$deployment_target" >/dev/null
+}
+configure_status=0
+configure_project || configure_status=$?
+if [ "$configure_status" -eq 142 ]; then
+  echo "gen-ios: the Xcode project's configure took more than ${configure_seconds} s and was stopped; trying once more" >&2
+  configure_status=0
+  configure_project || configure_status=$?
+fi
+if [ "$configure_status" -ne 0 ]; then
+  if [ "$configure_status" -eq 142 ]; then
+    echo "error: the Xcode project's configure (cmake -G Xcode in $gen/proj) took more than ${configure_seconds} s twice" >&2
+  else
+    echo "error: the Xcode project's configure (cmake -G Xcode in $gen/proj) failed" >&2
+  fi
+  exit 1
+fi
 
 # The .app an earlier build assembled. The staging folder above starts empty
 # and the project lists exactly its files, but Xcode's copy of the resources

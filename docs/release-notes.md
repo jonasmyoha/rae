@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.194, 2026-11-29: the iOS configure does not hang
+
+- tools/ios/gen-ios.sh links SDL3's and wgpu's static library of the SDK's slice (`ios-arm64`,
+  `ios-arm64-simulator`) instead of the `.xcframework`, so CMake's configure parses no xcframework Info.plist
+  (`cmParseXcFrameworkPlist`), where game proto4's Simulator configures hung now and then for good. The
+  configure also runs under a time limit (`RAE_IOS_CONFIGURE_SECONDS`, 300) with one retry and a clear
+  message. gen-ios-smoke checks the slices and ten configures in a row.
+
 ## 0.4.193, 2026-11-29: defaults of generic functions
 
 - A generic function's default may be `= T.default()`: a call that leaves it out gets `T` written out as its
