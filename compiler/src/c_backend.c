@@ -3432,13 +3432,21 @@ static bool c_backend_emit_module_inner(CompilerContext* ctx, const AstModule* m
   discovery_progress_window(EMIT_STAGE_DISCOVER_LO, EMIT_STAGE_DISCOVER_HI);
   collect_type_refs_module(ctx);
 
-  FILE* out = fopen(out_path, "w");
-  if (!out) {
-    fprintf(stderr, "error: cannot write '%s': %s\n", out_path, strerror(errno));
-    return false;
+  /* (the path must be writable: said now, as before the C went into memory) */
+  if (strcmp(out_path, "/dev/null") != 0) {
+    FILE* probe = fopen(out_path, "w");
+    if (!probe) {
+      fprintf(stderr, "error: cannot write '%s': %s\n", out_path, strerror(errno));
+      return false;
+    }
+    fclose(probe);
   }
-  /* (a 1 MB buffer: with the default one the 15-25 MB of C went out in thousands of small writes) */
-  setvbuf(out, NULL, _IOFBF, 1 << 20);
+  /* The C goes into memory, then c_output_finish writes the file once (with the #line pass of a dev
+   * build) and keeps the text for the split, which read the file back before */
+  char* emitted_text = NULL;
+  size_t emitted_length = 0;
+  FILE* out = open_memstream(&emitted_text, &emitted_length);
+  if (!out) return false;
   fprintf(out, "#include \"rae_runtime.h\"\n");
   // The int/Bool/Char text wrappers the header's rae_ext_rae_str dispatch
   // names: declared first, because type toString helpers emitted before the
@@ -5417,7 +5425,7 @@ static bool c_backend_emit_module_inner(CompilerContext* ctx, const AstModule* m
   // A WASM module's named exports (docs/wasm-modules.md), when it is one
   bool exported = emit_wasm_module_exports(ctx, out);
   fclose(out);
-  if (!c_lines_finish(ctx, out_path)) exported = false;
+  if (!c_output_finish(ctx, out_path, emitted_text, emitted_length)) exported = false;
   c_twins_free(ctx);
   may_wait_free(ctx->wait_graph);
   ctx->wait_graph = NULL;

@@ -12,4 +12,9 @@ void register_function_specialization(CompilerContext* ctx, const AstFuncDecl* d
 /* The generic `drop` overload whose receiver is the container `base` (List, StringMap, IntMap) */
 const AstFuncDecl* find_container_drop(CompilerContext* ctx, Str base);
 
+/* The C the last emit wrote to `path`, as it is in the file; NULL when that was another file. Valid
+ * until the next emit or c_output_release. */
+const char* c_output_text(const char* path, size_t* length);
+void c_output_release(void);
+
 #endif /* C_BACKEND_H */

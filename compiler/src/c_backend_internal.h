@@ -537,6 +537,8 @@ bool c_instances_strict(void);
 void c_line_function(CompilerContext* ctx, const AstFuncDecl* f, FILE* out);
 bool c_line_stmt_wanted(CFuncContext* ctx, const AstStmt* stmt);
 void c_line_stmt(CFuncContext* ctx, const AstStmt* stmt, FILE* out);
-bool c_lines_finish(CompilerContext* ctx, const char* out_path);
+/* The emitted C (`text`, taken over) into `out_path`, with the C file's own #line directives in a
+ * dev build; kept for c_output_text. False when the file cannot be written. */
+bool c_output_finish(CompilerContext* ctx, const char* out_path, char* text, size_t length);
 
 #endif /* C_BACKEND_INTERNAL_H */

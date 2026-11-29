@@ -538,3 +538,39 @@ build passed 1592 of 1592, and the normal suite also 1592 of 1592.
 above 2 %. The one larger item filed is the dev C being read and written again twice after the
 emit, by `c_lines_finish` and then by the split (about 0.16 s). The next real step is an incremental
 sema and discovery, filed as a design task.
+
+## The C written once (0.4.187)
+
+How the C goes out now:
+
+- **The backend emits into memory** (`open_memstream`).
+- **`c_output_finish` (`c_lines.c`) writes the file once.** In a dev build it first applies the C
+  file's own `#line` directives, the same pass as before, over the buffer. It keeps the text, so
+  `c_split_write` takes it from memory (`c_output_text`) instead of reading the 20 MB file back. The
+  `#line` pass had read the file line by line and written it out again.
+- **The split's own work:**
+  - `scan_items` skips a run of characters it does not act on in one step;
+  - the scan for function names looks up only identifiers that could be one (the moved names'
+    first letters and lengths);
+  - the header and the parts go out through 1 MB buffers.
+
+  On 106's dev C the split takes 77 ms instead of 121 ms, with the same header and parts.
+
+The resume directives could not simply be written during the emit, as the task suggested: their
+numbers are the C file's own line numbers, which the emit does not count as it writes, and the
+blank line before each directive is dropped there too. The pass over the buffer gives the same
+bytes for little cost.
+
+A rebuild after a one-line edit, best of three (load about 14):
+
+| | 0.4.186 | 0.4.187 |
+|---|---|---|
+| 106, emit | 1.14 s | 1.12 s |
+| 106, the split | 120 ms | 68 ms |
+| **106, total** | **1.73 s** | **1.67 s** |
+| 136, the split | 195 ms | 116 ms |
+| **136, total** | **3.45 s** | **3.30 s** |
+
+**Checks.** Every case folder's C, exit code and messages are byte-identical to 0.4.186 in release
+and in dev (2 270 emitted files). 106, 121 and 136 are identical in both profiles. The emit-order
+check on 106's and 136's dev C gives 0 differences.

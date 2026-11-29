@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.187, 2026-11-29: the C written once
+
+- The backend emits the C into memory and writes the file once, applying a dev build's `#line` pass over the
+  buffer, and the split takes the text from memory instead of reading it back; the split itself is faster too.
+  A dev rebuild of 106 after a one-line edit: 1.73 s -> 1.67 s; 136: 3.45 s -> 3.30 s. The emitted C is
+  unchanged.
+
 ## 0.4.186, 2026-11-29: a dev rebuild after a one-line edit in 1.7 s
 
 - The front end does less work again and again: a search or a recomputation per call where a kept answer does

@@ -23,6 +23,7 @@
  * A release build's parts (for ThinLTO) are balanced by size, largest first into the least filled.
  * Inside a part the bodies keep their file order, so the same C gives the same parts. */
 #include "c_split.h"
+#include "c_backend.h"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -69,6 +70,15 @@ static bool starts_word(const char* text, size_t length, size_t at, const char* 
 /* The items at file scope: preprocessor lines, declarations up to `;`, and function definitions up
  * to the brace that closes their body (a `{` after a parenthesis, with no `=` before it) */
 static void scan_items(const char* text, size_t length, Items* items) {
+  /* (the characters the scanner acts on; a run of others inside an item is skipped at once, which
+   * is most of a 20 MB file) */
+  static bool special[256];
+  static bool special_ready = false;
+  if (!special_ready) {
+    const char* acts = "#\n \t\r/\"'()[]{}=;";
+    for (const char* c = acts; *c; c++) special[(unsigned char)*c] = true;
+    special_ready = true;
+  }
   size_t i = 0;
   int depth = 0;
   int conditional = 0;
@@ -94,6 +104,12 @@ static void scan_items(const char* text, size_t length, Items* items) {
       }
       i = end;
       line_start = true;
+      continue;
+    }
+    if (in_item && !special[(unsigned char)c]) {
+      i++;
+      while (i < length && !special[(unsigned char)text[i]]) i++;
+      line_start = false;
       continue;
     }
     if (c == '\n') { line_start = true; i++; continue; }
@@ -299,6 +315,10 @@ static char* read_all(const char* path, size_t* length) {
   return text;
 }
 
+/* The first letters and the lengths of the moved functions' names (set before the scans) */
+static bool g_name_first[256];
+static size_t g_name_min = 1, g_name_max = (size_t)-1;
+
 /* Calls `found(index, data)` for each name in [start, end) that is a moved function */
 static void each_moved_name(const char* text, size_t start, size_t end, NameSet* moved_names,
                             void (*found)(size_t index, void* data), void* data) {
@@ -315,6 +335,8 @@ static void each_moved_name(const char* text, size_t start, size_t end, NameSet*
     }
     size_t s = i;
     while (i < end && is_ident(text[i])) i++;
+    /* (only an identifier that could be a moved function's name is looked up) */
+    if (!g_name_first[(unsigned char)text[s]] || i - s < g_name_min || i - s > g_name_max) continue;
     NameSlot* slot = name_get(moved_names, text + s, i - s);
     if (slot) found((size_t)slot->value, data);
   }
@@ -426,7 +448,10 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool f
    * header, see head_has_struct_by_value) */
   size_t by_value_bytes = for_lto ? 4000 : 0;
   size_t length = 0;
-  char* text = read_all(c_path, &length);
+  /* (the text the emit just wrote, from memory; else the file) */
+  const char* emitted = c_output_text(c_path, &length);
+  char* owned = emitted ? NULL : read_all(c_path, &length);
+  const char* text = emitted ? emitted : owned;
   if (!text) return 0;
   Items items = {0};
   scan_items(text, length, &items);
@@ -505,6 +530,15 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool f
     moved_count++;
   }
   (void)total;
+
+  memset(g_name_first, 0, sizeof g_name_first);
+  g_name_min = (size_t)-1;
+  g_name_max = 0;
+  for (size_t i = 0; i < moved_count; i++) {
+    g_name_first[(unsigned char)text[moved[i].name_start]] = true;
+    if (moved[i].name_length < g_name_min) g_name_min = moved[i].name_length;
+    if (moved[i].name_length > g_name_max) g_name_max = moved[i].name_length;
+  }
 
   /* what is reached: from the functions that are not static, from what stays in the header and from
    * the runtime headers (their macros call generated functions), through every body reached */
@@ -634,6 +668,7 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool f
   header_name = header_name ? header_name + 1 : header_path;
   FILE* out = fopen(header_path, "wb");
   bool ok = out != NULL;
+  if (out) setvbuf(out, NULL, _IOFBF, 1 << 20);
   if (out) {
     fprintf(out, "#ifndef RAE_SPLIT_HEADER\n#define RAE_SPLIT_HEADER\n");
     for (size_t k = 0; k < items.count; k++) {
@@ -671,6 +706,7 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool f
     snprintf(paths[p], PATH_MAX, "%s.%d.c", c_path, p);
     FILE* part = fopen(paths[p], "wb");
     if (!part) { ok = false; break; }
+    setvbuf(part, NULL, _IOFBF, 1 << 20);
     fprintf(part, "#include \"%s\"\n", header_name);
     if (p == 0) {
       for (size_t k = 0; k < items.count; k++) {
@@ -706,7 +742,7 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool f
   free(structs.slots);
   free(runtime_text);
   free(items.items);
-  free(text);
+  free(owned);
   return ok ? parts : 0;
 }
 
