@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.177, 2026-11-29: the compiler's own work on a big program, about half
+
+- `rae build` / `run` spend about half the time before the C compiler on a big program (best of three, emit
+  only, a busy machine): 106_mobile_ui 3.53 s -> 1.99 s, 136_walker_character 8.69 s -> 4.23 s. The emitted C is
+  byte-identical. What changed: the "is this generic type already registered?" lookup tries a bucket keyed by
+  the type's whole written shape first (it compared about 300 candidates a lookup: 123 million on 136, now 1.5
+  million); each folder is listed once per build for the import spelling check and the module folder lookup;
+  a qualified call compares the function name before the module's namespace; and a valid shader's naga verdict
+  is kept in `~/.cache/rae/shaders` (`RAE_SHADER_CACHE=off` runs naga every time,
+  docs/shaders-and-the-compiler.md).
+
 ## 0.4.176, 2026-11-29: Rae line numbers in the generated C
 
 - A dev build (`--debug`, `--profile dev`), a `--sanitize realtime` build and any build with

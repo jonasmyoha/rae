@@ -43,6 +43,7 @@
 #include "rae_format.h"
 #include "rae_version.h"
 #include "rae_deps.h"
+#include "dir_listing.h"
 #include "import_case.h"
 #include "module_folder.h"
 #include "rae_pack_edit.h"
@@ -2349,6 +2350,7 @@ static bool auto_import_directory(ModuleGraph* graph, const char* entry_file_pat
 }
 
 static bool module_graph_build(ModuleGraph* graph, const char* entry_file, uint64_t* hash_out, bool no_implicit) {
+  dir_listing_reset();  /* (the folders are read again for this build) */
   char* resolved_entry = realpath(entry_file, NULL);
   if (!resolved_entry) {
     fprintf(stderr, "error: unable to resolve entry file '%s'\n", entry_file);

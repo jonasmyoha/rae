@@ -63,6 +63,7 @@ CFLAGS += -MMD -MP
 
 SRCS = $(SRC_DIR)/main.c \
        $(SRC_DIR)/import_case.c \
+       $(SRC_DIR)/dir_listing.c \
        $(SRC_DIR)/module_folder.c \
        $(SRC_DIR)/arena.c \
        $(SRC_DIR)/str.c \

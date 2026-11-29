@@ -6,6 +6,7 @@
  * segment of an import path with the exact directory entry, on every system, and refuses a
  * mismatch with the spelling that is on disk. */
 #include "import_case.h"
+#include "dir_listing.h"
 #include "rae_deps.h"
 
 #include <dirent.h>
@@ -20,31 +21,23 @@ static bool is_dir(const char* path) {
   return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-static bool is_file(const char* path) {
-  struct stat st;
-  return stat(path, &st) == 0 && S_ISREG(st.st_mode);
-}
-
 /* The entry of `dir` named `name` ignoring case, preferring the exact one, as a directory
  * (`want_dir`) or a file; its spelling into `spelled`. */
 static bool find_entry(const char* dir, const char* name, bool want_dir, char* spelled, size_t cap) {
-  DIR* handle = opendir(dir);
-  if (!handle) return false;
+  const DirListing* listing = dir_listing_get(dir);
+  if (!listing->opened) return false;
   bool found = false;
-  struct dirent* entry;
-  while ((entry = readdir(handle)) != NULL) {
-    if (strcasecmp(entry->d_name, name) != 0) continue;
-    char full[PATH_MAX];
-    snprintf(full, sizeof full, "%s/%s", dir, entry->d_name);
-    if (want_dir ? !is_dir(full) : !is_file(full)) continue;
-    bool exact = strcmp(entry->d_name, name) == 0;
+  for (size_t i = 0; i < listing->count; i++) {
+    const DirListingEntry* entry = &listing->entries[i];
+    if (strcasecmp(entry->name, name) != 0) continue;
+    if (!dir_listing_entry_is(listing, entry, want_dir)) continue;
+    bool exact = strcmp(entry->name, name) == 0;
     if (!found || exact) {
-      snprintf(spelled, cap, "%s", entry->d_name);
+      snprintf(spelled, cap, "%s", entry->name);
       found = true;
     }
     if (exact) break;
   }
-  closedir(handle);
   return found;
 }
 

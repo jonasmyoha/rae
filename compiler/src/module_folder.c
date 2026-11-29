@@ -6,6 +6,7 @@
  * module name. A PascalCase subfolder is a module of its own. A file and a folder of one name in
  * one place is an error, so adding a folder never moves a file's functions to another module. */
 #include "module_folder.h"
+#include "dir_listing.h"
 #include "rae_deps.h"
 #include "diag.h"
 
@@ -33,13 +34,11 @@ static bool path_is_file(const char* path) {
 /* Whether `dir` has an entry spelled exactly `name` (macOS and Windows ignore case in stat, so
  * `lib/Sys` would otherwise find the folder `lib/sys/`) */
 static bool has_exact_entry(const char* dir, const char* name) {
-  DIR* handle = opendir(dir);
-  if (!handle) return false;
-  bool found = false;
-  struct dirent* entry;
-  while (!found && (entry = readdir(handle)) != NULL) found = strcmp(entry->d_name, name) == 0;
-  closedir(handle);
-  return found;
+  const DirListing* listing = dir_listing_get(dir);
+  for (size_t i = 0; i < listing->count; i++) {
+    if (strcmp(listing->entries[i].name, name) == 0) return true;
+  }
+  return false;
 }
 
 /* `path` is a folder (want_dir) or a file, and its last name is spelled exactly as written */

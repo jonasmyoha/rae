@@ -73,6 +73,12 @@ compiler:
    examples gate set) turns the missing tool into an error, so CI never
    silently skips; `RAE_SHADER_VALIDATE=off` skips validation; `RAE_NAGA`
    points at the executable (otherwise `PATH`, then `~/.cargo/bin/naga`).
+   A valid verdict is kept in `~/.cache/rae/shaders/<key>.valid` (under
+   `$XDG_CACHE_HOME` when it is set), keyed by the composed text and the naga
+   binary's path, size and modification time, so a build runs naga only for a
+   shader text it has not seen valid (since 0.4.177: on 136 naga had cost about
+   1.2 s of every build). An invalid shader is never kept, so its error comes
+   back every build; `RAE_SHADER_CACHE=off` runs naga every time.
 4. **Embeds** the composed text in the binary: the call node becomes the
    literal `Shader { text: "<composed>", sources: [<resolved paths>],
    generation: 0 }`, so the text is a C string literal in the emitted program.

@@ -557,6 +557,9 @@ typedef struct {
   /* A second name link, for a pending ref filed again under its new name */
   size_t* renamedNext;
   size_t* renamedHeads;
+  /* By the whole written shape (generic_shape_hash): tried first, see generic_index_any */
+  size_t* shapeHeads;
+  size_t* shapeNext;
   size_t nextCap;
   size_t* pending;
   size_t pendingCount;
@@ -570,6 +573,28 @@ static size_t generic_name_bucket(const AstTypeRef* type) {
   else if ((uintptr_t)type->parts < 0x1000) h = 2;
   else h = hash_str(type->parts->text);
   return (size_t)h & (g_generic_index.bucketCount - 1);
+}
+
+/* The written shape of a ref: its name, opt/view/mod and its arguments' shapes, in order. Two
+ * refs type_refs_equal calls equal by their written names have the same shape; refs equal only
+ * through a shared resolved type (an alias and its target) may not, so a shape bucket can miss a
+ * match but never holds a wrong one (every candidate is tested). */
+static uint64_t generic_shape_hash(const AstTypeRef* type, int depth) {
+  if (!type || (uintptr_t)type < 0x1000 || depth > 32) return 3;
+  uint64_t h = 0xcbf29ce484222325ULL;
+  if (!type->parts) h ^= 1;
+  else if ((uintptr_t)type->parts < 0x1000) h ^= 2;
+  else h ^= hash_str(type->parts->text);
+  h = h * 1099511628211ULL ^ (uint64_t)(type->is_opt | type->is_view << 1 | type->is_mod << 2);
+  for (const AstTypeRef* arg = type->generic_args; arg; arg = arg->next) {
+    if ((uintptr_t)arg < 0x1000) break;
+    h = (h * 1099511628211ULL) ^ generic_shape_hash(arg, depth + 1);
+  }
+  return h;
+}
+
+static size_t generic_shape_bucket(const AstTypeRef* type) {
+  return (size_t)generic_shape_hash(type, 0) & (g_generic_index.bucketCount - 1);
 }
 
 static size_t generic_resolved_bucket(const TypeInfo* resolved) {
@@ -587,6 +612,9 @@ static void generic_index_file(const CompilerContext* ctx, size_t i) {
   size_t name = generic_name_bucket(type);
   g_generic_index.nameNext[i] = g_generic_index.nameHeads[name];
   g_generic_index.nameHeads[name] = i + 1;
+  size_t shape = generic_shape_bucket(type);
+  g_generic_index.shapeNext[i] = g_generic_index.shapeHeads[shape];
+  g_generic_index.shapeHeads[shape] = i + 1;
   if (type->resolved_type) generic_index_file_resolved(ctx, i);
   else g_generic_index.pending[g_generic_index.pendingCount++] = i;
 }
@@ -614,6 +642,7 @@ static void generic_index_sync(const CompilerContext* ctx) {
     free(g_generic_index.nameHeads); free(g_generic_index.resolvedHeads);
     free(g_generic_index.nameNext); free(g_generic_index.resolvedNext);
     free(g_generic_index.renamedHeads); free(g_generic_index.renamedNext);
+    free(g_generic_index.shapeHeads); free(g_generic_index.shapeNext);
     free(g_generic_index.pending);
     memset(&g_generic_index, 0, sizeof g_generic_index);
     g_generic_index.owner = ctx;
@@ -626,6 +655,8 @@ static void generic_index_sync(const CompilerContext* ctx) {
     g_generic_index.resolvedNext = calloc(g_generic_index.nextCap, sizeof(size_t));
     g_generic_index.renamedHeads = calloc(g_generic_index.bucketCount, sizeof(size_t));
     g_generic_index.renamedNext = calloc(g_generic_index.nextCap, sizeof(size_t));
+    g_generic_index.shapeHeads = calloc(g_generic_index.bucketCount, sizeof(size_t));
+    g_generic_index.shapeNext = calloc(g_generic_index.nextCap, sizeof(size_t));
     g_generic_index.pending = calloc(g_generic_index.nextCap, sizeof(size_t));
   }
   while (g_generic_index.indexedCount < count) {
@@ -638,6 +669,13 @@ bool generic_index_any(const CompilerContext* ctx, const AstTypeRef* type,
                        GenericTypeMatch matches, void* data) {
   generic_index_sync(ctx);
   generic_index_settle(ctx);
+  /* A type registered again (most calls: register_generic_type rescans fields) is usually in its
+   * shape's bucket, a few candidates; only a miss scans the name and resolved buckets, which hold
+   * every instance of one generic (all the List(...)s). The answer is the same either way. */
+  for (size_t at = g_generic_index.shapeHeads[generic_shape_bucket(type)]; at;
+       at = g_generic_index.shapeNext[at - 1]) {
+    if (matches(ctx->generic_types[at - 1], type, data)) return true;
+  }
   size_t name = generic_name_bucket(type);
   for (size_t at = g_generic_index.nameHeads[name]; at; at = g_generic_index.nameNext[at - 1]) {
     if (matches(ctx->generic_types[at - 1], type, data)) return true;

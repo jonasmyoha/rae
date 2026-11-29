@@ -3121,6 +3121,9 @@ static AstDecl* resolve_qualified_function(CompilerContext* ctx, AstModule* modu
     const AstDecl* across_boundary = NULL;  // #64888955: the name in a package not reachable from here
     for (AstDecl* d = module->decls; d; d = d->next) {
         if (d->kind != AST_DECL_FUNC) continue;
+        /* (the name first: it rules out nearly every declaration, before the qualifier's
+         * namespace is worked out for it) */
+        if (!str_eq(d->as.func_decl.name, name)) continue;
         // Match either the full module path (`ui/ecs` — the lib/qualified form)
         // or a project folder namespace (`enemies` for `enemies/tick`). The
         // latter lets project code qualify a colliding name by its folder
@@ -3141,7 +3144,6 @@ static AstDecl* resolve_qualified_function(CompilerContext* ctx, AstModule* modu
             qual_match = slash && str_eq_cstr(qualifier, slash + 1);
         }
         if (!qual_match) continue;
-        if (!str_eq(d->as.func_decl.name, name)) continue;
         if (d->as.func_decl.specialization_args) continue;
         if (!sema_package_reaches(s_current_decl_origin, d)) {
             if (!across_boundary) across_boundary = d;

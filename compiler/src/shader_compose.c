@@ -1,5 +1,6 @@
 #include "shader_compose.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -265,6 +266,63 @@ static void map_line(const ShaderComposition* c, int composed_line, int* out_par
   }
 }
 
+/* Valid verdicts are kept (a shader valid once is valid again: naga reads only the text), so a build
+ * does not wait on naga for every shader every time: on 136_walker_character that was about 1.2 s
+ * of 6.5 s of emit. The key is the composed text, the naga binary's path, size and modification
+ * time (another naga may judge differently), hashed twice into 128 bits; the file
+ * $XDG_CACHE_HOME/rae/shaders/<key>.valid (default ~/.cache/rae/shaders) exists when that text was
+ * valid. An invalid shader is never kept, so its error is reported by naga every build.
+ * RAE_SHADER_CACHE=off runs naga every time. */
+static uint64_t shader_fnv1a(uint64_t hash, const void* data, size_t len) {
+  const unsigned char* bytes = (const unsigned char*)data;
+  for (size_t i = 0; i < len; i++) {
+    hash ^= bytes[i];
+    hash *= 1099511628211ULL;
+  }
+  return hash;
+}
+
+static bool shader_cache_path(const ShaderComposition* composition, const char* naga, char* out, size_t cap) {
+  const char* mode = getenv("RAE_SHADER_CACHE");
+  if (mode && strcmp(mode, "off") == 0) return false;
+  struct stat st;
+  if (stat(naga, &st) != 0) return false;
+  long long stamp[2] = { (long long)st.st_size, (long long)st.st_mtime };
+  uint64_t first = 0xcbf29ce484222325ULL, second = 0x84222325cbf29ce4ULL;
+  first = shader_fnv1a(first, naga, strlen(naga) + 1);
+  first = shader_fnv1a(first, stamp, sizeof stamp);
+  first = shader_fnv1a(first, composition->text, composition->text_len);
+  second = shader_fnv1a(second, composition->text, composition->text_len);
+  second = shader_fnv1a(second, stamp, sizeof stamp);
+  second = shader_fnv1a(second, naga, strlen(naga) + 1);
+  char dir[4096];
+  const char* xdg = getenv("XDG_CACHE_HOME");
+  if (xdg && xdg[0]) snprintf(dir, sizeof dir, "%s/rae/shaders", xdg);
+  else {
+    const char* home = getenv("HOME");
+    snprintf(dir, sizeof dir, "%s/.cache/rae/shaders", home ? home : ".");
+  }
+  snprintf(out, cap, "%s/%016llx%016llx.valid", dir, (unsigned long long)first, (unsigned long long)second);
+  return true;
+}
+
+static void shader_cache_keep(const char* path) {
+  char dir[4096];
+  snprintf(dir, sizeof dir, "%s", path);
+  char* slash = strrchr(dir, '/');
+  if (!slash) return;
+  *slash = '\0';
+  for (char* p = dir + 1; *p; p++) {
+    if (*p != '/') continue;
+    *p = '\0';
+    mkdir(dir, 0755);
+    *p = '/';
+  }
+  mkdir(dir, 0755);
+  FILE* mark = fopen(path, "wb");
+  if (mark) fclose(mark);
+}
+
 ShaderValidation shader_validate(const ShaderComposition* composition,
                                  const char** part_names,
                                  char* err,
@@ -278,6 +336,9 @@ ShaderValidation shader_validate(const ShaderComposition* composition,
   if (mode && strcmp(mode, "off") == 0) return SHADER_VALIDATE_OFF;
   const char* naga = shader_naga_path();
   if (!naga) return SHADER_NAGA_MISSING;
+  char cache_path[4400];
+  bool cached = shader_cache_path(composition, naga, cache_path, sizeof cache_path);
+  if (cached && access(cache_path, F_OK) == 0) return SHADER_VALID;
 
   char tmp_path[4096];
   const char* tmpdir = getenv("TMPDIR");
@@ -298,7 +359,10 @@ ShaderValidation shader_validate(const ShaderComposition* composition,
   output[got] = '\0';
   int status = pclose(p);
   unlink(tmp_path);
-  if (status == 0) return SHADER_VALID;
+  if (status == 0) {
+    if (cached) shader_cache_keep(cache_path);
+    return SHADER_VALID;
+  }
 
   /* naga prints `error: <message>` then a codespan block whose first line is
    * `┌─ <file>:LINE:COL`. Keep the message, translate the location. */
