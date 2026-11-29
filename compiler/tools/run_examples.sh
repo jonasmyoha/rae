@@ -2095,10 +2095,12 @@ sys.exit(0 if json.load(open(sys.argv[1]))==json.load(open(sys.argv[2])) else 1)
         elif [ "$EXAMPLE_NAME" = "155_fileBrowser" ]; then
           # The file browser app driven by its script (examples/155_fileBrowser/tools/gate.sh) in a
           # temporary folder: into a folder, split, copy to the other pane, rename, trash and undo,
-          # each step's panes and disk as expected and its screenshot drawn. Its memory test is
-          # `gate.sh memory` (not run here yet, see QUEUE.md).
-          if (cd .. && bash examples/155_fileBrowser/tools/gate.sh steps "$TMP_OUT/app") > "$TMP_OUT/gate.log" 2>&1; then
-            echo "PASS: $EXAMPLE_NAME (scripted: into a folder, split, copy to the other pane, rename, trash and undo, each step's panes, disk and screenshot)"
+          # each step's panes and disk as expected and its screenshot drawn; then its memory test
+          # (`gate.sh memory`: a tree of 60 folders of 300 files walked for a minute, the live
+          # counts level off).
+          if (cd .. && bash examples/155_fileBrowser/tools/gate.sh steps "$TMP_OUT/app" \
+              && bash examples/155_fileBrowser/tools/gate.sh memory "$TMP_OUT/app") > "$TMP_OUT/gate.log" 2>&1; then
+            echo "PASS: $EXAMPLE_NAME (scripted: into a folder, split, copy to the other pane, rename, trash and undo, each step's panes, disk and screenshot; a minute's walk of a big tree levels off)"
             ((PASSED++))
           else
             echo "FAIL: $EXAMPLE_NAME (scripted gate)"

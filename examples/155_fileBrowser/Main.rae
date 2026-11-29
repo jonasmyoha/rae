@@ -216,6 +216,8 @@ func main() ret Int {
     let animating: Bool = animationInFlight(world: world, uiSystems: uiSystems) or thumbnailsWaiting(
       cache: thumbnails
     )
+    # the entities destroyed this frame (a column, its rows) go back for reuse
+    releaseDeadEntities(world: world, uiSystems: uiSystems)
     stepGate(
       script: script
       files: files

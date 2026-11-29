@@ -40,7 +40,9 @@ files for a minute and checks that the memory levels off.
    `"Files": { "FileBrowser": { "root": "~" } }`. Two panes are two browsers in two nodes.
 3. Each frame, after `updateUiInput`: `fileBrowserFrame(...)` with
    `fileBrowserFrameKeysFromDevice()` (`ui/fileBrowser/FileBrowserFrame`), then the layout
-   (`runScheduledUiSystems`) and, for pictures, `thumbnailSystem` with a `ThumbnailCache`.
+   (`runScheduledUiSystems`) and, for pictures, `thumbnailSystem` with a `ThumbnailCache`. Then
+   `releaseDeadEntities(world:, uiSystems:)`: a column and its rows are entities, and without it the
+   ones a closed column leaves are never reused (the tables keep growing as folders are walked).
 4. Read the events it sends: `fileActivated` (open the files), `selectionChanged`, `folderOpened`,
    `operationDone`, `browserMenuChosen`, `pickAnswered`.
 5. To remember a browser, save `fileBrowserState(...)` (it converts to JSON with `toJson()`) and
