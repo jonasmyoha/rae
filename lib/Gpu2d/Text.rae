@@ -16,6 +16,7 @@ open Gpu2dWindowIcon
 # into the atlas; `atlas` is the SdfText.loadAtlas handle (1-based); `pxRange`
 # is the screen-space px range (atlas pxRange * onScreenSize / atlasGlyphSize);
 # color is 0xAARRGGBB. Layout helper: lib/Gpu2dText.rae drawText.
+# With an optional outline (width px + color) and softness (edge falloff px; 1 = crisp).
 func drawGlyph(
   canvas: mod Gpu2dCanvas
   sx0: copy Float
@@ -29,42 +30,11 @@ func drawGlyph(
   atlas: copy Int
   pxRange: copy Float
   color: copy Int
+  outlineWidth: copy Float = 0.0
+  outlineColor: copy Int = 0
+  softness: copy Float = 1.0
 ) {
   canvasDrawGlyph(
-    canvas: canvas
-    sx0: sx0
-    sy0: sy0
-    sx1: sx1
-    sy1: sy1
-    u0: u0
-    v0: v0
-    u1: u1
-    v1: v1
-    atlas: atlas
-    pxRange: pxRange
-    color: color
-  )
-}
-
-# With an outline (width px + color) and softness (edge falloff px; 1 = crisp).
-func drawGlyphEx(
-  canvas: mod Gpu2dCanvas
-  sx0: copy Float
-  sy0: copy Float
-  sx1: copy Float
-  sy1: copy Float
-  u0: copy Float
-  v0: copy Float
-  u1: copy Float
-  v1: copy Float
-  atlas: copy Int
-  pxRange: copy Float
-  color: copy Int
-  outlineWidth: copy Float
-  outlineColor: copy Int
-  softness: copy Float
-) {
-  canvasDrawGlyphEx(
     canvas: canvas
     sx0: sx0
     sy0: sy0

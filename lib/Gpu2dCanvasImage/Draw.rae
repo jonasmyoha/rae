@@ -25,36 +25,6 @@ func tintChannel(color: view Int, shift: view Int) ret Float {
 # way the box pipeline does (#1003). The canvas rotation turns the rect's
 # center about the pivot and the quad about its center; `tiled` makes the
 # shader wrap uv beyond 1.
-func queueImage(
-  canvas: mod Gpu2dCanvas
-  x: copy Float
-  y: copy Float
-  w: copy Float
-  h: copy Float
-  radius: copy Float
-  handle: copy Int
-  tint: copy Int
-  u0: copy Float
-  v0: copy Float
-  u1: copy Float
-  v1: copy Float
-) {
-  queueImageEx(
-    canvas: canvas
-    x: x
-    y: y
-    w: w
-    h: h
-    radius: radius
-    handle: handle
-    tint: tint
-    u0: u0
-    v0: v0
-    u1: u1
-    v1: v1
-    tiled: false
-  )
-}
 
 # The images queued from here on have their color turned by `hueDegrees` about the gray axis (as
 # Pixi's ColorMatrixFilter.hue and the sprite's `hueRotate`: blue art turned 120 is red-ish, -65
@@ -101,7 +71,7 @@ func imageColorOf(
   }
 }
 
-func queueImageEx(
+func queueImage(
   canvas: mod Gpu2dCanvas
   x: copy Float
   y: copy Float
@@ -114,7 +84,7 @@ func queueImageEx(
   v0: copy Float
   u1: copy Float
   v1: copy Float
-  tiled: copy Bool
+  tiled: copy Bool = false
 ) {
   canvasKeepOrder(canvas: canvas, level: 1, atlas: -1)
   if canvasImageLive(canvas: canvas, handle: handle) is false {
@@ -309,7 +279,7 @@ func canvasDrawImageKeyNineSlice(
   # quads each smoothed their own edges, so where two met both were partly covered and what was
   # under the image showed through as a thin line
   let before: Int = canvas.imageCommands.length
-  queueImageEx(
+  queueImage(
     canvas: canvas
     x: x
     y: y
@@ -356,7 +326,7 @@ func canvasDrawImageKeyTiled(
   if handle <= 0 {
     ret
   }
-  queueImageEx(
+  queueImage(
     canvas: canvas
     x: x
     y: y

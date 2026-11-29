@@ -168,13 +168,13 @@ func textFlushBuffer(
 # end like the box groups), then draw the contiguous same-clip runs with their
 # scissor. instance_index includes firstInstance, so the storage buffer still
 # indexes the right glyph. Then reset that atlas's batch.
-# ----- text batch (#915: the CPU accumulation, was C's drawGlyphEx) -----------
+# ----- text batch (#915: the CPU accumulation, was C's drawGlyph) ---------
 
 # Queue one MSDF glyph quad on atlas `atlas` (1-based, SdfText.loadAtlas):
 # screen rect (design units), normalized uv rect, straight 0xAARRGGBB color
 # (the shader premultiplies), pxRange, an optional outline (width px + color)
 # and softness (edge falloff px; 1 = crisp). Tagged with the clip active now.
-func canvasDrawGlyphEx(
+func canvasDrawGlyph(
   canvas: mod Gpu2dCanvas
   sx0: copy Float
   sy0: copy Float
@@ -187,9 +187,9 @@ func canvasDrawGlyphEx(
   atlas: copy Int
   pxRange: copy Float
   color: copy Int
-  outlineWidth: copy Float
-  outlineColor: copy Int
-  softness: copy Float
+  outlineWidth: copy Float = 0.0
+  outlineColor: copy Int = 0
+  softness: copy Float = 1.0
 ) {
   let ai: Int = atlas - 1
   if ai < 0 or ai >= g2dTextAtlasMax() {
@@ -245,39 +245,6 @@ func canvasDrawGlyphEx(
     entry.glyphs.add(value: tintChannel(color: outlineColor, shift: 16777216) * layerAlpha)
     entry.glyphClips.add(value: clip)
   }
-}
-
-func canvasDrawGlyph(
-  canvas: mod Gpu2dCanvas
-  sx0: copy Float
-  sy0: copy Float
-  sx1: copy Float
-  sy1: copy Float
-  u0: copy Float
-  v0: copy Float
-  u1: copy Float
-  v1: copy Float
-  atlas: copy Int
-  pxRange: copy Float
-  color: copy Int
-) {
-  canvasDrawGlyphEx(
-    canvas: canvas
-    sx0: sx0
-    sy0: sy0
-    sx1: sx1
-    sy1: sy1
-    u0: u0
-    v0: v0
-    u1: u1
-    v1: v1
-    atlas: atlas
-    pxRange: pxRange
-    color: color
-    outlineWidth: 0.0
-    outlineColor: 0
-    softness: 1.0
-  )
 }
 
 func clearTextBatches(canvas: mod Gpu2dCanvas) {

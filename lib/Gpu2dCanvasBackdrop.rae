@@ -589,7 +589,7 @@ func canvasBackdropBlur(
   canvas.backdrop.usedThisFrame = true
   let fresh: Bool = canvas.backdrop.copied and not (canvas.backdrop.newLayer and canvas.backdrop.drawnSince)
   # The stage (Gpu2dCanvas Transform.rae): the blur reaches as far on screen
-  # as the stage scales it; the box goes to queueImageEx in the stage's
+  # as the stage scales it; the box goes to queueImage in the stage's
   # coordinates (it maps it) and to the copy's coordinates mapped here
   let screenX: Float = stageX(canvas: canvas, x: x)
   let screenY: Float = stageY(canvas: canvas, y: y)
@@ -608,7 +608,7 @@ func canvasBackdropBlur(
   let frameWidth: Float = Math.max(a: 1.0, b: canvas.offscreenWidth.toFloat())
   let frameHeight: Float = Math.max(a: 1.0, b: canvas.offscreenHeight.toFloat())
   let alpha255: Int = Math.max(a: 0, b: Math.min(a: 255, b: (alpha * 255.0).toInt()))
-  queueImageEx(
+  queueImage(
     canvas: canvas
     x: x
     y: y

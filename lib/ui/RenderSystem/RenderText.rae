@@ -66,7 +66,7 @@ func paintTextG(
     }
   }
   # Hard line breaks ("\n", "\r\n"): each line on its own (a wrapping text
-  # breaks there itself, drawTextWrappedEx)
+  # breaks there itself, drawTextWrapped)
   if t.wrapWidthMode is WrapWidthMode.none and SdfText.sdfHasHardBreak(text: content) {
     paintTextLines(
       world: world
@@ -223,7 +223,7 @@ func paintTextG(
       softnessPixels: 0.0
     )
     if outline.width > 0.0 {
-      Gpu2dText.drawTextWrappedEx(
+      Gpu2dText.drawTextWrapped(
         canvas: canvas
         font: textFont
         text: content
@@ -237,7 +237,7 @@ func paintTextG(
         outlineColor: outline.color
       )
     }
-    Gpu2dText.drawTextWrappedEx(
+    Gpu2dText.drawTextWrapped(
       canvas: canvas
       font: textFont
       text: content
@@ -257,7 +257,7 @@ func paintTextG(
   #      override) wins when present;
   #   2. otherwise the STYLE's shadow token (theme-owned) — the paved
   #      path that replaced the inline TextShadow blocks from e39a378.
-  # Both feed the same drawTextEx, so a token whose values match the
+  # Both feed the same drawText, so a token whose values match the
   # old inline block renders byte-identically.
   var hasShadow: Bool = false
   var shCol: RgbaColor = { r: 0, g: 0, b: 0, a: 0 }
@@ -369,7 +369,7 @@ func paintTextG(
   }
   if hasShadow {
     let shChained: RgbaColor = g2dChain(color: shCol, chain255: chain255)
-    Gpu2dText.drawTextEx(
+    Gpu2dText.drawText(
       canvas: canvas
       font: textFont
       text: content
@@ -387,7 +387,7 @@ func paintTextG(
     ret
   }
   if boldWidth > 0.0 {
-    Gpu2dText.drawTextEx(
+    Gpu2dText.drawText(
       canvas: canvas
       font: textFont
       text: content

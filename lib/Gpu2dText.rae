@@ -14,7 +14,8 @@ open Gpu2dCanvas
 
 # Lay out one run of `text` at baseline (x, y), emitting a glyph quad per
 # character with an optional outline (outlineWidth px of outlineColor). Returns
-# the pen x advance. drawText / drawTextEx build on this. A color emoji (SdfText sdfEmojiEnd) is
+# the pen x advance. drawText and drawTextWrapped build on this. A color emoji (SdfText
+# sdfEmojiEnd) is
 # drawn as an image multiplied by `emojiTint` (emojiTintOf(color) for the text itself, the shadow's
 # color for a shadow's silhouette); a tint of 0 draws none (an outline pass) but keeps its place.
 func emitRun(
@@ -97,7 +98,7 @@ func emitRange(
           if spr < 1.0 {
             spr = 1.0
           }
-          Gpu2d.drawGlyphEx(
+          Gpu2d.drawGlyph(
             canvas: canvas
             sx0: sx0
             sy0: sy0
@@ -211,7 +212,7 @@ func nextWrapLine(
   ret WrapLine { end: n, next: n }
 }
 
-# How many lines drawTextWrappedEx draws `text` in, `maxWidth` wide: a
+# How many lines drawTextWrapped draws `text` in, `maxWidth` wide: a
 # layout or a check sizes a wrapped text's box from it (its height is the
 # count times the line height)
 func wrappedLineCount(
@@ -241,7 +242,7 @@ func wrappedLineCount(
 
 # Draw allocation-free word-wrapped text, line by line as nextWrapLine breaks
 # it. Returns the number of lines drawn (wrappedLineCount's number).
-func drawTextWrappedEx(
+func drawTextWrapped(
   canvas: mod Gpu2dCanvas
   font: view SdfFont
   text: view String
@@ -251,8 +252,8 @@ func drawTextWrappedEx(
   color: copy Int
   maxWidth: copy Float
   lineHeight: copy Float
-  outlineWidth: copy Float
-  outlineColor: copy Int
+  outlineWidth: copy Float = 0.0
+  outlineColor: copy Int = 0
 ) ret Int {
   if maxWidth <= 0.0 {
     emitRun(
@@ -303,9 +304,13 @@ func drawTextWrappedEx(
   ret lines
 }
 
-# Draw `text` with baseline pen at (x, y) in pixels, `sizePx` tall em,
-# color 0xAARRGGBB. Submit between Gpu2d.beginFrame and Gpu2d.endFrame.
-# Returns the pen x advance (end position), like a text cursor.
+# Draw `text` with baseline pen at (x, y) in pixels, `sizePx` tall em, color 0xAARRGGBB, and
+# optionally an outline and/or a drop-shadow — the GPU equivalent of lib/ui/Msdf.drawMsdfText.
+# Submit between Gpu2d.beginFrame and Gpu2d.endFrame. Returns the pen x advance (end position),
+# like a text cursor. `outlineWidth` px of `outlineColor` grow from the
+# glyph edge (MSDF dilation). A shadow is drawn first when `shadowColor`'s
+# alpha > 0: the run offset by (shadowOffX, shadowOffY), dilated by
+# `shadowSoftness` for a softer edge (softness 1 = sharp). Colors 0xAARRGGBB.
 func drawText(
   canvas: mod Gpu2dCanvas
   font: view SdfFont
@@ -314,41 +319,12 @@ func drawText(
   y: copy Float
   sizePx: copy Float
   color: copy Int
-) ret Float {
-  ret emitRun(
-    canvas: canvas
-    font: font
-    text: text
-    x: x
-    y: y
-    sizePx: sizePx
-    color: color
-    outlineWidth: 0.0
-    outlineColor: 0
-    softness: 1.0
-    emojiTint: emojiTintOf(color: color)
-  )
-}
-
-# Draw `text` with an outline and/or a drop-shadow — the GPU equivalent of
-# lib/ui/Msdf.drawMsdfText. `outlineWidth` px of `outlineColor` grow from the
-# glyph edge (MSDF dilation). A shadow is drawn first when `shadowColor`'s
-# alpha > 0: the run offset by (shadowOffX, shadowOffY), dilated by
-# `shadowSoftness` for a softer edge (softness 1 = sharp). Colors 0xAARRGGBB.
-func drawTextEx(
-  canvas: mod Gpu2dCanvas
-  font: view SdfFont
-  text: view String
-  x: copy Float
-  y: copy Float
-  sizePx: copy Float
-  color: copy Int
-  outlineColor: copy Int
-  outlineWidth: copy Float
-  shadowColor: copy Int
-  shadowOffX: copy Float
-  shadowOffY: copy Float
-  shadowSoftness: copy Float
+  outlineColor: copy Int = 0
+  outlineWidth: copy Float = 0.0
+  shadowColor: copy Int = 0
+  shadowOffX: copy Float = 0.0
+  shadowOffY: copy Float = 0.0
+  shadowSoftness: copy Float = 1.0
 ) ret Float {
   let shadowA: Int = (shadowColor shr 24) bitand 255
   if shadowA > 0 {

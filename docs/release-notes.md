@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.196, 2026-11-29: lib's forwarders that were only a default, merged (Gpu2d's ...Ex)
+
+- `canvasDrawGlyph` and `Gpu2d.drawGlyph` take `outlineWidth: = 0.0`, `outlineColor: = 0`, `softness: = 1.0`;
+  `queueImage` takes `tiled: = false`; `drawText` takes the outline and shadow of the former `drawTextEx`
+  (`outlineColor`, `outlineWidth`, `shadowColor`, `shadowOffX`, `shadowOffY`, `shadowSoftness`, in that order,
+  all defaulted to none); `drawTextWrappedEx` is `drawTextWrapped` with `outlineWidth`/`outlineColor`
+  defaulted. The `...Ex` names are gone: drop the `Ex` (the arguments stay as they were).
+
 ## 0.4.195, 2026-11-29: lib's forwarders that were only a default, merged (Sky)
 
 - `lib/Sky.rae`: `sunDirForHour`, `sunHeightForHour`, `sunHeightSignedForHour`, `daylightFactorForHour` and
