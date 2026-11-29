@@ -179,8 +179,9 @@ func idle(app: mod App) {
   )
 }
 
+# A folder listing or a text peek (the preview's file read, on a thread) still running
 func busy(app: view App) ret Bool {
-  ret app.files.listing.jobs.length + app.files.listing.waiting.length > 0
+  ret app.files.listing.jobs.length + app.files.listing.waiting.length + app.files.peeks.jobs.length > 0
 }
 
 func settle(app: mod App) {
