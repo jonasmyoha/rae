@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.198, 2026-11-29: lib's forwarders that were only a default, merged (the 3D renderer)
+
+- `createDeferredRenderer(withUi: = false)` replaces `createDeferredRendererWithUi()`, and
+  `createForwardRenderer(withUi: = false, ssao: = false)` replaces `createForwardRendererWithUi()` and
+  `createForwardRendererWithSsao(withUi:)`; the `...WithUiSky` variants stay (they also set the sky).
+- `addSpriteInstance` takes `rimLight: = true` (was `addSpriteInstanceWithRim`), `fitShadowCascades` takes
+  `focus: = 0.0` (was `fitShadowCascadesAround`), `createFullscreenPipeline` takes `vertexEntry: = "vs"` (was
+  `createFullscreenPipelineFrom`).
+
 ## 0.4.197, 2026-11-29: lib's forwarders that were only a default, merged (gpu textures)
 
 - `createTexture` takes `samples: = 1` (was `createTextureSampled`), `createTextureArray` takes

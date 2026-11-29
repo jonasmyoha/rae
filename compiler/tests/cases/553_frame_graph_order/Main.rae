@@ -18,7 +18,7 @@ func main() {
   # (read-modify-write), which must order it after the composite that writes
   # it and before the present that reads it, and must NOT be rejected as a
   # second writer.
-  var withUi: DeferredRenderer = createForwardRendererWithUi()
+  var withUi: DeferredRenderer = createForwardRenderer(withUi: true)
   log("ui-status={compileDeferred(renderer: withUi)}")
   log("{describeDeferred(renderer: withUi)}")
 }

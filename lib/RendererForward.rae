@@ -11,7 +11,7 @@
 # no FXAA/SMAA: MSAA is the antialiasing. Transparents, water and underwater
 # fog need the scene's depth and are not in this frame.
 #
-# With SSAO (createForwardRendererWithSsao, forward-rae-6) the frame is
+# With SSAO (createForwardRenderer(ssao: true), forward-rae-6) the frame is
 #
 #   shadow -> gbuffer -> ssao -> forward -> bloom -> composite -> [ui] -> present
 #
@@ -37,26 +37,8 @@ open RendererPassTiming
 open ForwardMain
 open GbufferTerrain
 
-# A renderer whose main pass is forward + 4x MSAA
-func createForwardRenderer() ret DeferredRenderer {
-  ret buildForwardGraph(withUi: false, ssao: false)
-}
-
-# The same with the load-preserving 2D UI overlay (Gpu2d draws over the frame)
-func createForwardRendererWithUi() ret DeferredRenderer {
-  ret buildForwardGraph(withUi: true, ssao: false)
-}
-
-# A forward renderer with SSAO: a 1x depth + normal pre-pass (the scene drawn
-# twice) feeds the deferred SSAO, which the forward pass reads. An app that
-# draws its own scene draws it at the `gbuffer` step too (Gbuffer.beginPass /
-# the draws / Gbuffer.endPass), as a deferred app does.
-func createForwardRendererWithSsao(withUi: view Bool) ret DeferredRenderer {
-  ret buildForwardGraph(withUi: withUi, ssao: true)
-}
-
 func createForwardRendererWithUiSky(sky: view Sky) ret DeferredRenderer {
-  var renderer: DeferredRenderer = buildForwardGraph(withUi: true, ssao: false)
+  var renderer: DeferredRenderer = createForwardRenderer(withUi: true)
   renderer.sky = sky
   renderer.hasSky = true
   ret renderer
@@ -78,9 +60,18 @@ func isForwardRenderer(renderer: view DeferredRenderer) ret Bool {
   ret renderer.passes.forwardMain
 }
 
-# The forward frame's graph. Declared backwards on purpose, like the deferred
-# one: the order is derived from the edges.
-func buildForwardGraph(withUi: view Bool, ssao: view Bool) ret DeferredRenderer {
+# A renderer whose main pass is forward + 4x MSAA. `withUi`: the load-preserving
+# 2D UI overlay (Gpu2d draws over the frame). `ssao`: a 1x depth + normal
+# pre-pass (the scene drawn twice) feeds the deferred SSAO, which the forward
+# pass reads. An app that
+# draws its own scene draws it at the `gbuffer` step too (Gbuffer.beginPass /
+# the draws / Gbuffer.endPass), as a deferred app does.
+# The graph is declared backwards on purpose, like the deferred one: the order
+# is derived from the edges.
+func createForwardRenderer(
+  withUi: view Bool = false
+  ssao: view Bool = false
+) ret DeferredRenderer {
   var renderGraph: RenderGraph = createRenderGraph()
   let colorId: Int = addResource(
     renderGraph: renderGraph

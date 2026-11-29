@@ -43,7 +43,7 @@ func main() {
     log("plain has no ui pass: NO")
   }
 
-  var withUi: DeferredRenderer = createDeferredRendererWithUi()
+  var withUi: DeferredRenderer = createDeferredRenderer(withUi: true)
   let uiStatus: Int = compileDeferred(renderer: withUi)
   log("ui status={statusName(status: uiStatus)} passes={deferredOrderLength(renderer: withUi)}")
 

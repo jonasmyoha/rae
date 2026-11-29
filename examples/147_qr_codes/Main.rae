@@ -125,7 +125,7 @@ func showNode(world: mod UiWorld, nodeId: view String, shown: view Bool) {
 
 func main() ret Int {
   Gpu2d.initWindow(width: 1280, height: 800, title: "147: QR codes in 3D and UI")
-  var renderer: DeferredRenderer = createDeferredRendererWithUi()
+  var renderer: DeferredRenderer = createDeferredRenderer(withUi: true)
   let box: MeshHandle = meshOf(renderer: renderer, meshData: makeBox(size: 2.0))
   let ground: MeshHandle = meshOf(renderer: renderer, meshData: makePlane(size: 30.0, segments: 1))
   var boxMaterial: Material3d = plainMaterial(

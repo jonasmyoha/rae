@@ -78,7 +78,7 @@ type CascadeFit {
   count: Int
   resolution: Int
   backExtent: Float
-  # The first cascade reaches past the camera target (fitShadowCascadesAround
+  # The first cascade reaches past the camera target (fitShadowCascades
   # with followFocus): the marker and the ground around it in one cascade
   focus: Bool
   debugColors: Bool
@@ -182,7 +182,7 @@ func fitCascades(
   if fit.focus {
     focus = followFocus(camPos: camera.position, camTarget: camera.target, margin: focusMargin)
   }
-  ret fitShadowCascadesAround(
+  ret fitShadowCascades(
     camPos: camera.position
     camTarget: camera.target
     fovYDeg: camera.fovYDeg
@@ -298,7 +298,7 @@ func setShadowView(camera: mod Camera3d, cameraRig: mod CameraRig, viewName: vie
 
 func createShadowState() ret ShadowState {
   Gpu2d.initWindow(width: 1280, height: 800, title: "142: Rae 3D — shadow cascades")
-  var renderer: DeferredRenderer = createDeferredRendererWithUi()
+  var renderer: DeferredRenderer = createDeferredRenderer(withUi: true)
   let sceneWorld: World3d = buildShadowScene(renderer: renderer)
   let fit: CascadeFit = initialFit()
   setShadowCascadeDebug(renderer: renderer, on: fit.debugColors)

@@ -194,7 +194,7 @@ type LabState {
 # the editor chrome
 func createLab() ret LabState {
   Gpu2d.initWindow(width: 1280, height: 800, title: "146: Tree lab")
-  var renderer: DeferredRenderer = createDeferredRendererWithUi()
+  var renderer: DeferredRenderer = createDeferredRenderer(withUi: true)
   # RAE_QUALITY=ultra: full resolution, as the settings panel's Ultra
   setRendererFullResolution(renderer: renderer, on: Sys.getEnv(name: "RAE_QUALITY") is "ultra")
   let meshes: LabMeshes = createLabMeshes(renderer: renderer)

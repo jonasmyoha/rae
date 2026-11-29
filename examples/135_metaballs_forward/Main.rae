@@ -2,7 +2,7 @@
 #
 # Same three scenes, same panel, same controls as 134; the main pass is the
 # whole difference. 134 writes a G-buffer and lights it in a fullscreen pass;
-# this draws the scene with createForwardRendererWithSsao (lib/RendererForward):
+# this draws the scene with createForwardRenderer(ssao: true) (lib/RendererForward):
 # a 1x depth + normal pre-pass for the half-resolution SSAO, then one 4x MSAA
 # pass that shades every surface, metaballs included, with the same
 # shadeSurface the deferred lighting runs, then bloom, the composite's tone
@@ -143,7 +143,7 @@ func main() ret Int {
   let boxData: MeshData = makeBox(size: 1.0)
   # #905: the renderer owns the mesh store, so it exists before the uploads; the
   # sky is applied below once the settings are loaded.
-  var renderer: DeferredRenderer = createForwardRendererWithSsao(withUi: true)
+  var renderer: DeferredRenderer = createForwardRenderer(withUi: true, ssao: true)
   let sphere: MeshHandle = uploadMeshData(renderer: renderer, mesh: sphereData)
   let torus: MeshHandle = uploadMeshData(renderer: renderer, mesh: torusData)
   let ground: MeshHandle = uploadMeshData(renderer: renderer, mesh: planeData)

@@ -105,7 +105,7 @@ func determinismRun(steps: view Int) ret Int {
 # into the track (spawn, drive, step, respawn, the chassis).
 func runWindowed() ret Int {
   openVehicleWindow(title: "124: Rae — vehicle ({vehicleTrackName})")
-  var renderer: DeferredRenderer = createDeferredRendererWithUi()
+  var renderer: DeferredRenderer = createDeferredRenderer(withUi: true)
   var uiWorld: UiWorld = create()
   var uiSystems: UiSystems = createUiSystems()
   let course: VehicleCourse = drivingCourse()

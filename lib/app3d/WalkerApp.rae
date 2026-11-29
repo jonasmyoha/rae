@@ -249,9 +249,9 @@ func createWalkerApp(settings: view WalkerAppSettings) ret WalkerApp {
     # terrain / grass / water meshes are uploaded into, so it exists first.
     # The forward one: one 4x MSAA pass (docs/forward-msaa-study.md), with
     # SSAO fed by a 1x depth + normal pre-pass (forward-rae-6).
-    var renderer: DeferredRenderer = createDeferredRendererWithUi()
+    var renderer: DeferredRenderer = createDeferredRenderer(withUi: true)
     if settings.forward {
-      renderer = createForwardRendererWithSsao(withUi: true)
+      renderer = createForwardRenderer(withUi: true, ssao: true)
       log("[render] path: forward (4x MSAA) with SSAO")
     }
 

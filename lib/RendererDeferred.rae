@@ -370,15 +370,10 @@ func renderAtNativeResolution(renderer: mod DeferredRenderer) {
   setRenderCeiling(renderer: renderer, ceiling: noRenderCeiling())
 }
 
-func createDeferredRenderer() pub ret DeferredRenderer {
-  ret buildDeferredGraph(withUi: false)
-}
-
-# Deferred frame with a load-preserving 2D UI overlay between composite
-# and present (#389). Examples 110 and 113 both need this before they can
-# leave the forward path.
-func createDeferredRendererWithUi() pub ret DeferredRenderer {
-  ret buildDeferredGraph(withUi: true)
+# The deferred frame. `withUi`: a load-preserving 2D UI overlay between
+# composite and present (#389).
+func createDeferredRenderer(withUi: view Bool = false) ret DeferredRenderer {
+  ret buildDeferredGraph(withUi: withUi)
 }
 
 # Choose which channel the composite pass paints (see gbuffer.view*).

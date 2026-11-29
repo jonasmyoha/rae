@@ -107,7 +107,7 @@ func createShowcase() ret ShowcaseState {
     name: "window.138_procgen_showcase.geometry"
   )
   restoreWindowGeometry(windowGeometry: windowGeometry)
-  var renderer: DeferredRenderer = createDeferredRendererWithUi()
+  var renderer: DeferredRenderer = createDeferredRenderer(withUi: true)
   # The level-of-detail scene is a world of its own (GroveLod)
   let lodScene: Bool = groveLodRequested(viewName: Sys.getEnv(name: "RAE_GROVE_VIEW"))
   var grove: Grove = { world: create(), obstacles: List.create(GroveObstacle, cap: 0) }

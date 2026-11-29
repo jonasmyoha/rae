@@ -293,7 +293,7 @@ func main() ret Int {
 
   # The forward renderer with SSAO (forward-rae-6): the pre-pass + SSAO darken
   # the contacts and creases and nothing else. Drawn before any frame presents.
-  var ssaoRenderer: DeferredRenderer = createForwardRendererWithSsao(withUi: false)
+  var ssaoRenderer: DeferredRenderer = createForwardRenderer(withUi: false, ssao: true)
   let ssaoStatus: Int = compileDeferred(renderer: ssaoRenderer)
   log("ssao order: {describeOrder(renderer: ssaoRenderer)}")
   var ssaoWorld: World3d = buildScene(renderer: ssaoRenderer)

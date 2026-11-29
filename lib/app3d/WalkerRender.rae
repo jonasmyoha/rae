@@ -225,7 +225,7 @@ func renderShadowPass(
   # Four cascades to 120 m, the first reaching 4 m past the camera target (the
   # walker), so the walker and the ground around it are in one cascade
   # (examples/142_shadow_cascades shows the fit)
-  let cascades: ShadowCascades = fitShadowCascadesAround(
+  let cascades: ShadowCascades = fitShadowCascades(
     camPos: cameraSystem.camera.position
     camTarget: cameraSystem.camera.target
     fovYDeg: cameraSystem.camera.fovYDeg

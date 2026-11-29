@@ -114,6 +114,13 @@ func cascadeSplitAround(
   )
 }
 
+# The focus for a camera that follows a subject at its target: the camera's
+# distance to the target plus `margin`, so the first cascade reaches a little
+# past the subject (fitShadowCascades)
+func followFocus(camPos: view Vec3, camTarget: view Vec3, margin: view Float) ret Float {
+  ret Vec3.vlen(a: Vec3.vsub(a: camTarget, b: camPos)) + margin
+}
+
 # Fit `count` cascades to the camera frustum for a sun pointing along
 # `sunDir` (the direction light TRAVELS, so a sun overhead is (0,0,-1)).
 #
@@ -122,6 +129,11 @@ func cascadeSplitAround(
 # the view frustum still make it into the depth map. Without it, an object
 # just off-screen stops casting the moment it leaves the view — a
 # distractingly visible pop.
+#
+# `focus` (0 by default: none) is a focus distance (cascadeSplitAround): the first
+# cascade reaches `focus` from the camera, so a follow camera's subject and
+# the ground around it are in one cascade, and the rest spread out to `far`.
+# A follow camera passes its distance to the subject plus a margin.
 func fitShadowCascades(
   camPos: view Vec3
   camTarget: view Vec3
@@ -129,47 +141,7 @@ func fitShadowCascades(
   aspect: view Float
   near: view Float
   far: view Float
-  sunDir: view Vec3
-  count: view Int
-  resolution: view Int
-  lambda: view Float
-  backExtent: view Float
-) pub ret ShadowCascades {
-  ret fitShadowCascadesAround(
-    camPos: camPos
-    camTarget: camTarget
-    fovYDeg: fovYDeg
-    aspect: aspect
-    near: near
-    far: far
-    focus: 0.0
-    sunDir: sunDir
-    count: count
-    resolution: resolution
-    lambda: lambda
-    backExtent: backExtent
-  )
-}
-
-# The focus for a camera that follows a subject at its target: the camera's
-# distance to the target plus `margin`, so the first cascade reaches a little
-# past the subject (fitShadowCascadesAround)
-func followFocus(camPos: view Vec3, camTarget: view Vec3, margin: view Float) ret Float {
-  ret Vec3.vlen(a: Vec3.vsub(a: camTarget, b: camPos)) + margin
-}
-
-# fitShadowCascades with a focus distance (cascadeSplitAround): the first
-# cascade reaches `focus` from the camera, so a follow camera's subject and
-# the ground around it are in one cascade, and the rest spread out to `far`.
-# A follow camera passes its distance to the subject plus a margin.
-func fitShadowCascadesAround(
-  camPos: view Vec3
-  camTarget: view Vec3
-  fovYDeg: view Float
-  aspect: view Float
-  near: view Float
-  far: view Float
-  focus: view Float
+  focus: view Float = 0.0
   sunDir: view Vec3
   count: view Int
   resolution: view Int

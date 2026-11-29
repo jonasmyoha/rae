@@ -41,24 +41,11 @@ func fullscreenPipelineSpec(format: copy Int32) ret RenderPipelineSpec {
   }
 }
 
+# `vertexEntry`: the vertex entry's name, "vs" by default
 func createFullscreenPipeline(
   resources: mod GpuResources
   shader: view Shader
-  format: copy Int32
-) ret RenderPipelineId {
-  ret createFullscreenPipelineFrom(
-    resources: resources
-    shader: shader
-    vertexEntry: "vs"
-    format: format
-  )
-}
-
-# createFullscreenPipeline with the vertex entry's name
-func createFullscreenPipelineFrom(
-  resources: mod GpuResources
-  shader: view Shader
-  vertexEntry: view String
+  vertexEntry: view String = "vs"
   format: copy Int32
 ) ret RenderPipelineId {
   if let pipeline: RenderPipelineId = createRenderPipeline(

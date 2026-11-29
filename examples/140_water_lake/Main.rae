@@ -145,7 +145,7 @@ func main() ret Int {
 
   let boxData: MeshData = makeBox(size: 1.0)
   let planeData: MeshData = makePlane(size: lakeExtent, segments: 1)
-  var renderer: DeferredRenderer = createDeferredRendererWithUi()
+  var renderer: DeferredRenderer = createDeferredRenderer(withUi: true)
   let box: MeshHandle = uploadMeshData(renderer: renderer, meshData: boxData)
   let ground: MeshHandle = uploadMeshData(renderer: renderer, meshData: planeData)
   var sceneWorld: World3d = buildScene(renderer: renderer, box: box, ground: ground)

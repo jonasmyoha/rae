@@ -3,7 +3,7 @@
 The forward twin of [134](../134_metaballs_deferred). It has the same three scenes,
 the same panel and the same controls, so the only difference is the main pass.
 134 writes a G-buffer and lights it in a fullscreen pass. 135 shades every
-surface in one 4x MSAA pass (`createForwardRendererWithSsao`,
+surface in one 4x MSAA pass (`createForwardRenderer(..., ssao: true)`,
 `lib/RendererForward.rae` and `lib/ForwardMain.rae`; docs/forward-msaa-study.md).
 Both call the same `shadeSurface` (`lib/deferred_shade.wgsl`), so a surface is
 lit the same way in both.

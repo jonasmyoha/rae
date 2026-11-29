@@ -4,7 +4,7 @@ The forward twin of [136](../136_walker_character), the way
 [135](../135_metaballs_forward) is the forward twin of 134. It has the same
 walker and crowd, controls, camera, terrain, grass, props, Box3D physics cubes,
 shadow cascades, SSAO, bloom, UI and dynamic resolution. The scene is shaded in one 4x
-MSAA pass (`createForwardRendererWithUi`, `lib/RendererForward.rae`,
+MSAA pass (`createForwardRenderer(withUi: true)`, `lib/RendererForward.rae`,
 `lib/ForwardMain.rae`), with the same `shadeSurface` the deferred lighting runs.
 Every material 136 uses has a forward version (`lib/ForwardMaterial.rae`,
 `lib/forward_entry.wgsl`).
