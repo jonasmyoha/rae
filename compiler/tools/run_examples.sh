@@ -2092,6 +2092,19 @@ sys.exit(0 if json.load(open(sys.argv[1]))==json.load(open(sys.argv[2])) else 1)
             echo "FAIL: $EXAMPLE_NAME (perf viewer views)"
             ((FAILED++))
           fi
+        elif [ "$EXAMPLE_NAME" = "155_fileBrowser" ]; then
+          # The file browser app driven by its script (examples/155_fileBrowser/tools/gate.sh) in a
+          # temporary folder: into a folder, split, copy to the other pane, rename, trash and undo,
+          # each step's panes and disk as expected and its screenshot drawn. Its memory test is
+          # `gate.sh memory` (not run here yet, see QUEUE.md).
+          if (cd .. && bash examples/155_fileBrowser/tools/gate.sh steps "$TMP_OUT/app") > "$TMP_OUT/gate.log" 2>&1; then
+            echo "PASS: $EXAMPLE_NAME (scripted: into a folder, split, copy to the other pane, rename, trash and undo, each step's panes, disk and screenshot)"
+            ((PASSED++))
+          else
+            echo "FAIL: $EXAMPLE_NAME (scripted gate)"
+            tail -20 "$TMP_OUT/gate.log" | sed 's/^/  /'
+            ((FAILED++))
+          fi
         elif [ "$EXAMPLE_NAME" = "138_procgen_showcase" ]; then
           # The low-poly museum (docs/tree-sets-design.md §3): the composed
           # grove and its seven close-up views, as at rae 4d28e11d, and the

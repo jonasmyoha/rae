@@ -1,0 +1,308 @@
+# The app driven by a script, for its gate (compiler/tools/run_examples.sh, tools/gate.sh). With
+# RAE_FILE_BROWSER_SCRIPT=gate the keys are the script's, a step at a time: walk the columns, split,
+# copy to the other pane, rename, trash and undo; after each, once the browsers are quiet, a line
+# of what the panes and the disk show and a screenshot into RAE_FILE_BROWSER_SHOTS. With
+# RAE_FILE_BROWSER_SCRIPT=walk it walks the folders of the tree it opens, in and out, for
+# RAE_FILE_BROWSER_WALK_SECONDS (60), for the memory test. Without either it does nothing.
+import Files
+import Gpu2d
+import Sys
+open ecs/ComponentTable
+open ecs/Entity
+open ui/Ecs
+open ui/ListSelectionSystem
+open ui/fileBrowser/FileBrowserComponents
+open ui/fileBrowser/FileBrowserFrame
+open ui/fileBrowser/FileBrowserPaths
+open ui/fileBrowser/NavigationSystem
+open ui/textFieldSystem/TextFieldSystem
+
+enum GateMode { off, gate, walk }
+
+enum GatePhase { press, settle, shoot, log }
+
+type GateScript {
+  mode: GateMode = GateMode.off
+  step: Int = 0
+  phase: GatePhase = GatePhase.press
+  quiet: Int = 0
+  frames: Int = 0
+  shots: String = ""
+  root: String = ""
+  startSeconds: Float64 = 0.0
+  walkSeconds: Float64 = 60.0
+  done: Bool = false
+}
+
+# What the script presses this frame
+type GateKeys {
+  frame: FileBrowserFrameKeys = {}
+  panes: PaneKeys = {}
+}
+
+func createGateScript(root: view String) ret GateScript {
+  let chosen: String = Sys.getEnv(name: "RAE_FILE_BROWSER_SCRIPT")
+  var script: GateScript = {
+    shots: Sys.getEnv(name: "RAE_FILE_BROWSER_SHOTS")
+    root: cleanPath(path: root)
+  }
+  if chosen is "gate" {
+    script.mode = GateMode.gate
+  } else if chosen is "walk" {
+    script.mode = GateMode.walk
+    let seconds: Float = Sys.getEnv(name: "RAE_FILE_BROWSER_WALK_SECONDS").toFloat()
+    if seconds > 0.0 {
+      script.walkSeconds = seconds as Float64
+    }
+    script.startSeconds = Gpu2d.nowSeconds()
+  }
+  # no picture until a step asks for one
+  if script.mode is GateMode.gate {
+    let unusedSet: Bool = Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: "")
+  }
+  ret script
+}
+
+func gateOn(script: view GateScript) ret Bool {
+  ret script.mode is not GateMode.off
+}
+
+# The gate's steps: a name each, and what is pressed for it
+const gateSteps: Int = 9
+
+func gateStepName(step: view Int) ret String {
+  let names: List(String) = {
+    "opened"
+    "walked into Notes"
+    "split"
+    "the second pane at Photos"
+    "back in the first pane"
+    "copied to the other pane"
+    "renaming"
+    "renamed"
+    "trashed"
+    "undone"
+  }
+  ret names.copyAtFallback(index: step, fallback: "")
+}
+
+func gateStepKeys(step: view Int) ret GateKeys {
+  var keys: GateKeys = {}
+  if step is 1 {
+    # Notes (the first row) is selected, its column opens; then into it, onto todo.txt
+    keys.frame.list = ListSelectionKeys { down: true }
+  } else if step is 2 {
+    keys.panes = PaneKeys { split: true }
+  } else if step is 3 {
+    # the new pane (it has the keys) goes from Notes to Photos
+    keys.frame.list = ListSelectionKeys { down: true }
+  } else if step is 4 {
+    keys.panes = PaneKeys { other: true }
+  } else if step is 5 {
+    keys.panes = PaneKeys { copyThere: true }
+  } else if step is 6 {
+    keys.frame.browser = BrowserKeys { confirm: true }
+    keys.frame.list = ListSelectionKeys { choose: true }
+  } else if step is 7 {
+    keys.frame.text = TextInputFrame { typed: "plan", backspaces: 0, enter: true, tapped: false }
+  } else if step is 8 {
+    keys.frame.browser = BrowserKeys { trash: true }
+  } else if step is 9 {
+    keys.frame.browser = BrowserKeys { undo: true }
+  }
+  ret keys
+}
+
+# A step that needs more than one press: walking into Notes is Down, then Right, then Down
+func gateStepExtra(step: view Int, frames: view Int) ret GateKeys {
+  var keys: GateKeys = {}
+  if step is 1 and frames is 20 {
+    keys.frame.list = ListSelectionKeys { right: true }
+  } else if step is 1 and frames is 40 {
+    keys.frame.list = ListSelectionKeys { down: true }
+  } else if step is 3 and frames is 20 {
+    keys.frame.list = ListSelectionKeys { left: true }
+  } else if step is 3 and frames is 40 {
+    keys.frame.list = ListSelectionKeys { down: true }
+  }
+  ret keys
+}
+
+func filesBusy(files: view FileBrowserSystems) ret Bool {
+  loop let job: view OperationJob in files.operations.jobs {
+    if job.state is OperationJobState.running or job.state is OperationJobState.waiting {
+      ret true
+    }
+  }
+  # (a folder selected by a key opens a moment later)
+  loop var i: Int = 0, i < componentCount(this: files.browsers), ++i {
+    if componentView(this: files.browsers, entityId: componentEntityAt(this: files.browsers, i: i)).openAt >= 0.0 {
+      ret true
+    }
+  }
+  ret files.listing.jobs.length + files.listing.waiting.length > 0
+}
+
+# This frame's keys of the script (none when it is off or between presses)
+func gateKeys(script: mod GateScript, files: view FileBrowserSystems) ret GateKeys {
+  if script.mode is GateMode.walk {
+    ret walkKeys(script: script)
+  }
+  if script.mode is not GateMode.gate or script.done {
+    ret GateKeys {}
+  }
+  script.frames = script.frames + 1
+  if script.phase is GatePhase.press {
+    script.phase = GatePhase.settle
+    script.quiet = 0
+    ret gateStepKeys(step: script.step)
+  }
+  if script.phase is GatePhase.settle {
+    ret gateStepExtra(step: script.step, frames: script.frames)
+  }
+  ret GateKeys {}
+}
+
+# After the frame: once quiet, a picture of the step, then its line, then the next step
+func stepGate(
+  script: mod GateScript
+  files: view FileBrowserSystems
+  world: view UiWorld
+  panes: view FilePanes
+) {
+  if script.mode is not GateMode.gate or script.done {
+    ret
+  }
+  if script.phase is GatePhase.settle {
+    script.quiet = script.quiet + 1
+    if filesBusy(files: files) {
+      script.quiet = 0
+    }
+    if script.quiet >= 30 and script.frames > 60 {
+      script.phase = GatePhase.shoot
+      let unusedSet: Bool = Sys.setEnv(
+        name: "RAE_GPU2D_SCREENSHOT"
+        value: "{script.shots}/{script.step}.bmp"
+      )
+    }
+    ret
+  }
+  if script.phase is GatePhase.shoot {
+    # the frame just drawn wrote the picture
+    let unusedSet: Bool = Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: "")
+    log("[fileBrowser] step {script.step} {gateStepName(step: script.step)}: {panesText(
+      files: files
+      world: world
+      panes: panes
+      root: script.root
+    )}")
+    script.step = script.step + 1
+    script.frames = 0
+    script.phase = GatePhase.press
+    if script.step > gateSteps {
+      log("[fileBrowser] gate done")
+      script.done = true
+    }
+  }
+}
+
+# What a pane shows: its folder from the root and its selection
+func paneText(
+  files: view FileBrowserSystems
+  world: view UiWorld
+  browser: view EntityId
+  root: view String
+) ret String {
+  let folder: String = browserFolder(systems: files, browser: browser)
+  var shown: String = "."
+  if folder.length() > root.length() {
+    shown = folder.sub(start: root.length() + 1, len: folder.length() - root.length() - 1)
+  }
+  let column: EntityId = selectedColumn(systems: files, world: world, browser: browser)
+  var picked: List(String) = {}
+  if isNone(this: column) is false {
+    picked = listSelectedKeys(world: world, list: listOfColumn(systems: files, column: column))
+  }
+  ret "{shown} [{picked.join(sep: " ")}]"
+}
+
+func panesText(
+  files: view FileBrowserSystems
+  world: view UiWorld
+  panes: view FilePanes
+  root: view String
+) ret String {
+  var text: String = "first {paneText(
+    files: files
+    world: world
+    browser: panes.first
+    root: root
+  )}"
+  if panes.split {
+    text = "{text}, second {paneText(
+      files: files
+      world: world
+      browser: panes.second
+      root: root
+    )}"
+  }
+  ret "{text}; keys in {panes.focused + 1}; disk {diskText(folder: root)}"
+}
+
+# The tree of a folder on the disk, names in order
+func diskText(folder: view String) ret String {
+  var names: List(String) = {}
+  loop let entry: view FileEntry in Files.readFolder(folder: folder).entries {
+    var name: String = "{entry.name}"
+    if entry.kind is EntryKind.folder {
+      name = "{name}({diskText(folder: "{folder}/{entry.name}")})"
+    }
+    names.add(value: own name)
+  }
+  loop var i: Int = 0, i < names.length, ++i {
+    loop var j: Int = i + 1, j < names.length, ++j {
+      let first: String = names.copyAtFallback(index: i, fallback: "")
+      let second: String = names.copyAtFallback(index: j, fallback: "")
+      if second.compare(other: first) < 0 {
+        names.set(index: i, value: second)
+        names.set(index: j, value: first)
+      }
+    }
+  }
+  ret names.join(sep: " ")
+}
+
+# The memory test's walk: down to the next folder (its column opens), into it, two rows down, and
+# out again, a key every few frames, for as long as it was told
+func walkKeys(script: mod GateScript) ret GateKeys {
+  script.frames = script.frames + 1
+  if Gpu2d.nowSeconds() - script.startSeconds >= script.walkSeconds {
+    if script.done is false {
+      log("[fileBrowser] walked {script.step} steps")
+    }
+    script.done = true
+    ret GateKeys {}
+  }
+  if script.frames % 4 is not 0 {
+    ret GateKeys {}
+  }
+  script.step = script.step + 1
+  var keys: GateKeys = {}
+  let beat: Int = script.step % 6
+  if beat is 0 {
+    keys.frame.list = ListSelectionKeys { down: true }
+  } else if beat is 1 {
+    keys.frame.list = ListSelectionKeys { right: true }
+  } else if beat is 2 or beat is 3 {
+    keys.frame.list = ListSelectionKeys { down: true }
+  } else if beat is 4 {
+    keys.frame.list = ListSelectionKeys { left: true }
+  } else {
+    # (at the end of the folders, back to the first)
+    keys.frame.list = ListSelectionKeys { down: script.step % 600 is not 5 }
+    if script.step % 600 is 5 {
+      keys.frame.list = ListSelectionKeys { home: true }
+    }
+  }
+  ret keys
+}

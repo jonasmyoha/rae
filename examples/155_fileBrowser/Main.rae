@@ -6,6 +6,7 @@
 #   compiler/bin/rae run examples/155_fileBrowser/Main.rae
 #
 # RAE_FILE_BROWSER_ROOT is the folder a first run opens (the home folder by default).
+# RAE_FILE_BROWSER_SCRIPT=gate or walk drives it by a script (GateScript, tools/gate.sh).
 import AppLinks
 import Files
 import Gpu2d
@@ -135,17 +136,35 @@ func main() ret Int {
     saved: loadSaved()
     home: homeFolder()
   )
+  var script: GateScript = createGateScript(root: homeFolder())
   var schedule: Schedule = createUiPipeline(world: world)
   var input: UiInput = createUiInput()
   var renderedOnce: Bool = false
   var lastFrame: Float64 = Gpu2d.nowSeconds()
   # when what the app was left at is to be written (below 0: it is written)
   var saveAt: Float64 = -1.0
-  loop not Gpu2d.pollClose() {
+  loop not Gpu2d.pollClose() and script.done is false {
     var changed: Bool = resizeUiToWindow(world: world, uiSystems: uiSystems, res: gpuUi)
     let previousHovered: EntityId = input.hoveredEntityId
     let previousPressed: EntityId = input.pressedEntityId
-    updateUiInput(input: input, world: world, uiSystems: uiSystems)
+    var frameKeys: FileBrowserFrameKeys = fileBrowserFrameKeysFromDevice()
+    var paneKeys: PaneKeys = paneKeysFromDevice()
+    if gateOn(script: script) {
+      # the script's keys, and a pointer that is nowhere (its clock is the program's to set)
+      input.nowSeconds = Gpu2d.nowSeconds()
+      updateUiInputWith(
+        input: input
+        world: world
+        uiSystems: uiSystems
+        pointer: UiPointerState { x: -10.0, y: -10.0 }
+        wheel: 0.0
+      )
+      let scripted: GateKeys = gateKeys(script: script, files: files)
+      frameKeys = scripted.frame
+      paneKeys = scripted.panes
+    } else {
+      updateUiInput(input: input, world: world, uiSystems: uiSystems)
+    }
     let hadActions: Bool = uiActionCount(world: world) > 0
     let now: Float64 = Gpu2d.nowSeconds()
     let deltaTime: Float = (now - lastFrame) as Float
@@ -157,7 +176,7 @@ func main() ret Int {
       scenes: scenes
       res: gpuUi
       input: input
-      keys: fileBrowserFrameKeysFromDevice()
+      keys: frameKeys
       windowFocused: Gpu2d.windowFocused()
       deltaTime: deltaTime
     ) or changed
@@ -167,7 +186,7 @@ func main() ret Int {
       uiSystems: uiSystems
       scenes: scenes
       panes: panes
-      keys: paneKeysFromDevice()
+      keys: paneKeys
     ) or changed
     openActivated(files: files)
     runScheduledUiSystems(
@@ -197,7 +216,16 @@ func main() ret Int {
     let animating: Bool = animationInFlight(world: world, uiSystems: uiSystems) or thumbnailsWaiting(
       cache: thumbnails
     )
-    let needsRender: Bool = changed or hadActions or inputChanged or animating or renderedOnce is false
+    stepGate(
+      script: script
+      files: files
+      world: world
+      panes: panes
+    )
+    # (a scripted run draws every frame: its pictures are taken as it draws)
+    let needsRender: Bool = changed or hadActions or inputChanged or animating or renderedOnce is false or gateOn(
+      script: script
+    )
     if Gpu2d.shouldRenderFrame(appNeedsRender: needsRender) {
       Gpu2d.beginFrame(
         canvas: canvas

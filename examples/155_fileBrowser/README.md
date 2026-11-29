@@ -23,6 +23,14 @@ compiler/bin/rae run examples/155_fileBrowser/Main.rae
 
 It waits for events when nothing moves (about 0 % CPU when idle, docs/ui-render-loop-performance.md).
 
+## Its gate
+
+`bash examples/155_fileBrowser/tools/gate.sh` (run by `make test-examples` too) drives the app by
+its script (`GateScript.rae`, `RAE_FILE_BROWSER_SCRIPT=gate`) in a temporary folder it makes: into a
+folder, split, copy to the other pane, rename, trash and undo, each step compared with
+`tools/gate-expected.txt`, with a screenshot. `gate.sh memory` walks a tree of 60 folders of 300
+files for a minute and checks that the memory levels off.
+
 ## How an app uses the parts
 
 1. Keep a `FileBrowserSystems` (`createFileBrowsers()`) next to the `UiWorld`, and register the

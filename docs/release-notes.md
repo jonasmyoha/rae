@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.171, 2026-11-29: the file browser example's gate
+
+- `examples/155_fileBrowser` drives itself by a script (`RAE_FILE_BROWSER_SCRIPT=gate`, `walk`) for its gate
+  (`tools/gate.sh`, run by `make test-examples`): into a folder, split, copy to the other pane, rename, trash and
+  undo in a temporary folder, a screenshot each; `gate.sh memory` is the memory test.
+- An empty `RAE_GPU2D_SCREENSHOT` takes no picture (a program sets it between the frames it wants).
+
 ## 0.4.170, 2026-11-29: a file browser example with a split view
 
 - `examples/155_fileBrowser`: a file browser app in columns over lib/ui/fileBrowser, one pane or a split view

@@ -34,7 +34,8 @@ void rae_g2d_frame_reset(void) {
  * it costs nothing in normal runs. The readback row stride must be 256-aligned
  * (WebGPU copy requirement); we unpad into a tight RGBA buffer for SDL. */
 static void rae_g2d_save_screenshot(const char* path, WGPUTexture tex, int w, int h) {
-    if (!path || !tex || !g_wgpu_dev) return;
+    /* (an empty path: no picture this frame; a scripted run sets it between its shots) */
+    if (!path || !path[0] || !tex || !g_wgpu_dev) return;
     if (w <= 0 || h <= 0) return;
     uint32_t bpr = (uint32_t)w * 4u;
     uint32_t padded = (bpr + 255u) & ~255u;            /* 256-byte row align */
