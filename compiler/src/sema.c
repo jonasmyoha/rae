@@ -3170,6 +3170,19 @@ static AstDecl* resolve_qualified_function(CompilerContext* ctx, AstModule* modu
         size_t param_count = 0;
         for (AstParam* p = fd->params; p; p = p->next) param_count++;
         if (fd->generic_params) generic_candidate = true;
+        /* A generic function given its type arguments first (`Shapes.countPlus(Int, items: x)`):
+         * the type arguments and then its value parameters are the arguments, as for the bare
+         * call. The call is linked to it, and its instance is made from them (sema_decide_instance). */
+        if (fd->generic_params && param_count < arg_count) {
+            size_t type_params = 0;
+            for (const AstIdentifierPart* gp = fd->generic_params; gp; gp = gp->next) type_params++;
+            size_t leading_types = 0;
+            for (AstCallArg* ta = args; ta && leading_types < type_params; ta = ta->next) {
+                if (ta->name.len || !ta->value || !sema_arg_is_type_name(symbols, ta->value)) break;
+                leading_types++;
+            }
+            if (leading_types > 0 && param_count + leading_types == arg_count) return d;
+        }
         if (param_count != arg_count) {
             if (!fd->generic_params && arity_cand_count < 8) arity_cands[arity_cand_count++] = d;
             continue;
@@ -9981,7 +9994,11 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                  * (`Query.query2(A, B, ...)`) stays on the backend's path,
                  * which specializes it from the type arguments */
                 if (resolved && via_component && resolved->as.func_decl.generic_params) resolved = NULL;
-                if (resolved) sema_check_call_arg_names(module, symbols, &resolved->as.func_decl, qargs);
+                /* the value arguments: after the type arguments a generic one was given first */
+                AstCallArg* qvalues = qargs;
+                if (resolved && resolved->as.func_decl.generic_params)
+                    qvalues = (AstCallArg*)sema_default_value_args(symbols, &resolved->as.func_decl, qargs);
+                if (resolved) sema_check_call_arg_names(module, symbols, &resolved->as.func_decl, qvalues);
                 // #777: only commit to the module-qualified rewrite when a module
                 // function actually resolved. If not (e.g. the qualifier is a type
                 // with no such member), fall through to the value/UFCS/member path
@@ -10012,20 +10029,28 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                 if (resolved && !resolved->as.func_decl.returns) {
                     expr->resolved_type = type_get_void(ctx->type_registry);
                     AstParam* lp = resolved->as.func_decl.params;
-                    for (AstCallArg* la = qargs; lp && la; lp = lp->next, la = la->next)
+                    if (qvalues != qargs) lp = NULL;
+                    for (AstCallArg* la = qvalues; lp && la; lp = lp->next, la = la->next)
                         sema_literal_takes_type(sema_resolve_type_internal(ctx, module, symbols, lp->type), la->value);
                 }
                 if (resolved && resolved->as.func_decl.returns) {
-                    expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols, resolved->as.func_decl.returns->type);
+                    /* (a result naming a type parameter is the instance's, sema_decide_instance) */
+                    if (!(resolved->as.func_decl.generic_params
+                          && sema_type_ref_names_params(resolved->as.func_decl.returns->type,
+                                                        resolved->as.func_decl.generic_params)))
+                        expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols, resolved->as.func_decl.returns->type);
                     AstParam* p = resolved->as.func_decl.params;
-                    AstCallArg* a = qargs;
+                    AstCallArg* a = qvalues;
+                    /* (with its type arguments written: the arguments are its instance's, checked
+                     * against the instance's parameters, sema_decide_instance) */
+                    if (qvalues != qargs) p = NULL;
                     while (p && a) { TypeInfo* pt = sema_resolve_type_internal(ctx, module, symbols, p->type); ensure_type_match(ctx, pt, &a->value); p = p->next; a = a->next; }
                     /* A UFCS/qualified method call is REWRITTEN into a plain
                      * CALL here, receiver included as the first argument —
                      * so it reaches neither the ordinary call hook (which
                      * runs under resolve_function_overload) nor the
                      * method-call one. `xs.add(value: text)` arrives here. */
-                    sema_check_own_args(ctx, module, symbols, &resolved->as.func_decl, qargs, false);
+                    if (qvalues == qargs) sema_check_own_args(ctx, module, symbols, &resolved->as.func_decl, qvalues, false);
                 }
                 break;
                 } // if (resolved)

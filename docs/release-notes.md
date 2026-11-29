@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.192, 2026-11-29: a module-qualified call of a generic function
+
+- `Shapes.countPlus(Int, items: items, start: 0)`, a generic function called through its module with its type
+  argument first, resolves and specializes like the bare call (it stopped in the C lowering with "cannot
+  resolve call"). The call is bound to that module's function, so two modules with a generic function of the
+  same name are each called through their own. Case 1733.
+
 ## 0.4.191, 2026-11-29: a scroll root glides to a position
 
 - `requestScrollGlide(world:, root:, target:, rate:)` eases a scroll root to a position over a few frames

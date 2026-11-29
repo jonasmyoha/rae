@@ -1,0 +1,19 @@
+# The module of case 1733: generic functions called through its name
+func countPlus(T: type, items: view List(T), start: view Int) ret Int {
+  ret start + items.length
+}
+
+func firstOr(T: type, items: view List(T), fallback: copy T) ret T {
+  if let first: T = items.copyAt(index: 0) {
+    ret first
+  }
+  ret fallback
+}
+
+func keep(T: type, items: mod List(T), value: own T) {
+  items.add(value: own value)
+}
+
+func name(T: type, value: view T) ret String {
+  ret "shapes {value}"
+}

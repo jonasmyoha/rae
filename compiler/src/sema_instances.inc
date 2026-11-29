@@ -427,7 +427,8 @@ static void sema_decide_instance(CompilerContext* ctx, AstModule* module, Symbol
     sema_type_from_instance(ctx, module, symbols, call, spec);
     /* the argument rules a resolved call gets (`own` to a view parameter, a
      * local moved into `own T`), by the instance's parameters */
-    if (spec && !call->decl_link && spec->kind == AST_DECL_FUNC) {
+    /* (a qualified call is linked to its template: `Shapes.keep(String, value: own text)`) */
+    if (spec && (!call->decl_link || call->decl_link == generic_decl) && spec->kind == AST_DECL_FUNC) {
         AstCallArg* values = call->kind == AST_EXPR_CALL ? call->as.call.args : call->as.method_call.args;
         while (values && sema_is_type_argument(&generic_decl->as.func_decl, symbols, values)) values = values->next;
         bool has_receiver = call->kind == AST_EXPR_METHOD_CALL && !qualified;

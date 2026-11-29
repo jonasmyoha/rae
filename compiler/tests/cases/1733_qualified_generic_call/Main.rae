@@ -1,0 +1,28 @@
+# A module-qualified call of a generic function given its type argument first
+# (`Shapes.countPlus(Int, items: items, start: 0)`) resolves and specializes like the bare call:
+# a result of the type parameter, an `own` argument, a call from a generic body, and two modules
+# with a function of the same name, each called through its own.
+import Shapes
+import Other
+
+func countAll(T: type, items: view List(T)) ret Int {
+  ret Shapes.countPlus(T, items: items, start: 100)
+}
+
+func main() {
+  let items: List(Int) = { 1, 2, 3 }
+  log("{Shapes.countPlus(Int, items: items, start: 0)} {countAll(Int, items: items)}")
+  let empty: List(String) = {}
+  log(
+    "{Shapes.firstOr(Int, items: items, fallback: 9)} {Shapes.firstOr(
+      String
+      items: empty
+      fallback: "none"
+    )}"
+  )
+  var words: List(String) = {}
+  let word: String = "kept"
+  Shapes.keep(String, items: words, value: own word)
+  log("{words.length} {words.copyAtDefault(index: 0)}")
+  log("{Shapes.name(Int, value: 1)}, {Other.name(Int, value: 2)}, {Other.name(String, value: "x")}")
+}
