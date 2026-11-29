@@ -1,0 +1,134 @@
+# A ListView's loading scene of several rows (ListView.loadingRows): while the list loads, its
+# loading scene is mounted `loadingRows` times, as many as the list's height holds, each one item
+# high at its row's place (index times itemHeight + itemGap, from the top), found in order through
+# listViewPlaceholderRoots; all go when the rows come. A list without loadingRows shows it once,
+# filling the list.
+open ecs/ComponentTable
+open ecs/Entity
+open ui/Components
+open ui/Ecs
+open ui/LayoutSystem
+open ui/ListViewSystem
+open ui/Scene
+open ui/SceneInstance
+open ui/SceneLoader
+open ui/Transform
+open ui/UiSystems
+
+type App {
+  world: UiWorld
+  uiSystems: UiSystems
+  scenes: SceneRegistry
+}
+
+func frame(app: mod App) {
+  listViewSystem(world: app.world, uiSystems: app.uiSystems, scenes: app.scenes)
+  layoutSystem(world: app.world, uiSystems: app.uiSystems)
+  transformSystem(world: app.world, uiSystems: app.uiSystems)
+  releaseDeadEntities(world: app.world, uiSystems: app.uiSystems)
+}
+
+func register(app: mod App, key: view String, source: view String) {
+  let scene: Scene = parseScene(source: source)
+  registerScene(reg: app.scenes, key: key, scene: own scene)
+}
+
+func listEntityId(app: view App, nodeId: view String) ret EntityId {
+  if let raw: Int = findNodeInPage(world: app.world, pageId: "p", nodeId: nodeId) {
+    ret nodeEntityId(world: app.world, index: raw)
+  }
+  ret noEntity()
+}
+
+# Each placeholder root of the list in order: its index, its offset and its laid-out height
+func placeholders(app: view App, list: view EntityId) ret String {
+  let roots: List(EntityId) = listViewPlaceholderRoots(
+    world: app.world
+    uiSystems: app.uiSystems
+    list: list
+  )
+  var out: String = "{roots.length}:"
+  loop let root: view EntityId in roots {
+    let index: Int = componentView(this: app.uiSystems.listRows.placeholders, entityId: root).index
+    var y: Float = 0.0
+    if componentHas(this: app.world.offsets, entityId: root) {
+      y = componentView(this: app.world.offsets, entityId: root).delta.y
+    }
+    var height: Float = -1.0
+    if componentHas(this: app.uiSystems.layout.computedRects, entityId: root) {
+      height = componentView(this: app.uiSystems.layout.computedRects, entityId: root).size.y
+    }
+    out = "{out} #{index} y {y} h {height}"
+  }
+  ret out
+}
+
+func row(value: view String) ret ListViewRow {
+  ret ListViewRow { keys: List(String) { "name" }, values: List(String) { "{value}" } }
+}
+
+func main() {
+  var app: App = {
+    world: createUiWorld()
+    uiSystems: createUiSystems()
+    scenes: createSceneRegistry()
+  }
+  register(app: app, key: "RankSkeleton", source: embedText(file: "RankSkeleton.raescene"))
+  register(app: app, key: "RankRow", source: embedText(file: "RankRow.raescene"))
+  app.world.layoutW = 400.0
+  app.world.layoutH = 600.0
+  let unusedRoot: EntityId = loadSceneIntoPage(
+    world: app.world
+    uiSystems: app.uiSystems
+    scene: parseScene(source: embedText(file: "Page.raescene"))
+    pageId: "p"
+  )
+  log("diagnostics {app.world.sceneDiagnostics.length}")
+  let ranking: EntityId = listEntityId(app: app, nodeId: "Ranking")
+  let short: EntityId = listEntityId(app: app, nodeId: "Short")
+  let single: EntityId = listEntityId(app: app, nodeId: "Single")
+  setListLoadState(world: app.world, list: ranking, state: ListLoadState.loading)
+  setListLoadState(world: app.world, list: short, state: ListLoadState.loading)
+  setListLoadState(world: app.world, list: single, state: ListLoadState.loading)
+  frame(app: app)
+  frame(app: app)
+  log("ranking, loading: {placeholders(app: app, list: ranking)}")
+  log("short (7 asked, 100 high), loading: {placeholders(app: app, list: short)}")
+  log("single, loading: {placeholders(app: app, list: single)}")
+  let before: List(EntityId) = listViewPlaceholderRoots(
+    world: app.world
+    uiSystems: app.uiSystems
+    list: ranking
+  )
+  frame(app: app)
+  log("ranking, a frame later: {placeholders(app: app, list: ranking)}")
+  let after: List(EntityId) = listViewPlaceholderRoots(
+    world: app.world
+    uiSystems: app.uiSystems
+    list: ranking
+  )
+  var same: Bool = before.length is after.length
+  loop var i: Int = 0, i < before.length, ++i {
+    if before.copyAtDefault(index: i) is not after.copyAtDefault(index: i) {
+      same = false
+    }
+  }
+  log("ranking, the same rows a frame later: {same}")
+  setListLoadState(world: app.world, list: ranking, state: ListLoadState.ready)
+  var rows: List(ListViewRow) = {}
+  loop var i: Int = 0, i < 5, ++i {
+    rows.add(value: row(value: "player {i}"))
+  }
+  let data: ListViewData = { rows: own rows }
+  componentSet(this: app.world.listViewDatas, entityId: ranking, data: own data)
+  frame(app: app)
+  log(
+    "ranking, ready: {placeholders(app: app, list: ranking)}, children {componentView(
+      this: app.world.childrens
+      entityId: ranking
+    ).ids.length}"
+  )
+  setListLoadState(world: app.world, list: ranking, state: ListLoadState.loading)
+  frame(app: app)
+  log("ranking, loading again: {placeholders(app: app, list: ranking)}")
+}

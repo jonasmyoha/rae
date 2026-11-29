@@ -4,7 +4,10 @@
 # a request) shows its loading or error scene, and no rows while it does. The scene is mounted as
 # one child of the list (its root's own placement applies; a root without a Size fills the list),
 # with its nested SceneInstance nodes, and is removed when the rows come back. A list without the
-# scene that applies (or whose scene is not registered) shows its rows, as before.
+# scene that applies (or whose scene is not registered) shows its rows, as before. A loading scene
+# with `loadingRows` above 1 is a skeleton row: mounted that many times (as many as the list's
+# height
+# holds), each one item high at its row's place (listViewPlaceholderRoots lists them in order).
 open ui/Ecs
 import ui/Components
 open ui/SceneInstance
@@ -55,20 +58,41 @@ func listViewPlaceholderSceneId(
   ret ""
 }
 
-# The list's placeholder child, or noEntity()
-func listViewPlaceholderOf(
+# The list's placeholder children in order (one, or a loading scene's rows, index 0 at the top);
+# empty for its rows. An app can stagger a pulse over a loading list's rows through this.
+func listViewPlaceholderRoots(
   world: view UiWorld
   uiSystems: view UiSystems
   list: view EntityId
-) ret EntityId {
+) ret List(EntityId) {
+  var roots: List(EntityId) = {}
   if componentHas(this: world.childrens, entityId: list) {
     loop let child: view EntityId in componentView(this: world.childrens, entityId: list).ids {
       if componentHas(this: uiSystems.listRows.placeholders, entityId: child) {
-        ret child
+        roots.add(value: child)
       }
     }
   }
-  ret noEntity()
+  ret roots
+}
+
+# How many times the scene shows: a loading scene its `loadingRows` (at least one), as many as the
+# list's height holds; any other once
+func listViewPlaceholderCount(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  list: view EntityId
+  state: view ListLoadState
+) ret Int {
+  let rows: Int = componentView(this: world.listViews, entityId: list).loadingRows
+  if state is not ListLoadState.loading or rows <= 1 {
+    ret 1
+  }
+  let visible: Int = listVisibleRows(world: world, uiSystems: uiSystems, list: list)
+  if visible > 0 and visible < rows {
+    ret visible
+  }
+  ret rows
 }
 
 # Show the scene that applies in the list's place, or take it away. True when a placeholder shows,
@@ -79,19 +103,37 @@ func listViewSyncPlaceholder(
   list: view EntityId
   scenes: view SceneRegistry
 ) ret Bool {
+  let state: ListLoadState = listLoadState(world: world, list: list)
   var wanted: String = listViewPlaceholderSceneId(
     lv: componentView(this: world.listViews, entityId: list)
-    state: listLoadState(world: world, list: list)
+    state: state
     count: listRowCount(world: world, list: list)
   )
   if wanted.length() > 0 and not sceneRegistryHas(reg: scenes, key: wanted) {
     wanted = ""
   }
-  var current: EntityId = listViewPlaceholderOf(world: world, uiSystems: uiSystems, list: list)
-  if not isNone(this: current) {
-    if componentView(this: uiSystems.listRows.placeholders, entityId: current).sceneId is not wanted {
-      destroyEntitySubtree(world: world, uiSystems: uiSystems, root: current)
-      current = noEntity()
+  let count: Int = listViewPlaceholderCount(
+    world: world
+    uiSystems: uiSystems
+    list: list
+    state: state
+  )
+  let current: List(EntityId) = listViewPlaceholderRoots(
+    world: world
+    uiSystems: uiSystems
+    list: list
+  )
+  # The scene changed, or the number of its rows (the list's height came with the first layout):
+  # built again
+  var keep: Bool = wanted.length() > 0 and current.length is count
+  loop let root: view EntityId in current {
+    if componentView(this: uiSystems.listRows.placeholders, entityId: root).sceneId is not wanted {
+      keep = false
+    }
+  }
+  if not keep {
+    loop let root: view EntityId in current {
+      destroyEntitySubtree(world: world, uiSystems: uiSystems, root: root)
     }
   }
   if wanted.length() is 0 {
@@ -106,7 +148,7 @@ func listViewSyncPlaceholder(
         this: world.listViewRowKeys
         entityId: child
       ) or componentHas(this: world.leavings, entityId: child)
-      if isRow and child is not current {
+      if isRow and not componentHas(this: uiSystems.listRows.placeholders, entityId: child) {
         gone.add(value: child)
       }
     }
@@ -114,29 +156,40 @@ func listViewSyncPlaceholder(
   loop let child: view EntityId in gone {
     destroyEntitySubtree(world: world, uiSystems: uiSystems, root: child)
   }
-  if isNone(this: current) {
-    listViewBuildPlaceholder(
-      world: world
-      uiSystems: uiSystems
-      list: list
-      sceneId: wanted
-      scenes: scenes
-    )
+  if not keep {
+    loop var i: Int = 0, i < count, ++i {
+      listViewBuildPlaceholder(
+        world: world
+        uiSystems: uiSystems
+        list: list
+        sceneId: wanted
+        scenes: scenes
+        index: i
+        asRow: count > 1
+      )
+    }
   }
   ret true
 }
 
-# Mount `sceneId` as the list's placeholder child, under its own nodeId page
+# Mount `sceneId` as the list's placeholder child, under its own nodeId page. `asRow`: one of a
+# loading scene's rows, placed as row `index` would sit (the list's width, one item high, at
+# `index` times the pitch; a flow list's own layout stacks them)
 func listViewBuildPlaceholder(
   world: mod UiWorld
   uiSystems: mod UiSystems
   list: view EntityId
   sceneId: view String
   scenes: view SceneRegistry
+  index: view Int
+  asRow: view Bool
 ) {
   if let idx: Int = sceneRegistryIndex(reg: scenes, key: sceneId) {
     let root: EntityId = createEntity(world: world)
-    let page: String = "listPlaceholder{list.index}"
+    var page: String = "listPlaceholder{list.index}"
+    if index > 0 {
+      page = "listPlaceholder{list.index}.{index}"
+    }
     let overrides: List(SceneOverride) = emptyOverrides()
     mountSceneInstanceImpl(
       world: world
@@ -155,14 +208,21 @@ func listViewBuildPlaceholder(
       rootEntityId: root
       pageId: page
     )
-    if not componentHas(this: world.sizes, entityId: root) {
+    if asRow {
+      listViewPlaceAsRow(
+        world: world
+        list: list
+        root: root
+        index: index
+      )
+    } else if not componentHas(this: world.sizes, entityId: root) {
       let size: Size = {
         w: SizeAxis { mode: SizeMode.fill, min: -1, max: -1 }
         h: SizeAxis { mode: SizeMode.fill, min: -1, max: -1 }
       }
       componentSet(this: world.sizes, entityId: root, data: size)
     }
-    let marker: ListPlaceholder = { sceneId: "{sceneId}" }
+    let marker: ListPlaceholder = { sceneId: "{sceneId}", index: index }
     componentSet(this: uiSystems.listRows.placeholders, entityId: root, data: marker)
     setParent(
       parents: uiSystems.hierarchy.parents
@@ -170,5 +230,33 @@ func listViewBuildPlaceholder(
       child: root
       parent: list
     )
+  }
+}
+
+# A loading row's place: as listViewBuildRow places a row, and at its content offset in a virtual
+# list
+func listViewPlaceAsRow(
+  world: mod UiWorld
+  list: view EntityId
+  root: view EntityId
+  index: view Int
+) {
+  let itemHeight: Float = componentView(this: world.listViews, entityId: list).itemHeight
+  let pitch: Float = itemHeight + componentView(this: world.listViews, entityId: list).itemGap
+  let virtual: Bool = componentView(this: world.listViews, entityId: list).mode is ListViewMode.virtual
+  var rowW: Float = 0.0
+  if componentHas(this: world.rects, entityId: list) {
+    rowW = componentView(this: world.rects, entityId: list).size.x
+  }
+  let rect: Rect = { position: { x: 0.0, y: 0.0 }, size: { x: rowW, y: itemHeight } }
+  componentSet(this: world.rects, entityId: root, data: rect)
+  let size: Size = {
+    w: SizeAxis { mode: SizeMode.fill, min: -1, max: -1 }
+    h: SizeAxis { mode: SizeMode.fixed, min: -1, max: -1 }
+  }
+  componentSet(this: world.sizes, entityId: root, data: size)
+  if virtual {
+    let offset: Offset = { delta: Vec2 { x: 0.0, y: index.toFloat() * pitch } }
+    componentSet(this: world.offsets, entityId: root, data: offset)
   }
 }

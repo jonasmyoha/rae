@@ -2042,3 +2042,12 @@ The scene is one child of the list, mounted with its nested instances under the 
 `listPlaceholder<n>`. Its root's own placement applies, and a root without a `Size` fills the list.
 A list without the scene that applies (none named, or not registered) shows its rows as before.
 Case 1713.
+
+`"loadingRows": 7` (default 1) makes the loading scene a skeleton row: while the list loads it is
+mounted that many times, as many as the list's height holds (a part of a row counts, as for the
+rows). Each one is placed as its row would sit: the list's width, `itemHeight` high, at `index *
+(itemHeight + itemGap)` from the top in a virtual list (its `Offset`), stacked by the list's own
+`Layout` in a flow list. The first is under the page `listPlaceholder<n>`, the others under
+`listPlaceholder<n>.<index>`. `listViewPlaceholderRoots(world:, uiSystems:, list:)` returns them
+in order, and each root's `ListPlaceholder.index` is its row (0 at the top), so an app can stagger a
+pulse over them. They all go when the rows come. Case 1731.

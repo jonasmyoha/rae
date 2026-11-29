@@ -391,7 +391,7 @@ it (`Coverage` unless a nicer example exists).
 | LayerRoot, LayerRef, LayerTag, PageRoot | id order; (layer is runtime); id; id | yes | paint order / page bookkeeping | Coverage `Footer` |
 | ScrollState | y velocity | yes | yes (lists) | Settings |
 | SceneInstance | sceneId, params.overrides[] (Text, Sprite, OnClick, Active, Rect w/h, Padding l/t/r/b) | yes | yes | CardStrip, Coverage `CardsRow` |
-| ListView | itemSceneId itemKeyField itemHeight itemGap visibleItemCount overscanRows bindings[] loadingSceneId emptySceneId errorSceneId | yes | yes (the editor seeds placeholder rows) | Settings, Coverage `ListBlock` |
+| ListView | itemSceneId itemKeyField itemHeight itemGap visibleItemCount overscanRows bindings[] loadingSceneId loadingRows emptySceneId errorSceneId | yes | yes (the editor seeds placeholder rows) | Settings, Coverage `ListBlock` |
 | TextBinding, DataRequest, DataDependency, RefreshRegion, ImageSourceResolver | as declared | yes | data bindings — no editor system feeds them; `ImageSourceResolver.textureKeys` decodes from its JSON array (#1007; Coverage's `IconSprite` carries `["logo"]`) | Coverage |
 | ContainerStyle | a theme container name | yes (an unknown name is an unknownToken diagnostic, #1000) | yes | Coverage `TextBlock`, CoverageCard |
 | ProfileStat, AvatarSource, ListSource, HistoryList, AnchorBottom, NavTab, AlbumHeader, ProgressBar, BottomSheet, PlaybackIcon, PlaybackCover, LikedHeart, TrackText | 106's app bindings | yes | app systems (106) drive them; inert in the editor | Coverage `MetaRow` |

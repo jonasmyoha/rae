@@ -110,6 +110,10 @@ type ListView {
   overscanRows: Int
   bindings: List(ListViewBinding)
   loadingSceneId: String
+  # How many times the loading scene shows while the list loads (a skeleton row the size of a real
+  # row, repeated down the list at the rows' pitch, as many as the list's height holds); 1: once,
+  # in the list's place
+  loadingRows: Int = 1
   emptySceneId: String
   errorSceneId: String
   mode: ListViewMode

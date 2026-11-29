@@ -239,9 +239,11 @@ type ListSyncSeen {
 }
 
 # A list's placeholder: the empty, loading or error scene shown in its rows' place (on the
-# placeholder's root, a child of the list)
+# placeholder's root, a child of the list). A loading scene of several rows (ListView.loadingRows)
+# has one per row, `index` 0 at the top.
 type ListPlaceholder {
   sceneId: String
+  index: Int = 0
 }
 
 # listViewSystem's memory: each pooled row's binding, each list's last reconcile and each list's

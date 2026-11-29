@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.190, 2026-11-29: a loading scene of several rows
+
+- `ListView.loadingRows` (default 1): while a list loads, its loading scene is mounted that many times, as many
+  as the list's height holds, each one item high at its row's place, so a skeleton row repeats down the list
+  as the rows would sit. `listViewPlaceholderRoots` lists them in order and `ListPlaceholder.index` numbers
+  them, for a staggered pulse (docs/ui-scene-format.md, case 1731).
+
 ## 0.4.189, 2026-11-29: default parameter values
 
 - A `view`, `copy` or `own` parameter may have a default, a compile-time value written after its type:

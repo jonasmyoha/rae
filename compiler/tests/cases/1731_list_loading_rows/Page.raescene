@@ -1,0 +1,15 @@
+{
+  "type": "Scene", "version": 2, "sceneId": "page", "root": "Page",
+  "nodes": {
+    "Page": {"Rect": {"x": 0, "y": 0, "w": 400, "h": 600}, "Layout": {"type": "Vertical"}, "Children": ["Ranking", "Short", "Single"]},
+    "Ranking": {"Rect": {"x": 0, "y": 0, "w": 400, "h": 400}, "ScrollRoot": {"axis": "y", "floor": "content"},
+      "ListView": {"itemSceneId": "RankRow", "loadingSceneId": "RankSkeleton", "loadingRows": 4, "itemHeight": 40, "itemGap": 8, "visibleItemCount": 0, "overscanRows": 1,
+        "bindings": [{"nodeId": "RankRow", "component": "Text", "field": "text", "itemField": "name"}]}},
+    "Short": {"Rect": {"x": 0, "y": 0, "w": 400, "h": 100}, "ScrollRoot": {"axis": "y", "floor": "content"},
+      "ListView": {"itemSceneId": "RankRow", "loadingSceneId": "RankSkeleton", "loadingRows": 7, "itemHeight": 40, "itemGap": 8, "visibleItemCount": 0, "overscanRows": 1,
+        "bindings": [{"nodeId": "RankRow", "component": "Text", "field": "text", "itemField": "name"}]}},
+    "Single": {"Rect": {"x": 0, "y": 0, "w": 400, "h": 100}, "ScrollRoot": {"axis": "y", "floor": "content"},
+      "ListView": {"itemSceneId": "RankRow", "loadingSceneId": "RankSkeleton", "itemHeight": 40, "itemGap": 8, "visibleItemCount": 0, "overscanRows": 1,
+        "bindings": [{"nodeId": "RankRow", "component": "Text", "field": "text", "itemField": "name"}]}}
+  }
+}
