@@ -14,6 +14,8 @@ bool decl_index_contains(const CompilerContext* ctx, const AstDecl* decl);
 void decl_index_note_module(const CompilerContext* ctx, const AstModule* module);
 bool decl_index_module_collected(const CompilerContext* ctx, const AstModule* module);
 const AstDecl* decl_index_find_type(const CompilerContext* ctx, Str name, bool templateOnly);
+/* The first type named exactly `name` that is not a specialization clone (no String spellings) */
+const AstDecl* decl_index_find_template_exact(const CompilerContext* ctx, Str name);
 const AstDecl* decl_index_find_enum(const CompilerContext* ctx, Str name);
 /* The first module-level `let`/`var` named `name` */
 const AstDecl* decl_index_find_global(const CompilerContext* ctx, Str name);

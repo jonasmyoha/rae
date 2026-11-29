@@ -4,6 +4,12 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.180, 2026-11-29: the JSON helpers find a field's struct by the decl index
+
+- The toJson/fromJson/default emitters found a field's struct by scanning every declaration of the program
+  for each field; they take it from the decl index now. CPU time of an emit of 136_walker_character, best of
+  five, 3.42 s -> 3.26 s. The emitted C of the examples and every case is unchanged.
+
 ## 0.4.179, 2026-11-29: the module-name set grows instead of being rebuilt
 
 - The set of names that qualify as a module from a module (`sema_is_module_name`) adds the declarations put

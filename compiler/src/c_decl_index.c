@@ -255,6 +255,13 @@ const AstDecl* decl_index_find_type(const CompilerContext* ctx, Str name, bool t
   return lookup(ctx, name, templateOnly ? 0 : 1);
 }
 
+/* The first type named exactly `name` that is not a specialization clone (no String spellings) */
+const AstDecl* decl_index_find_template_exact(const CompilerContext* ctx, Str name) {
+  decl_index_sync(ctx);
+  size_t position = first_position(name, 0);
+  return position ? ctx->all_decls[position - 1] : NULL;
+}
+
 const AstDecl* decl_index_find_enum(const CompilerContext* ctx, Str name) {
   return lookup(ctx, name, 2);
 }

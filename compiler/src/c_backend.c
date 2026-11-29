@@ -3147,15 +3147,12 @@ bool rae_named_type_value_comparable(const AstModule* module, Str base) {
 // serialize through its child rae_toJson_/rae_fromJson_ instead of the old `...`.
 static const char* rae_json_struct_mangled(CompilerContext* ctx, const AstModule* module, Str base) {
   (void)module;
-  // Scan the merged decl set directly — the JSON generators run over
+  // The merged decl set, not the module — the JSON generators run over
   // ctx->all_decls, and a nested field type (Vec2, EntityId, ...) usually lives
   // in a different lib module that find_type_decl(NULL, ...) would not reach.
-  const AstDecl* d = NULL;
-  for (size_t i = 0; i < ctx->all_decl_count; i++) {
-      const AstDecl* dd = ctx->all_decls[i];
-      if (dd->kind == AST_DECL_TYPE && !dd->as.type_decl.specialization_args
-          && str_eq(dd->as.type_decl.name, base)) { d = dd; break; }
-  }
+  // The first non-specialized type of that name, from the decl index (a scan of
+  // all_decls per field was 3.5 % of an emit of 136_walker_character).
+  const AstDecl* d = decl_index_find_template_exact(ctx, base);
   if (!d) return NULL;
   if (d->as.type_decl.generic_params) return NULL;
   if (has_property(d->as.type_decl.properties, "c_struct")) return NULL;
