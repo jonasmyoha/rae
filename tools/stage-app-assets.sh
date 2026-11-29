@@ -31,6 +31,17 @@ if [ -d "$ex_dir/assets" ]; then
       mkdir -p "$stage/$ex_rel"; cp -R "$ex_dir/assets" "$stage/$ex_rel/" ;;
   esac
 fi
+# The other folders the project's app reads at run time, named by its pack's `assets`
+# (`assets: "assets dist/assets"`), each at its own relative path, as the app reads them
+project_folders=$(cd "$ex_dir" && "$root/compiler/bin/rae" tree --project-assets 2>/dev/null || true)
+for project_folder in $project_folders; do
+  if [ ! -d "$ex_dir/$project_folder" ]; then
+    echo "stage-app-assets.sh: the pack's assets names '$project_folder', which is not a folder of $ex_dir" >&2
+    exit 1
+  fi
+  mkdir -p "$stage/$(dirname "$project_folder")"
+  cp -R "$ex_dir/$project_folder" "$stage/$(dirname "$project_folder")/"
+done
 # Each package's declared `assets`, where Sys.packageAssetPath reads them on a device
 package_lines=$(cd "$ex_dir" && "$root/compiler/bin/rae" tree --assets 2>/dev/null || true)
 if [ -n "$package_lines" ]; then

@@ -259,6 +259,12 @@ on any platform. A package never looks in the project above it, even for `lib/..
   gives the path for a loader that takes one. `rae run` exports each package's folder and declared folders, so **a file the pack
   does not declare is refused on the Mac too**, and not only found missing on a phone. `stage-app-assets.sh`, for iOS and Android,
   and the browser's preload copy declared folders to `packages/<name>/...`, read by the same calls.
+- A project's own pack names the same way the folders its app reads at run time besides `assets/`:
+  `assets: "assets dist/assets"` (a game whose tools write converted scenes to `dist/assets`). They are
+  staged at their own relative paths, in the iOS bundle, the Android APK (`stage-app-assets.sh`) and the
+  browser's preload, so the app reads them by the same relative paths as on the desktop; a folder named
+  that is not there stops the staging, one above the project is refused. `rae tree --project-assets`
+  lists them. `tools/ios/gen-ios-smoke.sh` checks a folder outside `assets/`, for both stagings.
 
 **What this design refuses:** a build system in the pack (the script is the package's own), version ranges, and a package's C
 reaching into the compiler's `runtime/` folder.

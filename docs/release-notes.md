@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.175, 2026-11-29: a project's other run-time folders on a phone
+
+- A project's own pack names the folders its app reads at run time besides `assets/`, as a package does:
+  `assets: "assets dist/assets"`. The iOS bundle, the Android APK and the browser's preload stage them at
+  their own relative paths (they staged only `assets/` before, so a game reading `dist/assets/layout` found
+  nothing on a phone). `rae tree --project-assets` lists them; a folder outside the project is refused.
+
 ## 0.4.174, 2026-11-29: undo in the UI editor, and a picture onto a Sprite
 
 - `examples/121_ui_editor`: Cmd+Z and Shift+Cmd+Z undo and redo the inspector's Rect edits and a Sprite's

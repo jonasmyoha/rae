@@ -44,6 +44,9 @@ typedef struct {
 #define RAE_DEPS_MAX 64
 /* The compiler the project builds with: a dependency's `rae` is checked against it */
 static char s_compiler_version[64] = {0};
+/* The project's own pack: the folders its app reads at run time (`assets`), and where it is */
+static char s_project_assets[1024] = {0};
+static char s_project_dir[PATH_MAX] = {0};
 static ResolvedDep s_deps[RAE_DEPS_MAX];
 static int s_dep_count = 0;
 /* the deps the ROOT project's pack declares (by name) */
@@ -455,7 +458,28 @@ static bool resolve_pack_deps(const RaePack* pack, const char* pack_dir_in, int 
 }
 
 bool rae_deps_resolve(const RaePack* pack, const char* pack_dir_in) {
+  snprintf(s_project_assets, sizeof(s_project_assets), "%.*s", (int)pack->assets.len,
+           pack->assets.data ? pack->assets.data : "");
+  snprintf(s_project_dir, sizeof(s_project_dir), "%s", pack_dir_in ? pack_dir_in : "");
+  /* (a folder of the project, named from it: none above it or elsewhere) */
+  char words[sizeof(s_project_assets)];
+  snprintf(words, sizeof(words), "%s", s_project_assets);
+  char* saved = NULL;
+  for (char* word = strtok_r(words, " ", &saved); word; word = strtok_r(NULL, " ", &saved)) {
+    if (word[0] == '/' || strstr(word, "..")) {
+      fprintf(stderr, "error: the project's assets names '%s': a folder of the project, from its pack's folder\n", word);
+      return false;
+    }
+  }
   return resolve_pack_deps(pack, pack_dir_in, -1, 0);
+}
+
+const char* rae_deps_project_assets(void) {
+  return s_project_assets;
+}
+
+const char* rae_deps_project_dir(void) {
+  return s_project_dir;
 }
 
 void rae_deps_set_compiler_version(const char* version) {

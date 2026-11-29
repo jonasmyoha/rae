@@ -400,6 +400,19 @@ printf 'pack Sdk {\n  format: "raepack"\n  version: 1\n  meta: {\n    version: "
 OUT=$(run_app); [ $? -ne 0 ] && echo "$OUT" | grep -q "assets names 'nothere'" && ok assets_missing_folder_said || bad assets_missing_folder_said "[$OUT]"
 printf 'pack Sdk {\n  format: "raepack"\n  version: 1\n  meta: {\n    version: "1.0.0"\n  }\n  assets: "../outside"\n}\n' > vendor/sdk/Sdk.raepack
 OUT=$(run_app); [ $? -ne 0 ] && echo "$OUT" | grep -q "assets names '../outside'" && ok assets_outside_refused || bad assets_outside_refused "[$OUT]"
+# The project's own pack names the folders its app reads at run time (staged at their own paths for
+# a device and the browser): listed one a line, and one outside the project refused
+PROJECT_ASSETS=$(mktemp -d "${TMPDIR:-/tmp}/rae-project-assets.XXXXXX")
+echo 'func main() { }' > "$PROJECT_ASSETS/Main.rae"
+project_pack() {
+  printf 'pack App {\n  format: "raepack"\n  version: 1\n  defaultTarget: compiled\n  assets: "%s"\n  targets: {\n    target compiled: {\n      label: "C"\n      entry: "Main.rae"\n      sources: { source: { path: ".", emit: compiled } }\n    }\n  }\n}\n' "$1" > "$PROJECT_ASSETS/App.raepack"
+}
+project_pack "assets dist/assets"
+OUT=$(cd "$PROJECT_ASSETS" && "$BIN" tree --project-assets 2>&1)
+[ "$OUT" = "$(printf 'assets\ndist/assets')" ] && ok project_assets_listed || bad project_assets_listed "[$OUT]"
+project_pack "../outside"
+OUT=$(cd "$PROJECT_ASSETS" && "$BIN" tree --project-assets 2>&1); [ $? -ne 0 ] && echo "$OUT" | grep -q "the project's assets names '../outside'" && ok project_assets_outside_refused || bad project_assets_outside_refused "[$OUT]"
+rm -rf "$PROJECT_ASSETS"
 
 echo "packages-cli: $PASS passed, $FAIL failed"
 [ $FAIL -eq 0 ]

@@ -3743,6 +3743,24 @@ static bool emcc_link_c_to_web(const char* entry_rae_file,
   /* Each package's declared folders, at the path Sys.packageAssetPath reads in a browser */
   static char preload_packages[12][PATH_MAX * 3];
   int preload_package_count = 0;
+  /* The project's own folders read at run time (its pack's `assets`), at their own paths beside
+   * assets/ (stage-app-assets.sh does the same for a device) */
+  {
+    char words[1024];
+    snprintf(words, sizeof(words), "%s", rae_deps_project_assets());
+    char* saved = NULL;
+    for (char* word = strtok_r(words, " ", &saved); word; word = strtok_r(NULL, " ", &saved)) {
+      if (strcmp(word, "assets") == 0 && has_assets) continue;
+      if (preload_package_count >= 12) {
+        fprintf(stderr, "error: more than 12 asset folders for a browser build\n");
+        return false;
+      }
+      snprintf(preload_packages[preload_package_count], sizeof(preload_packages[0]), "%s/%s@/%s/%s", src_dir,
+               word, src_dir, word);
+      args[n++] = "--preload-file";
+      args[n++] = preload_packages[preload_package_count++];
+    }
+  }
   for (int i = 0; i < rae_deps_count(); ++i) {
     char words[1024];
     snprintf(words, sizeof(words), "%s", rae_deps_assets(i));
@@ -6137,6 +6155,15 @@ static int cmd_tree(const char* mode) {
     bool printed = rae_package_native_print(strcmp(mode, "--native-android") == 0);
     raepack_free(&pack);
     return printed ? 0 : 1;
+  }
+  /* For the device scripts: the folders the project's own app reads at run time, one a line */
+  if (mode && strcmp(mode, "--project-assets") == 0) {
+    char words[1024];
+    snprintf(words, sizeof(words), "%s", rae_deps_project_assets());
+    char* saved = NULL;
+    for (char* word = strtok_r(words, " ", &saved); word; word = strtok_r(NULL, " ", &saved)) printf("%s\n", word);
+    raepack_free(&pack);
+    return 0;
   }
   /* For the device scripts: name, folder and declared folders of each package with assets */
   if (mode && strcmp(mode, "--assets") == 0) {

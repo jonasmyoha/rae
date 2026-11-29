@@ -10,6 +10,10 @@
 #   - the staging folder holds the project's assets and the stdlib's (the
 #     Material icon atlas, a lib/assets picture), and nothing else of the
 #     project's;
+#   - a folder outside assets/ that the project's pack names (`assets: "assets
+#     dist/assets"`) is staged at its own path, and one it does not name is not;
+#     the same for an Android APK (gen-android.sh runs the same stager into
+#     apk/assets);
 #   - the generated project lists the deleted asset no more;
 #   - the earlier build's .app is gone, so the next build assembles the
 #     bundle from the current list;
@@ -36,6 +40,11 @@ func main() {
 }
 EOF
 printf 'kept\n' > "$project/assets/scenes/Kept.raescene"
+# a folder the app reads at run time outside assets/ (game proto4's dist/assets/layout), and one
+# it does not name
+mkdir -p "$project/dist/assets/layout" "$project/dist/other"
+printf 'converted\n' > "$project/dist/assets/layout/Level.raescene"
+printf 'not staged\n' > "$project/dist/other/notes.txt"
 printf 'deleted\n' > "$project/assets/scenes/Deleted.raescene"
 
 # A package with declared assets, and a folder it does not declare
@@ -50,6 +59,7 @@ pack App {
   format: "raepack"
   version: 1
   defaultTarget: compiled
+  assets: "assets dist/assets"
   dependencies: { dep tiny: { path: "$package" } }
   targets: {
     target compiled: {
@@ -80,6 +90,14 @@ mkdir -p "$(dirname "$gen")"
 generate
 check "first run stages both assets" \
   '[ -f "$gen/bundle/assets/scenes/Kept.raescene" ] && [ -f "$gen/bundle/assets/scenes/Deleted.raescene" ]'
+check "a folder the project's pack names is staged at its own path" \
+  '[ -f "$gen/bundle/dist/assets/layout/Level.raescene" ]'
+check "a folder the pack does not name is not staged" '[ ! -e "$gen/bundle/dist/other" ]'
+apk="$project.apk"
+sh "$root/tools/stage-app-assets.sh" "$project" "$gen/app.c" "$apk/assets"
+check "the Android APK's assets have it at its own path too" \
+  '[ -f "$apk/assets/dist/assets/layout/Level.raescene" ] && [ ! -e "$apk/assets/dist/other" ]'
+rm -rf "$apk"
 check "a package's declared assets are staged at packages/<name>/" \
   '[ -f "$gen/bundle/packages/tiny/assets/deep/hello.txt" ]'
 check "what a package does not declare is not" \

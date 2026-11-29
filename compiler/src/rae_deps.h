@@ -17,6 +17,11 @@
 /* Resolve every dep of `pack` (its file lives in `pack_dir`) and register each one.
  * Diagnoses and returns false on the first unresolvable dep. */
 bool rae_deps_resolve(const RaePack* pack, const char* pack_dir);
+/* The project's own pack (the one rae_deps_resolve was given): the folders its app reads at run time,
+ * space separated (`assets: "assets dist/assets"`, staged at their own paths for a device and the
+ * browser), and its folder */
+const char* rae_deps_project_assets(void);
+const char* rae_deps_project_dir(void);
 
 /* The version the project builds with: a dependency's `rae` is checked against it. */
 void rae_deps_set_compiler_version(const char* version);
