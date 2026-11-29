@@ -29,6 +29,9 @@ void rae_mangle_module_path(const char* module_path, char* out, size_t out_cap);
 /**
  * Mangles a specialized function instantiation.
  */
+/* The instance-name memo, on while the C is written (mangler.c) */
+void mangle_memo_begin(void);
+void mangle_memo_end(void);
 const char* rae_mangle_specialized_function(CompilerContext* ctx, const AstFuncDecl* func, const AstTypeRef* concrete_args);
 
 /**

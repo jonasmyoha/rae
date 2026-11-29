@@ -2776,6 +2776,49 @@ bool emit_function(CompilerContext* ctx, const AstModule* m, const AstFuncDecl* 
 const char** g_emitted_spec_funcs = NULL;
 static size_t g_emitted_spec_func_count = 0;
 static size_t g_emitted_spec_func_cap = 0;
+/* A hash index of the list (index + 1; 0 empty): it was searched from the start for every instance,
+ * 5 % of a dev build of 106. A slot past the list's count is not in it (the order check sets the
+ * count back), and every slot is checked by name. */
+static size_t* s_emitted_slots = NULL;
+static size_t s_emitted_slot_cap = 0;
+
+static uint64_t emitted_hash(const char* name) {
+  uint64_t hash = 1469598103934665603ULL;
+  for (const unsigned char* c = (const unsigned char*)name; *c; c++) hash = (hash ^ *c) * 1099511628211ULL;
+  return hash;
+}
+
+static void emitted_index_clear(void) {
+  if (s_emitted_slots) memset(s_emitted_slots, 0, s_emitted_slot_cap * sizeof(size_t));
+}
+
+static bool emitted_contains(const char* name) {
+  if (!s_emitted_slot_cap) return false;
+  for (size_t i = (size_t)emitted_hash(name) & (s_emitted_slot_cap - 1);; i = (i + 1) & (s_emitted_slot_cap - 1)) {
+    size_t at = s_emitted_slots[i];
+    if (!at) return false;
+    if (at - 1 < g_emitted_spec_func_count && strcmp(g_emitted_spec_funcs[at - 1], name) == 0) return true;
+  }
+}
+
+static void emitted_index_put(size_t index) {
+  if ((index + 1) * 2 > s_emitted_slot_cap) {
+    size_t cap = s_emitted_slot_cap ? s_emitted_slot_cap * 2 : 4096;
+    while ((index + 1) * 2 > cap) cap *= 2;
+    free(s_emitted_slots);
+    s_emitted_slots = calloc(cap, sizeof(size_t));
+    s_emitted_slot_cap = cap;
+    for (size_t k = 0; k < index; k++) {
+      size_t i = (size_t)emitted_hash(g_emitted_spec_funcs[k]) & (cap - 1);
+      while (s_emitted_slots[i]) i = (i + 1) & (cap - 1);
+      s_emitted_slots[i] = k + 1;
+    }
+  }
+  size_t i = (size_t)emitted_hash(g_emitted_spec_funcs[index]) & (s_emitted_slot_cap - 1);
+  while (s_emitted_slots[i] && s_emitted_slots[i] - 1 < g_emitted_spec_func_count
+         && s_emitted_slots[i] - 1 != index) i = (i + 1) & (s_emitted_slot_cap - 1);
+  s_emitted_slots[i] = index + 1;
+}
 
 static bool is_container_base(Str base) {
   return str_eq_cstr(base, "List") || str_eq_cstr(base, "StringMap") || str_eq_cstr(base, "IntMap");
@@ -2868,11 +2911,10 @@ bool emit_specialized_function(CompilerContext* ctx, const AstModule* m, const A
   CFuncContext tctx = {.compiler_ctx = ctx, .module = m, .func_decl = f, .func_first_let_idx = (size_t)-1};
   const char* rt = c_return_type(&tctx, f); const char* mangled = rae_mangle_specialized_function(ctx, f, args);
   // Dedup check: skip if already emitted
-  for (size_t i = 0; i < g_emitted_spec_func_count; i++) {
-      if (strcmp(g_emitted_spec_funcs[i], mangled) == 0) return true;
-  }
+  if (emitted_contains(mangled)) return true;
   RAE_GROW1(g_emitted_spec_funcs, g_emitted_spec_func_count, g_emitted_spec_func_cap);
   g_emitted_spec_funcs[g_emitted_spec_func_count++] = mangled;
+  emitted_index_put(g_emitted_spec_func_count - 1);
   /* analyzed as a function is, for its errors (docs/generic-instances-design.md) */
   if (!sema_check_backend_instance(ctx, f->generic_template ? &f->generic_template->as.func_decl : f, args))
     g_instance_errors++;
@@ -3347,9 +3389,20 @@ bool c_spawn_on_pool(CFuncContext* ctx, const AstDecl* callee_decl) {
   return may_wait_spawn_on_pool(compiler->wait_graph, callee_decl, false);
 }
 
+static bool c_backend_emit_module_inner(CompilerContext* ctx, const AstModule* module, const char* out_path);
+
 bool c_backend_emit_module(CompilerContext* ctx, const AstModule* module, const char* out_path) {
+  /* (the instance-name memo is on while the C is written, mangler.c) */
+  mangle_memo_begin();
+  bool ok = c_backend_emit_module_inner(ctx, module, out_path);
+  mangle_memo_end();
+  return ok;
+}
+
+static bool c_backend_emit_module_inner(CompilerContext* ctx, const AstModule* module, const char* out_path) {
   if (!module) return false;
   g_emitted_spec_func_count = 0; // Reset dedup for this compilation
+  emitted_index_clear();
   g_instance_errors = 0;
   c_results_reset();
   ctx->all_decl_count = 0; collect_decls_from_module(ctx, module); ctx->current_module = (AstModule*)module;
@@ -3384,6 +3437,8 @@ bool c_backend_emit_module(CompilerContext* ctx, const AstModule* module, const 
     fprintf(stderr, "error: cannot write '%s': %s\n", out_path, strerror(errno));
     return false;
   }
+  /* (a 1 MB buffer: with the default one the 15-25 MB of C went out in thousands of small writes) */
+  setvbuf(out, NULL, _IOFBF, 1 << 20);
   fprintf(out, "#include \"rae_runtime.h\"\n");
   // The int/Bool/Char text wrappers the header's rae_ext_rae_str dispatch
   // names: declared first, because type toString helpers emitted before the

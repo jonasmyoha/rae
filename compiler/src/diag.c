@@ -9,10 +9,18 @@
 #include <string.h>
 #include <unistd.h>
 
+/* The working folder, read once per build (diag_reset): a generic instance's name asks for it
+ * (sema_instance_name), and getcwd for each was 5 % of a dev build of 106 */
+static char g_cwd[1024];
+static bool g_cwd_known = false;
+
 static const char* simplify_path(const char* path) {
   if (!path) return "<unknown>";
-  static char cwd[1024];
-  if (getcwd(cwd, sizeof(cwd)) == NULL) return path;
+  if (!g_cwd_known) {
+    if (getcwd(g_cwd, sizeof(g_cwd)) == NULL) return path;
+    g_cwd_known = true;
+  }
+  const char* cwd = g_cwd;
   
   size_t cwd_len = strlen(cwd);
   if (strncmp(path, cwd, cwd_len) == 0) {
@@ -202,6 +210,7 @@ void (diag_fatal)(const char* message) {
 }
 
 void diag_reset(void) {
+  g_cwd_known = false;
   diag_ctx_reset(&g_diag_legacy);
 }
 

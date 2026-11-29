@@ -11,6 +11,10 @@
 #include <stdint.h>
 #include <stdio.h>
 
+/* The C is written by one thread, so a character goes out without stdio's lock (the lock and unlock
+ * of each fputc were 7 % of a dev build of 106) */
+#define fputc(c, f) putc_unlocked((c), (f))
+
 #include "ast.h"
 
 

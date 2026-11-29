@@ -886,9 +886,48 @@ static bool func_returns_alias_v(CompilerContext* cctx, const AstFuncDecl* fd, A
   if (!visit_push(v, fd)) return false;
   return stmt_block_returns_alias_v(cctx, fd->body->first, v);
 }
+/* The answers so far, by function, for one CompilerContext: asked at every call site, and each answer
+ * walks the callee's body and its calls (a function's body does not change while the C is
+ * written) */
+typedef struct { const AstFuncDecl* fd; unsigned char answer; } AliasAnswer;
+static const CompilerContext* s_alias_owner = NULL;
+static AliasAnswer* s_alias_answers = NULL;
+static size_t s_alias_cap = 0, s_alias_count = 0;
+
+static AliasAnswer* alias_slot(AliasAnswer* slots, size_t cap, const AstFuncDecl* fd) {
+  uintptr_t key = (uintptr_t)fd;
+  key ^= key >> 17; key *= 0xed5ad4bbu; key ^= key >> 11;
+  for (size_t i = (size_t)key & (cap - 1);; i = (i + 1) & (cap - 1)) {
+    if (!slots[i].fd || slots[i].fd == fd) return &slots[i];
+  }
+}
+
 bool rae_func_returns_alias(CompilerContext* cctx, const AstFuncDecl* fd) {
+  if (s_alias_owner != cctx) {
+    free(s_alias_answers);
+    s_alias_answers = NULL;
+    s_alias_cap = s_alias_count = 0;
+    s_alias_owner = cctx;
+  }
+  if ((s_alias_count + 1) * 2 > s_alias_cap) {
+    size_t cap = s_alias_cap ? s_alias_cap * 2 : 1024;
+    AliasAnswer* slots = calloc(cap, sizeof(AliasAnswer));
+    for (size_t i = 0; i < s_alias_cap; i++) {
+      if (s_alias_answers[i].fd) *alias_slot(slots, cap, s_alias_answers[i].fd) = s_alias_answers[i];
+    }
+    free(s_alias_answers);
+    s_alias_answers = slots;
+    s_alias_cap = cap;
+  }
+  AliasAnswer* slot = alias_slot(s_alias_answers, s_alias_cap, fd);
+  if (slot->fd) return slot->answer;
   AliasVisit v = {0};
-  return func_returns_alias_v(cctx, fd, &v);
+  bool answer = func_returns_alias_v(cctx, fd, &v);
+  /* (the slot may have moved while the body was walked: look it up again) */
+  slot = alias_slot(s_alias_answers, s_alias_cap, fd);
+  if (!slot->fd) { slot->fd = fd; s_alias_count++; }
+  slot->answer = answer;
+  return answer;
 }
 
 // Is `e` a call whose result is an ALIAS of storage someone else owns (a

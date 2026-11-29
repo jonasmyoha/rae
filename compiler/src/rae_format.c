@@ -3,6 +3,8 @@
 #include "rae_format.h"
 
 #include <dirent.h>
+#include <fcntl.h>
+#include <stdint.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -10,6 +12,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 #include "arena.h"
 #include "ast.h"
@@ -680,9 +685,108 @@ RaePreflightMode rae_preflight_mode(void) {
   return g_preflight_mode;
 }
 
+/* The contents known to be canonical, for this compiler binary: a build formats every file of the
+ * program again (0.19 s of a dev build of 106), and the same bytes and the same formatter give the
+ * same answer. $XDG_CACHE_HOME/rae/format/<binary's size and mtime>.txt (default ~/.cache/rae),
+ * one content hash a line, appended to as files are found canonical; RAE_FORMAT_CACHE=off reads
+ * and writes none. */
+static struct {
+  bool loaded, active;
+  uint64_t* hashes;
+  size_t cap, count;
+  char path[PATH_MAX];
+} g_canonical;
+
+static uint64_t content_hash(const char* data, size_t length) {
+  uint64_t hash = 0xcbf29ce484222325ULL ^ (uint64_t)length;
+  for (size_t i = 0; i < length; i++) hash = (hash ^ (unsigned char)data[i]) * 1099511628211ULL;
+  return hash ? hash : 1;
+}
+
+static void canonical_add(uint64_t hash) {
+  if ((g_canonical.count + 1) * 2 > g_canonical.cap) {
+    size_t cap = g_canonical.cap ? g_canonical.cap * 2 : 1024;
+    uint64_t* slots = calloc(cap, sizeof(uint64_t));
+    for (size_t i = 0; i < g_canonical.cap; i++) {
+      uint64_t h = g_canonical.hashes[i];
+      if (!h) continue;
+      size_t at = (size_t)h & (cap - 1);
+      while (slots[at]) at = (at + 1) & (cap - 1);
+      slots[at] = h;
+    }
+    free(g_canonical.hashes);
+    g_canonical.hashes = slots;
+    g_canonical.cap = cap;
+  }
+  size_t at = (size_t)hash & (g_canonical.cap - 1);
+  while (g_canonical.hashes[at] && g_canonical.hashes[at] != hash) at = (at + 1) & (g_canonical.cap - 1);
+  if (!g_canonical.hashes[at]) { g_canonical.hashes[at] = hash; g_canonical.count++; }
+}
+
+static bool canonical_known(uint64_t hash) {
+  if (!g_canonical.cap) return false;
+  for (size_t at = (size_t)hash & (g_canonical.cap - 1); g_canonical.hashes[at]; at = (at + 1) & (g_canonical.cap - 1))
+    if (g_canonical.hashes[at] == hash) return true;
+  return false;
+}
+
+static void canonical_load(void) {
+  if (g_canonical.loaded) return;
+  g_canonical.loaded = true;
+  const char* setting = getenv("RAE_FORMAT_CACHE");
+  if (setting && strcmp(setting, "off") == 0) return;
+  char exe[PATH_MAX];
+#if defined(__APPLE__)
+  uint32_t size = sizeof exe;
+  if (_NSGetExecutablePath(exe, &size) != 0) return;
+#else
+  ssize_t got = readlink("/proc/self/exe", exe, sizeof exe - 1);
+  if (got <= 0) return;
+  exe[got] = '\0';
+#endif
+  struct stat st;
+  if (stat(exe, &st) != 0) return;
+  char dir[PATH_MAX];
+  const char* xdg = getenv("XDG_CACHE_HOME");
+  const char* home = getenv("HOME");
+  if (xdg && xdg[0]) snprintf(dir, sizeof dir, "%s/rae/format", xdg);
+  else snprintf(dir, sizeof dir, "%s/.cache/rae/format", home ? home : ".");
+  char partial[PATH_MAX];
+  snprintf(partial, sizeof partial, "%s", dir);
+  for (char* p = partial + 1; *p; p++) { if (*p == '/') { *p = '\0'; mkdir(partial, 0755); *p = '/'; } }
+  mkdir(partial, 0755);
+  snprintf(g_canonical.path, sizeof g_canonical.path, "%s/%llx-%llx.txt", dir,
+           (unsigned long long)st.st_size, (unsigned long long)st.st_mtime);
+  g_canonical.active = true;
+  FILE* file = fopen(g_canonical.path, "r");
+  if (!file) return;
+  char line[64];
+  while (fgets(line, sizeof line, file)) {
+    uint64_t hash = strtoull(line, NULL, 16);
+    if (hash) canonical_add(hash);
+  }
+  fclose(file);
+}
+
+/* A content found canonical: kept for this build and the next (an append of one short line,
+ * which parallel builds can share) */
+static void canonical_note(uint64_t hash) {
+  if (!g_canonical.active || canonical_known(hash)) return;
+  canonical_add(hash);
+  int fd = open(g_canonical.path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+  if (fd < 0) return;
+  char line[32];
+  int n = snprintf(line, sizeof line, "%016llx\n", (unsigned long long)hash);
+  if (write(fd, line, (size_t)n) != n) {}
+  close(fd);
+}
+
 bool rae_preflight_source(const char* path, char** source, size_t* len) {
   if (rae_preflight_mode() == RAE_PREFLIGHT_OFF) return true;
   if (!has_extension(path, ".rae")) return true;
+  canonical_load();
+  uint64_t before_hash = content_hash(*source, *len);
+  if (canonical_known(before_hash)) return true;
   /* A file-wide `# raefmt: off` copies verbatim — still formatted, just equal. */
   RaeFormatResult result;
   diag_set_quiet(true);
@@ -702,6 +806,7 @@ bool rae_preflight_source(const char* path, char** source, size_t* len) {
   }
   if (!result.changed) {
     rae_format_result_free(&result);
+    canonical_note(before_hash);
     return true;
   }
   if (rae_preflight_mode() == RAE_PREFLIGHT_CHECK) {
@@ -715,6 +820,7 @@ bool rae_preflight_source(const char* path, char** source, size_t* len) {
     return true;
   }
   path_list_add(&g_preflight_rewritten, path);
+  canonical_note(content_hash(result.output, result.output_len));
   free(*source);
   *source = result.output;   /* the build lexes the canonical bytes */
   *len = result.output_len;

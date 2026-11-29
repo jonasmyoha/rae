@@ -476,3 +476,65 @@ The target of about 1 s for 106 also needs the work before the bodies, and sema,
 unchanged modules. That means an incremental sema, which keeps each module's checked declarations
 and bodies and checks again only the edited module and what depends on it, and an incremental
 discovery of instances and types. That is a larger change than reusing bodies, and riskier.
+
+## A faster front end (0.4.186)
+
+The choice after the measurement above was to make the whole-program front end faster, rather than
+reuse modules' bodies. I profiled `bin/rae` (`sample`, the normal -O2 -flto -g build) on a dev
+build of 106 and 136. Each hot spot was a search repeated per call, or work done again where
+keeping the answer would do:
+
+| what | where | share of 106's samples before |
+|---|---|---|
+| `getcwd` for every generic instance's name (`sema_instance_name` -> `diag_simplify_path`) | `diag.c` | 5 % |
+| `realpath` for every import of every module | `main.c` `module_graph_load_module` | 6 % |
+| the C file written through the default stdio buffer, in thousands of small writes | `c_backend.c` (a 1 MB buffer) | 4 % |
+| stdio's lock taken and released for every `fputc` | `c_backend_internal.h` (`putc_unlocked`) | 7 % |
+| the list of instance bodies already written, searched from the start for every instance | `c_backend.c` `g_emitted_spec_funcs` (a hash index) | 5 % |
+| `rae_func_returns_alias` walking the callee's body again at every call site | `c_stmt.c` (an answer per function) | 2 % |
+| an instance's name mangled again by its prototype, its body, its calls and the instance check | `mangler.c` (kept by the pair while the C is written) | 4 % |
+| long chains of string compares for primitive type names | `mangler.c` (a first-letter and length test first) | 4 % |
+| `sema_any_function_named` walking every declaration of the program | `sema.c` (the module function index) | 2 % |
+| `sema_imports_for_file` searching the list of all files with `strcmp` | `sema.c` (the last file found kept) | 2 % |
+
+Three changes to the build around it:
+
+- **The format preflight** keeps the content hashes it has found canonical, per compiler binary,
+  in `~/.cache/rae/format` (`RAE_FORMAT_CACHE=off`). An unchanged file is not formatted again:
+  0.19 s of 106's build.
+- **A `rae run` whose binary is not kept** links its parts straight from the part cache. There is
+  no `.dSYM`: lldb reads the objects through the binary's debug map. `dsymutil` (0.22 s) still runs
+  for `rae build` and with `RAE_RUN_KEEP_BINARY`.
+- **A precompiled header of the parts' header** (dev, clang). It is kept beside the objects, keyed
+  like them, and made from a copy of the header kept with it, since clang reads the files a PCH was
+  made from. When it is missing it is made as one more job beside the parts, and the build after
+  uses it. A part then compiles in about 0.27 s instead of 0.5 s. Validation is off
+  (`-fno-validate-pch`), because the header's path is a new temporary folder every run; the key
+  already holds its text. The 4 most recently used stay.
+
+Measured with `rae run --debug`, a one-line body edit of 106's `HistoryIo.rae` (136:
+`lib/app3d/WalkerApp.rae`), each run after a dev run that filled the caches. Best of three, the
+machine's load 14:
+
+| | before (0.4.185) | after |
+|---|---|---|
+| 106, emit (load, preflight, sema, emit) | 1.72 s | 1.14 s |
+| 106, C (one part, link, .dSYM) | 0.95 s | 0.59 s |
+| **106, total** | **2.67 s** | **1.72 s** |
+| 136, emit | 3.63 s | 2.49 s |
+| 136, C | 1.40 s | 0.87 s |
+| **136, total** | **5.03 s** | **3.36 s** |
+
+Emit only, with the preflight off and the emit cache off: 106 went from 1.58 s to 1.11 s, and 136
+from 3.44 s to 2.49 s.
+
+**Checks.** Every case folder's C, exit code and messages are byte-identical to 0.4.185's: 1436
+folders, 1135 of them write C. 106, 121 and 136 are identical in dev and release. The emit-order
+check (`twice`, `reverse`) gives 0 differences on 106 and 136. lldb on a split build that used the
+PCH and cached objects stops at the Rae line with its locals. The suite with every case a split dev
+build passed 1592 of 1592, and the normal suite also 1592 of 1592.
+
+**What is left.** 106's front end is still 1.14 s. Its samples are spread over sema and emit, none
+above 2 %. The one larger item filed is the dev C being read and written again twice after the
+emit, by `c_lines_finish` and then by the split (about 0.16 s). The next real step is an incremental
+sema and discovery, filed as a design task.

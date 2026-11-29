@@ -222,7 +222,12 @@ static SemaGlobalOpen* s_global_opens = NULL;
 // Modules every file imports without opening them (`Target`): qualified only.
 static SemaGlobalOpen* s_global_imports = NULL;
 
-void sema_reset_file_scopes(void) { s_file_scopes = NULL; s_global_opens = NULL; s_global_imports = NULL; }
+static const char* s_last_scope_file;
+static struct SemaFileScope* s_last_scope;
+void sema_reset_file_scopes(void) {
+    s_file_scopes = NULL; s_global_opens = NULL; s_global_imports = NULL;
+    s_last_scope_file = NULL; s_last_scope = NULL;
+}
 
 void sema_register_global_import(Arena* arena, const char* module) {
     if (!module) return;
@@ -457,12 +462,23 @@ void sema_register_file_imports(Arena* arena, const char* file, AstImport* impor
     s->imports = imports;
     s->next = s_file_scopes;
     s_file_scopes = s;
+    s_last_scope_file = NULL; s_last_scope = NULL;
 }
+
+/* (the last file found: nearly every call asks for the same file as the one before, and the list
+ * holds every file of the program) */
+static const char* s_last_scope_file = NULL;
+static SemaFileScope* s_last_scope = NULL;
 
 static AstImport* sema_imports_for_file(const char* file) {
     if (!file) return NULL;
+    if (s_last_scope && file == s_last_scope_file) return s_last_scope->imports;
     for (SemaFileScope* s = s_file_scopes; s; s = s->next) {
-        if (s->file && strcmp(s->file, file) == 0) return s->imports;
+        if (s->file && strcmp(s->file, file) == 0) {
+            s_last_scope_file = file;
+            s_last_scope = s;
+            return s->imports;
+        }
     }
     return NULL;
 }
@@ -8332,9 +8348,10 @@ static bool sema_any_function_named(AstModule* module, Str name) {
     AstModule* scan[64]; size_t sn = 0; scan[sn++] = module;
     for (const AstImport* imp = module->imports; imp && sn < 64; imp = imp->next)
         if (imp->module) scan[sn++] = imp->module;
+    /* (the module's function index, c_decl_index.c: the decls are the whole program's, and a walk
+     * of them per call was 2 % of a dev build of 106) */
     for (size_t si = 0; si < sn; si++)
-        for (AstDecl* d = scan[si]->decls; d; d = d->next)
-            if (d->kind == AST_DECL_FUNC && str_eq(d->as.func_decl.name, name)) return true;
+        if (module_index_function_count(scan[si], name) > 0) return true;
     return false;
 }
 

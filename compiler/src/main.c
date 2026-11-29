@@ -270,6 +270,8 @@ static bool g_sanitize_realtime = false;
 static bool g_profile_dev = false;
 /* (the command line, for the emit cache's key) */
 static int g_main_argc = 0;
+/* (gcc_link_c_to_binary links for a `rae run`, whose binary goes when the run ends) */
+static bool g_linking_for_run = false;
 static char** g_main_argv = NULL;
 
 /* The profile when no flag names one: RAE_BUILD_PROFILE=dev makes it dev (a suite run with dev
@@ -1809,6 +1811,59 @@ static char* try_resolve_folder(const char* root, const char* normalized) {
   return NULL;
 }
 
+/* realpath of the paths the module loader asks about, kept for one build (module_graph_build resets
+ * it): every import of every module asks, and most name the same files (6 % of a dev build of 106) */
+typedef struct {
+  char* path;
+  char* canonical; /* NULL: realpath failed */
+} CanonicalPath;
+static CanonicalPath* g_canonical_paths = NULL;
+static size_t g_canonical_cap = 0, g_canonical_count = 0;
+
+static uint64_t canonical_hash(const char* path) {
+  uint64_t hash = 1469598103934665603ULL;
+  for (const unsigned char* c = (const unsigned char*)path; *c; c++) hash = (hash ^ *c) * 1099511628211ULL;
+  return hash;
+}
+
+static void canonical_paths_reset(void) {
+  for (size_t i = 0; i < g_canonical_cap; i++) {
+    free(g_canonical_paths[i].path);
+    free(g_canonical_paths[i].canonical);
+  }
+  free(g_canonical_paths);
+  g_canonical_paths = NULL;
+  g_canonical_cap = g_canonical_count = 0;
+}
+
+static CanonicalPath* canonical_slot(CanonicalPath* slots, size_t cap, const char* path) {
+  for (size_t i = (size_t)canonical_hash(path) & (cap - 1);; i = (i + 1) & (cap - 1)) {
+    if (!slots[i].path || strcmp(slots[i].path, path) == 0) return &slots[i];
+  }
+}
+
+/* realpath(path), from the build's table; NULL when it fails */
+static const char* canonical_path_of(const char* path) {
+  if ((g_canonical_count + 1) * 2 > g_canonical_cap) {
+    size_t cap = g_canonical_cap ? g_canonical_cap * 2 : 1024;
+    CanonicalPath* slots = calloc(cap, sizeof(CanonicalPath));
+    for (size_t i = 0; i < g_canonical_cap; i++) {
+      if (g_canonical_paths[i].path) *canonical_slot(slots, cap, g_canonical_paths[i].path) = g_canonical_paths[i];
+    }
+    free(g_canonical_paths);
+    g_canonical_paths = slots;
+    g_canonical_cap = cap;
+  }
+  CanonicalPath* slot = canonical_slot(g_canonical_paths, g_canonical_cap, path);
+  if (!slot->path) {
+    char resolved[PATH_MAX];
+    slot->path = strdup(path);
+    slot->canonical = realpath(path, resolved) ? strdup(resolved) : NULL;
+    g_canonical_count++;
+  }
+  return slot->canonical;
+}
+
 static bool module_graph_load_module(ModuleGraph* graph,
                                      const char* module_path,
                                      const char* file_path,
@@ -1817,7 +1872,9 @@ static bool module_graph_load_module(ModuleGraph* graph,
                                      bool no_implicit) {
     char canonical_path[PATH_MAX];
     const char* path_to_check = file_path;
-    if (realpath(file_path, canonical_path)) {
+    const char* known = canonical_path_of(file_path);
+    if (known) {
+      snprintf(canonical_path, sizeof canonical_path, "%s", known);
       path_to_check = canonical_path;
     }
   
@@ -2370,6 +2427,7 @@ static bool auto_import_directory(ModuleGraph* graph, const char* entry_file_pat
 
 static bool module_graph_build(ModuleGraph* graph, const char* entry_file, uint64_t* hash_out, bool no_implicit) {
   dir_listing_reset();  /* (the folders are read again for this build) */
+  canonical_paths_reset();
   char* resolved_entry = realpath(entry_file, NULL);
   if (!resolved_entry) {
     fprintf(stderr, "error: unable to resolve entry file '%s'\n", entry_file);
@@ -3458,7 +3516,6 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
   if (split_parts > 1) {
     static char part_commands[C_SPLIT_MAX_PARTS][PATH_MAX * 6];
     const char* commands[C_SPLIT_MAX_PARTS];
-    size_t used = 0;
     program_inputs[0] = '\0';
     for (int k = 0; k < split_parts; k++) {
       snprintf(part_commands[k], sizeof part_commands[k],
@@ -3467,15 +3524,22 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
                program_warnings, sdl3_flags, wgpu_flags, runtime_dir, system_flags, network_flags, box3d_flags,
                package_flags, wamr_flags, split_paths[k], split_paths[k]);
       commands[k] = part_commands[k];
-      used += (size_t)snprintf(program_inputs + used, sizeof program_inputs - used, "%s%s.o", k ? " " : "",
-                               split_paths[k]);
     }
     /* (the flags: the command without this build's part paths, which change from run to run) */
     char part_flags[PATH_MAX * 6];
     snprintf(part_flags, sizeof part_flags, "%s", part_commands[0]);
     char* files_at = strstr(part_flags, " -c ");
     if (files_at) *files_at = '\0';
-    split_cached = c_split_compile(commands, part_flags, c_path, runtime_dir, split_parts, split_paths);
+    static char split_objects[C_SPLIT_MAX_PARTS][PATH_MAX];
+#ifdef __clang__
+    bool use_pch = dev_split;
+#else
+    bool use_pch = false;
+#endif
+    split_cached = c_split_compile(commands, part_flags, c_path, runtime_dir, split_parts, use_pch, split_paths, split_objects);
+    size_t used = 0;
+    for (int k = 0; k < split_parts; k++)
+      used += (size_t)snprintf(program_inputs + used, sizeof program_inputs - used, "%s%s", k ? " " : "", split_objects[k]);
     bool compiled = split_cached >= 0;
     split_written_ms = rae_now_ms() - split_written_ms;
     if (!compiled) {
@@ -3496,7 +3560,12 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
   long long linked_ms = rae_now_ms();
   /* (compiled and linked in one command, clang writes the .dSYM itself; from objects it is made here,
    * before the objects that hold the debug information go) */
-  if (cc_rc == 0 && split_parts > 1 && dev_split) c_split_debug_info(out_bin);
+  /* (a `rae run` whose binary is not kept links the parts from the object cache, whose files stay:
+   * the debugger reads them through the binary's debug map, so no .dSYM is made, 0.22 s of a dev
+   * rebuild of 106) */
+  const char* part_cache = getenv("RAE_C_PART_CACHE");
+  bool wants_dsym = !g_linking_for_run || getenv("RAE_RUN_KEEP_BINARY") || (part_cache && strcmp(part_cache, "off") == 0);
+  if (cc_rc == 0 && split_parts > 1 && dev_split && wants_dsym) c_split_debug_info(out_bin);
   if (split_parts > 1) {
     if (!getenv("RAE_C_SPLIT_KEEP")) c_split_remove(c_path, split_parts);
     /* RAE_BUILD_TIME: where the split build's time went */
@@ -4169,7 +4238,10 @@ static int run_compiled_file(const RunOptions* run_opts, const char* project_roo
     return 1;
   }
 
-  if (!gcc_link_c_to_binary(file_path, temp_c, temp_bin, uses_sdl3, uses_webgpu, run_opts->profile)) {
+  g_linking_for_run = true;
+  bool linked = gcc_link_c_to_binary(file_path, temp_c, temp_bin, uses_sdl3, uses_webgpu, run_opts->profile);
+  g_linking_for_run = false;
+  if (!linked) {
     remove_run_dir(run_dir);
     if (chdired && have_saved) { if (chdir(saved_cwd) != 0) {} }
     return 1;

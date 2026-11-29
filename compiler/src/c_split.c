@@ -726,7 +726,7 @@ int c_split_parts_for(const char* c_path, bool dev, bool thin_lto) {
 }
 
 bool c_split_run_all(const char* const* commands, int count) {
-  pid_t pids[C_SPLIT_MAX_PARTS];
+  pid_t pids[C_SPLIT_MAX_PARTS + 1];
   bool ok = true;
   for (int k = 0; k < count; k++) {
     pids[k] = fork();
@@ -860,7 +860,41 @@ static void make_folders(const char* path) {
 }
 
 /* Keeps the 400 most recently used objects once there are more than 600 */
+/* Keeps the 4 most recently used precompiled headers (about 14 MB each on 106) */
+static void prune_pch(const char* dir) {
+  DIR* folder = opendir(dir);
+  if (!folder) return;
+  char names[64][64];
+  time_t used[64];
+  size_t count = 0;
+  struct dirent* entry;
+  while ((entry = readdir(folder)) != NULL && count < 64) {
+    size_t n = strlen(entry->d_name);
+    if (n < 5 || n >= 64 || strcmp(entry->d_name + n - 4, ".pch") != 0) continue;
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", dir, entry->d_name);
+    struct stat st;
+    if (stat(path, &st) != 0) continue;
+    snprintf(names[count], sizeof names[count], "%s", entry->d_name);
+    used[count++] = st.st_mtime;
+  }
+  closedir(folder);
+  while (count > 4) {
+    size_t oldest = 0;
+    for (size_t i = 1; i < count; i++) if (used[i] < used[oldest]) oldest = i;
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", dir, names[oldest]);
+    unlink(path);
+    size_t n = strlen(path);
+    if (n > 4) { path[n - 4] = '\0'; strcat(path, ".h"); unlink(path); }
+    used[oldest] = used[count - 1];
+    memcpy(names[oldest], names[count - 1], sizeof names[oldest]);
+    count--;
+  }
+}
+
 static void prune_cache(const char* dir) {
+  prune_pch(dir);
   DIR* folder = opendir(dir);
   if (!folder) return;
   typedef struct { char name[64]; time_t used; } Entry;
@@ -896,7 +930,9 @@ static void prune_cache(const char* dir) {
 }
 
 int c_split_compile(const char* const* commands, const char* flags, const char* c_path, const char* runtime_dir,
-                    int parts, char paths[][PATH_MAX]) {
+                    int parts, bool pch_flags, char paths[][PATH_MAX], char objects[][PATH_MAX]) {
+  uint64_t pch_first = 0, pch_second = 0;
+  for (int k = 0; k < parts; k++) snprintf(objects[k], PATH_MAX, "%s.o", paths[k]);
   const char* setting = getenv("RAE_C_PART_CACHE");
   bool cache = !(setting && strcmp(setting, "off") == 0);
   char dir[PATH_MAX];
@@ -920,6 +956,8 @@ int c_split_compile(const char* const* commands, const char* flags, const char* 
       base_second = fnv_bytes(base_second ^ 0x27d4eb2d, header, header_length);
       free(header);
     }
+    pch_first = base_first ^ 0x70636821ULL;
+    pch_second = base_second ^ 0x21686370ULL;
     for (int k = 0; k < parts; k++) {
       size_t length = 0;
       char* part = read_all(paths[k], &length);
@@ -930,10 +968,11 @@ int c_split_compile(const char* const* commands, const char* flags, const char* 
         free(part);
       }
       snprintf(keys[k], sizeof keys[k], "%s/%016llx%016llx.o", dir, (unsigned long long)first, (unsigned long long)second);
-      char object[PATH_MAX + 4];
-      snprintf(object, sizeof object, "%s.o", paths[k]);
-      if (access(keys[k], F_OK) == 0 && copy_file(keys[k], object)) {
+      /* (a hit is linked from the cache itself: the binary's debug map then names an object that
+       * stays, so a debugger finds the debug information without a .dSYM) */
+      if (access(keys[k], F_OK) == 0) {
         utimes(keys[k], NULL);
+        snprintf(objects[k], PATH_MAX, "%s", keys[k]);
         hits++;
         continue;
       }
@@ -943,12 +982,80 @@ int c_split_compile(const char* const* commands, const char* flags, const char* 
   } else {
     for (int k = 0; k < parts; k++) { missing_parts[missing_count] = k; missing[missing_count++] = commands[k]; }
   }
-  if (!c_split_run_all(missing, missing_count)) return -1;
+  /* A precompiled header, for dev builds with clang (pch_flags): every part reads the same header,
+   * 0.33 s of a part's 0.5 s on 106, and a body edit leaves it as it was. It is kept beside the
+   * objects, keyed by the same flags, runtime and header; when it is not there it is made as one
+   * more job beside the parts, for the builds after this one. A part made with it is the same
+   * code. Its validation is off: the header's path is a new temporary folder on every rae run, and
+   * the key already holds the header's text. */
+  char pch_path[PATH_MAX + 8] = "";
+  char pch_command[PATH_MAX * 7] = "";
+  static char with_pch[C_SPLIT_MAX_PARTS][PATH_MAX * 7];
+  const char* jobs[C_SPLIT_MAX_PARTS + 1];
+  int job_count = 0;
+  bool make_pch = false;
+  if (cache && pch_flags && missing_count > 0) {
+    snprintf(pch_path, sizeof pch_path, "%s/%016llx%016llx.pch", dir, (unsigned long long)pch_first,
+             (unsigned long long)pch_second);
+    bool have_pch = access(pch_path, F_OK) == 0;
+    for (int i = 0; i < missing_count; i++) {
+      const char* cmd = missing[i];
+      const char* files_at = strstr(cmd, " -c ");
+      if (have_pch && files_at) {
+        snprintf(with_pch[i], sizeof with_pch[i], "%.*s -include-pch %s -Xclang -fno-validate-pch%s",
+                 (int)(files_at - cmd), cmd, pch_path, files_at);
+        jobs[job_count++] = with_pch[i];
+      } else {
+        jobs[job_count++] = cmd;
+      }
+    }
+    if (!have_pch) {
+      /* (the compile flags only: a link argument, -lX, -L, -framework X, -Wl, or an archive, makes
+       * clang see a second input and refuse -o) */
+      static char compile_flags[PATH_MAX * 6];
+      compile_flags[0] = '\0';
+      size_t used = 0;
+      char copy[PATH_MAX * 6];
+      snprintf(copy, sizeof copy, "%s", flags);
+      bool skip_next = false;
+      for (char* word = strtok(copy, " "); word; word = strtok(NULL, " ")) {
+        if (skip_next) { skip_next = false; continue; }
+        size_t n = strlen(word);
+        if (strcmp(word, "-framework") == 0) { skip_next = true; continue; }
+        if (strncmp(word, "-l", 2) == 0 || strncmp(word, "-L", 2) == 0 || strncmp(word, "-Wl,", 4) == 0) continue;
+        if (n > 2 && (strcmp(word + n - 2, ".a") == 0 || strcmp(word + n - 2, ".o") == 0)) continue;
+        used += (size_t)snprintf(compile_flags + used, sizeof compile_flags - used, "%s%s", used ? " " : "", word);
+      }
+      flags = compile_flags;
+      /* (made from a copy of the header kept beside it: clang reads the files a precompiled header
+       * was made from, and this build's header is in a temporary folder that goes) */
+      char header_path[PATH_MAX + 4], kept_header[PATH_MAX + 16];
+      snprintf(header_path, sizeof header_path, "%s.h", c_path);
+      snprintf(kept_header, sizeof kept_header, "%.*s.h", (int)(strlen(pch_path) - 4), pch_path);
+      if (copy_file(header_path, kept_header)) {
+        snprintf(pch_command, sizeof pch_command,
+                 "(%s -x c-header %s -o %s.%d.tmp 2>/dev/null && mv %s.%d.tmp %s) || rm -f %s.%d.tmp; true",
+                 flags, kept_header, pch_path, (int)getpid(), pch_path, (int)getpid(), pch_path, pch_path, (int)getpid());
+      } else {
+        snprintf(pch_command, sizeof pch_command, "true");
+      }
+      jobs[job_count++] = pch_command;
+      make_pch = true;
+    } else {
+      utimes(pch_path, NULL);
+    }
+  } else {
+    for (int i = 0; i < missing_count; i++) jobs[job_count++] = missing[i];
+  }
+  /* (the header's own job always succeeds: the parts do not need it) */
+  (void)make_pch;
+  if (!c_split_run_all(jobs, job_count)) return -1;
   if (cache) {
     for (int i = 0; i < missing_count; i++) {
       char object[PATH_MAX + 4];
       snprintf(object, sizeof object, "%s.o", paths[missing_parts[i]]);
-      copy_file(object, keys[missing_parts[i]]);
+      if (copy_file(object, keys[missing_parts[i]]))
+        snprintf(objects[missing_parts[i]], PATH_MAX, "%s", keys[missing_parts[i]]);
     }
     prune_cache(dir);
   }

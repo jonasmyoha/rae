@@ -8,6 +8,10 @@
 
 
 const char* map_rae_type_to_c(Str type_name) {
+  /* (the first letters of the names below: any other name maps to nothing; asked for nearly every
+   * type the backend writes) */
+  if (type_name.len < 2 || type_name.len > 9 || !type_name.data || !strchr("VvIUKFBCSAL", type_name.data[0]))
+    return NULL;
   if (str_eq_cstr(type_name, "Void") || str_eq_cstr(type_name, "void")) return "void";
   if (str_eq_cstr(type_name, "Int64") || str_eq_cstr(type_name, "Int")) return "int64_t";
   if (str_eq_cstr(type_name, "Int32")) return "int32_t";
@@ -44,6 +48,7 @@ const char* map_rae_type_to_c(Str type_name) {
  * monomorphizations). Only "int64_t" was handled before; List(Int) worked by
  * luck, the narrower widths did not. */
 static bool mangle_is_c_scalar_spelling(Str base) {
+    if (base.len < 5 || base.len > 10 || !base.data || !strchr("iudfr", base.data[0])) return false;
     return str_eq_cstr(base, "int8_t") || str_eq_cstr(base, "int16_t") ||
            str_eq_cstr(base, "int32_t") || str_eq_cstr(base, "int64_t") ||
            str_eq_cstr(base, "uint8_t") || str_eq_cstr(base, "uint16_t") ||
@@ -53,6 +58,8 @@ static bool mangle_is_c_scalar_spelling(Str base) {
 }
 
 bool is_primitive_type(Str type_name) {
+    /* (the first letters of the names below: any other name is not one) */
+    if (type_name.len < 2 || !type_name.data || !strchr("VvIUKFBCSAiudfrcR", type_name.data[0])) return false;
     return str_eq_cstr(type_name, "Void") || 
            str_eq_cstr(type_name, "void") || 
            str_eq_cstr(type_name, "Int64") || 
@@ -92,6 +99,11 @@ bool is_primitive_type(Str type_name) {
 }
 
 bool is_scalar_primitive_type(Str type_name) {
+    /* (every name below is 2 to 7 letters and starts with I, U, F, B or C: most type names are not,
+     * and this is asked for nearly every expression) */
+    if (type_name.len < 2 || type_name.len > 7 || !type_name.data) return false;
+    char first = type_name.data[0];
+    if (first != 'I' && first != 'U' && first != 'F' && first != 'B' && first != 'C') return false;
     return str_eq_cstr(type_name, "Int") ||
            str_eq_cstr(type_name, "Int64") ||
            str_eq_cstr(type_name, "Int32") ||
@@ -657,7 +669,57 @@ const char* rae_mangle_function(CompilerContext* ctx, const AstFuncDecl* func) {
     sanitize_mangled_name(result); return result;
 }
 
+/* While the C is written (mangle_memo_begin / _end, around c_backend_emit_module) an instance's name
+ * is kept by its (function, arguments) pointers: the prototypes, the bodies, the calls and the sema
+ * instance check each mangled the same pair again (6 % of a dev build of 106). Sema may still
+ * resolve the refs before that, so the memo is off outside the emit. */
+typedef struct { const AstFuncDecl* func; const AstTypeRef* args; const char* name; } MangleMemo;
+static MangleMemo* s_mangle_memo = NULL;
+static size_t s_mangle_memo_cap = 0, s_mangle_memo_count = 0;
+static bool s_mangle_memo_on = false;
+
+void mangle_memo_begin(void) { s_mangle_memo_on = true; }
+
+void mangle_memo_end(void) {
+    s_mangle_memo_on = false;
+    free(s_mangle_memo);
+    s_mangle_memo = NULL;
+    s_mangle_memo_cap = s_mangle_memo_count = 0;
+}
+
+static MangleMemo* mangle_memo_slot(MangleMemo* slots, size_t cap, const AstFuncDecl* func, const AstTypeRef* args) {
+    uintptr_t key = (uintptr_t)func * 31u ^ (uintptr_t)args;
+    key ^= key >> 17; key *= 0xed5ad4bbu; key ^= key >> 11;
+    for (size_t i = (size_t)key & (cap - 1);; i = (i + 1) & (cap - 1)) {
+        if (!slots[i].func || (slots[i].func == func && slots[i].args == args)) return &slots[i];
+    }
+}
+
+static const char* rae_mangle_specialized_function_uncached(CompilerContext* ctx, const AstFuncDecl* func,
+                                                            const AstTypeRef* concrete_args);
+
 const char* rae_mangle_specialized_function(CompilerContext* ctx, const AstFuncDecl* func, const AstTypeRef* concrete_args) {
+    if (!s_mangle_memo_on || !func || !concrete_args) return rae_mangle_specialized_function_uncached(ctx, func, concrete_args);
+    if ((s_mangle_memo_count + 1) * 2 > s_mangle_memo_cap) {
+        size_t cap = s_mangle_memo_cap ? s_mangle_memo_cap * 2 : 4096;
+        MangleMemo* slots = calloc(cap, sizeof(MangleMemo));
+        for (size_t i = 0; i < s_mangle_memo_cap; i++)
+            if (s_mangle_memo[i].func) *mangle_memo_slot(slots, cap, s_mangle_memo[i].func, s_mangle_memo[i].args) = s_mangle_memo[i];
+        free(s_mangle_memo);
+        s_mangle_memo = slots;
+        s_mangle_memo_cap = cap;
+    }
+    MangleMemo* slot = mangle_memo_slot(s_mangle_memo, s_mangle_memo_cap, func, concrete_args);
+    if (slot->func) return slot->name;
+    const char* name = rae_mangle_specialized_function_uncached(ctx, func, concrete_args);
+    slot = mangle_memo_slot(s_mangle_memo, s_mangle_memo_cap, func, concrete_args);
+    if (!slot->func) s_mangle_memo_count++;
+    *slot = (MangleMemo){ func, concrete_args, name };
+    return name;
+}
+
+static const char* rae_mangle_specialized_function_uncached(CompilerContext* ctx, const AstFuncDecl* func,
+                                                            const AstTypeRef* concrete_args) {
     if (!func) return "unknown";
     if (!concrete_args) return rae_mangle_function(ctx, func);
     /* An instance is named from its template, whose parameters still say `T`:

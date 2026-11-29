@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.186, 2026-11-29: a dev rebuild after a one-line edit in 1.7 s
+
+- The front end does less work again and again: a search or a recomputation per call where a kept answer does
+  (getcwd per instance, realpath per import, the written-instances list, the alias answer per call site, an
+  instance's name mangled four times, type-name compares, two whole-program walks in sema), and the C goes out
+  through a 1 MB buffer without stdio's lock per character. The emitted C is unchanged.
+- The format preflight skips a file whose content it already found canonical (`~/.cache/rae/format`).
+- A dev `rae run` links its parts from the part cache without a `.dSYM` (lldb reads the objects; `rae build` and
+  `RAE_RUN_KEEP_BINARY` still make one), and compiles them with a precompiled header kept beside them.
+- 106 after a one-line edit: 2.67 s -> 1.72 s; 136: 5.03 s -> 3.36 s (docs/split-c-compile-experiment.md,
+  "A faster front end").
+
 ## 0.4.185, 2026-11-29: a rebuild with no source change skips the emit
 
 - A build whose inputs are all as in an earlier build (the module files, the files `embedText` and `shader(files:)`
