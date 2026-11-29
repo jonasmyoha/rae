@@ -1,0 +1,162 @@
+# Compiling the generated C in several files: an experiment
+
+A program's C is one file, so the C compiler uses one core. This experiment (2026-11-29, Rae
+0.4.180, a 10-core Mac) split the C of 106_mobile_ui (294 097 lines) and 136_walker_character
+(454 990 lines) into 2, 4 and 8 files, and into one file per module. It compiled the files in
+parallel and measured three things: the build, the binary, and the speed of the result. Nothing of
+it ships. The numbers are below, then the recommendation.
+
+The machine was busy with another project's build (load 6 to 20), so the times are rough. Each
+build ran once; the run times are the best of 3 runs. The relations between the numbers repeated
+across runs; the exact values did not.
+
+## How the C was split
+
+`tools/split-generated-c.py <out.c> <count|modules> <dir>` writes a header `split.h` and
+`part000.c`, `part001.c`, ... Each part includes the header and nothing else.
+
+- **The header** holds everything at file scope that is not a function body, in its order: the
+  includes, types, prototypes, module values and preprocessor lines. A module value stays `static`,
+  so every file has its own copy. That is safe because no Rae module value is ever written (none of
+  the 1 868 in 106 or the 2 804 in 136 is assigned).
+- **Function bodies** move to the parts. A body inside an `#if`, or an `inline` one, stays in the
+  header as `static`.
+- **`static` is dropped only where it must be.** A function that another part calls loses `static`,
+  in its body and in its prototypes. One that only its own part calls (or nothing calls) keeps it.
+  Dropping `static` from every function was tried first. It was worse in every way. The C compiler
+  can no longer drop the generated helpers that nothing calls, as it does in one file. So 2 files
+  took 45 s at -O2 instead of 26 s for one, and the binaries grew from 2.5 MB to 8 to 10 MB. Of
+  106's 15 534 functions, 4 311 are called from another file when it is cut in 4.
+- **Calls the text does not show.** The runtime headers' macros call some generated functions:
+  `rae_ext_rae_str` dispatches to `rae_text_*`, and `RAE_INT_STR_DISPATCH` builds the names
+  `rae_str_<width>_value` by token pasting. These count as called from outside.
+- **`runtime_emoji.h` defines a function that is not `static`**, so it is included in the first
+  part only.
+- **Counts** cut the bodies into runs of equal size, in file order. **`modules`** gives each Rae
+  file its own part. A function's Rae file is the `#line` before it (from the dev C,
+  docs/rae-lines-in-c.md). The compiler's own code has no Rae line (drops, copies, thunks, JSON
+  helpers: 4.6 MB in 106), so it goes in pieces of about 300 KB. Generic instances follow their
+  generic's file: 106's `lib/ecs/ComponentTable.rae` part is 2.1 MB and `lib/core/List.rae` 1.6 MB.
+
+The split programs ran like the normal builds. 106 printed the same lines. 136 printed the same
+lines, apart from timing-dependent pipeline messages. Every physics scene gave the same checksum.
+
+## Build time and size
+
+Each build compiled its files 10 at a time, then linked them with the cached runtime object. The
+dev build is `-O0 -g` and the release build is `-O2` with the release inline threshold. The
+emitted C was the same as `rae run` compiles. Times are the compile plus the link; for ThinLTO or
+full LTO the link is the second number.
+
+| 106_mobile_ui | 1 file | 2 files | 4 files | 8 files |
+|---|---|---|---|---|
+| dev (-O0 -g) | 4.5 s | 2.8 s | 1.7 s | **1.3 s** |
+| release (-O2) | 22.9 s | 11.5 s | 6.7 s | **4.1 s** |
+| release, ThinLTO | 14.2 + 13.2 s | 6.7 + 9.9 s | 3.9 + 7.1 s | 2.4 + 4.8 s |
+| release, full LTO | 15.9 + 11.1 s | | | 2.5 + 12.5 s |
+| binary, release | 2.49 MB | 2.96 MB | 3.12 MB | 3.42 MB |
+| binary, ThinLTO | 2.30 MB | 2.41 MB | 2.51 MB | 2.53 MB |
+
+| 136_walker_character | 1 file | 2 files | 4 files | 8 files |
+|---|---|---|---|---|
+| dev (-O0 -g) | 7.4 s | 4.8 s | 2.7 s | **2.0 s** |
+| release (-O2) | 38.1 s (36.0 s again) | 21.5 s | **9.2 s** (8.9 s) | 13.6 s (13.1 s) |
+| release, ThinLTO | 24.1 + 21.5 s | 12.5 + 18.3 s | 5.2 + 11.9 s | 7.1 + 7.1 s |
+| release, full LTO | 24.3 + 17.6 s | | | 8.1 + 21.5 s |
+| binary, release | 6.28 MB | 6.72 MB | 7.07 MB | 8.96 MB |
+| binary, ThinLTO | 5.90 MB | 6.09 MB | 6.26 MB | 6.32 MB |
+
+- Compiling one file takes longer than its size says. 22.9 s for one file of 106 becomes 4.1 s on
+  8 cores. That is 5.6 times faster with 8 times the cores, plus less work per file.
+- **Equal bytes are not equal compile time.** 136's first part of 8 holds the generated JSON
+  helpers (`rae_fromJsonAt_*`, `rae_toJson_*`) and takes 13.0 s alone; the other parts take 1.3 to
+  5.2 s. So 136's 8 files built slower than 4. A real split needs to balance by cost (by functions,
+  or by the last build's measured times), not by bytes.
+- A split binary without LTO is bigger: each file keeps its own copies of the module values and the
+  header's `static` functions, and fewer helpers are dropped. ThinLTO brings it back close to one
+  file.
+- The physics benchmark (`benchmarks/physics/rae`, 91 314 lines) builds in 6.5 s as one file, 2.3 s
+  as 4 and 3.3 s as 8 (3.7 s with ThinLTO).
+
+## Speed of the result
+
+**Physics** (`benchmarks/physics/rae`, one worker, ms per step, best of 3 runs; the last three
+columns best of 1 or 2):
+
+| scene | 1 file | 4 files | 8 files | 8, ThinLTO | 8, ThinLTO import 1000 | 8, full LTO | 8, small in header |
+|---|---|---|---|---|---|---|---|
+| large_pyramid | 12.7 | 57.8 | 59.3 | 46.7 | 27.2 | 13.2 | 18.0 |
+| many_pyramids | 25.1 | 110.3 | 113.3 | 89.1 | 51.0 | 25.8 | 35.2 |
+| joint_grid | 13.4 | 31.4 | 31.6 | 14.7 | 14.5 | 17.2 | 18.5 |
+| convex_pile | 16.8 | 43.8 | 44.2 | 33.6 | 28.9 | 18.0 | 23.7 |
+| rain | 6.0 | 12.5 | 12.4 | 6.8 | 6.4 | 6.8 | 7.5 |
+
+- Without LTO the physics is **2 to 4.6 times slower**.
+- A profile of the 8-file ThinLTO binary has `rae_Float4_mul`, `add` and `sub` at the top. These
+  are one-line wrappers of `rae_f4_*`, and one file inlines them everywhere. ThinLTO did not import
+  them across files. Raising its import limit (`-import-instr-limit=1000`) halved the loss but did
+  not remove it. Passing the inline threshold to the LTO link changed nothing.
+- Full LTO brings the physics back: within 5 % of one file on four scenes; joint_grid was 28 %
+  slower in its single run.
+- Keeping bodies under 600 bytes in the header as `static` (every file has its own copy to inline,
+  `--small=600`) leaves it 1.25 to 1.45 times slower.
+
+**Frames** (136, `RAE_FRAME_TIMING`, 600 headless frames, the best 120-frame average of the CPU's
+own work, 3 runs each):
+
+| 1 file | 4 files | 8 files | 8, ThinLTO | 8, full LTO |
+|---|---|---|---|---|
+| 4.1 ms | 6.4 ms | 6.5 ms | 4.2 ms | 4.2 ms |
+
+Here ThinLTO is enough. 106's idle headless frames cost the same CPU either way (2.83 s user for 600
+frames). They exercise too little code to tell.
+
+## The rebuild after one module's edit (files follow modules)
+
+The test built everything once with one file per module: 350 parts for 106 and 633 for 136. Then
+it compiled one module's file again and linked. A body edit leaves the header alone, so only that
+file changes.
+
+| | full build | edit HistoryIo.rae / WalkerApp.rae | edit LayoutSystem.rae |
+|---|---|---|---|
+| 106, dev | 13.4 s | 0.25 + 0.14 s | 0.22 + 0.13 s |
+| 106, release | 15.2 s | 0.43 + 0.14 s | 0.24 + 0.13 s |
+| 106, release, ThinLTO (cached) | 17.7 s | 0.30 + 5.1 s | 0.22 + 4.9 s |
+| 136, dev | 31.2 s | 0.33 + 0.15 s | 0.31 + 0.15 s |
+| 136, release | 35.3 s | 0.41 + 0.14 s | 0.33 + 0.15 s |
+| 136, release, ThinLTO (cached) | 42.0 s | 0.34 + 10.6 s | 0.30 + 10.6 s |
+
+- After an edit, one file per module rebuilds in **under half a second**.
+- The full build is slower than with 8 files: 13.4 s against 1.3 s for 106 in dev. Every one of the
+  350 files parses the same 39 000-line header. A precompiled header, or grouping modules into 16 to
+  32 files, is what would make both fast.
+- The ThinLTO link stays 5 to 11 s even with its cache.
+- Two things still stand in the way:
+  - The emit (1.7 to 4.7 s on these programs) is not incremental yet, so it would be most of a
+    rebuild.
+  - The emitted C must stay the same outside the edited module. Today an edit can renumber
+    temporaries, string pools or instances elsewhere. That was not measured: the test touched the
+    file without changing it.
+
+## Recommendation
+
+- **Dev builds: yes.** Splitting into about 8 files cuts the C compile of `rae run --debug` from
+  4.5 s to 1.3 s on 106 and from 7.4 s to 2.0 s on 136. The speed of a dev binary does not matter
+  at -O0. The work:
+  - the backend writes the header and the parts itself; it knows which functions another part
+    calls, which the script had to guess;
+  - compile the parts in parallel and cache each part's object by its text;
+  - balance the parts by cost, not bytes.
+- **Release builds: not yet.**
+  - Without LTO the physics runs 2 to 4.6 times slower, and 136's frame CPU takes 56 % longer.
+  - ThinLTO keeps the frames fast but not the physics, because the small Float4 helpers are not
+    imported.
+  - Full LTO keeps both, but saves less: 106 builds in 15.0 s against 22.9 s, 136 in 29.6 s against
+    38.1 s.
+  - Release splitting is worth doing once ThinLTO inlines the small helpers. Two ways to try: emit
+    the one-line wrappers (Float4/Vec3 operations) as `static inline` in the header, or find why
+    ThinLTO does not import them. Then 8 ThinLTO files would build 106 in about 7 s and 136 in about
+    14 s.
+- **Files that follow modules** pay off only with a precompiled header (or modules grouped into a
+  few dozen files) and an emit that leaves other modules' C unchanged. That comes after the dev
+  split.
