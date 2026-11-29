@@ -201,13 +201,9 @@ func createCharacterMoverSized(
   }
 }
 
-func createCharacterMoverWithUp(position: view Vec3, up: view UpAxis) ret CharacterMover {
+# CharacterMover::Initialize: Y-up by default, as the sample.
+func createCharacterMover(position: view Vec3, up: view UpAxis = UpAxis.yUp) ret CharacterMover {
   ret createCharacterMoverSized(position: position, up: up, size: sampleMoverSize())
-}
-
-# CharacterMover::Initialize: Y-up, as the sample.
-func createCharacterMover(position: view Vec3) ret CharacterMover {
-  ret createCharacterMoverWithUp(position: position, up: UpAxis.yUp)
 }
 
 func jumpCharacter(mover: mod CharacterMover) {

@@ -20,11 +20,7 @@ type WaterPerf {
   passTimes: List(Int)
 }
 
-func createWaterPerf() ret WaterPerf {
-  ret createWaterPerfLabeled(label: "fft")
-}
-
-func createWaterPerfLabeled(label: copy String) ret WaterPerf {
+func createWaterPerf(label: copy String = "fft") ret WaterPerf {
   unsafe {
     ret WaterPerf {
       enabled: false

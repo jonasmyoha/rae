@@ -4,6 +4,12 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.199, 2026-11-29: lib's forwarders that were only a default, merged (water, box3d)
+
+- `createWaterPerf` takes `label: = "fft"` (was `createWaterPerfLabeled`); box3d ecs's `createCharacterMover`
+  takes `up: = UpAxis.yUp` (was `createCharacterMoverWithUp`). The Box3D port's own pair in lib/physics stays
+  as upstream has it.
+
 ## 0.4.198, 2026-11-29: lib's forwarders that were only a default, merged (the 3D renderer)
 
 - `createDeferredRenderer(withUi: = false)` replaces `createDeferredRendererWithUi()`, and
