@@ -5295,12 +5295,28 @@ bool c_backend_emit_module(CompilerContext* ctx, const AstModule* module, const 
       fprintf(out, "  RaeTask* __t = __a->__task; free(__a); rae_task_complete(__t);\n  return 1;\n}\n");
   }
 
+  /* RAE_EMIT_ORDER_CHECK (docs/split-c-compile-experiment.md, "What one function's emit depends
+   * on"): `twice` emits every body once into a buffer that is thrown away before the real one, so a
+   * body whose C depends on what an earlier body changed comes out different; `reverse` emits the
+   * bodies in the opposite order. tools/emit-order-check.py compares the C function by function. */
+  const char* order_check = getenv("RAE_EMIT_ORDER_CHECK");
+  bool emit_twice = order_check && strcmp(order_check, "twice") == 0;
+  bool emit_reverse = order_check && strcmp(order_check, "reverse") == 0;
+
   // Bodies for non-generic functions
-  for (size_t i = 0; i < ctx->all_decl_count; i++) {
+  for (size_t n = 0; n < ctx->all_decl_count; n++) {
+      size_t i = emit_reverse ? ctx->all_decl_count - 1 - n : n;
       const AstDecl* d = ctx->all_decls[i];
-      progress_work(EMIT_STAGE_PLAIN_BODIES_LO, EMIT_STAGE_PLAIN_BODIES_HI, i, ctx->all_decl_count);
-      if (d->kind == AST_DECL_FUNC && !d->as.func_decl.generic_params && !d->as.func_decl.specialization_args && !d->as.func_decl.is_extern && !str_eq_cstr(d->as.func_decl.name, "main"))
+      progress_work(EMIT_STAGE_PLAIN_BODIES_LO, EMIT_STAGE_PLAIN_BODIES_HI, n, ctx->all_decl_count);
+      if (d->kind == AST_DECL_FUNC && !d->as.func_decl.generic_params && !d->as.func_decl.specialization_args && !d->as.func_decl.is_extern && !str_eq_cstr(d->as.func_decl.name, "main")) {
+          if (emit_twice) {
+              char* thrown = NULL; size_t thrown_size = 0;
+              FILE* scratch = open_memstream(&thrown, &thrown_size);
+              if (scratch) { emit_function(ctx, module, &d->as.func_decl, scratch); fclose(scratch); }
+              free(thrown);
+          }
           emit_function(ctx, module, &d->as.func_decl, out);
+      }
   }
 
   // The prototypes of every instance, then their bodies.
@@ -5315,8 +5331,22 @@ bool c_backend_emit_module(CompilerContext* ctx, const AstModule* module, const 
       if (pf->is_extern) continue;
       emit_specialization_prototype(ctx, module, pf, pa, out);
   }
-  for (size_t i = 0; i < registered_instances; i++) {
-      progress_work(EMIT_STAGE_SPEC_BODIES_LO, EMIT_STAGE_SPEC_BODIES_HI, i, registered_instances);
+  for (size_t n = 0; n < registered_instances; n++) {
+      size_t i = emit_reverse ? registered_instances - 1 - n : n;
+      progress_work(EMIT_STAGE_SPEC_BODIES_LO, EMIT_STAGE_SPEC_BODIES_HI, n, registered_instances);
+      if (emit_twice) {
+          char* thrown = NULL; size_t thrown_size = 0;
+          FILE* scratch = open_memstream(&thrown, &thrown_size);
+          if (scratch) {
+              /* (the list of bodies already emitted keeps an instance from being written twice:
+               * the thrown-away one must not count) */
+              size_t emitted_before = g_emitted_spec_func_count;
+              emit_specialized_function(ctx, module, ctx->specialized_funcs[i].decl, ctx->specialized_funcs[i].concrete_args, scratch);
+              g_emitted_spec_func_count = emitted_before;
+              fclose(scratch);
+          }
+          free(thrown);
+      }
       emit_specialized_function(ctx, module, ctx->specialized_funcs[i].decl, ctx->specialized_funcs[i].concrete_args, out);
   }
   progress_work(EMIT_STAGE_SPEC_BODIES_HI, 1.0, 0, 1);

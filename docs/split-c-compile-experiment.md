@@ -392,3 +392,68 @@ module body, every module is still checked and emitted again. The next steps are
 2. find what the emit of one body reads or writes besides its own function: generic instances it
    registers, `spawn` thunks, string pools, the specialization registry. Make that per module, or
    record it with the cached body.
+
+## What one function's emit depends on (0.4.185)
+
+Before an unchanged module's emitted functions can be reused after another module's edit, every
+way one body's C depends on something outside that function has to be known. This was found
+in two ways: by reading the backend, and with a check that makes a hidden dependency show.
+
+**The check.** `RAE_EMIT_ORDER_CHECK` is read by `c_backend_emit_module`:
+
+- `twice` emits every body, plain and instance, once into a buffer that is thrown away, then for
+  real. A body whose C depends on what an earlier body changed comes out different.
+- `reverse` emits the bodies in the opposite order.
+
+`tools/emit-order-check.py <normal.c> <other.c>` compares the two outputs:
+
+- the functions by name, whatever their order;
+- the items at file scope by how many times each occurs. A body writes the prototypes it needs just
+  before itself, so their order follows the bodies, and C only asks that a declaration comes before
+  its use.
+
+```sh
+RAE_EMIT_CACHE=off rae build --emit-c --out normal.c examples/106_mobile_ui/Main.rae
+RAE_EMIT_CACHE=off RAE_EMIT_ORDER_CHECK=reverse rae build --emit-c --out reverse.c examples/106_mobile_ui/Main.rae
+python3 tools/emit-order-check.py normal.c reverse.c
+```
+
+**What it found.** The `__rae_nonetmpN` temporaries were numbered by one counter for the whole
+program, a `static` in `c_expr.c`. So a function's C depended on how many earlier functions had
+tested an owning optional against `none` (`motionNameOr`, `reportUnknownMotion`, `mountEditorChrome`
+came out different in both modes). They are numbered per function now (`CFuncContext`
+`none_temp_count`).
+
+After that fix, 106 and 136 (release, and 106's dev C too) emit the same C in both modes: 0
+differences out of 15 536 and 23 891 functions.
+
+**What one body's emit reads or writes outside its function**, by reading the backend
+(`compiler/src/c_*.c`):
+
+| what | when it is decided | what a reused body needs |
+|---|---|---|
+| generic function instances (`register_function_specialization`) | before the bodies, by discovery; one registered while the C is written is an internal error (`report_late_instances`) | the program's instance list: part of the declarations key |
+| generic types (`register_generic_type`) | before the bodies (`collect_type_refs_module`); a type registered later would have no typedef, so the C would not compile | the same |
+| a body written only once (`g_emitted_spec_funcs` in `c_backend.c`) | while the bodies are written | nothing: a guard against writing an instance twice (it is also a linear search: a hash set would do) |
+| the results struct of a function with several results (`c_results.c` `g_written`) | in the prototypes, before the bodies | the declarations |
+| a nested container's `drop` prototype | written by the body that needs it, just before it, every time | written with the body |
+| spawn thunks (`__raespawn_*`, `__raestep_*`) | after the prototypes, from each function's signature (`c_spawn_threadable` reads only the parameters) | the declarations |
+| **whether a call's result is an alias** (`rae_func_returns_alias`, `c_stmt.c`) | while the caller's body is written, **by reading the callee's body**, following its calls | the callee's body: an edit of a function that changes whether it hands back a fresh value or a place someone else owns changes its callers' C (a copy or not) |
+| **which functions a spawn lends to** (`c_lend.c`) | before the bodies, by walking every body for spawns in a taskScope | the bodies that spawn: a new lending spawn changes the lent-to function's C (its argument pack) |
+| the wait graph and twins (`may_wait`, `c_twin.c`) | before the bodies, from every body; only for a browser build and `--report-waits` | every body: a browser build is outside this |
+| the decl and generic indexes, `void` name tables, the inference memo (`c_decl_index.c`, `c_stmt.c` `g_void_names`, `c_backend.c` `s_infer_calls`) | caches over the declarations and expressions | nothing beyond the declarations: the order checks show no effect |
+| string literals | written in place, `(rae_String){"..."}`, no pool | nothing |
+
+**What this means for reusing a module's functions** ([build time: reuse unchanged modules' C
+after a body edit]):
+
+- A body's C is a function of its own module's text and of the program's declarations
+  (signatures, types, constants, the instance list).
+- There are two exceptions. Every function that calls another function, directly or through
+  calls, depends on whether that callee hands back an alias. And a function that is lent to
+  depends on the spawns that lend to it.
+- So the key of a reused function also needs:
+  - the alias answer of every function it calls (`rae_func_returns_alias` for each callee, which is
+    cheap to compute for the whole program);
+  - the set of lent-to functions and their lending spawn sites.
+- If the answers are the same as in the build before, the body's C is the same.

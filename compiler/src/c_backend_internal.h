@@ -184,6 +184,9 @@ typedef struct {
    * step 9) */
   const AstTypeRef* backend_binding_types[8];
   int backend_binding_type_count;
+  /* `__rae_nonetmpN`, the result of an owning optional tested against none: numbered per function
+   * (a counter for the whole program made a function's C depend on the bodies emitted before it) */
+  int none_temp_count;
 } CFuncContext;
 
 // The source file of the code being lowered, for a diagnostic or a runtime

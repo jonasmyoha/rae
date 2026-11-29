@@ -1047,8 +1047,7 @@ bool emit_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out, int parent_pre
           // panel's `mountEdgeTab(...) is none`, fixture 1133).
           if (otr && otr->is_opt && !(otr->is_view || otr->is_mod)
               && none_compare_owns_call_result(ctx, operand, otr)) {
-              static int none_tmp_id = 0;
-              int id = none_tmp_id++;
+              int id = ctx->none_temp_count++;
               bool struct_rep = rae_opt_is_struct_rep(otr);
               const char* tname = struct_rep ? rae_opt_type_name(ctx, otr) : "RaeAny";
               char tmp[48];
