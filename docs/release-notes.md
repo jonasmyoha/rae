@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.185, 2026-11-29: a rebuild with no source change skips the emit
+
+- A build whose inputs are all as in an earlier build (the module files, the files `embedText` and `shader(files:)`
+  read, the compiler, the command line and the `RAE_*` variables) takes that build's C from `~/.cache/rae/emit`
+  and skips sema and emit. A rerun of 106 after editing a scene or an asset emits in 0.25 s instead of 1.6 s (136:
+  0.4 s instead of 3.4 s). Only C of 2 MB and more is kept, from builds that printed no warning; the 8 most recently
+  used. `RAE_EMIT_CACHE=off` turns it off (docs/split-c-compile-experiment.md, "The emit cache").
+
 ## 0.4.184, 2026-11-29: a rebuild after an edit compiles one part
 
 - A dev build's C parts follow modules (a hash of the Rae file), and each part's object is kept in

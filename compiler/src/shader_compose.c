@@ -1,4 +1,5 @@
 #include "shader_compose.h"
+#include "emit_cache.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -9,7 +10,7 @@
 
 static char* read_whole_file(Arena* arena, const char* path, size_t* out_len) {
   FILE* f = fopen(path, "rb");
-  if (!f) return NULL;
+  if (!f) { emit_cache_note_input(path); return NULL; }  /* (a file looked for: it appearing changes the build) */
   struct stat st;
   if (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode)) { fclose(f); return NULL; }
   size_t len = (size_t)st.st_size;
@@ -18,6 +19,7 @@ static char* read_whole_file(Arena* arena, const char* path, size_t* out_len) {
   fclose(f);
   buf[got] = '\0';
   *out_len = got;
+  emit_cache_note_input(path);  /* (an input of the build: emit_cache.c) */
   return buf;
 }
 

@@ -147,11 +147,18 @@ void diag_ctx_report(DiagState* state, const char* file, int line, int col, cons
 
 // A non-fatal WARNING: prints but does NOT increment error_count, so the build
 // still succeeds (used by the no-globals warning, #763).
+static int g_warnings_printed = 0;
+
+int diag_warning_count(void) { return g_warnings_printed; }
+
+void diag_note_warning_printed(void) { g_warnings_printed++; }
+
 void diag_ctx_warn(DiagState* state, const char* file, int line, int col, const char* message) {
   progress_hide();
   (void)state;
   if (g_diag_quiet) return;
   if (!first_at_place(file, line, col, message)) return;
+  g_warnings_printed++;
   fprintf(stderr, "%s:%d:%d: warning: %s", simplify_path(file), line, col, message);
   print_context();
   fputc('\n', stderr);

@@ -681,6 +681,7 @@ bool emit_call_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out) {
              * RaeAny slots while every reader uses the 32-byte entry stride).
              * Warn loudly so callers know to write `sizeof(T)()` with the
              * generic-arg form and an empty arg list, not `sizeof(T)`. */
+            diag_note_warning_printed();
             fprintf(stderr, "[c_backend] warning: sizeof(...) at line %zu has no resolvable type argument; falling back to sizeof(RaeAny). Did you mean `sizeof(T)()`?\n",
                     expr->line);
             fprintf(out, "sizeof(RaeAny)");

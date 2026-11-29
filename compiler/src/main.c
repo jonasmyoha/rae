@@ -44,6 +44,7 @@
 #include "rae_version.h"
 #include "rae_deps.h"
 #include "c_split.h"
+#include "emit_cache.h"
 #include "dir_listing.h"
 #include "import_case.h"
 #include "module_folder.h"
@@ -267,6 +268,9 @@ static bool g_sanitize_realtime = false;
 /* `#line N "file.rae"` in the generated C (c_lines.c): a dev build and a --sanitize build have
  * them, a release build only with --line-directives; RAE_LINE_DIRECTIVES=1 or 0 says so for any */
 static bool g_profile_dev = false;
+/* (the command line, for the emit cache's key) */
+static int g_main_argc = 0;
+static char** g_main_argv = NULL;
 
 /* The profile when no flag names one: RAE_BUILD_PROFILE=dev makes it dev (a suite run with dev
  * builds), anything else or nothing release */
@@ -2953,6 +2957,45 @@ static bool build_c_backend_output(const char* entry_file,
   }
   if (out_uses_webgpu) *out_uses_webgpu = uses_webgpu;
 
+  /* A build whose inputs are as in a build before takes that build's C (emit_cache.c): the
+   * module graph above says which files those are */
+  bool cacheable = !g_report_realtime && !g_report_waits && !g_print_target && !g_target_check_only;
+  if (cacheable) {
+    size_t file_count = 0;
+    for (ModuleNode* node = graph.head; node; node = node->next) file_count++;
+    const char** files = malloc((file_count + 1) * sizeof(char*));
+    size_t at = 0;
+    for (ModuleNode* node = graph.head; node; node = node->next) files[at++] = node->file_path;
+    emit_cache_begin(files, file_count, g_main_argc, g_main_argv);
+    free(files);
+    EmitCacheShaderParts cached_parts;
+    if (ensure_parent_directory(out_file) && emit_cache_fetch(out_file, &cached_parts)) {
+      bool ok = true;
+      for (size_t i = 0; i < g_last_shader_part_count; i++) free(g_last_shader_parts[i]);
+      free(g_last_shader_parts);
+      g_last_shader_parts = cached_parts.paths;
+      g_last_shader_part_count = cached_parts.count;
+      cached_parts.paths = NULL;
+      cached_parts.count = 0;
+      for (size_t i = 0; ok && out_sources && i < g_last_shader_part_count; i++)
+        ok = watch_sources_add_file(&collected_sources, g_last_shader_parts[i]);
+      char out_dir[PATH_MAX];
+      snprintf(out_dir, sizeof out_dir, "%s", out_file);
+      char* last_slash = strrchr(out_dir, '/');
+      if (last_slash) *last_slash = '\0';
+      else snprintf(out_dir, sizeof out_dir, ".");
+      ok = ok && copy_runtime_assets(out_dir);
+      module_graph_free(&graph);
+      arena_destroy(arena);
+      if (ok && out_sources) watch_sources_move(out_sources, &collected_sources);
+      watch_sources_clear(&collected_sources);
+      g_build_emit_ms = rae_now_ms() - emit_started_ms;
+      if (getenv("RAE_BUILD_TIME")) fprintf(stderr, "@@RAE_EMIT_CACHE@@ hit\n");
+      if (!ok) progress_end(false);
+      return ok;
+    }
+  }
+
   CompilerContext ctx;
   compiler_init(&ctx, arena);
   ctx.line_directives = line_directives_wanted();
@@ -3053,6 +3096,8 @@ static bool build_c_backend_output(const char* entry_file,
    * still writes a file, so without this the pipeline would hand invalid
    * C to the C compiler and bury the Rae diagnostic under its noise. */
   if (diag_error_count() > errs_before_emit) ok = false;
+  if (ok && cacheable)
+    emit_cache_store(out_file, (const char* const*)ctx.shader_parts, ctx.shader_part_count, diag_warning_count() > 0);
   if (ok) {
     char out_dir[PATH_MAX];
     strncpy(out_dir, out_file, sizeof(out_dir) - 1);
@@ -6330,6 +6375,8 @@ static int cmd_tree(const char* mode) {
 }
 
 int main(int argc, char** argv) {
+  g_main_argc = argc;
+  g_main_argv = argv;
   /* The program under `rae run` reports its own memory stats; the driver's
    * would be an all-zero block printed after it. */
   rae_mem_stats_silence_exit_report();

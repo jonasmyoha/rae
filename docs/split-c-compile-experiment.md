@@ -348,3 +348,47 @@ slower, and a rebuild after an edit, with the header kept, would gain about 0.15
 **What is left:** the emit. After an edit it is 1.6 s (106) and 3.4 s (136) out of 2.6 s and 4.9 s.
 It needs an incremental front end: parse and check only the edited module and what depends on
 it, and emit only its C.
+
+## The emit cache (0.4.185)
+
+A build whose inputs are all as in an earlier build takes that build's C, and skips sema and emit
+(`compiler/src/emit_cache.c`). The module graph is still loaded, because it tells which files are
+inputs. On 106 that is the load's 0.25 s instead of 1.6 s; on 136, 0.4 s instead of 3.4 s.
+
+- **The key:**
+  - the compiler binary (path, size, modification time);
+  - the command line and the working folder;
+  - every `RAE_*` environment variable;
+  - every module file, by path and content.
+- **The other files the build read or looked for** (`embedText`, the parts of `shader(files:)`) are
+  listed in the entry with their content's hash, and a file that was missing counts as one too. A
+  lookup checks them again.
+- **The path rewrite:** a hit writes the new output path into the C's own `#line` directives
+  (`rae run` uses a new temporary folder every time).
+- **What is kept:** a C file of at least 2 MB (`RAE_EMIT_CACHE_MIN_BYTES`) from a build that
+  printed no warning, because a hit would not print it again. The 8 most recently used entries
+  stay (`RAE_EMIT_CACHE_KEEP`), in `~/.cache/rae/emit`.
+- **Off:** with `RAE_EMIT_CACHE=off`, or when a debug report variable (`RAE_CHECK_TYPES`, ...) is
+  set.
+
+Checks:
+
+- A hit's C is byte-identical to a fresh emit for 106 and 136, dev and release.
+- Editing an `embedText` file, a shader part or a module is a miss, and the new C has the edit.
+- Every case passed twice with every C cached: the second run took its C from the cache.
+
+| 106 dev, `rae run --debug` | emit | C compile and link |
+|---|---|---|
+| first build | 1.61 s | 1.76 s |
+| unchanged | 0.25 s (cached) | 0.52 s (parts cached) |
+
+This is the first step of an incremental emit. It covers a rebuild with no source change: after
+editing a scene, an asset or a setting, or when the same program runs again. After an edit of a
+module body, every module is still checked and emitted again. The next steps are queued:
+
+1. keep each module's sema results and emitted functions, keyed by the module's text and by the
+   program's declarations (signatures, types, constants), and redo only the edited module's
+   function bodies when the declarations are unchanged;
+2. find what the emit of one body reads or writes besides its own function: generic instances it
+   registers, `spawn` thunks, string pools, the specialization registry. Make that per module, or
+   record it with the cached body.

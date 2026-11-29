@@ -24,6 +24,10 @@ void diag_report(const char* file, int line, int col, const char* message);
 void diag_warn(const char* file, int line, int col, const char* message);
 void diag_fatal(const char* message);
 int diag_error_count(void);
+/* How many warnings were printed (a build that printed one is not kept by the emit cache) */
+int diag_warning_count(void);
+/* A warning printed without diag (counted as one) */
+void diag_note_warning_printed(void);
 void diag_reset(void);
 /* #919: silence the printing (errors are still counted) — the format preflight
  * parses a file before the build does and must not report twice. */
