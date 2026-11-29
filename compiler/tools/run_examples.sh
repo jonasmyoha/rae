@@ -1121,6 +1121,31 @@ sys.exit(0 if json.load(open(sys.argv[1]))['motion']['quick']['damping']==0.8 el
             echo "  files panel with unsaved edits failed:"
             grep '\[ui-editor\]' "$TMP_OUT/render-files-unsaved.log" 2>/dev/null | sed 's/^/    /'
           fi
+          # Undo and redo (examples/121_ui_editor/UndoSystem.rae): a picture dropped on the Logo
+          # Sprite (RAE_UI_EDITOR_TEST_DROP, the function the Files panel's drag calls) sets its
+          # textureKey to the picture's key, Cmd+Z gives the old one back and Shift+Cmd+Z the new
+          # one; a Rect edit is undone to its old height.
+          if (cd .. && RAE_UI_EDITOR_SCENE="examples/121_ui_editor/assets/samples/MainMenu.raescene" \
+             RAE_UI_EDITOR_ROOT="examples/121_ui_editor/assets/samples" \
+             RAE_UI_EDITOR_TEST_DROP="frame1.png:Logo" RAE_UI_EDITOR_TEST_UNDO=1 RAE_UI_EDITOR_TEST_REDO=1 \
+             RAE_UI_HEADLESS=1 RAE_HEADLESS_FRAMES=20 RAE_FIXED_DT=0.05 \
+             perl -e 'alarm shift; exec @ARGV' 30 "$TMP_OUT/app") > "$TMP_OUT/render-undo-picture.log" 2>&1 \
+             && grep -qaF "[ui-editor] picture frame1 on Logo" "$TMP_OUT/render-undo-picture.log" \
+             && grep -qaE '\[ui-editor\] undo picture: Logo .* logo$' "$TMP_OUT/render-undo-picture.log" \
+             && grep -qaE '\[ui-editor\] redo picture: Logo .* frame1$' "$TMP_OUT/render-undo-picture.log" \
+             && (cd .. && RAE_UI_EDITOR_SCENE="examples/121_ui_editor/assets/samples/MainMenu.raescene" \
+             RAE_UI_EDITOR_ROOT="examples/121_ui_editor/assets/samples" \
+             RAE_UI_EDITOR_TEST_SELECT="PlayButton" RAE_UI_EDITOR_TEST_SET_RECT="h=60" RAE_UI_EDITOR_TEST_UNDO=2 \
+             RAE_UI_HEADLESS=1 RAE_HEADLESS_FRAMES=20 RAE_FIXED_DT=0.05 \
+             perl -e 'alarm shift; exec @ARGV' 30 "$TMP_OUT/app") > "$TMP_OUT/render-undo-rect.log" 2>&1 \
+             && grep -qaF "[ui-editor] undo Rect h: PlayButton 0x42.6667" "$TMP_OUT/render-undo-rect.log" \
+             && grep -qaF "[ui-editor] nothing to undo" "$TMP_OUT/render-undo-rect.log"; then
+            :
+          else
+            UI_EDITOR_OK=0
+            echo "  undo and redo failed:"
+            grep -ah '\[ui-editor\]' "$TMP_OUT/render-undo-picture.log" "$TMP_OUT/render-undo-rect.log" 2>/dev/null | sed 's/^/    /'
+          fi
           # A SMALL document must not shrink the chrome: the chrome's design
           # space is the window in points and the document is fitted into the
           # edit area by the camera, so after picking a 993x130 row scene the
@@ -1255,7 +1280,7 @@ sys.exit(0 if json.load(open(sys.argv[1]))==json.load(open(sys.argv[2])) else 1)
             cat "$TMP_OUT/render-frame-save.log" "$TMP_OUT/render-frame-tablet.log" "$TMP_OUT/render-frame-base.log" 2>/dev/null | grep -a "ui-editor\] \(saved\|rect\|not saved\|frame\)" | sed 's/^/    /'
           fi
           if [ "$UI_EDITOR_OK" = "1" ]; then
-            echo "PASS: $EXAMPLE_NAME (8 samples incl. nested sub-scenes and Coverage with 0 diagnostics + reference diffs, effect motion, watch reload, inspector select, composite multi-selection inspector, generated component widgets, value provenance, component add/remove/filter, select parent + identity, hierarchy collapse/expand, selected-row plate, row labels + tree filter, canvas click + marquee selection gestures, click-through cycling, hierarchy multi-selection, Rect widget multi-select read+write, Rect text inputs + lock, wheel routing, hover glow, hover leak, .raepack project open + switch, file picker, camera zoom, outline pools, save path, frame save)"
+            echo "PASS: $EXAMPLE_NAME (8 samples incl. nested sub-scenes and Coverage with 0 diagnostics + reference diffs, effect motion, watch reload, inspector select, composite multi-selection inspector, generated component widgets, value provenance, component add/remove/filter, select parent + identity, hierarchy collapse/expand, selected-row plate, row labels + tree filter, canvas click + marquee selection gestures, click-through cycling, hierarchy multi-selection, Rect widget multi-select read+write, Rect text inputs + lock, wheel routing, hover glow, hover leak, .raepack project open + switch, file picker, files panel, undo and redo, camera zoom, outline pools, save path, frame save)"
             ((PASSED++))
           else
             echo "FAIL: $EXAMPLE_NAME (ui editor sample gate)"

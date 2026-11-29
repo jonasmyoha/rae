@@ -172,6 +172,7 @@ func rectCommit(
   if inspectorSystem.rectEditing is false or rectDraftHasValue(draft: draft) is false {
     ret 0
   }
+  let before: List(Rect) = rectsOf(world: world, selection: inspectorSystem.selection)
   let written: Int = applyRectFieldLocked(
     world: world
     uiSystems: uiSystems
@@ -190,6 +191,13 @@ func rectCommit(
       world: world
       selection: inspectorSystem.selection
       name: "Rect"
+    )
+    recordRectEdit(
+      history: inspectorSystem.history
+      world: world
+      selection: inspectorSystem.selection
+      before: before
+      label: "Rect {rectFieldName(field: inspectorSystem.rectField)}"
     )
   }
   ret written

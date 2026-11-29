@@ -1,0 +1,223 @@
+# UndoSystem — Cmd+Z and Shift+Cmd+Z over the inspector's EditHistory, and a picture dropped from
+# the Files panel onto a Sprite (docs/ui-editor-design.md "Undo"). The edits are the inspector's
+# (inspectorSystem/EditHistory); this module writes them as the App's edits: the page has unsaved
+# edits, the save writes the components touched, and a new texture is loaded.
+#
+# Hooks: RAE_UI_EDITOR_TEST_DROP=<path from the root>:<nodeId> drops that picture on that node of
+# the document after the first frame, as the panel's drag does; RAE_UI_EDITOR_TEST_UNDO=<n> then
+# presses Cmd+Z n times, one a frame, and RAE_UI_EDITOR_TEST_REDO=<n> Shift+Cmd+Z after them.
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/hierarchySystem/HierarchySystem
+open ui/Components
+open ui/Ecs
+open ui/SceneImports
+open ui/fileBrowser/FileBrowserPaths
+
+# What the scripted hooks still have to do
+type UndoScript {
+  drop: String = ""
+  undos: Int = 0
+  redos: Int = 0
+}
+
+func createUndoScript() ret UndoScript {
+  ret UndoScript {
+    drop: Sys.getEnv(name: "RAE_UI_EDITOR_TEST_DROP")
+    undos: Sys.getEnv(name: "RAE_UI_EDITOR_TEST_UNDO").toInt()
+    redos: Sys.getEnv(name: "RAE_UI_EDITOR_TEST_REDO").toInt()
+  }
+}
+
+# Undo (`back`) or redo the last edit; true when there was one
+func undoEdit(app: mod App, back: view Bool) ret Bool {
+  var touched: List(EntityId) = {}
+  var components: List(String) = {}
+  let label: String = stepHistory(
+    history: app.inspectorSystem.history
+    world: app.world
+    back: back
+    touched: touched
+    components: components
+  )
+  var verb: String = "redo"
+  if back {
+    verb = "undo"
+  }
+  if label.length() is 0 {
+    log("[ui-editor] nothing to {verb}")
+    ret false
+  }
+  # an edit of its own: unsaved, and its components written by the next save
+  app.inspectorSystem.edits = app.inspectorSystem.edits + 1
+  loop var i: Int = 0, i < touched.length, ++i {
+    noteEdited(
+      keys: app.inspectorSystem.editedKeys
+      world: app.world
+      selection: List(EntityId) { touched.copyAtFallback(index: i, fallback: noEntity()) }
+      name: components.copyAtFallback(index: i, fallback: "Rect")
+    )
+  }
+  loadDocumentTextures(app: app)
+  log(
+    "[ui-editor] {verb} {label}: {valueText(
+      app: app
+      entityId: touched.copyAtFallback(index: 0, fallback: noEntity())
+    )}"
+  )
+  app.chromeSystem.statusLine = "{verb}: {label}"
+  ret true
+}
+
+# What a node shows now of what the history writes: its Rect's size, its Sprite's key
+func valueText(app: view App, entityId: view EntityId) ret String {
+  var text: String = "{nodeIdOf(world: app.world, entityId: entityId)}"
+  if componentHas(this: app.world.rects, entityId: entityId) {
+    let rect: view Rect = componentView(this: app.world.rects, entityId: entityId)
+    text = "{text} {rect.size.x}x{rect.size.y}"
+  }
+  if componentHas(this: app.world.sprites, entityId: entityId) {
+    text = "{text} {componentView(this: app.world.sprites, entityId: entityId).textureKey}"
+  }
+  ret text
+}
+
+func loadDocumentTextures(app: mod App) {
+  textureUpdate(
+    textureSystem: app.textureSystem
+    world: app.world
+    canvas: app.canvas
+    assets: app.document.assets
+    sceneId: app.document.fileName
+  )
+}
+
+# The key the document's textures know `path` by: its key in the scene's `assets.textures` map, or
+# its name in one of the map's folders without `.png`; "" when they do not reach it
+func textureKeyForPath(assets: view SceneAssets, path: view String) ret String {
+  let file: String = cleanPath(path: path)
+  loop var i: Int = 0, i < assets.texturePaths.length, ++i {
+    if cleanPath(path: assets.texturePaths.copyAtFallback(index: i, fallback: "")) is file {
+      ret assets.textureKeys.copyAtFallback(index: i, fallback: "")
+    }
+  }
+  if file.endsWith(suffix: ".png") is false {
+    ret ""
+  }
+  loop let folder: view String in assets.textureDirs {
+    let dir: String = cleanPath(path: folder)
+    if pathInside(folder: dir, path: file) and file is not dir {
+      let inside: String = file.sub(start: dir.length() + 1, len: file.length() - dir.length() - 1)
+      ret inside.sub(start: 0, len: inside.length() - 4)
+    }
+  }
+  ret ""
+}
+
+# The node at or above `entityId` that has a Sprite, inside the document; noEntity() none
+func spriteNodeAt(app: view App, entityId: view EntityId) ret EntityId {
+  var node: EntityId = entityId
+  loop var depth: Int = 0, depth < 64 and isNone(this: node) is false, ++depth {
+    if componentHas(this: app.world.sprites, entityId: node) {
+      ret node
+    }
+    if node is app.document.pageRoot or componentHas(
+      this: app.uiSystems.hierarchy.parents
+      entityId: node
+    ) is false {
+      ret noEntity()
+    }
+    node = componentView(this: app.uiSystems.hierarchy.parents, entityId: node).parent
+  }
+  ret noEntity()
+}
+
+# A picture dropped on `entityId` (the node under the pointer): its Sprite's textureKey is the
+# picture's, as an edit that can be undone
+func dropPicture(app: mod App, path: view String, entityId: view EntityId) ret Bool {
+  let target: EntityId = spriteNodeAt(app: app, entityId: entityId)
+  if isNone(this: target) {
+    log("[ui-editor] {lastPart(path: path)} dropped on no Sprite")
+    ret false
+  }
+  let key: String = textureKeyForPath(assets: app.document.assets, path: path)
+  if key.length() is 0 {
+    log("[ui-editor] {lastPart(path: path)} is not in the scene's textures (assets.textures)")
+    app.chromeSystem.statusLine = "{lastPart(path: path)}: not in the scene's textures (assets.textures)"
+    ret false
+  }
+  if setSpriteTexture(
+    history: app.inspectorSystem.history
+    world: app.world
+    entityId: target
+    key: key
+  ) is false {
+    ret false
+  }
+  app.inspectorSystem.edits = app.inspectorSystem.edits + 1
+  noteEdited(
+    keys: app.inspectorSystem.editedKeys
+    world: app.world
+    selection: List(EntityId) { target }
+    name: "Sprite"
+  )
+  loadDocumentTextures(app: app)
+  log("[ui-editor] picture {key} on {nodeIdOf(world: app.world, entityId: target)}")
+  app.chromeSystem.statusLine = "picture {key} on {nodeIdOf(world: app.world, entityId: target)}"
+  ret true
+}
+
+# The hooks, one step a frame after the first; true when one did something
+func runUndoScript(app: mod App, script: mod UndoScript) ret Bool {
+  if script.drop.length() > 0 {
+    let drop: String = "{script.drop}"
+    script.drop = ""
+    if let colon: Int = drop.lastIndexOf(sub: ":") {
+      let path: String = pathIn(
+        folder: cleanPath(path: app.document.root)
+        name: drop.sub(start: 0, len: colon)
+      )
+      let nodeId: String = drop.sub(start: colon + 1, len: drop.length() - colon - 1)
+      ret dropPicture(app: app, path: path, entityId: documentNodeNamed(app: app, nodeId: nodeId))
+    }
+    ret false
+  }
+  if script.undos > 0 {
+    script.undos = script.undos - 1
+    ret undoEdit(app: app, back: true)
+  }
+  if script.redos > 0 {
+    script.redos = script.redos - 1
+    ret undoEdit(app: app, back: false)
+  }
+  ret false
+}
+
+# The document's node of that name
+func documentNodeNamed(app: view App, nodeId: view String) ret EntityId {
+  loop var i: Int = 0, i < componentCount(this: app.world.nodeIdComponents), ++i {
+    let entityId: EntityId = componentEntityAt(this: app.world.nodeIdComponents, i: i)
+    if componentView(this: app.world.nodeIdComponents, entityId: entityId).id is nodeId and inDocument(
+      app: app
+      entityId: entityId
+    ) {
+      ret entityId
+    }
+  }
+  ret noEntity()
+}
+
+# Is the node the document's (its page root or below it)?
+func inDocument(app: view App, entityId: view EntityId) ret Bool {
+  var node: EntityId = entityId
+  loop var depth: Int = 0, depth < 64 and isNone(this: node) is false, ++depth {
+    if node is app.document.pageRoot {
+      ret true
+    }
+    if componentHas(this: app.uiSystems.hierarchy.parents, entityId: node) is false {
+      ret false
+    }
+    node = componentView(this: app.uiSystems.hierarchy.parents, entityId: node).parent
+  }
+  ret false
+}

@@ -1093,6 +1093,24 @@ beside the left panels.
 - **Hooks.** `RAE_UI_EDITOR_FILES=1` opens it at boot; `RAE_UI_EDITOR_TEST_FILES_OPEN=<path from the root>`
   opens that file through it once its folder is listed. The example gate opens `nested/Child.raescene` this
   way, and the same with an unsaved edit, which is refused.
-- **Not yet:** dragging a picture from the panel onto a Sprite to set its `textureKey` (it needs the editor's
-  undo first), queued.
+- **A picture onto a Sprite.** A picture dragged out of the panel and let go over the document sets the
+  `textureKey` of the Sprite under the pointer (the node or the nearest one above it) to the key the
+  document's textures know the file by: its key in the scene's `assets.textures` map, or its name in one of
+  the map's folders without `.png`. A picture the textures do not reach is refused with a status line. It is
+  an edit like any other: unsaved until saved, undone by Cmd+Z. The panel's world sees its drag of files end
+  outside it; the editor takes it (`UndoSystem.rae` `dropPicture`).
+
+## Undo
+
+Cmd+Z undoes the last edit, Shift+Cmd+Z redoes it (`inspectorSystem/EditHistory.rae`, `UndoSystem.rae`). An
+edit is a step: for each node it wrote, the value before and after. What is recorded: a Rect field written to
+the selection, and a Sprite's `textureKey` (a picture from the Files panel). An undo or a redo is an edit of
+its own: the page has unsaved edits, and the save writes the components it touched. A new edit drops what
+could be redone; a document mounted anew starts with no history. While the Files panel has the keys, Cmd+Z
+is its own (it undoes file operations).
+
+Hooks: `RAE_UI_EDITOR_TEST_DROP=<path from the root>:<nodeId>` drops a picture on a node as the panel's drag
+does (the test pointer cannot press, so the drag itself is not scripted); `RAE_UI_EDITOR_TEST_UNDO=<n>` and
+`RAE_UI_EDITOR_TEST_REDO=<n>` press Cmd+Z and then Shift+Cmd+Z, one a frame. The gate drops `frame1.png` on
+MainMenu's Logo, undoes and redoes it, and undoes a Rect edit.
 

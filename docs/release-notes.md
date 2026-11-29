@@ -4,6 +4,12 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.174, 2026-11-29: undo in the UI editor, and a picture onto a Sprite
+
+- `examples/121_ui_editor`: Cmd+Z and Shift+Cmd+Z undo and redo the inspector's Rect edits and a Sprite's
+  textureKey; a picture dragged from the Files panel onto a Sprite sets its textureKey (the key the scene's
+  textures know it by) as such an edit (docs/ui-editor-design.md "Undo").
+
 ## 0.4.173, 2026-11-29: a Files panel in the UI editor
 
 - `examples/121_ui_editor`: a Files side panel (F or the Files pill): one lib/ui/fileBrowser browser in several

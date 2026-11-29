@@ -27,6 +27,7 @@ open ecs/Entity
 open ecs/Event
 open ecs/Schedule
 open ui/Components
+open ui/DragComponents
 open ui/Ecs
 open ui/InputSystem
 open ui/PaneComponents
@@ -42,6 +43,7 @@ open ui/fileBrowser/FileBrowserComponents
 open ui/fileBrowser/FileBrowserFrame
 open ui/fileBrowser/FileBrowserPaths
 open ui/fileBrowser/NavigationSystem
+import ui/fileBrowser/TouchSystem
 
 # The divider beside the pane, in points
 const filesDividerWidth: Float = 6.0
@@ -78,6 +80,8 @@ type FilesFrame {
   openPath: String = ""
   # the panel opened, closed or changed its width: the edit area beside it changed
   resized: Bool = false
+  # a picture dragged out of the panel and let go outside it ("" none)
+  droppedPicture: String = ""
 }
 
 func filesStatePath() ret String {
@@ -309,6 +313,17 @@ func filesPanelFrame(
   if panel.hasKeys {
     keys = fileBrowserFrameKeysFromDevice()
   }
+  # A drag of files that is let go outside the panel: its world drops it nowhere, the editor takes
+  # a picture of it (UndoSystem dropPicture)
+  var dragged: List(String) = {}
+  if panel.world.drag.phase is UiDragPhase.dragging and panel.world.drag.external is false {
+    dragged = panel.world.drag.payload.values
+  }
+  let outside: Bool = TouchSystem.boxHas(
+    box: panel.placed
+    x: panel.input.pointer.x
+    y: panel.input.pointer.y
+  ) is false
   frame.changed = fileBrowserFrame(
     systems: panel.files
     world: panel.world
@@ -340,6 +355,15 @@ func filesPanelFrame(
       if path.endsWith(suffix: ".raescene") or path.endsWith(suffix: ".raepack") {
         frame.openPath = "{path}"
       }
+    }
+  }
+  if dragged.length > 0 and panel.world.drag.phase is not UiDragPhase.dragging and Gpu2d.pointerReleased() and outside {
+    let first: String = dragged.copyAtFallback(index: 0, fallback: "")
+    let lower: String = first.toLower()
+    if lower.endsWith(suffix: ".png") or lower.endsWith(suffix: ".jpg") or lower.endsWith(
+      suffix: ".jpeg"
+    ) {
+      frame.droppedPicture = first
     }
   }
   stepTestOpen(panel: panel, frame: frame)

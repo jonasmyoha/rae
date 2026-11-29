@@ -158,6 +158,8 @@ func reloadDocument(app: mod App) {
   }
   if mounted {
     markDocumentClean(app: app)
+    # the nodes are new: nothing of the last page can be undone on them
+    clearHistory(history: app.inspectorSystem.history)
   }
   framePickerSync(app: app)
   let diagnostics: Int = app.world.sceneDiagnostics.length
@@ -438,6 +440,8 @@ func runApp(app: mod App) ret Int {
   # counts (an idle wait-loop iteration is not a frame).
   var renderedThisFrame: Bool = false
   var testOpenIndex: Int = -1
+  # RAE_UI_EDITOR_TEST_DROP / _UNDO / _REDO (UndoSystem)
+  var undoScript: UndoScript = createUndoScript()
   var testOpenFile: Bool = Sys.getEnv(name: "RAE_UI_EDITOR_TEST_OPEN_FILE") is "1"
   let testOpen: String = Sys.getEnv(name: "RAE_UI_EDITOR_TEST_OPEN")
   if testOpen.length() > 0 {
@@ -617,6 +621,20 @@ func runApp(app: mod App) ret Int {
       saveDocument(app: app)
       changed = true
     }
+    # Cmd+Z, Shift+Cmd+Z: undo and redo (UndoSystem); the Files panel's keys are its own then
+    if commandHeld and Sdl3.isKeyPressed(key: Keys.keyZ) and filesKeys is false and keyboardCaptured(
+      inspectorSystem: app.inspectorSystem
+    ) is false {
+      let shiftHeld: Bool = Sdl3.isKeyDown(key: Keys.keyLShift) or Sdl3.isKeyDown(
+        key: Keys.keyRShift
+      )
+      if undoEdit(app: app, back: shiftHeld is false) {
+        changed = true
+      }
+    }
+    if renderedOnce and runUndoScript(app: app, script: undoScript) {
+      changed = true
+    }
     if testSavePath.length() > 0 and renderedOnce {
       saveDocumentTo(app: app, path: testSavePath)
       testSavePath = ""
@@ -655,6 +673,14 @@ func runApp(app: mod App) ret Int {
     # (the edit area beside it moved: the document is fitted into it again)
     if filesFrame.resized {
       refit = true
+    }
+    # a picture let go over the document: the Sprite under the pointer shows it
+    if filesFrame.droppedPicture.length() > 0 and dropPicture(
+      app: app
+      path: filesFrame.droppedPicture
+      entityId: input.hoveredEntityId
+    ) {
+      changed = true
     }
     if filesFrame.openPath.length() > 0 {
       openFromFiles(app: app, path: filesFrame.openPath)

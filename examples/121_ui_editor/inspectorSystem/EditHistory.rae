@@ -1,0 +1,186 @@
+# EditHistory — the editor's undo and redo (Cmd+Z, Shift+Cmd+Z; docs/ui-editor-design.md "Undo"). An
+# edit is a step: for each node it wrote, the value before and after. Undo writes the values before,
+# redo the values after; either is an edit of its own (the page has unsaved edits, and a save writes
+# it). What is recorded: a Rect field written to the selection (the inspector's Rect inputs and the
+# RAE_UI_EDITOR_TEST_SET_RECT hook), and a Sprite's textureKey (a picture dropped from the Files
+# panel). A new edit drops what could be redone.
+open ecs/ComponentTable
+open ecs/Entity
+open ui/Components
+open ui/Ecs
+
+enum EditKind { rect, textureKey }
+
+type EditChange {
+  entityId: EntityId
+  kind: EditKind
+  rectBefore: Rect = {}
+  rectAfter: Rect = {}
+  keyBefore: String = ""
+  keyAfter: String = ""
+}
+
+type EditStep {
+  # what it was, for the status line ("Rect w", "picture")
+  label: String
+  changes: List(EditChange) = {}
+}
+
+type EditHistory {
+  undo: List(EditStep) = {}
+  redo: List(EditStep) = {}
+}
+
+# How many steps are kept
+const editHistoryLength: Int = 200
+
+# The Rects of `selection` now, in its order (an entity without one has the default)
+func rectsOf(world: view UiWorld, selection: view List(EntityId)) ret List(Rect) {
+  var rects: List(Rect) = {}
+  loop let entityId: view EntityId in selection {
+    var rect: Rect = {}
+    if componentHas(this: world.rects, entityId: entityId) {
+      let source: view Rect = componentView(this: world.rects, entityId: entityId)
+      rect = source
+    }
+    rects.add(value: own rect)
+  }
+  ret rects
+}
+
+func pushStep(history: mod EditHistory, step: own EditStep) {
+  if step.changes.length is 0 {
+    ret
+  }
+  history.undo.add(value: own step)
+  if history.undo.length > editHistoryLength {
+    history.undo.removeAt(index: 0)
+  }
+  history.redo.clear()
+}
+
+# A Rect edit of `selection`: `before` was taken before it was written
+func recordRectEdit(
+  history: mod EditHistory
+  world: view UiWorld
+  selection: view List(EntityId)
+  before: view List(Rect)
+  label: view String
+) {
+  var step: EditStep = { label: "{label}" }
+  loop var i: Int = 0, i < selection.length, ++i {
+    let entityId: EntityId = selection.copyAtFallback(index: i, fallback: noEntity())
+    if isNone(this: entityId) or componentHas(this: world.rects, entityId: entityId) is false {
+      continue
+    }
+    let written: view Rect = componentView(this: world.rects, entityId: entityId)
+    let after: Rect = written
+    if let previous: Rect = before.copyAt(index: i) {
+      step.changes.add(
+        value: EditChange {
+          entityId: entityId
+          kind: EditKind.rect
+          rectBefore: previous
+          rectAfter: after
+        }
+      )
+    }
+  }
+  pushStep(history: history, step: own step)
+}
+
+# Set the textureKey of `entityId`'s Sprite, as an edit that can be undone; false when it has none
+func setSpriteTexture(
+  history: mod EditHistory
+  world: mod UiWorld
+  entityId: view EntityId
+  key: view String
+) ret Bool {
+  if componentHas(this: world.sprites, entityId: entityId) is false {
+    ret false
+  }
+  let before: String = "{componentView(this: world.sprites, entityId: entityId).textureKey}"
+  componentMod(this: world.sprites, entityId: entityId).textureKey = "{key}"
+  var step: EditStep = { label: "picture" }
+  step.changes.add(
+    value: EditChange {
+      entityId: entityId
+      kind: EditKind.textureKey
+      keyBefore: own before
+      keyAfter: "{key}"
+    }
+  )
+  pushStep(history: history, step: own step)
+  ret true
+}
+
+# The value of a change written: the one before (undo) or after (redo)
+func applyChange(world: mod UiWorld, change: view EditChange, back: view Bool) {
+  if isAlive(world: world, entityId: change.entityId) is false {
+    ret
+  }
+  if change.kind is EditKind.rect {
+    var rect: Rect = change.rectAfter
+    if back {
+      rect = change.rectBefore
+    }
+    componentSet(this: world.rects, entityId: change.entityId, data: rect)
+    ret
+  }
+  if componentHas(this: world.sprites, entityId: change.entityId) {
+    var key: String = "{change.keyAfter}"
+    if back {
+      key = "{change.keyBefore}"
+    }
+    componentMod(this: world.sprites, entityId: change.entityId).textureKey = own key
+  }
+}
+
+# Undo (`back`) or redo the last step; its label, "" when there was none. `touched` gets each node
+# written with the component's name, for the save's edited keys.
+func stepHistory(
+  history: mod EditHistory
+  world: mod UiWorld
+  back: view Bool
+  touched: mod List(EntityId)
+  components: mod List(String)
+) ret String {
+  var steps: List(EditStep) = history.redo
+  if back {
+    steps = history.undo
+  }
+  if steps.length is 0 {
+    ret ""
+  }
+  let step: EditStep = steps.copyAtFallback(
+    index: steps.length - 1
+    fallback: EditStep { label: "" }
+  )
+  # (in the opposite order to how they were written)
+  loop var i: Int = step.changes.length - 1, i >= 0, --i {
+    if let change: view EditChange = step.changes.viewAt(index: i) {
+      applyChange(world: world, change: change, back: back)
+      touched.add(value: change.entityId)
+      if change.kind is EditKind.rect {
+        components.add(value: "Rect")
+      } else {
+        components.add(value: "Sprite")
+      }
+    }
+  }
+  let label: String = "{step.label}"
+  if back {
+    history.undo.removeAt(index: history.undo.length - 1)
+    history.redo.add(value: step)
+  } else {
+    history.redo.removeAt(index: history.redo.length - 1)
+    history.undo.add(value: step)
+  }
+  ret label
+}
+
+# A new document: nothing to undo
+func clearHistory(history: mod EditHistory) {
+  history.undo.clear()
+  history.redo.clear()
+}
