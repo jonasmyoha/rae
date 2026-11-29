@@ -104,6 +104,7 @@ SRCS = $(SRC_DIR)/main.c \
        $(SRC_DIR)/c_loop_versioning.c \
        $(SRC_DIR)/c_stmt.c \
        $(SRC_DIR)/c_twin.c \
+       $(SRC_DIR)/c_lines.c \
        $(SRC_DIR)/c_module_exports.c \
        $(SRC_DIR)/c_binary.c \
        $(SRC_DIR)/c_lend.c \

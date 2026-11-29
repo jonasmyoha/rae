@@ -2623,6 +2623,7 @@ bool emit_function(CompilerContext* ctx, const AstModule* m, const AstFuncDecl* 
   const char* rt = c_return_type(&tctx, f); const char* mangled = rae_mangle_function(ctx, f);
   
   bool is_main = str_eq_cstr(f->name, "main");
+  c_line_function(ctx, f, out);
   if (is_main) {
       fprintf(out, "int main(int argc, char** argv) {\n  rae_runtime_set_args(argc, argv);  /* #995 */\n");
       /* The scheduler's Rae policy (lib/core/Scheduler.rae) becomes the
@@ -2863,6 +2864,7 @@ bool emit_specialized_function(CompilerContext* ctx, const AstModule* m, const A
               rae_mangle_type_specialized(ctx, NULL, NULL, (AstTypeRef*)args));
     }
   }
+  c_line_function(ctx, f, out);
   fprintf(out, "RAE_UNUSED static %s %s(", rt, mangled); emit_param_list(&tctx, f->params, out, false); fprintf(out, ")%s {\n", c_effect_attribute(f));
   for (const AstParam* p = f->params; p; p = p->next) {
       if (tctx.local_count < 256) {
@@ -5294,6 +5296,7 @@ bool c_backend_emit_module(CompilerContext* ctx, const AstModule* module, const 
   // A WASM module's named exports (docs/wasm-modules.md), when it is one
   bool exported = emit_wasm_module_exports(ctx, out);
   fclose(out);
+  if (!c_lines_finish(ctx, out_path)) exported = false;
   c_twins_free(ctx);
   may_wait_free(ctx->wait_graph);
   ctx->wait_graph = NULL;

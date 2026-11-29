@@ -262,6 +262,17 @@ static bool g_float4_scalar = false;
  * clang has no RealtimeSanitizer: RAE_RTSAN_CC, else Homebrew's LLVM. */
 static bool g_sanitize_realtime = false;
 
+/* `#line N "file.rae"` in the generated C (c_lines.c): a dev build and a --sanitize build have
+ * them, a release build only with --line-directives; RAE_LINE_DIRECTIVES=1 or 0 says so for any */
+static bool g_profile_dev = false;
+static bool g_line_directives_flag = false;
+
+static bool line_directives_wanted(void) {
+  const char* forced = getenv("RAE_LINE_DIRECTIVES");
+  if (forced && forced[0]) return strcmp(forced, "0") != 0;
+  return g_profile_dev || g_sanitize_realtime || g_line_directives_flag;
+}
+
 /* The LLVM clang that builds a `--sanitize realtime` program, or NULL */
 static const char* rtsan_compiler(void) {
   const char* chosen = getenv("RAE_RTSAN_CC");
@@ -494,6 +505,11 @@ static bool parse_run_args(int argc, char** argv, RunOptions* opts) {
       if (!parse_sanitize(argc, argv, &i)) return false;
       continue;
     }
+    if (strcmp(arg, "--line-directives") == 0) {
+      g_line_directives_flag = true;
+      i += 1;
+      continue;
+    }
     if (strcmp(arg, "--check-toolchain") == 0) {
       /* #931: consumed by toolchain_check (which rescans argv); recognized
        * here so the arg parser does not reject it as unknown. */
@@ -509,6 +525,7 @@ static bool parse_run_args(int argc, char** argv, RunOptions* opts) {
       continue;
     }
     if (strcmp(arg, "--debug") == 0) {
+      g_profile_dev = true;
       opts->profile = BUILD_PROFILE_DEV;
       i += 1;
       continue;
@@ -520,6 +537,7 @@ static bool parse_run_args(int argc, char** argv, RunOptions* opts) {
       }
       const char* value = argv[i + 1];
       if (strcmp(value, "dev") == 0 || strcmp(value, "debug") == 0) {
+        g_profile_dev = true;
         opts->profile = BUILD_PROFILE_DEV;
       } else if (strcmp(value, "release") == 0) {
         opts->profile = BUILD_PROFILE_RELEASE;
@@ -655,6 +673,11 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
       if (!parse_sanitize(argc, argv, &i)) return false;
       continue;
     }
+    if (strcmp(arg, "--line-directives") == 0) {
+      g_line_directives_flag = true;
+      i += 1;
+      continue;
+    }
     if (strcmp(arg, "--check-toolchain") == 0) {
       /* #931: consumed by toolchain_check (which rescans argv); recognized
        * here so the arg parser does not reject it as unknown. */
@@ -741,6 +764,7 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
       }
       const char* value = argv[i + 1];
       if (strcmp(value, "dev") == 0) {
+        g_profile_dev = true;
         opts->profile = BUILD_PROFILE_DEV;
       } else if (strcmp(value, "release") == 0) {
         opts->profile = BUILD_PROFILE_RELEASE;
@@ -2914,6 +2938,7 @@ static bool build_c_backend_output(const char* entry_file,
 
   CompilerContext ctx;
   compiler_init(&ctx, arena);
+  ctx.line_directives = line_directives_wanted();
   /* `shader(files: [...])` resolves its parts against the project root and
    * the toolchain stdlib (shader_compose.h). */
   ctx.project_root = graph.root_path;
@@ -3313,8 +3338,9 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
                       "brew install llvm, or set RAE_RTSAN_CC\n");
       return false;
     }
-    program_warnings = "-Wno-everything -Wfunction-effects -Werror=function-effects -fsanitize=realtime";
-    runtime_sanitize = " -fsanitize=realtime";
+    /* (-g: a report names the Rae lines, which the program's `#line`s give, c_lines.c) */
+    program_warnings = "-Wno-everything -Wfunction-effects -Werror=function-effects -fsanitize=realtime -g";
+    runtime_sanitize = " -fsanitize=realtime -g";
   }
   char runtime_command[PATH_MAX * 4];
   snprintf(runtime_command, sizeof(runtime_command), "%s -std=c11 %s%s%s %s -w%s %s %s -I%s -I/opt/homebrew/include",
@@ -4012,6 +4038,27 @@ static int run_compiled_file(const RunOptions* run_opts, const char* project_roo
     if (keep_path && keep_path[0]) {
       if (copy_file_to(temp_bin, keep_path)) {
         chmod(keep_path, 0755);
+        /* and its debug information: on macOS a -g build's DWARF is the .dSYM the C compiler
+         * made beside the program (the objects it would point to are gone), so a debugger finds
+         * the Rae lines of the kept copy */
+        char dsym[PATH_MAX + 8], keep_dsym[PATH_MAX + 8];
+        snprintf(dsym, sizeof dsym, "%s.dSYM", temp_bin);
+        snprintf(keep_dsym, sizeof keep_dsym, "%s.dSYM", keep_path);
+        struct stat dsym_stat;
+        if (stat(dsym, &dsym_stat) == 0 && S_ISDIR(dsym_stat.st_mode)) {
+          pid_t copier = fork();
+          if (copier == 0) {
+            execl("/bin/rm", "rm", "-rf", keep_dsym, (char*)NULL);
+            _exit(127);
+          }
+          if (copier > 0) waitpid(copier, NULL, 0);
+          copier = fork();
+          if (copier == 0) {
+            execl("/bin/cp", "cp", "-R", dsym, keep_dsym, (char*)NULL);
+            _exit(127);
+          }
+          if (copier > 0) waitpid(copier, NULL, 0);
+        }
       } else {
         fprintf(stderr, "warning: could not keep the binary at '%s'\n", keep_path);
       }

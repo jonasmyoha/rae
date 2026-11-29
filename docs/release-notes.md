@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.176, 2026-11-29: Rae line numbers in the generated C
+
+- A dev build (`--debug`, `--profile dev`), a `--sanitize realtime` build and any build with
+  `--line-directives` write `#line` directives into the C: each Rae function and each statement on a new
+  line names its `.rae` file and line, and code the compiler makes up goes back to the C file's own
+  numbering. lldb sets breakpoints by Rae file and line and steps by Rae statement; a sanitizer report
+  names the Rae line (the sanitize build now has `-g`). Release C is unchanged. `RAE_LINE_DIRECTIVES=1|0`
+  overrides it; `RAE_RUN_KEEP_BINARY` keeps the program's `.dSYM` too (docs/rae-lines-in-c.md).
+
 ## 0.4.175, 2026-11-29: a project's other run-time folders on a phone
 
 - A project's own pack names the folders its app reads at run time besides `assets/`, as a package does:

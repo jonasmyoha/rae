@@ -159,6 +159,8 @@ typedef struct {
   // frame's arguments).
   bool twin;
   bool twin_failed;
+  /* the Rae line a `#line` was last written for in this function (c_lines.c) */
+  size_t line_written;
   int twin_no_suspend;
   int twin_state;
   struct TwinSlots* twin_slots;
@@ -523,5 +525,11 @@ bool c_instances_wanted(void);
 size_t c_register_sema_instances(CompilerContext* ctx);
 size_t c_check_instances(CompilerContext* ctx, const char* c_path);
 bool c_instances_strict(void);
+
+/* Rae line numbers in the C (c_lines.c) */
+void c_line_function(CompilerContext* ctx, const AstFuncDecl* f, FILE* out);
+bool c_line_stmt_wanted(CFuncContext* ctx, const AstStmt* stmt);
+void c_line_stmt(CFuncContext* ctx, const AstStmt* stmt, FILE* out);
+bool c_lines_finish(CompilerContext* ctx, const char* out_path);
 
 #endif /* C_BACKEND_INTERNAL_H */

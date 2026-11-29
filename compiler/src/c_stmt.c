@@ -2934,6 +2934,7 @@ bool emit_stmt(CFuncContext* ctx, const AstStmt* stmt, FILE* out) {
 }
 
 static bool emit_stmt_body(CFuncContext* ctx, const AstStmt* stmt, FILE* out) {
+    bool line_here = c_line_stmt_wanted(ctx, stmt);
     bool may_pool = stmt_direct_exprs_may_pool(ctx, stmt);
     // An expression statement, `let` or assignment flushes its own
     // temporaries right after itself; only the others (a `ret` value, an
@@ -2948,11 +2949,17 @@ static bool emit_stmt_body(CFuncContext* ctx, const AstStmt* stmt, FILE* out) {
     ctx->stmt_temps = &temps;
     char* body = NULL; size_t body_len = 0;
     FILE* buf = open_memstream(&body, &body_len);
-    if (!buf) { ctx->stmt_temps = saved; ctx->stmt_may_pool = may_pool; return emit_stmt_inner(ctx, stmt, out); }
+    if (!buf) {
+        ctx->stmt_temps = saved; ctx->stmt_may_pool = may_pool;
+        if (line_here) c_line_stmt(ctx, stmt, out);
+        return emit_stmt_inner(ctx, stmt, out);
+    }
     ctx->stmt_may_pool = may_pool;
     bool ok = emit_stmt_inner(ctx, stmt, buf);
     fclose(buf);
     ctx->stmt_temps = saved;
+    // `#line` of the statement's Rae line, before anything of it (c_lines.c)
+    if (line_here) c_line_stmt(ctx, stmt, out);
     if (temps.count > 0 && temps.decls) {
         fclose(temps.decls);
         if (temps.decls_buf) fputs(temps.decls_buf, out);

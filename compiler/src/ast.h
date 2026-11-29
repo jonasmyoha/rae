@@ -738,6 +738,8 @@ typedef struct CompilerContext {
     FunctionSpecialization* specialized_funcs;
     size_t specialized_func_count;
     size_t specialized_func_cap;
+    /* `#line N "file.rae"` in the C (c_lines.c): dev and --sanitize builds, --line-directives */
+    bool line_directives;
     /* The instances a spawn targets (sema_spawn_generic_call): each gets a spawn thunk */
     const struct AstDecl** spawned_instances;
     size_t spawned_instance_count;

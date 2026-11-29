@@ -120,7 +120,9 @@ func main() {
 RAE
   RAE_FORMAT=off perl -e 'alarm shift; exec @ARGV' "$TIMEOUT_S" "$RAE" run --sanitize realtime "$liar/Main.rae" \
     > "$liar/out" 2>&1
-  if grep -q "Intercepted call to real-time unsafe function \`malloc\`" "$liar/out"; then
+  # (and names the Rae line: a --sanitize build has `#line`s and -g, c_lines.c)
+  if grep -q "Intercepted call to real-time unsafe function \`malloc\`" "$liar/out" \
+     && grep -q "in rae_Main_render.* Main.rae:5" "$liar/out"; then
     SANITIZED=$((SANITIZED + 1))
   else
     echo "FAIL: rtsan planted liar (RealtimeSanitizer did not report its malloc)"
