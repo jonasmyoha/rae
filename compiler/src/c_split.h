@@ -4,6 +4,7 @@
 
 #include <limits.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #define C_SPLIT_MAX_PARTS 16
 
@@ -12,8 +13,10 @@
 int c_split_parts_for(const char* c_path, bool dev);
 
 /* Writes <c_path>.h and the parts <c_path>.<k>.c (k < parts) beside the C file, the part paths into
- * `paths`; the number of parts, 0 when it could not */
-int c_split_write(const char* c_path, const char* runtime_dir, int parts, char paths[][PATH_MAX]);
+ * `paths`; the number of parts, 0 when it could not. `for_lto`: the parts are made for ThinLTO,
+ * which needs more of the one file's shape to inline as it does (c_split.c) */
+int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool for_lto,
+                  char paths[][PATH_MAX]);
 
 /* Runs the shell commands at once (one process each); true when every one succeeded */
 bool c_split_run_all(const char* const* commands, int count);

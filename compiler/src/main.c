@@ -3374,7 +3374,7 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
   static char split_paths[C_SPLIT_MAX_PARTS][PATH_MAX];
   int split_parts = g_sanitize_realtime ? 1 : c_split_parts_for(c_path, profile == BUILD_PROFILE_DEV);
   long long split_started_ms = rae_now_ms();
-  if (split_parts > 1) split_parts = c_split_write(c_path, runtime_dir, split_parts, split_paths);
+  if (split_parts > 1) split_parts = c_split_write(c_path, runtime_dir, split_parts, false, split_paths);
   long long split_written_ms = rae_now_ms();
   char program_inputs[PATH_MAX * (C_SPLIT_MAX_PARTS + 1)];
   snprintf(program_inputs, sizeof program_inputs, "%s", c_path);

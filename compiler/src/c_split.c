@@ -233,6 +233,41 @@ static NameSlot* name_get(NameSet* set, const char* data, size_t length) {
   return slot->data ? slot : NULL;
 }
 
+/* The names of `typedef struct X X;` in the C: the types a function can take or return by value
+ * as an aggregate */
+static void struct_names(const char* text, const Items* items, NameSet* names) {
+  for (size_t k = 0; k < items->count; k++) {
+    const Item* item = &items->items[k];
+    if (item->kind != ITEM_DECL || !starts_word(text, item->end, item->start, "typedef struct ")) continue;
+    size_t end = item->end - 1; /* the ; */
+    size_t e = end;
+    while (e > item->start && !is_ident(text[e - 1])) e--;
+    size_t s = e;
+    while (s > item->start && is_ident(text[s - 1])) s--;
+    if (e > s) name_put(names, text + s, e - s, 0);
+  }
+}
+
+/* Whether the head [start, brace) of a function returns or takes a struct by value. ThinLTO cannot
+ * inline such a function into another file once two structs there have the same shape
+ * (rae_Float4 and rae_Quat, four floats): importing it gives it the first struct type of that
+ * shape in the importing file, the calls keep their own, and a call whose type differs from its
+ * callee's is treated as indirect (found with lld -save-temps, LLVM 22). */
+static bool head_has_struct_by_value(const char* text, size_t start, size_t brace, NameSet* structs) {
+  /* each comma- or paren-separated piece of the head: a struct name not followed by `*` */
+  size_t i = start;
+  while (i < brace) {
+    if (!is_ident(text[i])) { i++; continue; }
+    size_t s = i;
+    while (i < brace && is_ident(text[i])) i++;
+    if (!name_get(structs, text + s, i - s)) continue;
+    size_t j = i;
+    while (j < brace && (text[j] == ' ' || text[j] == '\t')) j++;
+    if (j < brace && text[j] != '*' && text[j] != ')' && text[j] != ',') return true;
+  }
+  return false;
+}
+
 /* ---- the split ---- */
 
 typedef struct {
@@ -240,6 +275,7 @@ typedef struct {
   size_t line_item; /* the #line just before it, or (size_t)-1 */
   size_t name_start, name_length;
   size_t size;
+  size_t group_size; /* the size of its group, kept on the group's first member */
   int part;
   bool external;
   bool reachable;  /* named from what is emitted: an unreached body is left out, as one file does */
@@ -378,11 +414,15 @@ static void write_without_static(FILE* out, const char* text, size_t start, size
 static int compare_by_size(const void* a, const void* b) {
   const Moved* x = *(const Moved* const*)a;
   const Moved* y = *(const Moved* const*)b;
-  if (x->size != y->size) return x->size > y->size ? -1 : 1;
+  if (x->group_size != y->group_size) return x->group_size > y->group_size ? -1 : 1;
   return x->item < y->item ? -1 : (x->item > y->item ? 1 : 0);
 }
 
-int c_split_write(const char* c_path, const char* runtime_dir, int parts, char paths[][PATH_MAX]) {
+int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool for_lto,
+                  char paths[][PATH_MAX]) {
+  /* (for ThinLTO: a static function this small that takes or returns a struct by value stays in the
+   * header, see head_has_struct_by_value) */
+  size_t by_value_bytes = for_lto ? 4000 : 0;
   size_t length = 0;
   char* text = read_all(c_path, &length);
   if (!text) return 0;
@@ -397,6 +437,8 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, char p
   size_t* moved_of = calloc(items.count + 1, sizeof(size_t));
   NameSet moved_names = {0};
   size_t total = 0;
+  NameSet structs = {0};
+  if (by_value_bytes) struct_names(text, &items, &structs);
   /* (the static/inline macros of rae_runtime.h, which every runtime header can use) */
   NameSet runtime_macros = {0};
   char* runtime_text = NULL;
@@ -433,6 +475,9 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, char p
     if (!function_name(text, item->start, item->brace, &name_start, &name_length)) continue;
     bool is_static = static_at(text, item->start, item->brace) != (size_t)-1;
     if (is_static && !memchr(text + item->start, '\n', item->end - item->start)) continue;
+    /* (for ThinLTO: a small static function with a struct by value is compiled in every part) */
+    if (is_static && item->end - item->start < by_value_bytes
+        && head_has_struct_by_value(text, item->start, item->brace, &structs)) continue;
     Moved* m = &moved[moved_count];
     m->item = k;
     m->line_item = (size_t)-1;
@@ -488,18 +533,59 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, char p
     each_moved_name(text, item->brace, item->end, &moved_names, reach_callee, &reach);
   }
 
-  /* the parts: largest first into the least filled */
+  /* For ThinLTO, a function only one other function calls goes into that one's part: in one file
+   * the C compiler inlines such a static function into its one caller whatever its size, and in
+   * another part, called from outside, it would not (solveSphericalJoint into solveJoint: 136's
+   * joint_grid scene was 31 % slower without this). Groups of such functions are kept together. */
+  size_t* group = malloc((moved_count + 1) * sizeof(size_t));
+  for (size_t i = 0; i < moved_count; i++) group[i] = i;
+  if (for_lto) {
+    size_t* callers = calloc(moved_count + 1, sizeof(size_t));
+    size_t* only_caller = calloc(moved_count + 1, sizeof(size_t));
+    size_t* seen_from = malloc((moved_count + 1) * sizeof(size_t));
+    for (size_t i = 0; i < moved_count; i++) seen_from[i] = (size_t)-1;
+    for (size_t i = 0; i < moved_count; i++) {
+      for (size_t c = 0; c < moved[i].callee_count; c++) {
+        size_t callee = moved[i].callees[c];
+        if (callee == i || seen_from[callee] == i) continue;
+        seen_from[callee] = i;
+        callers[callee]++;
+        only_caller[callee] = i;
+      }
+    }
+    for (size_t i = 0; i < moved_count; i++) {
+      if (!moved[i].reachable || moved[i].external || callers[i] != 1) continue;
+      /* (union: the root of this one's group joins the root of its caller's) */
+      size_t a_root = i, b_root = only_caller[i];
+      while (group[a_root] != a_root) a_root = group[a_root];
+      while (group[b_root] != b_root) b_root = group[b_root];
+      if (a_root != b_root) group[a_root] = b_root;
+    }
+    free(callers);
+    free(only_caller);
+    free(seen_from);
+  }
+  for (size_t i = 0; i < moved_count; i++) {
+    size_t root = i;
+    while (group[root] != root) root = group[root];
+    group[i] = root;
+    if (root != i) moved[root].group_size += moved[i].size;
+  }
+  for (size_t i = 0; i < moved_count; i++) moved[i].group_size += group[i] == i ? moved[i].size : 0;
+
+  /* the parts: the groups, largest first, into the least filled */
   Moved** order = malloc((moved_count + 1) * sizeof(Moved*));
   size_t reached = 0;
-  for (size_t i = 0; i < moved_count; i++) if (moved[i].reachable) order[reached++] = &moved[i];
-  qsort(order, reached, sizeof(Moved*), compare_by_size);
+  for (size_t i = 0; i < moved_count; i++) if (moved[i].reachable && group[i] == i) order[reached++] = &moved[i];
   size_t* filled = calloc((size_t)parts, sizeof(size_t));
+  qsort(order, reached, sizeof(Moved*), compare_by_size);
   for (size_t i = 0; i < reached; i++) {
     int least = 0;
     for (int p = 1; p < parts; p++) if (filled[p] < filled[least]) least = p;
     order[i]->part = least;
-    filled[least] += order[i]->size;
+    filled[least] += order[i]->group_size;
   }
+  for (size_t i = 0; i < moved_count; i++) moved[i].part = moved[group[i]].part;
   /* a function another part calls is not static */
   for (size_t i = 0; i < moved_count; i++) {
     for (size_t c = 0; c < moved[i].callee_count; c++) {
@@ -568,6 +654,7 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, char p
 
   for (size_t i = 0; i < moved_count; i++) free(moved[i].callees);
   free(reach.queue);
+  free(group);
   free(order);
   free(filled);
   free(moved);
@@ -576,6 +663,7 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, char p
   free(in_part);
   free(moved_names.slots);
   free(runtime_macros.slots);
+  free(structs.slots);
   free(runtime_text);
   free(items.items);
   free(text);

@@ -218,3 +218,52 @@ Checks:
   too. Without `-DNDEBUG`, Box3D's `B3_ASSERT` calls `b3InternalAssert`, which the release-built
   library does not have.
 - **The normal suite:** 1592 passed, 0 failed.
+
+## Why ThinLTO did not inline across files, and the fix (2026-11-29)
+
+Measured on the physics benchmark, split by `compiler/src/c_split.c`, 8 parts, with Apple clang and
+ld64. Times are ms per step, best of 3 runs, compared with one file (12.8 / 25.0 / 13.6 / 16.8 /
+6.0 ms).
+
+Three things together kept ThinLTO from doing what one file does:
+
+1. **A struct by value loses its type on import.** `rae_Float4` and `rae_Quat` are both four floats.
+   When ThinLTO imports `rae_Float4_mul` (or `FloatWide_multiplyWide`) into another file, LLVM gives
+   it the first struct type of that shape in that file (`%struct.rae_Quat`). The calls there keep
+   `%struct.rae_Float4`. A call whose type differs from its callee's type counts as indirect, so
+   the inliner never sees it and gives no remark. The import itself works (`-print-imports`).
+   lld -save-temps shows the 37 calls typed one way and the imported definition the other way.
+   lld behaves like ld64 here, so this is LLVM (22.1), not Apple's linker. Only types passed in
+   registers are affected: on arm64, structs up to 16 bytes and four-float/double aggregates. A
+   larger struct goes through a pointer.
+2. **A static function with one caller.** In one file the C compiler inlines a `static` function
+   into its only caller whatever its size (`solveSphericalJoint` into `solveJoint`). In another
+   part, called from outside, the function is not `static`, so that rule does not apply.
+3. **The release inline threshold** (`-mllvm -inline-threshold=400`) reaches the compile of each
+   part, but not the LTO link. ThinLTO also imports only functions up to 100 instructions.
+
+The fix, `c_split_write(..., for_lto = true, ...)`, does three things:
+
+- a `static` function under 4 000 bytes that takes or returns a struct by value stays in the header,
+  so each part compiles its own copy with its own types;
+- a function that only one other function calls goes into that function's part, with whatever
+  depends on it the same way;
+- the parts are still balanced by size.
+
+The link needs `-Wl,-mllvm,-inline-threshold=400 -Wl,-mllvm,-import-instr-limit=400`.
+
+| | large_pyramid | many_pyramids | joint_grid | convex_pile | rain | build |
+|---|---|---|---|---|---|---|
+| 1 file | 12.80 | 25.00 | 13.60 | 16.82 | 6.02 | 6.3 s |
+| 8, ThinLTO, dev split rule, link flags | +126 % | +121 % | +12 % | +29 % | +8 % | 2.4 s |
+| 8, ThinLTO, `for_lto`, no link flags | +8 % | +8 % | +23 % | +2 % | +4 % | 2.5 s |
+| 8, ThinLTO, `for_lto` and link flags | **−2.0 %** | **−0.9 %** | **+2.3 %** | **+0.2 %** | **−0.2 %** | 3.6 s |
+
+Other things tried:
+
+- Keeping every small `static` body in the header (whatever its types) left 2 to 14 %, and copying
+  them all into every part made the build almost as slow as one file (5.7 s).
+- Cutting the parts in file order instead of balancing by size helped less than the grouping.
+
+Dev builds keep `for_lto = false`, since -O0 inlines nothing. The release build in parts is the next
+step ([build time: release builds in several files with ThinLTO]).
