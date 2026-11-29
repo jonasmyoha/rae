@@ -457,3 +457,22 @@ after a body edit]):
     cheap to compute for the whole program);
   - the set of lent-to functions and their lending spawn sites.
 - If the answers are the same as in the build before, the body's C is the same.
+
+## Where a dev rebuild's front end goes (measured for the body-reuse step)
+
+The front end of a dev build, measured with `RAE_PROGRESS=lines` and a timer around the loops that
+write the bodies, two runs each (load 5 to 8, emit cache off):
+
+| | load | sema | emit before the bodies (discovery, types, prototypes, helpers) | the bodies | emit total |
+|---|---|---|---|---|---|
+| 106_mobile_ui | 0.21 s | 0.41 s | 0.46 s | 0.44 s | 1.53 s |
+| 136_walker_character | 0.41 s | 1.17 s | 0.85 s | 0.88 s | 3.32 s |
+
+Reusing the unchanged modules' emitted bodies, and writing only the edited module's, can save at
+most the bodies' share: about 0.4 s on 106 and 0.85 s on 136. So a dev rebuild of 106 after a
+one-line edit would take about 2.2 s instead of 2.6 s, and 136 about 4.1 s instead of 4.9 s.
+
+The target of about 1 s for 106 also needs the work before the bodies, and sema, to skip the
+unchanged modules. That means an incremental sema, which keeps each module's checked declarations
+and bodies and checks again only the edited module and what depends on it, and an incremental
+discovery of instances and types. That is a larger change than reusing bodies, and riskier.
