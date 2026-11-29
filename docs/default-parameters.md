@@ -63,9 +63,11 @@ load(prefix: "match.", facesOnly: true)
 
 ## Not covered yet
 
-- The 223 forwarders in `lib/` that are only a default (`sunDirForHour` calling
-  `sunDirForHourAt`, ...) are still separate functions; merging them is a queued cleanup, one area
-  at a time.
+- The forwarders in `lib/` that are only a default are being merged one area at a time: Sky's
+  `...ForHour` helpers (0.4.195), Gpu2d's `...Ex` functions (0.4.196) and gpu's texture
+  functions (0.4.197) are done; the rest are a queued task. (A stricter scan than the report's
+  finds 85 single-call forwarders; most are not a default: a named meaning such as
+  `recordNetId`, a constant color, or the Box3D port, which stays as upstream has it.)
 
 ## Tests
 

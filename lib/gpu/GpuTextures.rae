@@ -207,8 +207,10 @@ func textureViewHandle(resources: view GpuResources, id: view TextureViewId) uns
 
 # ----- array textures (#925) ------------------------------------------
 # A 2D texture with `layers` array layers (the shadow cascades: one depth
-# layer per cascade), single mip. Rendered into one layer at a time through
+# layer per cascade), single mip by default. Rendered into one layer at a time through
 # createTextureViewLayer and sampled as a whole through createTextureViewArray.
+# With `mipLevels` levels per layer instead, an impostor atlas: one layer per
+# species, its mips written one level at a time.
 func createTextureArray(
   resources: mod GpuResources
   width: view Int
@@ -216,28 +218,7 @@ func createTextureArray(
   layers: view Int
   format: view Int32
   usage: view UInt64
-) ret opt TextureId {
-  ret createTextureArrayMipped(
-    resources: resources
-    width: width
-    height: height
-    layers: layers
-    format: format
-    usage: usage
-    mipLevels: 1
-  )
-}
-
-# An array texture with `mipLevels` levels per layer (an impostor atlas: one
-# layer per species, its mips written one level at a time)
-func createTextureArrayMipped(
-  resources: mod GpuResources
-  width: view Int
-  height: view Int
-  layers: view Int
-  format: view Int32
-  usage: view UInt64
-  mipLevels: view Int
+  mipLevels: view Int = 1
 ) ret opt TextureId {
   if width < 1 or height < 1 or layers < 1 or mipLevels < 1 {
     ret none

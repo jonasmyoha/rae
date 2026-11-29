@@ -282,7 +282,7 @@ func uploadSurfaceImages(
   # Only the GPU objects: the kept pictures stay in `images` (a copy of them
   # here would double them while the array is built)
   var candidate: SurfaceImages = { generation: images.generation + 1 }
-  if let texture: TextureId = createTextureArrayMipped(
+  if let texture: TextureId = createTextureArray(
     resources: resources
     width: imageSize
     height: imageSize

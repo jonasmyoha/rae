@@ -281,7 +281,7 @@ func ensureForwardTargets(
   }
   retireForwardTargets(forward: forward, resources: resources)
   let usage: UInt64 = WGPUTextureUsage_RenderAttachment + transientAttachmentUsage
-  if let color: TextureId = createTextureSampled(
+  if let color: TextureId = createTexture(
     resources: resources
     width: width
     height: height
@@ -294,7 +294,7 @@ func ensureForwardTargets(
       forward.colorView = colorView
     }
   }
-  if let depth: TextureId = createTextureSampled(
+  if let depth: TextureId = createTexture(
     resources: resources
     width: width
     height: height

@@ -4,6 +4,12 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.197, 2026-11-29: lib's forwarders that were only a default, merged (gpu textures)
+
+- `createTexture` takes `samples: = 1` (was `createTextureSampled`), `createTextureArray` takes
+  `mipLevels: = 1` (was `createTextureArrayMipped`), and `recordCopyTextureToBuffer` takes `mip: = 0` and
+  `layer: = 0` (was `recordCopyTextureLevelToBuffer`). The longer names are gone; their arguments stay.
+
 ## 0.4.196, 2026-11-29: lib's forwarders that were only a default, merged (Gpu2d's ...Ex)
 
 - `canvasDrawGlyph` and `Gpu2d.drawGlyph` take `outlineWidth: = 0.0`, `outlineColor: = 0`, `softness: = 1.0`;

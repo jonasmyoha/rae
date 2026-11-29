@@ -690,31 +690,14 @@ func retireBuffer(resources: mod GpuResources, id: view BufferId) ret Bool {
   ret true
 }
 
-# ----- textures (createTextureSampled: 1, or 4 for MSAA), views, samplers -----
+# ----- textures (samples: 1, or 4 for MSAA), views, samplers -----
 func createTexture(
   resources: mod GpuResources
   width: view Int
   height: view Int
   format: view Int32
   usage: view UInt64
-) ret opt TextureId {
-  ret createTextureSampled(
-    resources: resources
-    width: width
-    height: height
-    format: format
-    usage: usage
-    samples: 1
-  )
-}
-
-func createTextureSampled(
-  resources: mod GpuResources
-  width: view Int
-  height: view Int
-  format: view Int32
-  usage: view UInt64
-  samples: view Int
+  samples: view Int = 1
 ) ret opt TextureId {
   if width < 1 or height < 1 {
     ret none

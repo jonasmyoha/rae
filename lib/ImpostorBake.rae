@@ -324,7 +324,7 @@ func createImpostorTextures(
   let size: Int = impostorAtlasSize(settings: settings)
   let tall: Int = impostorAtlasHeight(settings: settings)
   let layers: Int = impostorLayersFor(settings: settings, subjects: subjects)
-  if let albedo: TextureId = createTextureArrayMipped(
+  if let albedo: TextureId = createTextureArray(
     resources: resources
     width: size
     height: tall
@@ -335,7 +335,7 @@ func createImpostorTextures(
   ) {
     atlas.albedoTexture = albedo
   }
-  if let normalDepth: TextureId = createTextureArrayMipped(
+  if let normalDepth: TextureId = createTextureArray(
     resources: resources
     width: size
     height: tall

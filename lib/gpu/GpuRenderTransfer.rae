@@ -296,36 +296,18 @@ func texelBytes(format: view Int32) ret Int {
   ret -1
 }
 
-# Copies a 2D texture's level 0 into a buffer laid out row by row with
+# Copies a 2D texture's level into a buffer laid out row by row with
 # `bytesPerRow` (a multiple of 256, at least width * texel size) — the pixel
 # readback path for checks, diagnostics and screenshots. Both resources become
-# uses of the recording.
+# uses of the recording. Level `mip` of array layer `layer` (both 0 by default;
+# its size is the texture's halved `mip` times, at least 1), e.g. one level of an
+# impostor atlas.
 func recordCopyTextureToBuffer(
   recording: mod Recording
   resources: view GpuResources
   texture: view TextureId
-  buffer: view BufferId
-  bytesPerRow: view Int
-) ret Bool {
-  ret recordCopyTextureLevelToBuffer(
-    recording: recording
-    resources: resources
-    texture: texture
-    mip: 0
-    layer: 0
-    buffer: buffer
-    bytesPerRow: bytesPerRow
-  )
-}
-
-# The same for level `mip` of array layer `layer` (its size is the texture's
-# halved `mip` times, at least 1), e.g. one level of an impostor atlas
-func recordCopyTextureLevelToBuffer(
-  recording: mod Recording
-  resources: view GpuResources
-  texture: view TextureId
-  mip: view Int
-  layer: view Int
+  mip: view Int = 0
+  layer: view Int = 0
   buffer: view BufferId
   bytesPerRow: view Int
 ) ret Bool {
