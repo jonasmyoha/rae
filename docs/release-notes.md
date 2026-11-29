@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.179, 2026-11-29: the module-name set grows instead of being rebuilt
+
+- The set of names that qualify as a module from a module (`sema_is_module_name`) adds the declarations put
+  in front of a list since it was built, instead of walking every declaration again: on 136_walker_character
+  1 full build and 207 additions, where it was 208 full builds. CPU time of an emit, best of five: 106 1.61 s
+  -> 1.44 s, 136 3.62 s -> 3.39 s. The emitted C of the examples and every case is unchanged.
+
 ## 0.4.178, 2026-11-29: a generic type's fields are registered once
 
 - The compiler registers a generic type's arguments and fields once, not each time it meets the type again

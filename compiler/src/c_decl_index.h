@@ -47,11 +47,12 @@ const AstTypeRef* module_index_find_alias(const AstModule* module, Str name);
 size_t module_index_function_count(const AstModule* module, Str name);
 const AstDecl* module_index_function_at(const AstModule* module, Str name, size_t count, size_t k);
 
-/* A per-module set of names, built by `collect` (which calls `add` per name)
- * and rebuilt when the module's or an import's decl list changes */
+/* A per-module set of names: `names` is called for each decl of the module (own) and of each of
+ * its imports' modules, and calls `add` per name. Decls put in front of a list since are added;
+ * any other change to the lists builds the set again. */
 typedef void (*ModuleNameAdd)(const char* name, size_t len);
-typedef void (*ModuleNameCollector)(const AstModule* module, ModuleNameAdd add);
-bool module_names_contain(const AstModule* module, Str name, ModuleNameCollector collect);
+typedef void (*ModuleDeclNames)(const AstDecl* decl, bool own, ModuleNameAdd add);
+bool module_names_contain(const AstModule* module, Str name, ModuleDeclNames names);
 
 /* A name -> pointer map; a NULL value is the same as no entry */
 typedef struct NameMap NameMap;

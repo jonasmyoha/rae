@@ -8122,29 +8122,24 @@ static bool sema_module_file_component_is(const AstDecl* d, Str name) {
     return strlen(comp) == name.len && memcmp(comp, name.data, name.len) == 0;
 }
 
-static void sema_collect_module_names(const AstModule* module, ModuleNameAdd add) {
-    for (AstDecl* d = module->decls; d; d = d->next) {
-        if (d->module_name) add(d->module_name, strlen(d->module_name));
-        // #816: a project module's file component
-        if (d->module_name && d->origin_file) {
-            char pkg[256]; sema_package_token(d->origin_file, pkg, sizeof pkg);
-            if (pkg[0] == '\0') {
-                const char* slash = strrchr(d->module_name, '/');
-                const char* comp = slash ? slash + 1 : d->module_name;
-                add(comp, strlen(comp));
-            }
-        }
-        // A project folder name (`enemies`) also qualifies, so `enemies.tick()`
-        // resolves with no import/open. (docs/module-namespacing.md)
-        char ns[256]; sema_project_namespace(d, ns, sizeof ns);
-        if (ns[0] != '\0') add(ns, strlen(ns));
-    }
-    for (const AstImport* imp = module->imports; imp; imp = imp->next) {
-        if (!imp->module) continue;
-        for (AstDecl* d = imp->module->decls; d; d = d->next) {
-            if (d->module_name) add(d->module_name, strlen(d->module_name));
+/* The names one decl makes a module name: of the module's own decls (`own`) and of its imports'
+ * modules' decls (only their module names) */
+static void sema_collect_module_names(const AstDecl* d, bool own, ModuleNameAdd add) {
+    if (d->module_name) add(d->module_name, strlen(d->module_name));
+    if (!own) return;
+    // #816: a project module's file component
+    if (d->module_name && d->origin_file) {
+        char pkg[256]; sema_package_token(d->origin_file, pkg, sizeof pkg);
+        if (pkg[0] == '\0') {
+            const char* slash = strrchr(d->module_name, '/');
+            const char* comp = slash ? slash + 1 : d->module_name;
+            add(comp, strlen(comp));
         }
     }
+    // A project folder name (`enemies`) also qualifies, so `enemies.tick()`
+    // resolves with no import/open. (docs/module-namespacing.md)
+    char ns[256]; sema_project_namespace(d, ns, sizeof ns);
+    if (ns[0] != '\0') add(ns, strlen(ns));
 }
 
 // The names are collected once per module (c_decl_index.c): this is asked for

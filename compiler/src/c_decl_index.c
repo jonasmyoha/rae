@@ -702,12 +702,22 @@ bool generic_index_any(const CompilerContext* ctx, const AstTypeRef* type,
  * re-walked those decl lists and rebuilt each decl's names every time. The
  * set is built once per module and rebuilt only when a decl list it was built
  * from has changed (a new head, or a different import list). */
+/* A decl list as the set last saw it: its head and how many decls it had */
+typedef struct {
+  const AstModule* module;  /* (an import's module; NULL for the module's own list) */
+  const AstDecl* head;
+  size_t length;
+} ModuleNameList;
+
 typedef struct {
   const AstModule* module;
   uint64_t signature;
   char** names;
   size_t cap;
   size_t count;
+  /* the own list first, then one per import, in order */
+  ModuleNameList* lists;
+  size_t listCount;
 } ModuleNameSet;
 
 typedef struct {
@@ -793,16 +803,81 @@ static ModuleNameSet* module_name_set_for(const AstModule* module) {
   return set;
 }
 
-bool module_names_contain(const AstModule* module, Str name, ModuleNameCollector collect) {
+static size_t decl_list_length(const AstDecl* decl) {
+  size_t length = 0;
+  for (; decl; decl = decl->next) length++;
+  return length;
+}
+
+static void module_names_add_list(const AstDecl* from, const AstDecl* until, bool own,
+                                  ModuleDeclNames names) {
+  for (const AstDecl* d = from; d && d != until; d = d->next) names(d, own, module_name_add);
+}
+
+/* The lists as they are now, into the set */
+static void module_names_note_lists(ModuleNameSet* set, const AstModule* module) {
+  size_t count = 1;
+  for (const AstImport* imp = module->imports; imp; imp = imp->next) count++;
+  free(set->lists);
+  set->lists = calloc(count, sizeof(ModuleNameList));
+  set->listCount = count;
+  set->lists[0] = (ModuleNameList){ NULL, module->decls, decl_list_length(module->decls) };
+  size_t at = 1;
+  for (const AstImport* imp = module->imports; imp; imp = imp->next, at++) {
+    const AstDecl* head = imp->module ? imp->module->decls : NULL;
+    set->lists[at] = (ModuleNameList){ imp->module, head, decl_list_length(head) };
+  }
+}
+
+/* Whether `head` is the noted list with decls put in front of it: the noted head is reached, and
+ * from it on the list is as long as it was */
+static bool decl_list_grew_in_front(const ModuleNameList* noted, const AstDecl* head) {
+  const AstDecl* d = head;
+  while (d && d != noted->head) d = d->next;
+  if (d != noted->head) return false;
+  return decl_list_length(d) == noted->length;
+}
+
+/* Adds what was put in front of the lists since they were noted; false when the lists changed in
+ * another way (another import, a decl taken out), which needs a new set */
+static bool module_names_grow(ModuleNameSet* set, const AstModule* module, ModuleDeclNames names) {
+  if (!set->lists) return false;
+  size_t at = 1;
+  for (const AstImport* imp = module->imports; imp; imp = imp->next, at++) {
+    if (at >= set->listCount || set->lists[at].module != imp->module) return false;
+  }
+  if (at != set->listCount) return false;
+  if (!decl_list_grew_in_front(&set->lists[0], module->decls)) return false;
+  at = 1;
+  for (const AstImport* imp = module->imports; imp; imp = imp->next, at++) {
+    if (imp->module && !decl_list_grew_in_front(&set->lists[at], imp->module->decls)) return false;
+  }
+  g_collecting_set = set;
+  module_names_add_list(module->decls, set->lists[0].head, true, names);
+  at = 1;
+  for (const AstImport* imp = module->imports; imp; imp = imp->next, at++) {
+    if (imp->module) module_names_add_list(imp->module->decls, set->lists[at].head, false, names);
+  }
+  g_collecting_set = NULL;
+  return true;
+}
+
+bool module_names_contain(const AstModule* module, Str name, ModuleDeclNames names) {
   ModuleNameSet* set = module_name_set_for(module);
   uint64_t signature = module_names_signature(module);
   if (set->signature != signature) {
-    for (size_t i = 0; i < set->cap; i++) free(set->names[i]);
-    free(set->names);
-    set->names = NULL; set->cap = 0; set->count = 0;
-    g_collecting_set = set;
-    collect(module, module_name_add);
-    g_collecting_set = NULL;
+    if (!module_names_grow(set, module, names)) {
+      for (size_t i = 0; i < set->cap; i++) free(set->names[i]);
+      free(set->names);
+      set->names = NULL; set->cap = 0; set->count = 0;
+      g_collecting_set = set;
+      module_names_add_list(module->decls, NULL, true, names);
+      for (const AstImport* imp = module->imports; imp; imp = imp->next) {
+        if (imp->module) module_names_add_list(imp->module->decls, NULL, false, names);
+      }
+      g_collecting_set = NULL;
+    }
+    module_names_note_lists(set, module);
     set->signature = signature;
   }
   return name_set_has(set, name.data, name.len);
