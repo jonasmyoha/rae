@@ -22,6 +22,13 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool f
 /* Runs the shell commands at once (one process each); true when every one succeeded */
 bool c_split_run_all(const char* const* commands, int count);
 
+/* Compiles the parts with `commands` (one each), taking an object from the cache when the flags,
+ * the runtime folder, the header and the part are the same as a build before (c_split.c); the
+ * number taken from the cache, -1 when a compile failed. `flags` is the commands' part that is not
+ * a path of this build. */
+int c_split_compile(const char* const* commands, const char* flags, const char* c_path, const char* runtime_dir,
+                    int parts, char paths[][PATH_MAX]);
+
 /* The .dSYM beside a binary linked from objects (on Apple; elsewhere the binary holds it) */
 void c_split_debug_info(const char* binary);
 

@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.184, 2026-11-29: a rebuild after an edit compiles one part
+
+- A dev build's C parts follow modules (a hash of the Rae file), and each part's object is kept in
+  `~/.cache/rae/parts`, keyed by the flags, the runtime, the header and the part. An edit of one module's body
+  then compiles one part: 106's C compile and link after a one-line edit takes 0.99 s instead of 1.8 s, and
+  0.52 s when nothing changed (136: 1.45 s and 0.72 s instead of 2.5 s). A release build uses ThinLTO's cache
+  too: unchanged, 106 links in 0.33 s instead of 10 s. `RAE_C_PART_CACHE=off` compiles every part
+  (docs/split-c-compile-experiment.md, "A rebuild after one edit").
+
 ## 0.4.183, 2026-11-29: a release build compiles its C on several cores too
 
 - A release build (`rae run`, `rae build`) whose C is at least 2 MB is compiled in up to 8 files with ThinLTO

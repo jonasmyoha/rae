@@ -18,14 +18,16 @@
  * Apple shims) is included by part 0 only, after the header; the others see the backend's own
  * prototype of what they call.
  *
- * The parts are balanced by size: at -O0 the C compiler's time follows the size of the code (the
- * -O2 imbalance of the experiment, 13 s for the part with the JSON helpers, does not show at -O0,
- * measured in the commit that added this). The bodies go to the least filled part, largest first,
- * and keep their file order inside a part, so the same C gives the same parts. */
+ * A dev build's parts follow modules: a function's part is a hash of its Rae file, so an edit of
+ * one module's body changes one part and the others come from the object cache (c_split_compile).
+ * A release build's parts (for ThinLTO) are balanced by size, largest first into the least filled.
+ * Inside a part the bodies keep their file order, so the same C gives the same parts. */
 #include "c_split.h"
 
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -481,9 +483,16 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool f
     Moved* m = &moved[moved_count];
     m->item = k;
     m->line_item = (size_t)-1;
+    /* (its Rae line goes with it; the C file's own `#line N "<c>"` does not: it names this build's
+     * file, a new one on every rae run, and its number moves with every edit above it) */
     if (k > 0 && items.items[k - 1].kind == ITEM_PP && strncmp(text + items.items[k - 1].start, "#line ", 6) == 0) {
-      m->line_item = k - 1;
-      in_part[k - 1] = true;
+      const Item* line = &items.items[k - 1];
+      const char* end = text + line->end;
+      while (end > text + line->start && (end[-1] == '\n' || end[-1] == ' ')) end--;
+      if (end - text - line->start > 5 && memcmp(end - 5, ".rae\"", 5) == 0) {
+        m->line_item = k - 1;
+        in_part[k - 1] = true;
+      }
     }
     m->name_start = name_start;
     m->name_length = name_length;
@@ -579,11 +588,35 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool f
   for (size_t i = 0; i < moved_count; i++) if (moved[i].reachable && group[i] == i) order[reached++] = &moved[i];
   size_t* filled = calloc((size_t)parts, sizeof(size_t));
   qsort(order, reached, sizeof(Moved*), compare_by_size);
-  for (size_t i = 0; i < reached; i++) {
-    int least = 0;
-    for (int p = 1; p < parts; p++) if (filled[p] < filled[least]) least = p;
-    order[i]->part = least;
-    filled[least] += order[i]->group_size;
+  if (for_lto) {
+    /* (a release build: the groups balanced by size, largest first into the least filled. Choosing
+     * parts by a hash, as dev builds do, made the first build 30 % slower at -O2, and after an edit
+     * the ThinLTO link, which runs again for every part that imports from the changed one, was
+     * most of the rebuild anyway) */
+    for (size_t i = 0; i < reached; i++) {
+      int least = 0;
+      for (int p = 1; p < parts; p++) if (filled[p] < filled[least]) least = p;
+      order[i]->part = least;
+      filled[least] += order[i]->group_size;
+    }
+  } else {
+    /* A dev build's part is chosen by a hash of the Rae file of the #line before the function (of
+     * its name, for code the compiler makes up), so the same function goes to the same part from
+     * build to build and a module's functions stay together: an edit of one module's body changes
+     * one part, and the others come from the object cache (c_split_compile) */
+    for (size_t i = 0; i < reached; i++) {
+      const Moved* m = order[i];
+      const char* key = text + m->name_start;
+      size_t key_length = m->name_length;
+      if (m->line_item != (size_t)-1) {
+        const Item* line = &items.items[m->line_item];
+        const char* quote = memchr(text + line->start, '"', line->end - line->start);
+        const char* close = quote ? memchr(quote + 1, '"', (size_t)(text + line->end - quote - 1)) : NULL;
+        if (close) { key = quote + 1; key_length = (size_t)(close - quote - 1); }
+      }
+      order[i]->part = (int)(name_hash(key, key_length) % (uint64_t)parts);
+      filled[order[i]->part] += m->group_size;
+    }
   }
   for (size_t i = 0; i < moved_count; i++) moved[i].part = moved[group[i]].part;
   /* a function another part calls is not static */
@@ -607,6 +640,13 @@ int c_split_write(const char* c_path, const char* runtime_dir, int parts, bool f
       const Item* item = &items.items[k];
       if (first_only[k]) continue;
       if (in_part[k] && item->kind == ITEM_PP) continue; /* (a moved body's #line goes with it) */
+      /* (the C file's own `#line N "<c>"`: its numbers move with every edit, and the header's lines
+       * are the header's) */
+      if (item->kind == ITEM_PP && strncmp(text + item->start, "#line ", 6) == 0) {
+        const char* end = text + item->end;
+        while (end > text + item->start && (end[-1] == '\n' || end[-1] == ' ')) end--;
+        if (!(end - text - item->start > 5 && memcmp(end - 5, ".rae\"", 5) == 0)) continue;
+      }
       if (moved_of[k] != (size_t)-1) {
         const Moved* m = &moved[moved_of[k]];
         if (m->external) write_without_static(out, text, item->start, item->brace);
@@ -733,4 +773,184 @@ void c_split_remove(const char* c_path, int parts) {
     snprintf(path, sizeof path, "%s.%d.c.o", c_path, k);
     unlink(path);
   }
+}
+
+/* ---- the parts' object cache ----
+ *
+ * A rebuild after an edit of one module's body has the same header and the same other parts, so
+ * their objects are taken from $XDG_CACHE_HOME/rae/parts/<key>.o (default ~/.cache/rae/parts). The
+ * key hashes (FNV-1a, two 64-bit hashes) the compile flags, the bytes of every file in the runtime
+ * folder, the header and the part: a different flag, runtime or text is another key. What other
+ * headers a part includes (SDL, wgpu, Box3D) is not in the key, as for the runtime cache: delete
+ * the folder after changing one of them. The least recently used objects go when it holds more
+ * than 600. RAE_C_PART_CACHE=off compiles every part. */
+
+static uint64_t fnv_bytes(uint64_t hash, const void* data, size_t length) {
+  const unsigned char* bytes = data;
+  for (size_t i = 0; i < length; i++) { hash ^= bytes[i]; hash *= 1099511628211ULL; }
+  return hash;
+}
+
+/* The hashes of every file directly in `dir`, by name order */
+static void hash_folder(const char* dir, uint64_t* first, uint64_t* second) {
+  DIR* folder = opendir(dir);
+  if (!folder) return;
+  char* names[1024];
+  size_t count = 0;
+  struct dirent* entry;
+  while ((entry = readdir(folder)) != NULL && count < 1024) {
+    if (entry->d_name[0] != '.') names[count++] = strdup(entry->d_name);
+  }
+  closedir(folder);
+  for (size_t i = 1; i < count; i++) {
+    for (size_t j = i; j > 0 && strcmp(names[j - 1], names[j]) > 0; j--) {
+      char* swap = names[j]; names[j] = names[j - 1]; names[j - 1] = swap;
+    }
+  }
+  for (size_t i = 0; i < count; i++) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+    size_t length = 0;
+    char* text = read_all(path, &length);
+    *first = fnv_bytes(*first, names[i], strlen(names[i]) + 1);
+    *second = fnv_bytes(*second, names[i], strlen(names[i]) + 1);
+    if (text) {
+      *first = fnv_bytes(*first, text, length);
+      *second = fnv_bytes(*second ^ 0x5bd1e995, text, length);
+      free(text);
+    }
+    free(names[i]);
+  }
+}
+
+static bool copy_file(const char* from, const char* to) {
+  size_t length = 0;
+  char* data = read_all(from, &length);
+  if (!data) return false;
+  char temporary[PATH_MAX + 32];
+  snprintf(temporary, sizeof temporary, "%s.%d.tmp", to, (int)getpid());
+  FILE* out = fopen(temporary, "wb");
+  bool ok = out && fwrite(data, 1, length, out) == length;
+  if (out) ok = fclose(out) == 0 && ok;
+  free(data);
+  if (ok) ok = rename(temporary, to) == 0;
+  if (!ok) unlink(temporary);
+  return ok;
+}
+
+static void cache_folder(char* out, size_t cap) {
+  const char* xdg = getenv("XDG_CACHE_HOME");
+  if (xdg && xdg[0]) snprintf(out, cap, "%s/rae/parts", xdg);
+  else {
+    const char* home = getenv("HOME");
+    snprintf(out, cap, "%s/.cache/rae/parts", home ? home : ".");
+  }
+}
+
+static void make_folders(const char* path) {
+  char partial[PATH_MAX];
+  snprintf(partial, sizeof partial, "%s", path);
+  for (char* p = partial + 1; *p; p++) {
+    if (*p != '/') continue;
+    *p = '\0';
+    mkdir(partial, 0755);
+    *p = '/';
+  }
+  mkdir(partial, 0755);
+}
+
+/* Keeps the 400 most recently used objects once there are more than 600 */
+static void prune_cache(const char* dir) {
+  DIR* folder = opendir(dir);
+  if (!folder) return;
+  typedef struct { char name[64]; time_t used; } Entry;
+  Entry* entries = NULL;
+  size_t count = 0, cap = 0;
+  struct dirent* entry;
+  while ((entry = readdir(folder)) != NULL) {
+    size_t n = strlen(entry->d_name);
+    if (n < 3 || n >= 64 || strcmp(entry->d_name + n - 2, ".o") != 0) continue;
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", dir, entry->d_name);
+    struct stat st;
+    if (stat(path, &st) != 0) continue;
+    if (count == cap) { cap = cap ? cap * 2 : 256; entries = realloc(entries, cap * sizeof(Entry)); }
+    snprintf(entries[count].name, sizeof entries[count].name, "%s", entry->d_name);
+    entries[count].used = st.st_mtime;
+    count++;
+  }
+  closedir(folder);
+  if (count > 600) {
+    for (size_t i = 1; i < count; i++) {
+      for (size_t j = i; j > 0 && entries[j - 1].used < entries[j].used; j--) {
+        Entry swap = entries[j]; entries[j] = entries[j - 1]; entries[j - 1] = swap;
+      }
+    }
+    for (size_t i = 400; i < count; i++) {
+      char path[PATH_MAX];
+      snprintf(path, sizeof path, "%s/%s", dir, entries[i].name);
+      unlink(path);
+    }
+  }
+  free(entries);
+}
+
+int c_split_compile(const char* const* commands, const char* flags, const char* c_path, const char* runtime_dir,
+                    int parts, char paths[][PATH_MAX]) {
+  const char* setting = getenv("RAE_C_PART_CACHE");
+  bool cache = !(setting && strcmp(setting, "off") == 0);
+  char dir[PATH_MAX];
+  cache_folder(dir, sizeof dir);
+  char keys[C_SPLIT_MAX_PARTS][PATH_MAX];
+  const char* missing[C_SPLIT_MAX_PARTS];
+  int missing_parts[C_SPLIT_MAX_PARTS];
+  int missing_count = 0, hits = 0;
+  if (cache) {
+    make_folders(dir);
+    uint64_t base_first = 0xcbf29ce484222325ULL, base_second = 0x84222325cbf29ce4ULL;
+    base_first = fnv_bytes(base_first, flags, strlen(flags));
+    base_second = fnv_bytes(base_second, flags, strlen(flags));
+    hash_folder(runtime_dir, &base_first, &base_second);
+    char header_path[PATH_MAX + 4];
+    snprintf(header_path, sizeof header_path, "%s.h", c_path);
+    size_t header_length = 0;
+    char* header = read_all(header_path, &header_length);
+    if (header) {
+      base_first = fnv_bytes(base_first, header, header_length);
+      base_second = fnv_bytes(base_second ^ 0x27d4eb2d, header, header_length);
+      free(header);
+    }
+    for (int k = 0; k < parts; k++) {
+      size_t length = 0;
+      char* part = read_all(paths[k], &length);
+      uint64_t first = base_first, second = base_second;
+      if (part) {
+        first = fnv_bytes(first, part, length);
+        second = fnv_bytes(second ^ 0x165667b1, part, length);
+        free(part);
+      }
+      snprintf(keys[k], sizeof keys[k], "%s/%016llx%016llx.o", dir, (unsigned long long)first, (unsigned long long)second);
+      char object[PATH_MAX + 4];
+      snprintf(object, sizeof object, "%s.o", paths[k]);
+      if (access(keys[k], F_OK) == 0 && copy_file(keys[k], object)) {
+        utimes(keys[k], NULL);
+        hits++;
+        continue;
+      }
+      missing_parts[missing_count] = k;
+      missing[missing_count++] = commands[k];
+    }
+  } else {
+    for (int k = 0; k < parts; k++) { missing_parts[missing_count] = k; missing[missing_count++] = commands[k]; }
+  }
+  if (!c_split_run_all(missing, missing_count)) return -1;
+  if (cache) {
+    for (int i = 0; i < missing_count; i++) {
+      char object[PATH_MAX + 4];
+      snprintf(object, sizeof object, "%s.o", paths[missing_parts[i]]);
+      copy_file(object, keys[missing_parts[i]]);
+    }
+    prune_cache(dir);
+  }
+  return hits;
 }

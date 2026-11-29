@@ -190,10 +190,10 @@ that itself when it compiled and linked in one command.
   `inline`, directly or through a macro of the header or of `rae_runtime.h` (`RAE_F4_INLINE`).
 - A runtime header that defines a function that is not `static` (`runtime_emoji.h`, the Apple shims)
   is included by part 0 only.
-- The parts are balanced by size, largest body first into the least filled part. At -O0 size is
-  cost: 136's 8 parts compiled in 2.17 to 2.47 s each, all at once. The -O2 imbalance above (13 s
-  for the JSON helpers' part) does not show at -O0. Inside a part the bodies keep their file order,
-  so the same C gives the same parts.
+- The parts were first balanced by size, largest body first into the least filled part. At -O0
+  size is cost: 136's 8 parts compiled in 2.17 to 2.47 s each, all at once. The -O2 imbalance
+  above (13 s for the JSON helpers' part) does not show at -O0. Since 0.4.184 a dev build's parts
+  follow modules (see "A rebuild after one edit" below).
 - Settings:
   - `RAE_C_PARTS=<n>` sets the number of parts (default the cores, at most 8; `1` builds one file);
   - `RAE_C_SPLIT_MIN_BYTES=<n>` sets the size from which the C is split (default 2 000 000);
@@ -300,3 +300,51 @@ The program runs as fast as from one file:
 - The binaries are smaller: the physics program is 626 KB against 875 KB.
 
 The ThinLTO link is now the longest step: 6 to 12 s, against 1 to 6 s for the parts.
+
+## A rebuild after one edit (0.4.184)
+
+**Is the C of other modules stable?** Yes. I added one line (`log("edited")`) to a function of
+106's `historySystem/HistoryIo.rae`, emitted the dev C before and after, and split both by module.
+The header was the same, and of 335 modules only `HistoryIo`'s C differed. Nothing outside it was
+renumbered: no instance, temporary or thunk. One thing did move: the C file's own `#line N "<c>"`
+directives that `c_lines.c` writes after the Rae code. Their numbers change with every edit above
+them, and in `rae run` they name a new temporary folder every run. The split leaves them out, both
+of the header and of the parts: a part's code the compiler made up is then named by the part's own
+lines.
+
+**What the compiler does now:**
+
+- **A dev build's parts follow modules.** A function's part is a hash of the Rae file of the `#line`
+  before it, or of its name for code the compiler makes up. The same function goes to the same part
+  in every build, and an edit of one module's body changes one part. The default stays 8 parts.
+  With 16, a build with an empty cache took 2.05 s against 1.76 s, for 0.04 s less after an edit.
+- **An object cache for the parts**, `~/.cache/rae/parts` (under `$XDG_CACHE_HOME` when set). The
+  key is the compile flags (without this build's paths), the runtime folder's files, the header and
+  the part. Other headers (SDL, wgpu, Box3D) are not in the key, as for the runtime cache: delete
+  the folder after changing one of them. It keeps the 400 most recently used objects once it holds
+  600. `RAE_C_PART_CACHE=off` compiles every part.
+- **ThinLTO's own cache for a release build** (`-Wl,-cache_path_lto,~/.cache/rae/lto`; with lld,
+  `--thinlto-cache-dir`).
+- **A release build's parts stay balanced by size.** Choosing them by a hash made the first build
+  30 % slower at -O2 (13.3 s against about 10 s for 106). After an edit, 3 of 8 parts changed, and
+  the ThinLTO link, which runs again for every part that imports from a changed one, still took 7.8
+  s.
+
+**Measured** with `rae run` (C compile and link; the emit is separate):
+
+| | empty caches | unchanged | after the one-line edit | emit |
+|---|---|---|---|---|
+| 106 dev | 1.76 to 2.03 s | 0.52 s (8 of 8 cached) | 0.99 s (7 of 8) | 1.6 s |
+| 136 dev (edit in `lib/app3d/WalkerApp.rae`) | 2.54 s | 0.72 s (8 of 8) | 1.45 s (7 of 8) | 3.4 s |
+| 106 release | 10.3 to 13.3 s | 0.33 s (8 of 8, the ThinLTO cache) | a full build | 1.5 s |
+
+Choosing parts by module made 106's first dev build about 0.3 s slower than balancing by size
+(1.76 against 1.42 s). The modules are not spread evenly over the 8 parts.
+
+**Not adopted: a precompiled header.** It takes 0.34 s to build, and that must come before the
+parts. A part then compiles in 0.25 to 0.29 s instead of 0.41 to 0.48 s. So a first build gets
+slower, and a rebuild after an edit, with the header kept, would gain about 0.15 s.
+
+**What is left:** the emit. After an edit it is 1.6 s (106) and 3.4 s (136) out of 2.6 s and 4.9 s.
+It needs an incremental front end: parse and check only the edited module and what depends on
+it, and emit only its C.

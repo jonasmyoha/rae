@@ -3385,12 +3385,28 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
 #endif
   int split_parts = g_sanitize_realtime ? 1 : c_split_parts_for(c_path, dev_split, thin_lto);
   long long split_started_ms = rae_now_ms();
+  int split_cached = 0;
   if (split_parts > 1) split_parts = c_split_write(c_path, runtime_dir, split_parts, thin_lto, split_paths);
   if (split_parts <= 1) thin_lto = false;
   const char* lto_compile = thin_lto ? " -flto=thin" : "";
-  const char* lto_link = thin_lto
-      ? " -flto=thin -Wl,-mllvm,-inline-threshold=400 -Wl,-mllvm,-import-instr-limit=400"
-      : "";
+  /* (ThinLTO's own cache keeps each part's optimized object, so a rebuild after an edit runs the
+   * backend only for the parts it changed and the ones that import from them) */
+  char lto_link[PATH_MAX + 160] = "";
+  if (thin_lto) {
+    char lto_cache[PATH_MAX];
+    const char* xdg = getenv("XDG_CACHE_HOME");
+    const char* home = getenv("HOME");
+    if (xdg && xdg[0]) snprintf(lto_cache, sizeof lto_cache, "%s/rae/lto", xdg);
+    else snprintf(lto_cache, sizeof lto_cache, "%s/.cache/rae/lto", home ? home : ".");
+#if defined(__APPLE__)
+    const char* cache_flag = " -Wl,-cache_path_lto,";
+#else
+    const char* cache_flag = " -Wl,--thinlto-cache-dir=";
+#endif
+    snprintf(lto_link, sizeof lto_link,
+             " -flto=thin -Wl,-mllvm,-inline-threshold=400 -Wl,-mllvm,-import-instr-limit=400%s%s",
+             cache_flag, lto_cache);
+  }
   long long split_written_ms = rae_now_ms();
   char program_inputs[PATH_MAX * (C_SPLIT_MAX_PARTS + 1)];
   snprintf(program_inputs, sizeof program_inputs, "%s", c_path);
@@ -3409,7 +3425,13 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
       used += (size_t)snprintf(program_inputs + used, sizeof program_inputs - used, "%s%s.o", k ? " " : "",
                                split_paths[k]);
     }
-    bool compiled = c_split_run_all(commands, split_parts);
+    /* (the flags: the command without this build's part paths, which change from run to run) */
+    char part_flags[PATH_MAX * 6];
+    snprintf(part_flags, sizeof part_flags, "%s", part_commands[0]);
+    char* files_at = strstr(part_flags, " -c ");
+    if (files_at) *files_at = '\0';
+    split_cached = c_split_compile(commands, part_flags, c_path, runtime_dir, split_parts, split_paths);
+    bool compiled = split_cached >= 0;
     split_written_ms = rae_now_ms() - split_written_ms;
     if (!compiled) {
       progress_end(false);
@@ -3434,8 +3456,8 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
     if (!getenv("RAE_C_SPLIT_KEEP")) c_split_remove(c_path, split_parts);
     /* RAE_BUILD_TIME: where the split build's time went */
     if (getenv("RAE_BUILD_TIME"))
-      fprintf(stderr, "@@RAE_C_SPLIT@@ parts=%d split_ms=%lld compile_ms=%lld link_ms=%lld debug_info_ms=%lld\n",
-              split_parts, link_started_ms - split_started_ms - split_written_ms, split_written_ms,
+      fprintf(stderr, "@@RAE_C_SPLIT@@ parts=%d cached=%d split_ms=%lld compile_ms=%lld link_ms=%lld debug_info_ms=%lld\n",
+              split_parts, split_cached, link_started_ms - split_started_ms - split_written_ms, split_written_ms,
               linked_ms - link_started_ms, rae_now_ms() - linked_ms);
   }
   progress_end(cc_rc == 0);
