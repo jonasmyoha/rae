@@ -137,7 +137,7 @@ func main() {
   )
 
   # ----- A. presented as a dialog -----
-  let card: EntityId = loadSceneIntoPage(
+  let card: EntityId = loadScene(
     world: world
     uiSystems: uiSystems
     scene: parseScene(source: removeScene(presentation: "dialog"))
@@ -233,7 +233,7 @@ func main() {
   frameAdvance(this: world.uiActions)
 
   # ----- B2. a dialog at the bottom, where a thumb reaches -----
-  let low: EntityId = loadSceneIntoPage(
+  let low: EntityId = loadScene(
     world: world
     uiSystems: uiSystems
     scene: parseScene(
@@ -267,7 +267,7 @@ func main() {
   # bottom (it stops at the margin) -----
   let placedFractions: List(Float) = [0.67, 0.98]
   loop let fraction: view Float in placedFractions {
-    let placed: EntityId = loadSceneIntoPage(
+    let placed: EntityId = loadScene(
       world: world
       uiSystems: uiSystems
       scene: parseScene(
@@ -298,7 +298,7 @@ func main() {
   }
 
   # ----- C. the same scene as a page -----
-  let page: EntityId = loadSceneIntoPage(
+  let page: EntityId = loadScene(
     world: world
     uiSystems: uiSystems
     scene: parseScene(source: removeScene(presentation: "page"))

@@ -63,11 +63,12 @@ load(prefix: "match.", facesOnly: true)
 
 ## Not covered yet
 
-- The forwarders in `lib/` that are only a default are being merged one area at a time: Sky's
-  `...ForHour` helpers (0.4.195), Gpu2d's `...Ex` functions (0.4.196) and gpu's texture
-  functions (0.4.197) are done; the rest are a queued task. (A stricter scan than the report's
-  finds 85 single-call forwarders; most are not a default: a named meaning such as
-  `recordNetId`, a constant color, or the Box3D port, which stays as upstream has it.)
+- The forwarders in `lib/` that were only a default are merged: Sky's `...ForHour` helpers
+  (0.4.195), Gpu2d's `...Ex` functions (0.4.196), gpu's texture functions (0.4.197), the 3D
+  renderer's (0.4.198), water's and box3d's (0.4.199), and ui's `loadScene`, `uiHitTest`,
+  `uiPointInEntity` with `canvasDrawImageKeyScaled` (0.4.200). What is left on purpose: functions
+  with a meaning of their own (`recordNetId`, `perfZoneBegin`, net's `networkConnect*` one per
+  kind), constant colors, and the Box3D port in `lib/physics`, which stays as upstream has it.
 
 ## Tests
 

@@ -150,7 +150,7 @@ func main() {
     source = text
   }
   let scene: Scene = parseScene(source: source)
-  let root: EntityId = loadSceneIntoPage(
+  let root: EntityId = loadScene(
     world: world
     uiSystems: uiSystems
     scene: scene
@@ -158,7 +158,7 @@ func main() {
   )
   let panel: EntityId = nodeEntityFor(world: world, nodeId: modeMenuNodeId)
   loop var i: Int = 0, i < 4, ++i {
-    let item: EntityId = loadSceneIntoPage(
+    let item: EntityId = loadScene(
       world: world
       uiSystems: uiSystems
       scene: parseScene(source: appItems)

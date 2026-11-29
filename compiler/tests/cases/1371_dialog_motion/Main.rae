@@ -70,7 +70,7 @@ func present(
   extra: view String
   presentation: view String
 ) ret Shown {
-  let card: EntityId = loadSceneIntoPage(
+  let card: EntityId = loadScene(
     world: world
     uiSystems: uiSystems
     scene: parseScene(source: cardScene(presentation: presentation, extra: extra))
@@ -269,7 +269,7 @@ func closing() {
   log("--- a close before anyone saw it, a page, off")
   closePresentedPage(world: world, uiSystems: uiSystems, host: next.host)
   settle(world: world, uiSystems: uiSystems)
-  let card: EntityId = loadSceneIntoPage(
+  let card: EntityId = loadScene(
     world: world
     uiSystems: uiSystems
     scene: parseScene(source: cardScene(presentation: "dialog", extra: ""))
@@ -491,7 +491,7 @@ func pageScene(extra: view String) ret String {
 }
 
 func mountPage(world: mod UiWorld, uiSystems: mod UiSystems, extra: view String) ret Shown {
-  let card: EntityId = loadSceneIntoPage(
+  let card: EntityId = loadScene(
     world: world
     uiSystems: uiSystems
     scene: parseScene(source: pageScene(extra: extra))

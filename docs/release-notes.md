@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.200, 2026-11-29: lib's forwarders that were only a default, merged (ui and image drawing)
+
+- `loadScene` takes `pageId: = ""` (was `loadSceneIntoPage`), `uiPointInEntity` and `uiHitTest` take
+  `targetSize: = 0.0` (were `uiPointInEntityTarget` and `uiHitTestTarget`), and `canvasDrawImageKeyScaled` takes
+  `frameScaleX: = 1.0, frameScaleY: = 1.0` (was `canvasDrawImageKeyScaledIn`). Drop the suffix; the arguments
+  stay.
+
 ## 0.4.199, 2026-11-29: lib's forwarders that were only a default, merged (water, box3d)
 
 - `createWaterPerf` takes `label: = "fft"` (was `createWaterPerfLabeled`); box3d ecs's `createCharacterMover`

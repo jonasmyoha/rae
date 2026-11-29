@@ -400,6 +400,10 @@ func canvasDrawImageKey(
 
 # Draw by key preserving the image's aspect: scaleMode 0 = fit (letterbox
 # inside the rect), 1 = fill (center-crop the source), anything else = stretch.
+# The box may be a node's own box scaled by (frameScaleX, frameScaleY), 1 and 1 by default: the
+# image is
+# fitted (or filled) in the node's own box and then scaled with it, so under an uneven scale it is
+# squeezed with its node rather than drawn evenly smaller in the squeezed box
 func canvasDrawImageKeyScaled(
   canvas: mod Gpu2dCanvas
   key: view String
@@ -410,37 +414,8 @@ func canvasDrawImageKeyScaled(
   radius: copy Float
   tint: copy Int
   scaleMode: copy Int
-) {
-  canvasDrawImageKeyScaledIn(
-    canvas: canvas
-    key: key
-    x: x
-    y: y
-    w: w
-    h: h
-    radius: radius
-    tint: tint
-    scaleMode: scaleMode
-    frameScaleX: 1.0
-    frameScaleY: 1.0
-  )
-}
-
-# The same in a box that is a node's own box scaled by (frameScaleX, frameScaleY): the image is
-# fitted (or filled) in the node's own box and then scaled with it, so under an uneven scale it is
-# squeezed with its node rather than drawn evenly smaller in the squeezed box
-func canvasDrawImageKeyScaledIn(
-  canvas: mod Gpu2dCanvas
-  key: view String
-  x: copy Float
-  y: copy Float
-  w: copy Float
-  h: copy Float
-  radius: copy Float
-  tint: copy Int
-  scaleMode: copy Int
-  frameScaleX: copy Float
-  frameScaleY: copy Float
+  frameScaleX: copy Float = 1.0
+  frameScaleY: copy Float = 1.0
 ) {
   let handle: Int = canvasImageHandleForKey(canvas: canvas, key: key)
   if handle <= 0 or handle > canvas.images.length or w <= 0.0 or h <= 0.0 {

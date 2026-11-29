@@ -11,7 +11,7 @@
 # again.
 #
 # A query maps the point into each space, looks at the cells around it, and tests each node there
-# exactly as the walk does (uiPointInEntityTarget), keeping the topmost. uiHitTestTarget asks the
+# exactly as the walk does (uiPointInEntity), keeping the topmost. uiHitTest asks the
 # index when it is current, and walks otherwise.
 import Math
 open ecs/ComponentTable
@@ -154,7 +154,7 @@ func hitCollect(
   }
 }
 
-# uiHitTestTarget's roots, walked
+# uiHitTest's roots, walked
 func hitCollectAll(world: view UiWorld, uiSystems: view UiSystems) ret List(HitFound) {
   var found: List(HitFound) = {}
   let roots: List(EntityId) = rootsInPaintOrder(world: world, uiSystems: uiSystems)

@@ -30,25 +30,16 @@ func appendEntityListSL(lst: mod List(EntityId), value: view EntityId) {
   lst.add(value: value)
 }
 
-func loadScene(world: mod UiWorld, uiSystems: mod UiSystems, scene: view Scene) ret EntityId {
-  ret loadSceneIntoPage(
-    world: world
-    uiSystems: uiSystems
-    scene: scene
-    pageId: ""
-  )
-}
-
-# Same as `loadScene` but writes nodeIds under a `pageId/`-prefixed key
-# in `world.nodeIds`. Use `pageId: ""` for the unscoped path (the
-# default rebuild-only flow). The scene's root entity is returned and
+# Writes nodeIds under a `pageId/`-prefixed key in `world.nodeIds`; `pageId:
+# ""` (the default) is the unscoped path (the rebuild-only flow). The scene's root entity is
+# returned and
 # also tagged with `PageRoot { id: pageId }` when `pageId` is non-empty,
 # so `pageOf(uiSystems: uiSystems, world, entityId)` can walk back up to find the owning page.
-func loadSceneIntoPage(
+func loadScene(
   world: mod UiWorld
   uiSystems: mod UiSystems
   scene: view Scene
-  pageId: view String
+  pageId: view String = ""
 ) pub ret EntityId {
   unsafe {
     if scene.ok is false {

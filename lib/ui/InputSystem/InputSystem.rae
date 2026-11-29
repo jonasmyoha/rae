@@ -186,32 +186,15 @@ func uiEntityActive(world: view UiWorld, entityId: view EntityId) ret Bool {
   ret true
 }
 
+# Is (x, y) in the entity's rectangle, grown to at least `targetSize` on each
+# side (InputKind.pointInTarget)? 0, the default, is the precise test
 func uiPointInEntity(
   world: view UiWorld
   uiSystems: view UiSystems
   entityId: view EntityId
   x: view Float
   y: view Float
-) ret Bool {
-  ret uiPointInEntityTarget(
-    world: world
-    uiSystems: uiSystems
-    entityId: entityId
-    x: x
-    y: y
-    targetSize: 0.0
-  )
-}
-
-# `uiPointInEntity` with the entity's rectangle grown to at least
-# `targetSize` on each side (InputKind.pointInTarget); 0 is the precise test
-func uiPointInEntityTarget(
-  world: view UiWorld
-  uiSystems: view UiSystems
-  entityId: view EntityId
-  x: view Float
-  y: view Float
-  targetSize: view Float
+  targetSize: view Float = 0.0
 ) ret Bool {
   if uiEntityActive(world: world, entityId: entityId) is false {
     ret false
@@ -245,7 +228,7 @@ func uiPointInEntityTarget(
   )
 }
 
-# `uiPointInEntityTarget`, where the entity is not cut off there by an ancestor that clips: what is
+# `uiPointInEntity`, where the entity is not cut off there by an ancestor that clips: what is
 # not painted takes no click
 func uiPointOnEntity(
   world: view UiWorld
@@ -255,7 +238,7 @@ func uiPointOnEntity(
   y: view Float
   targetSize: view Float
 ) ret Bool {
-  ret uiPointInEntityTarget(
+  ret uiPointInEntity(
     world: world
     uiSystems: uiSystems
     entityId: entityId
@@ -359,31 +342,16 @@ func uiHitTestEntity(
   }
 }
 
+# The topmost clickable entity under (x, y), each grown to at least
+# `targetSize` on each side (0: the precise test). The hit index answers when it
+# is current (ui/InputSystem/HitIndexQuery; updateUiInput syncs it each frame),
+# looking only at the nodes near the point; otherwise the tree is walked.
 func uiHitTest(
   world: view UiWorld
   uiSystems: view UiSystems
   x: view Float
   y: view Float
-) ret EntityId {
-  ret uiHitTestTarget(
-    world: world
-    uiSystems: uiSystems
-    x: x
-    y: y
-    targetSize: 0.0
-  )
-}
-
-# The topmost clickable entity under (x, y), each grown to at least
-# `targetSize` on each side (0: the precise test). The hit index answers when it
-# is current (ui/InputSystem/HitIndexQuery; updateUiInput syncs it each frame),
-# looking only at the nodes near the point; otherwise the tree is walked.
-func uiHitTestTarget(
-  world: view UiWorld
-  uiSystems: view UiSystems
-  x: view Float
-  y: view Float
-  targetSize: view Float
+  targetSize: view Float = 0.0
 ) ret EntityId {
   var hit: EntityId = noEntity()
   if hitIndexCurrent(world: world, uiSystems: uiSystems) {
@@ -802,7 +770,7 @@ func uiHitTestFor(
   if isNone(this: precise) is false or kind is not InputKind.touch {
     ret precise
   }
-  ret uiHitTestTarget(
+  ret uiHitTest(
     world: world
     uiSystems: uiSystems
     x: x

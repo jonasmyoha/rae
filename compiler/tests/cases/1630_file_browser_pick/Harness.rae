@@ -206,7 +206,7 @@ func makeApp(base: view String) ret App {
   app.world.layoutW = 900.0
   app.world.layoutH = 500.0
   app.input.nowSeconds = 100.0
-  let root: EntityId = loadSceneIntoPage(
+  let root: EntityId = loadScene(
     world: app.world
     uiSystems: app.uiSystems
     scene: scene
@@ -488,7 +488,7 @@ func filesNode(app: view App) ret EntityId {
 }
 
 func mountPage(app: mod App, scene: view Scene) {
-  let root: EntityId = loadSceneIntoPage(
+  let root: EntityId = loadScene(
     world: app.world
     uiSystems: app.uiSystems
     scene: scene
