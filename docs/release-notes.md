@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.191, 2026-11-29: a scroll root glides to a position
+
+- `requestScrollGlide(world:, root:, target:, rate:)` eases a scroll root to a position over a few frames
+  (500 points in under half a second at the default rate 15), within the root's range; a press, the wheel or
+  `cancelScrollGlide` stops it where it is, and `UiWorld.scrollEvents` tells `glideLanded` / `glideStopped`
+  (`scrollGlideLanded`, `scrollGliding`). For a jump button that glides instead of jumping
+  (docs/ui-scene-format.md "Gliding a scroll root to a position", case 1732).
+
 ## 0.4.190, 2026-11-29: a loading scene of several rows
 
 - `ListView.loadingRows` (default 1): while a list loads, its loading scene is mounted that many times, as many

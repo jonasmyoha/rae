@@ -1,0 +1,146 @@
+# A scroll root's glide (ui/ScrollGlide, requestScrollGlide): the position eases to its target each
+# frame, kept in the root's range, and lands within half a point with a glideLanded event; a press
+# on the root stops it where it is (glideStopped). At 60 frames a second, a list 6000 high in a
+# 400-high window.
+import Math
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/Event
+open ui/Components
+open ui/Ecs
+open ui/InputKind
+open ui/Scene
+open ui/SceneLoader
+open ui/ScrollGlide
+open ui/Transform
+open ui/UiSystems
+open ui/InputSystem
+open ui/LayoutSystem
+open ui/ScrollRootSystem
+
+type Rig {
+  world: UiWorld
+  uiSystems: UiSystems
+  input: UiInput
+  list: EntityId
+}
+
+func mount() ret Rig {
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  world.layoutW = 400.0
+  world.layoutH = 400.0
+  let root: EntityId = loadScene(
+    world: world
+    uiSystems: uiSystems
+    scene: parseScene(
+      source: "\{\"type\":\"Scene\",\"version\":2,\"root\":\"Window\",\"nodes\":\{\"Window\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":400,\"h\":400\},\"Overflow\":\{\"mode\":\"Clip\"\},\"Children\":[\"List\"]\},\"List\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":400,\"h\":6000\},\"ScrollRoot\":\{\"axis\":\"y\",\"floor\":\"content\"\}\}\}\}"
+    )
+  )
+  layoutSystem(world: world, uiSystems: uiSystems)
+  transformSystem(world: world, uiSystems: uiSystems)
+  var list: EntityId = noEntity()
+  if let index: Int = world.nodeIds.get(k: "List") {
+    list = nodeEntityId(world: world, index: index)
+  }
+  var memory: ScrollMemory = createScrollMemory()
+  scrollRootSystem(world: world, uiSystems: uiSystems, memory: memory)
+  ret Rig { world: own world, uiSystems: own uiSystems, input: createUiInput(), list: list }
+}
+
+func frame(rig: mod Rig, y: view Float, down: view Bool) {
+  let pointer: UiPointerState = uiPointerScriptFrame(
+    previous: rig.input.pointer
+    x: 200.0
+    y: y
+    down: down
+    kind: InputKind.touch
+  )
+  updateUiInputWith(
+    input: rig.input
+    world: rig.world
+    uiSystems: rig.uiSystems
+    pointer: pointer
+    wheel: 0.0
+  )
+  let moved: Bool = updateScrollRoots(
+    world: rig.world
+    uiSystems: rig.uiSystems
+    input: rig.input
+    deltaTime: 1.0 / 60.0
+  )
+}
+
+func position(rig: view Rig) ret Float {
+  ret componentView(this: rig.world.scrollStates, entityId: rig.list).y
+}
+
+func stopped(rig: view Rig) ret Bool {
+  loop var i: Int = 0, i < eventCount(ScrollEvent, this: rig.world.scrollEvents), ++i {
+    let event: ScrollEvent = eventAt(ScrollEvent, this: rig.world.scrollEvents, i: i)
+    if event.root is rig.list and event.kind is ScrollEventKind.glideStopped {
+      ret true
+    }
+  }
+  ret false
+}
+
+# Glide to `target` with no finger: the frames it takes, the position's bounds on the way, where it
+# lands
+func glideTo(rig: mod Rig, target: view Float) {
+  requestScrollGlide(world: rig.world, root: rig.list, target: target)
+  var frames: Int = 0
+  var highest: Float = position(rig: rig)
+  var lowest: Float = position(rig: rig)
+  var landed: Bool = false
+  loop not landed and frames < 600 {
+    frame(rig: rig, y: 200.0, down: false)
+    frames = frames + 1
+    highest = Math.max(a: highest, b: position(rig: rig))
+    lowest = Math.min(a: lowest, b: position(rig: rig))
+    landed = scrollGlideLanded(world: rig.world, root: rig.list)
+  }
+  log(
+    "glide to {target}: landed {landed} after {frames} frames ({frames.toFloat() / 60.0 < 0.5} under 0.5 s) at {position(
+      rig: rig
+    )}, between {lowest} and {highest}, still gliding {scrollGliding(
+      world: rig.world
+      root: rig.list
+    )}"
+  )
+}
+
+func main() {
+  var rig: Rig = mount()
+  glideTo(rig: rig, target: -500.0)
+  # past the root's range: it goes to the floor (6000 - 400) and lands there, never past it
+  glideTo(rig: rig, target: -100000.0)
+  glideTo(rig: rig, target: 300.0)
+  # a finger on the list mid-way stops it where it is
+  requestScrollGlide(world: rig.world, root: rig.list, target: -3000.0)
+  loop var i: Int = 0, i < 6, ++i {
+    frame(rig: rig, y: 200.0, down: false)
+  }
+  let midway: Float = position(rig: rig)
+  frame(rig: rig, y: 200.0, down: true)
+  log(
+    "a press mid-way at {midway < -100.0 and midway > -2900.0}: stopped {stopped(rig: rig)}, where it was {position(
+      rig: rig
+    ) is midway}, gliding {scrollGliding(world: rig.world, root: rig.list)}"
+  )
+  frame(rig: rig, y: 170.0, down: true)
+  frame(rig: rig, y: 140.0, down: true)
+  log("the finger drags it on from there: {position(rig: rig) < midway}")
+  frame(rig: rig, y: 140.0, down: false)
+  loop var i: Int = 0, i < 120, ++i {
+    frame(rig: rig, y: 140.0, down: false)
+  }
+  log("and the glide does not come back: {scrollGliding(world: rig.world, root: rig.list)}")
+  # cancelScrollGlide stops one in code
+  requestScrollGlide(world: rig.world, root: rig.list, target: 0.0)
+  frame(rig: rig, y: 140.0, down: false)
+  cancelScrollGlide(world: rig.world, root: rig.list)
+  log(
+    "canceled: gliding {scrollGliding(world: rig.world, root: rig.list)}, stopped {stopped(rig: rig)}"
+  )
+}

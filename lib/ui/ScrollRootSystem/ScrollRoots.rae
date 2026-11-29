@@ -12,6 +12,8 @@ open ui/ScrollDrag
 open ui/UiSystems
 open ecs/ComponentTable
 open ecs/Entity
+open ecs/Event
+open ui/ScrollGlide
 
 # What the range of any root depends on, as one number
 func scrollGeometry(world: view UiWorld, uiSystems: view UiSystems) ret Int {
@@ -57,6 +59,10 @@ func scrollRootIdle(
   if componentHas(this: world.scrollDrags, entityId: entityId) is false or input.wheelTarget is entityId or input.wheelXTarget is entityId {
     ret false
   }
+  # a gliding root moves this frame
+  if componentHas(this: world.scrollGlides, entityId: entityId) {
+    ret false
+  }
   let drag: view ScrollDrag = componentView(this: world.scrollDrags, entityId: entityId)
   ret drag.restGeometry is geometry and drag.restStamp is componentModStamp(
     this: world.scrollStates
@@ -75,6 +81,8 @@ func updateScrollRoots(
   input: view UiInput
   deltaTime: view Float
 ) ret Bool {
+  # the glides' events of the last frame go (ui/ScrollGlide)
+  frameAdvance(ScrollEvent, this: world.scrollEvents)
   var pressedX: EntityId = noEntity()
   var pressedY: EntityId = noEntity()
   if input.pointer.pressed and componentCount(this: world.scrollRoots) > 0 {

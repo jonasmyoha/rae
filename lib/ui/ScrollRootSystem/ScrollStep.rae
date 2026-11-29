@@ -19,6 +19,8 @@ open ui/AnimationSystem
 open ui/ListReorder
 open ui/dialogSystem/DialogSystem
 open ecs/Query
+open ecs/Event
+open ui/ScrollGlide
 
 # ----- the lib physics (former ScrollPanel, #729) ---------------------------
 
@@ -160,6 +162,8 @@ func updateScrollRoot(
   input: view UiInput
   deltaTime: view Float
 ) ret Bool {
+  # (one root, stepped once a frame: its glide's events are this frame's)
+  frameAdvance(ScrollEvent, this: world.scrollEvents)
   ret stepScrollRoot(
     world: world
     uiSystems: uiSystems
@@ -282,6 +286,10 @@ func stepScrollRoot(
       drag.pinnedToEnd = true
     }
     componentSet(this: world.scrollDrags, entityId: entityId, data: drag)
+    # a glide has nowhere to go: the root rests where it must
+    if componentHas(this: world.scrollGlides, entityId: entityId) {
+      endScrollGlide(world: world, root: entityId, kind: ScrollEventKind.glideLanded)
+    }
     if before is not range.rest {
       applyScrollPosition(
         world: world
@@ -399,6 +407,13 @@ func stepScrollRoot(
     drag.wheelIdleSeconds = 0.0
   }
 
+  # ----- a glide (ui/ScrollGlide): a press or the wheel on the root stops it where it is -----
+  var gliding: Bool = componentHas(this: world.scrollGlides, entityId: entityId)
+  if gliding and (drag.dragging or drag.active or wheel is not 0.0) {
+    endScrollGlide(world: world, root: entityId, kind: ScrollEventKind.glideStopped)
+    gliding = false
+  }
+
   if drag.active {
     # ----- drag: content follows the finger 1:1, rubber-banded near a bound -----
     let rawDelta: Float = pointer - drag.lastPointer
@@ -418,6 +433,15 @@ func stepScrollRoot(
     if step > 0.0 {
       drag.d0 = damped / step
     }
+  } else if gliding {
+    state.y = stepScrollGlide(
+      world: world
+      root: entityId
+      position: state.y
+      floor: floor
+      step: step
+    )
+    state.velocity = 0.0
   } else if drag.wheelIdleSeconds >= scrollWheelQuietSeconds {
     # ----- momentum + rubber-band spring (not dragging, the wheel quiet) -----
     if state.y > 0.0 or state.y < floor {
@@ -493,7 +517,7 @@ func scrollRootSettling(
     ret false
   }
   let state: view ScrollState = componentView(this: world.scrollStates, entityId: entityId)
-  if state.velocity is not 0.0 {
+  if state.velocity is not 0.0 or componentHas(this: world.scrollGlides, entityId: entityId) {
     ret true
   }
   let range: ScrollRange = scrollRootRange(world: world, uiSystems: uiSystems, entityId: entityId)

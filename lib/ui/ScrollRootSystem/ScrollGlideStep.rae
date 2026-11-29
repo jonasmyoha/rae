@@ -1,0 +1,79 @@
+# A scroll root's glide (ui/ScrollGlide): asked for here, stepped by stepScrollRoot in place of the
+# momentum, ended by a press or the wheel, and told in UiWorld.scrollEvents.
+import Math
+open ui/Ecs
+open ui/ScrollGlide
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Event
+
+# How close a glide comes before it is at its target, in the root's units
+const scrollGlideLandDistance: Float = 0.5
+
+# Glide the root `root` to `target` (a position along its axis: 0 the start, more negative further
+# in; kept in the root's range as it goes). A glide already under way takes the new target; a
+# momentum the root had stops.
+func requestScrollGlide(
+  world: mod UiWorld
+  root: view EntityId
+  target: view Float
+  rate: view Float = 15.0
+) {
+  let glide: ScrollGlide = { target: target, rate: rate }
+  componentSet(this: world.scrollGlides, entityId: root, data: glide)
+  if componentHas(this: world.scrollStates, entityId: root) {
+    componentMod(this: world.scrollStates, entityId: root).velocity = 0.0
+  }
+}
+
+# Stop the root's glide where it is (a glideStopped event), if it has one
+func cancelScrollGlide(world: mod UiWorld, root: view EntityId) {
+  if componentHas(this: world.scrollGlides, entityId: root) {
+    endScrollGlide(world: world, root: root, kind: ScrollEventKind.glideStopped)
+  }
+}
+
+# Is the root gliding?
+func scrollGliding(world: view UiWorld, root: view EntityId) ret Bool {
+  ret componentHas(this: world.scrollGlides, entityId: root)
+}
+
+# Did the root's glide land this frame (after updateScrollRoots)?
+func scrollGlideLanded(world: view UiWorld, root: view EntityId) ret Bool {
+  loop var i: Int = 0, i < eventCount(ScrollEvent, this: world.scrollEvents), ++i {
+    let event: ScrollEvent = eventAt(ScrollEvent, this: world.scrollEvents, i: i)
+    if event.root is root and event.kind is ScrollEventKind.glideLanded {
+      ret true
+    }
+  }
+  ret false
+}
+
+func endScrollGlide(world: mod UiWorld, root: view EntityId, kind: view ScrollEventKind) {
+  componentRemove(this: world.scrollGlides, entityId: root)
+  let event: ScrollEvent = { kind: kind, root: root }
+  eventSend(ScrollEvent, this: world.scrollEvents, value: own event)
+}
+
+# One frame of a glide from `position` within [floor, 0] (`floor` <= 0): the new position. Lands
+# (and ends the glide) within scrollGlideLandDistance of its target.
+func stepScrollGlide(
+  world: mod UiWorld
+  root: view EntityId
+  position: view Float
+  floor: view Float
+  step: view Float
+) ret Float {
+  var glide: ScrollGlide = { target: position }
+  if let stored: ScrollGlide = componentCopy(this: world.scrollGlides, entityId: root) {
+    glide = stored
+  }
+  let target: Float = Math.max(a: floor, b: Math.min(a: glide.target, b: 0.0))
+  var next: Float = position + (target - position) * (1.0 - Math.exp(x: -glide.rate * step))
+  next = Math.max(a: floor, b: Math.min(a: next, b: 0.0))
+  if Math.abs(value: target - next) < scrollGlideLandDistance {
+    endScrollGlide(world: world, root: root, kind: ScrollEventKind.glideLanded)
+    ret target
+  }
+  ret next
+}

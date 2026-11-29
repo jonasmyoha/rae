@@ -25,6 +25,9 @@
 #     it is at rest. Distances are points, through the input's touch target.
 #   * `updateScrollRoots` (ScrollRoots.rae) is that for every shown root, for a
 #     program with several; `scrollRootsSettling` goes with it.
+#   * `requestScrollGlide` (ScrollGlideStep.rae, ui/ScrollGlide) eases a root to a position over a
+#     few frames, in place of the momentum; a press or the wheel stops it, and its landing is a
+#     `glideLanded` in `UiWorld.scrollEvents`.
 #   * `ScrollRoot.anchor: end` (ui/ScrollAnchor): content that fits rests at
 #     the window's end (`ScrollRange.rest`, a positive position), and a root
 #     pinned to its end (`ScrollDrag.pinnedToEnd`) follows the floor as the

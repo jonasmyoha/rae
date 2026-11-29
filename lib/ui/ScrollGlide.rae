@@ -1,0 +1,26 @@
+# ScrollGlide: a scroll root moving to a position over a few frames instead of at once (taken by
+# ui/ScrollRootSystem's updateScrollRoots and updateScrollRoot; set with requestScrollGlide).
+open ecs/Entity
+
+# A glide of a root's ScrollState toward `target` (a position along its axis, kept in the root's
+# range): each frame closes the remaining distance by 1 - e^(-rate * deltaTime) and lands within
+# half
+# a point. A press or the wheel on the root stops it where it is. Runtime only, never authored.
+type ScrollGlide {
+  target: Float
+  # 15 a second lands a 500-point glide in under half a second
+  rate: Float = 15.0
+}
+
+# What a root's glide did this frame (UiWorld.scrollEvents)
+enum ScrollEventKind {
+  # at its target (an app may pulse the row it brought into view)
+  glideLanded
+  # a press or the wheel took the root first, or the glide was canceled
+  glideStopped
+}
+
+type ScrollEvent {
+  kind: ScrollEventKind
+  root: EntityId
+}

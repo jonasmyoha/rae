@@ -7,6 +7,7 @@ open ui/UiSystems
 open ui/ScrollDrag
 open ui/ListReorder
 open ui/ScrollToRow
+open ui/ScrollGlide
 open ui/PaintOnTop
 open ui/Dialog
 open ui/RadialGradientFill
@@ -192,6 +193,7 @@ type UiWorld {
   listReorders: ComponentTable(ListReorder)
   listReorderDrags: ComponentTable(ListReorderDrag)
   scrollToRows: ComponentTable(ScrollToRow)
+  scrollGlides: ComponentTable(ScrollGlide)
   paintOnTops: ComponentTable(PaintOnTop)
   dialogOptions: ComponentTable(DialogOptions)
   presentedPages: ComponentTable(PresentedPage)
@@ -335,6 +337,8 @@ type UiWorld {
   # resource: one node has the keys.
   keyFocus: KeyFocus
   listEvents: EventQueue(ListEvent)
+  # what the scroll roots' glides did this frame (ui/ScrollGlide), advanced by updateScrollRoots
+  scrollEvents: EventQueue(ScrollEvent)
   dividerEvents: EventQueue(DividerEvent)
 
   # #996: what the loader does with a scene it cannot fully apply (ui/ScenePolicy)
@@ -464,6 +468,7 @@ func createUiWorld() ret UiWorld {
     listReorders: ComponentTable.create(ListReorder)
     listReorderDrags: ComponentTable.create(ListReorderDrag)
     scrollToRows: ComponentTable.create(ScrollToRow)
+    scrollGlides: ComponentTable.create(ScrollGlide)
     paintOnTops: ComponentTable.create(PaintOnTop)
     dialogOptions: ComponentTable.create(DialogOptions)
     presentedPages: ComponentTable.create(PresentedPage)
@@ -523,6 +528,7 @@ func createUiWorld() ret UiWorld {
     dragEvents: createEventQueue(DragEvent)
     keyFocus: KeyFocus {}
     listEvents: createEventQueue(ListEvent)
+    scrollEvents: createEventQueue(ScrollEvent)
     dividerEvents: createEventQueue(DividerEvent)
     scenePolicy: createScenePolicy()
     sceneDiagnostics: createSceneDiagnostics()

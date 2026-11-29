@@ -716,6 +716,20 @@ frame before the list system (so the rows bound are the ones now in view);
 it reads the last layout, so a list not laid out yet keeps its request
 until it is. It returns true when a root moved (the frame must draw).
 
+### Gliding a scroll root to a position
+
+`requestScrollGlide(world:, root:, target:, rate: = 15.0)` (lib/ui/ScrollGlide,
+ui/ScrollRootSystem/ScrollGlideStep) moves a scroll root to a position over a few frames instead
+of at once: a jump button to the top (`target: 0.0`) or to a row. Each frame `updateScrollRoots`
+(or `updateScrollRoot`) closes the remaining distance by `1 - e^(-rate * deltaTime)`, keeps the
+position in the root's range (a target past it stops at the bound) and lands within half a point:
+500 points take 28 frames at 60 a second. The glide is a `ScrollGlide` on the root, in place of
+its momentum. A press on the root, its wheel, or `cancelScrollGlide` stops it where it is, and a
+new request takes the new target. What it did is in `world.scrollEvents` for the frame:
+`glideLanded` (the app may pulse the row it brought into view; `scrollGlideLanded(world:, root:)`
+asks) or `glideStopped`. `scrollGliding` says one is under way, and `scrollRootSettling` is true
+meanwhile, so an idle event loop keeps rendering. Case 1732.
+
 ## 16. `SafeArea`, and a band the host keeps for itself
 
 A node with `SafeArea` lays its content out inside the screen's safe area:
