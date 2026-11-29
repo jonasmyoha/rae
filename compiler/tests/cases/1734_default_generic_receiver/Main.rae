@@ -1,0 +1,59 @@
+# Default parameter values of generic functions (docs/default-parameters.md): a receiver call of a
+# generic function (`ints.sumFrom()` of `this: view List(T)`) gets its defaults, and a default
+# `= T.default()` is written out per call as the call's type: from its type argument, its receiver
+# or a variable argument (Int 0, String "", a struct's field defaults).
+type Point {
+  x: Int = 7
+  y: Int = 8
+}
+
+func sumFrom(T: type, this: view List(T), start: view Int = 100) ret Int {
+  ret start + this.length
+}
+
+func firstOr(T: type, items: view List(T), fallback: copy T = T.default()) ret T {
+  if let first: T = items.copyAt(index: 0) {
+    ret first
+  }
+  ret fallback
+}
+
+func pad(
+  T: type
+  this: view List(T)
+  filler: copy T = T.default()
+  count: view Int = 2
+) ret List(T) {
+  var out: List(T) = {}
+  loop let item: T in this {
+    out.add(value: item)
+  }
+  if count > 0 {
+    out.add(value: own filler)
+  }
+  ret out
+}
+
+func main() {
+  let ints: List(Int) = { 1, 2, 3 }
+  let words: List(String) = { "a" }
+  log("{ints.sumFrom()} {words.sumFrom(start: 0)} {ints.sumFrom(start: 1)}")
+  let noInts: List(Int) = {}
+  let noWords: List(String) = {}
+  let noPoints: List(Point) = {}
+  log(
+    "[{firstOr(Int, items: noInts)}] [{firstOr(String, items: noWords)}] [{firstOr(Int, items: ints)}] [{firstOr(
+      items: ints
+    )}]"
+  )
+  let point: Point = firstOr(Point, items: noPoints)
+  log("{point.x},{point.y}")
+  let padded: List(Int) = ints.pad()
+  let paddedWords: List(String) = words.pad(filler: "z", count: 1)
+  let paddedPoints: List(Point) = noPoints.pad(count: 1)
+  log(
+    "{padded.length} {padded.copyAtDefault(index: 3)} {paddedWords.copyAtDefault(index: 1)} {paddedPoints.copyAtDefault(
+      index: 0
+    ).y}"
+  )
+}

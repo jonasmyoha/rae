@@ -10,10 +10,36 @@
  * rewritten into a form without names (a constant becomes its value), so it means the same at
  * every call, whatever that call's scope holds. */
 
+/* Does the default name one of `generics` (`T.default()`, also inside a struct or list literal)? */
+static bool sema_default_names_type(const AstExpr* e, const AstIdentifierPart* generics) {
+    if (!e || !generics) return false;
+    switch (e->kind) {
+        case AST_EXPR_METHOD_CALL: {
+            const AstExpr* object = e->as.method_call.object;
+            if (!object || object->kind != AST_EXPR_IDENT || e->as.method_call.args
+                || !str_eq_cstr(e->as.method_call.method_name, "default"))
+                return false;
+            for (const AstIdentifierPart* gp = generics; gp; gp = gp->next)
+                if (str_eq(gp->text, object->as.ident)) return true;
+            return false;
+        }
+        case AST_EXPR_OBJECT:
+            for (const AstObjectField* f = e->as.object_literal.fields; f; f = f->next)
+                if (sema_default_names_type(f->value, generics)) return true;
+            return false;
+        case AST_EXPR_COLLECTION_LITERAL:
+            for (const AstCollectionElement* c = e->as.collection.elements; c; c = c->next)
+                if (sema_default_names_type(c->value, generics)) return true;
+            return false;
+        default:
+            return false;
+    }
+}
+
 /* The default, folded: the constants it names replaced by their values. NULL (with an error
  * already reported) when it is not a compile-time value. */
 static AstExpr* sema_default_fold(CompilerContext* ctx, AstModule* module, SymbolTable* symbols,
-                                  const AstExpr* e, int depth) {
+                                  const AstIdentifierPart* generics, const AstExpr* e, int depth) {
     if (!e || depth > 32) return NULL;
     AstExpr* copy = arena_alloc(ctx->ast_arena, sizeof(AstExpr));
     *copy = *e;
@@ -26,7 +52,7 @@ static AstExpr* sema_default_fold(CompilerContext* ctx, AstModule* module, Symbo
             if (!s) s = symbol_table_lookup(symbols, e->as.ident);
             if (!s || !s->decl || s->decl->kind != AST_DECL_GLOBAL_LET || !s->decl->as.let_decl.is_const)
                 return NULL;
-            return sema_default_fold(ctx, module, symbols, s->decl->as.let_decl.value, depth + 1);
+            return sema_default_fold(ctx, module, symbols, generics, s->decl->as.let_decl.value, depth + 1);
         }
         case AST_EXPR_MEMBER: {
             const AstExpr* object = e->as.member.object;
@@ -39,17 +65,17 @@ static AstExpr* sema_default_fold(CompilerContext* ctx, AstModule* module, Symbo
             }
             AstDecl* global = sema_find_module_global(module, object->as.ident, e->as.member.member);
             if (!global || global->kind != AST_DECL_GLOBAL_LET || !global->as.let_decl.is_const) return NULL;
-            return sema_default_fold(ctx, module, symbols, global->as.let_decl.value, depth + 1);
+            return sema_default_fold(ctx, module, symbols, generics, global->as.let_decl.value, depth + 1);
         }
         case AST_EXPR_UNARY:
         case AST_EXPR_BINARY: {
             if (e->kind == AST_EXPR_UNARY) {
                 if (e->as.unary.op != AST_UNARY_NEG && e->as.unary.op != AST_UNARY_NOT) return NULL;
-                copy->as.unary.operand = sema_default_fold(ctx, module, symbols, e->as.unary.operand, depth + 1);
+                copy->as.unary.operand = sema_default_fold(ctx, module, symbols, generics, e->as.unary.operand, depth + 1);
                 if (!copy->as.unary.operand) return NULL;
             } else {
-                copy->as.binary.lhs = sema_default_fold(ctx, module, symbols, e->as.binary.lhs, depth + 1);
-                copy->as.binary.rhs = sema_default_fold(ctx, module, symbols, e->as.binary.rhs, depth + 1);
+                copy->as.binary.lhs = sema_default_fold(ctx, module, symbols, generics, e->as.binary.lhs, depth + 1);
+                copy->as.binary.rhs = sema_default_fold(ctx, module, symbols, generics, e->as.binary.rhs, depth + 1);
                 if (!copy->as.binary.lhs || !copy->as.binary.rhs) return NULL;
             }
             ConstResult r = const_eval(symbols, copy);
@@ -68,7 +94,7 @@ static AstExpr* sema_default_fold(CompilerContext* ctx, AstModule* module, Symbo
             for (const AstObjectField* f = e->as.object_literal.fields; f; f = f->next) {
                 AstObjectField* field = arena_alloc(ctx->ast_arena, sizeof(AstObjectField));
                 *field = *f;
-                field->value = sema_default_fold(ctx, module, symbols, f->value, depth + 1);
+                field->value = sema_default_fold(ctx, module, symbols, generics, f->value, depth + 1);
                 if (!field->value) return NULL;
                 field->next = NULL;
                 *tail = field;
@@ -83,7 +109,7 @@ static AstExpr* sema_default_fold(CompilerContext* ctx, AstModule* module, Symbo
             for (const AstCollectionElement* c = e->as.collection.elements; c; c = c->next) {
                 AstCollectionElement* element = arena_alloc(ctx->ast_arena, sizeof(AstCollectionElement));
                 *element = *c;
-                element->value = sema_default_fold(ctx, module, symbols, c->value, depth + 1);
+                element->value = sema_default_fold(ctx, module, symbols, generics, c->value, depth + 1);
                 if (!element->value) return NULL;
                 element->next = NULL;
                 *tail = element;
@@ -92,6 +118,10 @@ static AstExpr* sema_default_fold(CompilerContext* ctx, AstModule* module, Symbo
             copy->as.collection.elements = head;
             return copy;
         }
+        case AST_EXPR_METHOD_CALL:
+            /* `T.default()` of the function's type parameter: written out per call (sema_fill_defaults) */
+            if (sema_default_names_type(e, generics)) return copy;
+            return NULL;
         default:
             return NULL;
     }
@@ -115,6 +145,9 @@ static bool sema_default_equal(const AstExpr* a, const AstExpr* b) {
                 && sema_default_equal(a->as.member.object, b->as.member.object);
         case AST_EXPR_UNARY:
             return a->as.unary.op == b->as.unary.op && sema_default_equal(a->as.unary.operand, b->as.unary.operand);
+        case AST_EXPR_METHOD_CALL:
+            return str_eq(a->as.method_call.method_name, b->as.method_call.method_name)
+                && sema_default_equal(a->as.method_call.object, b->as.method_call.object);
         case AST_EXPR_BINARY:
             return a->as.binary.op == b->as.binary.op && sema_default_equal(a->as.binary.lhs, b->as.binary.lhs)
                 && sema_default_equal(a->as.binary.rhs, b->as.binary.rhs);
@@ -148,6 +181,7 @@ static void sema_default_place(AstExpr* e, size_t line, size_t column) {
     e->column = column;
     switch (e->kind) {
         case AST_EXPR_MEMBER: sema_default_place(e->as.member.object, line, column); break;
+        case AST_EXPR_METHOD_CALL: sema_default_place(e->as.method_call.object, line, column); break;
         case AST_EXPR_UNARY: sema_default_place(e->as.unary.operand, line, column); break;
         case AST_EXPR_BINARY:
             sema_default_place(e->as.binary.lhs, line, column);
@@ -307,6 +341,52 @@ static bool sema_fill_defaults(CompilerContext* ctx, AstModule* module, SymbolTa
     }
     *tail = NULL;
     *args = head;
+    /* `T.default()`: T written out as this call's type, from its type arguments or its values */
+    const AstFuncDecl* fd = &chosen->as.func_decl;
+    bool names_type = false;
+    for (size_t i = 0; i < fill.count; i++)
+        if (sema_default_names_type(fill.params[i]->default_value, fd->generic_params)) names_type = true;
+    if (!names_type) return true;
+    TypeInfo* receiver = shape == SEMA_DEFAULT_RECEIVER ? (TypeInfo*)data : NULL;
+    /* (the arguments are not analyzed yet: a variable's type is its binding's, on a copy) */
+    AstCallArg* typed = NULL;
+    AstCallArg** typed_tail = &typed;
+    for (const AstCallArg* a = *args; a; a = a->next) {
+        AstCallArg* copy = arena_alloc(ctx->ast_arena, sizeof(AstCallArg));
+        *copy = *a;
+        copy->next = NULL;
+        if (a->value && a->value->kind == AST_EXPR_IDENT && !a->value->resolved_type) {
+            Symbol* bound = symbol_table_lookup(symbols, a->value->as.ident);
+            if (bound && bound->type && !bound->decl) {
+                AstExpr* value = arena_alloc(ctx->ast_arena, sizeof(AstExpr));
+                *value = *a->value;
+                value->resolved_type = bound->type;
+                copy->value = value;
+            }
+        }
+        *typed_tail = copy;
+        typed_tail = &copy->next;
+    }
+    AstTypeRef* types = sema_generic_types(ctx, module, symbols, (AstDecl*)chosen, receiver, typed, NULL, 0);
+    if (!types) {
+        char message[400];
+        snprintf(message, sizeof message,
+                 "the default of '%.*s' names a type parameter of '%.*s', which this call does not tell; give "
+                 "its type argument or the argument",
+                 (int)fill.params[0]->name.len, fill.params[0]->name.data, (int)name.len, name.data);
+        diag_error(sema_diag_file(module), (int)line, (int)column, message);
+        module->had_error = true;
+        return false;
+    }
+    AstCloner written = { ctx, fd->generic_params, types };
+    for (AstCallArg* a = *args; a; a = a->next) {
+        for (size_t i = 0; i < fill.count; i++) {
+            if (!str_eq(a->name, fill.params[i]->name) || !sema_default_names_type(fill.params[i]->default_value, fd->generic_params))
+                continue;
+            a->value = ast_clone_expr(&written, fill.params[i]->default_value);
+            sema_default_place(a->value, line, column);
+        }
+    }
     return true;
 }
 
@@ -328,13 +408,16 @@ static bool sema_default_module_candidate(CompilerContext* ctx, AstModule* modul
     return str_eq_cstr(*modname, last) || str_eq_cstr(*modname, decl->module_name);
 }
 
-/* `value.f(...)`: the non-generic functions whose first parameter is of the receiver's type */
+/* `value.f(...)`: the functions whose first parameter is of the receiver's type (a generic one's
+ * template, `List(T)` for any List) */
 static bool sema_default_receiver_candidate(CompilerContext* ctx, AstModule* module, SymbolTable* symbols,
                                             const AstDecl* decl, const void* data) {
     TypeInfo* receiver = (TypeInfo*)data;
     const AstFuncDecl* fd = &decl->as.func_decl;
-    if (fd->generic_params || !fd->params || !fd->params->type) return false;
+    if (!fd->params || !fd->params->type) return false;
     if (!sema_package_reaches(s_current_decl_origin, decl)) return false;
+    /* a generic one by its template's first parameter (`this: view List(T)` for a List(Int)) */
+    if (fd->generic_params) return sema_receiver_fits(decl, receiver);
     TypeInfo* first = sema_resolve_decl_type(ctx, module, symbols, decl, fd->params->type);
     if (first && first->kind == TYPE_REF) first = first->as.ref.base;
     return first && first == receiver;
@@ -375,7 +458,7 @@ static void sema_check_param_defaults(CompilerContext* ctx, AstModule* module, S
                 p->default_value = NULL;
                 continue;
             }
-            AstExpr* folded = sema_default_fold(ctx, module, symbols, written, 0);
+            AstExpr* folded = sema_default_fold(ctx, module, symbols, d->as.func_decl.generic_params, written, 0);
             if (!folded) {
                 snprintf(message, sizeof message,
                          "the default of parameter '%.*s' must be a compile-time value: a literal, 'none', an enum "

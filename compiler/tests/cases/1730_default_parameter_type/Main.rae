@@ -1,8 +1,17 @@
 # A default of the wrong type (docs/default-parameters.md), reported where it is written, even with
-# no call that leaves it out
+# no call that leaves it out; and a `T.default()` default where nothing in the call tells T
 func badType(value: view Int = "text") {
 }
 
 func main() {
   badType(value: 1)
+}
+
+func makeOne(T: type, value: copy T = T.default()) ret T {
+  ret value
+}
+
+func untold() {
+  # nothing tells T: the default cannot be written out
+  let unknown: Int = makeOne()
 }

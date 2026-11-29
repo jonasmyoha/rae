@@ -121,5 +121,5 @@ func loadTextures(canvas: mod Gpu2dCanvas, prefix: view String) ret Int {
 
 ## Decision
 
-Approved on 2026-11-29 and built in 0.4.189 (`docs/default-parameters.md`). A generic parameter's
-default does not take `T.default()` yet.
+Approved on 2026-11-29 and built in 0.4.189 (`docs/default-parameters.md`); `T.default()` and
+generic receivers since 0.4.193.

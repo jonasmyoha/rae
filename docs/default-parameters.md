@@ -49,12 +49,20 @@ load(prefix: "match.", facesOnly: true)
 - So the resolvers, the generic instances and the C backend only see full calls; nothing after
   sema knows about defaults.
 
+## Generic functions
+
+- A default may name the function's type parameter as `= T.default()`, alone or inside a struct or
+  list literal: `func firstOr(T: type, items: view List(T), fallback: copy T = T.default())`. When a
+  call leaves it out, `T` is written out as the call's type: from its type argument
+  (`firstOr(Int, items: x)`), its receiver (`ints.pad()` of `this: view List(T)`), or a variable
+  argument (`firstOr(items: ints)`). A call where none of these tells `T` (`makeOne()`) is an error
+  asking for the type argument or the argument; the type the result goes to is not used.
+- `value.f(...)` of a generic function fills its defaults too: a generic function is a candidate
+  when its first parameter fits the receiver (`this: view List(T)` for any List, a bare `T` for
+  anything), as for the call's instance.
+
 ## Not covered yet
 
-- A generic function's default may not name its type parameter (`= T.default()`); a literal or a
-  constant works.
-- `value.f(...)` of a generic function (a receiver of a `List(T)` parameter) is not filled: call it
-  as `f(T, this: value)` or give the argument.
 - The 223 forwarders in `lib/` that are only a default (`sunDirForHour` calling
   `sunDirForHourAt`, ...) are still separate functions; merging them is a queued cleanup, one area
   at a time.
@@ -64,4 +72,7 @@ load(prefix: "match.", facesOnly: true)
 - `compiler/tests/cases/1728_default_parameters`: plain, receiver, module-qualified and generic
   calls; every kind of default; a call-site local named like the default's constant.
 - `1729_default_parameter_errors`: a `mod` default, a call as a default, an overlapping overload.
-- `1730_default_parameter_type`: a default of the wrong type, reported at the declaration.
+- `1730_default_parameter_type`: a default of the wrong type, reported at the declaration, and a
+  `T.default()` that nothing in the call tells.
+- `1734_default_generic_receiver`: receiver calls of generic functions, and `T.default()` written
+  out from a type argument, a receiver and a variable argument.

@@ -8888,6 +8888,9 @@ static bool sema_yields_to_method(SymbolTable* symbols, const AstDecl* decl, con
 
 /* Set once a function of the program has a default parameter (sema_defaults.inc) */
 static bool s_any_param_defaults = false;
+static bool sema_receiver_fits(const AstDecl* d, TypeInfo* receiver);
+static AstTypeRef* sema_generic_types(CompilerContext* ctx, AstModule* module, SymbolTable* symbols, AstDecl* decl,
+                                      TypeInfo* receiver, const AstCallArg* args, AstTypeRef* written, int depth);
 #include "sema_defaults.inc"
 
 static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, SymbolTable* symbols, AstExpr* expr, bool is_value_pos) {

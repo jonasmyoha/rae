@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.193, 2026-11-29: defaults of generic functions
+
+- A generic function's default may be `= T.default()`: a call that leaves it out gets `T` written out as its
+  type, from its type argument, its receiver or a variable argument. A receiver call of a generic function
+  (`ints.sumFrom()` of `this: view List(T)`) gets its defaults filled too (docs/default-parameters.md
+  "Generic functions", cases 1730 and 1734).
+
 ## 0.4.192, 2026-11-29: a module-qualified call of a generic function
 
 - `Shapes.countPlus(Int, items: items, start: 0)`, a generic function called through its module with its type
