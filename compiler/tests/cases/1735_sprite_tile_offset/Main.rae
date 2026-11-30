@@ -1,0 +1,121 @@
+# A tiled Sprite's tile offset (Sprite.tileOffset, docs/ui-scene-format.md section 62): the tiled
+# draw's uv window starts where the moved pattern's first tile begins (a whole tile is the same as
+# none; the shader wraps the uv), the scene field is read, the offset in design units is a shift
+# in tiles (the node's size over tileScale), and a linear BackgroundPan moves the offset steadily,
+# wrapped by the tile, without moving the node.
+import Math
+open gpu/GpuIds
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+open ui/Components
+open ui/Ecs
+open ui/Scene
+open ui/SceneLoader
+open ui/UiSystems
+open ui/LayoutSystem
+open ui/Transform
+open ui/AnimationSystem
+open ui/RenderSystem
+open ecs/ComponentTable
+open ecs/Entity
+
+func rounded(value: view Float) ret Float {
+  ret Math.round(x: value * 1000.0) / 1000.0
+}
+
+# The uv window (uImg[3]) of a 2 x 2-tiled draw moved by `shift` tiles across and half that down
+func window(shift: view Float) {
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  canvas.images.add(
+    value: Gpu2dImage {
+      texture: noTextureId()
+      textureView: noTextureViewId()
+      width: 64
+      height: 64
+    }
+  )
+  canvasRegisterImageKey(canvas: canvas, key: "pattern", handle: 1)
+  canvasDrawImageKeyTiled(
+    canvas: canvas
+    key: "pattern"
+    x: 0.0
+    y: 0.0
+    w: 128.0
+    h: 128.0
+    radius: 0.0
+    tint: 0xFFFFFFFF
+    tileX: 2.0
+    tileY: 2.0
+    shiftX: shift
+    shiftY: shift / 2.0
+  )
+  let u0: Float = canvas.imageCommands.copyAtDefault(index: 12)
+  let v0: Float = canvas.imageCommands.copyAtDefault(index: 13)
+  let across: Float = canvas.imageCommands.copyAtDefault(index: 14)
+  log(
+    "shift {shift}: uv from ({rounded(value: u0)}, {rounded(value: v0)}), {rounded(value: across)} tiles across, tiled {canvas.imageCommands.copyAtDefault(
+      index: 10
+    )}"
+  )
+}
+
+func sceneText() ret String {
+  ret "\{\"type\":\"Scene\",\"version\":2,\"sceneId\":\"menu\",\"root\":\"Menu\",\"nodes\":\{\"Menu\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":400,\"h\":400\},\"Children\":[\"Pattern\",\"Drift\"]\},\"Pattern\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":200,\"h\":100\},\"Sprite\":\{\"textureKey\":\"pattern\",\"tileScale\":\{\"x\":2,\"y\":1\},\"tileOffset\":\{\"x\":25,\"y\":-10\}\}\},\"Drift\":\{\"Rect\":\{\"x\":0,\"y\":100,\"w\":200,\"h\":100\},\"Sprite\":\{\"textureKey\":\"pattern\",\"tileScale\":\{\"x\":2,\"y\":2\}\},\"BackgroundPan\":\{\"speedX\":30,\"speedY\":-20,\"linear\":true\}\}\}\}"
+}
+
+func nodeOf(world: view UiWorld, nodeId: view String) ret EntityId {
+  if let index: Int = world.nodeIds.get(k: nodeId) {
+    ret nodeEntityId(world: world, index: index)
+  }
+  ret noEntity()
+}
+
+func main() {
+  window(shift: 0.0)
+  window(shift: 0.25)
+  window(shift: 1.0)
+  window(shift: -0.25)
+  window(shift: 2.75)
+  let scene: Scene = parseScene(source: sceneText())
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  world.layoutW = 400.0
+  world.layoutH = 400.0
+  let root: EntityId = loadScene(world: world, uiSystems: uiSystems, scene: scene)
+  layoutSystem(world: world, uiSystems: uiSystems)
+  let pattern: view Sprite = componentView(
+    this: world.sprites
+    entityId: nodeOf(world: world, nodeId: "Pattern")
+  )
+  # a tile of Pattern is 100 x 100: 25 across is a quarter tile, -10 down a tenth
+  log("Pattern: tileOffset ({pattern.tileOffset.x}, {pattern.tileOffset.y}), {rounded(value: spriteTileShift(
+    offset: pattern.tileOffset.x
+    tiles: pattern.tileScale.x
+    drawn: 200.0
+    scale: 1.0
+  ))} x {rounded(value: spriteTileShift(
+    offset: pattern.tileOffset.y
+    tiles: pattern.tileScale.y
+    drawn: 100.0
+    scale: 1.0
+  ))} tiles; drawn at 0.5 scale the same {rounded(value: spriteTileShift(
+    offset: pattern.tileOffset.x
+    tiles: pattern.tileScale.x
+    drawn: 100.0
+    scale: 0.5
+  ))}")
+  # Drift's tile is 100 x 50: 30 a second across and -20 down, wrapped into the tile
+  let drift: EntityId = nodeOf(world: world, nodeId: "Drift")
+  loop let time: Float in List(Float) { 0.0, 1.0, 3.0, 4.0 } {
+    let moving: Bool = backgroundPanSystem(world: world, uiSystems: uiSystems, time: time)
+    let offset: Vec2 = componentView(this: world.sprites, entityId: drift).tileOffset
+    var nodeMoved: Bool = false
+    if componentHas(this: uiSystems.transform2d.runtimeOffsets, entityId: drift) {
+      let delta: Vec2 = componentView(this: uiSystems.transform2d.runtimeOffsets, entityId: drift).delta
+      nodeMoved = delta.x is not 0.0 or delta.y is not 0.0
+    }
+    log(
+      "Drift at {time} s: tileOffset ({rounded(value: offset.x)}, {rounded(value: offset.y)}), the node moved {nodeMoved}, animating {moving}"
+    )
+  }
+}

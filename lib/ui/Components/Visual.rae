@@ -31,6 +31,10 @@ type Sprite {
   tintSlot: String
   scaleMode: ScaleMode
   tileScale: Vec2 = Vec2 { x: 1.0, y: 1.0 }
+  # The tiled pattern moved inside the node's box by this many design units (+x right, +y down),
+  # wrapped by the tile (the node's size over tileScale): a whole tile is the same as none. A
+  # sprite with an offset is drawn tiled even at tileScale 1 (one tile, the image over the box).
+  tileOffset: Vec2 = Vec2 { x: 0.0, y: 0.0 }
   nineSlice: Insets
   hasNineSlice: Bool
   # a nine-slice's borders are drawn this many design units a source pixel, before the shrink to

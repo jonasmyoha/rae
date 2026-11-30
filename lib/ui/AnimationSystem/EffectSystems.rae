@@ -210,12 +210,31 @@ func wobbleFxSystem(world: mod UiWorld, uiSystems: mod UiSystems, time: view Flo
 }
 
 # BackgroundPan: a slow sine drift of the runtime offset — `amplitude` design
-# units at `speed` radians per second, per axis.
+# units at `speed` radians per second, per axis; or with `linear` a steady pan of the node's
+# tiled Sprite (its tileOffset, `speed` design units a second, wrapped by the tile).
 func backgroundPanSystem(world: mod UiWorld, uiSystems: mod UiSystems, time: view Float) ret Bool {
   let count: Int = componentCount(this: world.backgroundPans)
   loop var i: Int = 0, i < count, ++i {
     let entityId: EntityId = componentEntityAt(this: world.backgroundPans, i: i)
     let pan: view BackgroundPan = queryViewAt(table: world.backgroundPans, denseIndex: i)
+    if pan.linear {
+      if componentHas(this: world.sprites, entityId: entityId) {
+        var size: Vec2 = { x: 0.0, y: 0.0 }
+        if componentHas(this: uiSystems.layout.computedRects, entityId: entityId) {
+          size = componentView(this: uiSystems.layout.computedRects, entityId: entityId).size
+        }
+        let tiles: Vec2 = componentView(this: world.sprites, entityId: entityId).tileScale
+        let offset: Vec2 = {
+          x: panWrapped(value: pan.speedX * time, tile: tileLength(size: size.x, tiles: tiles.x))
+          y: panWrapped(value: pan.speedY * time, tile: tileLength(size: size.y, tiles: tiles.y))
+        }
+        let current: Vec2 = componentView(this: world.sprites, entityId: entityId).tileOffset
+        if current.x is not offset.x or current.y is not offset.y {
+          componentMod(this: world.sprites, entityId: entityId).tileOffset = offset
+        }
+      }
+      continue
+    }
     setRuntimeOffset(
       world: world
       uiSystems: uiSystems
@@ -225,6 +244,22 @@ func backgroundPanSystem(world: mod UiWorld, uiSystems: mod UiSystems, time: vie
     )
   }
   ret count > 0
+}
+
+# A tile's length along an axis: the node's size over its tile count (0 when not laid out yet)
+func tileLength(size: view Float, tiles: view Float) ret Float {
+  if size <= 0.0 or tiles <= 0.0 {
+    ret 0.0
+  }
+  ret size / tiles
+}
+
+# `value` wrapped into [0, tile) (as it is when there is no tile length yet)
+func panWrapped(value: view Float, tile: view Float) ret Float {
+  if tile <= 0.0 {
+    ret value
+  }
+  ret value - Math.floor(x: value / tile) * tile
 }
 
 func childrenOf(world: view UiWorld, entityId: view EntityId) ret List(EntityId) {

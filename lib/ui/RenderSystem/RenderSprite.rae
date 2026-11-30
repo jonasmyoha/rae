@@ -206,7 +206,7 @@ func paintSpriteG(
         borderScale: sp.nineSliceScale
         tint: g2dColor(color: tint)
       )
-    } else if sp.tileScale.x is not 1.0 or sp.tileScale.y is not 1.0 {
+    } else if sp.tileScale.x is not 1.0 or sp.tileScale.y is not 1.0 or sp.tileOffset.x is not 0.0 or sp.tileOffset.y is not 0.0 {
       Gpu2d.drawImageKeyTiled(
         canvas: canvas
         key: sp.textureKey
@@ -218,6 +218,18 @@ func paintSpriteG(
         tint: g2dColor(color: tint)
         tileX: sp.tileScale.x
         tileY: sp.tileScale.y
+        shiftX: spriteTileShift(
+          offset: sp.tileOffset.x
+          tiles: sp.tileScale.x
+          drawn: imageW
+          scale: wt.scale.x
+        )
+        shiftY: spriteTileShift(
+          offset: sp.tileOffset.y
+          tiles: sp.tileScale.y
+          drawn: imageH
+          scale: wt.scale.y
+        )
       )
     } else {
       # fitted in the node's own box, then scaled with it: under scaleX 0.5 a square Fit
@@ -258,4 +270,18 @@ func paintSpriteG(
     radius: fallbackRadius * hoverMul
     color: g2dColor(color: fallback)
   )
+}
+
+# A tile offset in the node's design units as tiles: a tile is the node's size over `tiles`, and the
+# node's size is the drawn size over its world scale
+func spriteTileShift(
+  offset: view Float
+  tiles: view Float
+  drawn: view Float
+  scale: view Float
+) ret Float {
+  if offset is 0.0 or tiles <= 0.0 or drawn <= 0.0 or scale is 0.0 {
+    ret 0.0
+  }
+  ret offset * tiles / (drawn / scale)
 }

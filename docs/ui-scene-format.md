@@ -2065,3 +2065,36 @@ rows). Each one is placed as its row would sit: the list's width, `itemHeight` h
 `listPlaceholder<n>.<index>`. `listViewPlaceholderRoots(world:, uiSystems:, list:)` returns them
 in order, and each root's `ListPlaceholder.index` is its row (0 at the top), so an app can stagger a
 pulse over them. They all go when the rows come. Case 1731.
+
+## 62. `Sprite.tileOffset`: a tiled pattern that pans
+
+A tiled `Sprite` (`tileScale`) can move its pattern inside the node's box with `"tileOffset"`, in
+the node's design units (+x right, +y down), as a pan:
+
+```json
+"Background": { "Rect": { "w": 400, "h": 800 },
+                "Sprite": { "textureKey": "menuPattern", "tileScale": { "x": 2, "y": 4 },
+                            "tileOffset": { "x": 25, "y": 0 } } }
+```
+
+A tile is the node's size over `tileScale` (here 200 x 200), and the offset wraps by it: a whole
+tile reads as none, so a pan can grow without limit. A sprite with an offset is drawn tiled even at
+`tileScale` 1 (one tile, the image stretched over the box). The draw is one image quad whose uv
+window starts where the moved pattern's first tile begins (`canvasDrawImageKeyTiled`'s `shiftX` /
+`shiftY`, in tiles); the image shader wraps the uv, so the pattern has no seam. Case 1735 has the
+numbers, `checks/gpu2dTileOffset` the pixels.
+
+**A steady pan: `BackgroundPan` with `"linear": true`.** `BackgroundPan` is by default a sine drift
+of the node's runtime offset (`amplitudeX/Y` design units at `speedX/Y` radians a second). With
+`linear` it pans the node's tiled Sprite instead: each frame its `tileOffset` is `speed` design
+units a second times the time, per axis, wrapped by the tile, and the node itself does not move
+(the amplitudes are not used). So a menu background that scrolls its pattern is one node:
+
+```json
+"Background": { "Sprite": { "textureKey": "menuPattern", "tileScale": { "x": 2, "y": 4 } },
+                "BackgroundPan": { "speedX": 12, "speedY": 6, "linear": true } }
+```
+
+`backgroundPanSystem` (ui/AnimationSystem) runs it, as it runs the drift; it reports that it is
+animating, so an idle loop keeps rendering.
+

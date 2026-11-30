@@ -2,11 +2,16 @@
 
 # Effects / motion (declared so .raescene can carry them; runtime
 # systems for these arrive in later phases).
+# A background's drift. By default a sine drift of the node's runtime offset: `amplitude` design
+# units at `speed` radians a second, per axis. With `linear`, a steady pan of the node's tiled
+# Sprite instead: its `tileOffset` moves `speed` design units a second, per axis, wrapped by the
+# tile, and the node itself stays (the amplitudes are not used).
 type BackgroundPan {
   speedX: Float
   speedY: Float
   amplitudeX: Float
   amplitudeY: Float
+  linear: Bool = false
 }
 
 type Carousel {

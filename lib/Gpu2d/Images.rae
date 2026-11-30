@@ -187,7 +187,8 @@ func drawImageKeyNineSlice(
   )
 }
 
-# Tiled (#1003): the image repeats tileX x tileY times across the rect.
+# Tiled (#1003): the image repeats tileX x tileY times across the rect, the pattern moved by
+# shiftX x shiftY tiles (wrapped).
 func drawImageKeyTiled(
   canvas: mod Gpu2dCanvas
   key: view String
@@ -199,6 +200,8 @@ func drawImageKeyTiled(
   tint: copy Int
   tileX: copy Float
   tileY: copy Float
+  shiftX: copy Float = 0.0
+  shiftY: copy Float = 0.0
 ) {
   canvasDrawImageKeyTiled(
     canvas: canvas
@@ -211,6 +214,8 @@ func drawImageKeyTiled(
     tint: tint
     tileX: tileX
     tileY: tileY
+    shiftX: shiftX
+    shiftY: shiftY
   )
 }
 

@@ -309,7 +309,8 @@ func canvasDrawImageKeyNineSlice(
   }
 }
 
-# Tiled (#1003): the image repeats `tileX` x `tileY` times across the rect.
+# Tiled (#1003): the image repeats `tileX` x `tileY` times across the rect, the pattern moved by
+# `shiftX` x `shiftY` tiles (+x right, +y down; wrapped, so a whole tile is the same as none).
 func canvasDrawImageKeyTiled(
   canvas: mod Gpu2dCanvas
   key: view String
@@ -321,11 +322,16 @@ func canvasDrawImageKeyTiled(
   tint: copy Int
   tileX: copy Float
   tileY: copy Float
+  shiftX: copy Float = 0.0
+  shiftY: copy Float = 0.0
 ) {
   let handle: Int = canvasImageHandleForKey(canvas: canvas, key: key)
   if handle <= 0 {
     ret
   }
+  # the uv window starts where the shifted pattern's first tile begins (the shader wraps it)
+  let u0: Float = Math.floor(x: shiftX) - shiftX
+  let v0: Float = Math.floor(x: shiftY) - shiftY
   queueImage(
     canvas: canvas
     x: x
@@ -335,10 +341,10 @@ func canvasDrawImageKeyTiled(
     radius: radius
     handle: handle
     tint: tint
-    u0: 0.0
-    v0: 0.0
-    u1: Math.max(a: tileX, b: 0.01)
-    v1: Math.max(a: tileY, b: 0.01)
+    u0: u0
+    v0: v0
+    u1: u0 + Math.max(a: tileX, b: 0.01)
+    v1: v0 + Math.max(a: tileY, b: 0.01)
     tiled: true
   )
 }

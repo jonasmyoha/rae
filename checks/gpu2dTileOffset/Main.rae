@@ -1,0 +1,275 @@
+# Hardware check of a tiled image's tile offset (Gpu2dCanvasImage canvasDrawImageKeyTiled's shift,
+# what Sprite.tileOffset draws with): a 32 x 32 image of four colored quarters (red, green, blue,
+# white) tiled 2 x 2 over a 128 x 128 box (a tile 64 x 64), drawn at offsets 0, a quarter tile, a
+# whole tile and minus a quarter tile, across and down. Read back from a 512 x 320 slot (a design
+# unit is a pixel): at 16 points of each tile, inside the quarters' cells, the color is the one
+# the pattern moved by the offset (wrapped by the tile) has there; a whole tile reads as none.
+# Exit code 0 = passed.
+import Gpu2d
+import Math
+open webgpu/Context
+open webgpu/WebgpuEnums
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuReadback
+open gpu/GpuRenderTransfer
+open Gpu2dCanvas
+open Gpu2dCanvasCache
+open Gpu2dCanvasImage
+
+const slotWidth: Int = 512
+
+const slotHeight: Int = 320
+
+const checkWaitTries: Int = 1000
+
+const imageSide: Int = 32
+
+const boxLeft: Float = 40.0
+
+const boxTop: Float = 30.0
+
+const boxSide: Float = 128.0
+
+const tileSide: Float = 64.0
+
+func checkWaitForGpu() {
+  unsafe {
+    webgpuPoll(wait: 1)
+  }
+}
+
+func byteAt(bytes: view List(UInt8), index: view Int) ret Int {
+  if let value: UInt8 = bytes.copyAt(index: index) {
+    ret value as Int
+  }
+  ret -1
+}
+
+func readTexture(
+  resources: mod GpuResources
+  texture: view TextureId
+  rowBytes: view Int
+  height: view Int
+) ret opt List(UInt8) {
+  let size: Int = rowBytes * height
+  if let buffer: BufferId = createBuffer(
+    resources: resources
+    size: size
+    usage: WGPUBufferUsage_MapRead + WGPUBufferUsage_CopyDst
+  ) {
+    if var recording: Recording = beginRecording(resources: resources) {
+      if not recordCopyTextureToBuffer(
+        recording: recording
+        resources: resources
+        texture: texture
+        buffer: buffer
+        bytesPerRow: rowBytes
+      ) {
+        log("FAIL: texture copy refused")
+        ret none
+      }
+      if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+        var status: Int = 0
+        loop var tries: Int = 0, status is 0 and tries < checkWaitTries, ++tries {
+          status = pollSubmission(resources: resources, id: submission)
+          if status is 0 {
+            checkWaitForGpu()
+          }
+        }
+        retireSubmission(resources: resources, id: submission)
+        if let read: ReadbackId = startReadback(
+          resources: resources
+          buffer: buffer
+          offset: 0
+          size: size
+        ) {
+          var done: Int = 0
+          loop var tries: Int = 0, done is 0 and tries < checkWaitTries, ++tries {
+            done = pollReadback(resources: resources, id: read)
+            if done is 0 {
+              checkWaitForGpu()
+            }
+          }
+          var bytes: List(UInt8) = List.create(UInt8, cap: size)
+          loop var i: Int = 0, i < size, ++i {
+            bytes.add(value: 0)
+          }
+          let copied: Bool = copyReadback(resources: resources, id: read, destination: bytes)
+          retireReadback(resources: resources, id: read)
+          let retired: Bool = retireBuffer(resources: resources, id: buffer)
+          if copied {
+            ret bytes
+          }
+        }
+      }
+    }
+  }
+  log("FAIL: readback")
+  ret none
+}
+
+# The pattern's color at a point of the image (0..1 across and down): its quarter's, 0xAARRGGBB
+func quarterColor(u: view Float, v: view Float) ret Int {
+  if v < 0.5 {
+    if u < 0.5 {
+      ret 0xFFFF0000
+    }
+    ret 0xFF00FF00
+  }
+  if u < 0.5 {
+    ret 0xFF0000FF
+  }
+  ret 0xFFFFFFFF
+}
+
+func drawOffset(canvas: mod Gpu2dCanvas, offset: view Float, key: view Int) ret Int {
+  let slot: Int = canvasCacheBegin(
+    canvas: canvas
+    key: key
+    width: slotWidth
+    height: slotHeight
+  )
+  Gpu2d.drawRect(
+    canvas: canvas
+    x: 0.0
+    y: 0.0
+    w: slotWidth.toFloat()
+    h: slotHeight.toFloat()
+    color: 0xFF000000
+  )
+  canvasDrawImageKeyTiled(
+    canvas: canvas
+    key: "quarters"
+    x: boxLeft
+    y: boxTop
+    w: boxSide
+    h: boxSide
+    radius: 0.0
+    tint: 0xFFFFFFFF
+    tileX: 2.0
+    tileY: 2.0
+    shiftX: offset / tileSide
+    shiftY: offset / tileSide
+  )
+  canvasCacheEnd(canvas: canvas)
+  ret slot
+}
+
+# Each sampled point reads the moved pattern's color there (each channel within 8 steps)
+func checkOffset(canvas: mod Gpu2dCanvas, offset: view Float, slot: view Int) ret Bool {
+  let rowBytes: Int = slotWidth * 4
+  if let resources: mod GpuResources = canvas.gpuResources {
+    if let bytes: List(UInt8) = readTexture(
+      resources: resources
+      texture: canvasCacheTexture(canvas: canvas, slot: slot)
+      rowBytes: rowBytes
+      height: slotHeight
+    ) {
+      var checked: Int = 0
+      var wrong: Int = 0
+      # the centers of the 8 x 8 cells of 16 design units: 8 away from every quarter's edge at
+      # offsets of whole quarters
+      loop var row: Int = 0, row < 8, ++row {
+        loop var column: Int = 0, column < 8, ++column {
+          let localX: Float = column.toFloat() * 16.0 + 8.0
+          let localY: Float = row.toFloat() * 16.0 + 8.0
+          let tileU: Float = localX - offset - Math.floor(x: (localX - offset) / tileSide) * tileSide
+          let tileV: Float = localY - offset - Math.floor(x: (localY - offset) / tileSide) * tileSide
+          let want: Int = quarterColor(u: tileU / tileSide, v: tileV / tileSide)
+          let pixelX: Int = (boxLeft + localX).toInt()
+          let pixelY: Int = (boxTop + localY).toInt()
+          let at: Int = pixelY * rowBytes + pixelX * 4
+          let red: Int = byteAt(bytes: bytes, index: at)
+          let green: Int = byteAt(bytes: bytes, index: at + 1)
+          let blue: Int = byteAt(bytes: bytes, index: at + 2)
+          let wantRed: Int = (want shr 16) bitand 255
+          let wantGreen: Int = (want shr 8) bitand 255
+          let wantBlue: Int = want bitand 255
+          checked = checked + 1
+          if Math.abs(value: (red - wantRed).toFloat()) > 8.0 or Math.abs(
+            value: (green - wantGreen).toFloat()
+          ) > 8.0 or Math.abs(value: (blue - wantBlue).toFloat()) > 8.0 {
+            wrong = wrong + 1
+            if wrong <= 3 {
+              log(
+                "  offset {offset}: at ({localX}, {localY}) read {red},{green},{blue}, the moved pattern has {wantRed},{wantGreen},{wantBlue}"
+              )
+            }
+          }
+        }
+      }
+      log("offset {offset}: {checked} points, {wrong} not the moved pattern's color")
+      ret checked > 0 and wrong is 0
+    }
+  }
+  ret false
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 800, height: 600, title: "2D tile offset check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  var handle: Int = 0
+  unsafe {
+    let pixels: Buffer(Int) = rae_ext_rae_buf_alloc(
+      size: imageSide * imageSide
+      elemSize: sizeof(Int)
+    )
+    loop var y: Int = 0, y < imageSide, ++y {
+      loop var x: Int = 0, x < imageSide, ++x {
+        let color: Int = quarterColor(
+          u: (x.toFloat() + 0.5) / imageSide.toFloat()
+          v: (y.toFloat() + 0.5) / imageSide.toFloat()
+        )
+        rae_ext_rae_buf_set(buf: pixels, index: y * imageSide + x, value: color)
+      }
+    }
+    handle = canvasRegisterImageRgba(
+      canvas: canvas
+      pixels: pixels
+      width: imageSide
+      height: imageSide
+    )
+    rae_ext_rae_buf_free(buf: pixels)
+  }
+  canvasRegisterImageKey(canvas: canvas, key: "quarters", handle: handle)
+  let offsets: List(Float) = { 0.0, 16.0, 64.0, -16.0 }
+  var slots: List(Int) = {}
+  var frames: Int = 0
+  # a few frames, so a drawable is there; the last one is the one read back
+  loop not Gpu2d.pollClose() and frames < 3 {
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+      a: 1.0
+    )
+    slots.clear()
+    loop var i: Int = 0, i < offsets.length, ++i {
+      slots.add(
+        value: drawOffset(canvas: canvas, offset: offsets.copyAtDefault(index: i), key: 70 + i)
+      )
+    }
+    Gpu2d.endFrame(canvas: canvas)
+    frames = frames + 1
+  }
+  var passed: Bool = handle > 0
+  loop var i: Int = 0, i < offsets.length, ++i {
+    if not checkOffset(
+      canvas: canvas
+      offset: offsets.copyAtDefault(index: i)
+      slot: slots.copyAtDefault(index: i)
+    ) {
+      passed = false
+    }
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if not passed {
+    log("FAIL: a tiled image's offset did not move its pattern")
+    ret 1
+  }
+  log("TILE OFFSET OK: the pattern moves by the offset, wrapped by the tile")
+  ret 0
+}

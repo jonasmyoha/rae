@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.201, 2026-11-30: a tiled sprite's pattern pans
+
+- `Sprite.tileOffset` (design units, wrapped by the tile) moves a tiled sprite's pattern inside its box, drawn
+  as one quad whose uv window is shifted (`canvasDrawImageKeyTiled` / `Gpu2d.drawImageKeyTiled` take `shiftX`,
+  `shiftY` in tiles). `BackgroundPan` with `linear: true` pans it steadily (`speed` design units a second)
+  instead of drifting the node (docs/ui-scene-format.md section 62, case 1735, checks/gpu2dTileOffset).
+
 ## 0.4.200, 2026-11-29: lib's forwarders that were only a default, merged (ui and image drawing)
 
 - `loadScene` takes `pageId: = ""` (was `loadSceneIntoPage`), `uiPointInEntity` and `uiHitTest` take
