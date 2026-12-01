@@ -61,6 +61,8 @@ type FramePacer {
   lastAcquireSeconds: Float64 = 0.0
   lastPresentSeconds: Float64 = 0.0
   lastWaitSeconds: Float64 = 0.0
+  # the wait that holds the frame rate cap (Gpu2d.setMaxFrameRate): idle time, not the GPU's
+  lastCapWaitSeconds: Float64 = 0.0
   frameStart: Float64  # when the previous pace returned: this frame's start
   presentStart: Float64  # when this frame's present began (notePresentStart)
   timedFrames: Int
@@ -70,12 +72,13 @@ type FramePacer {
   acquireThisFrame: Float64
   acquireStartedAt: Float64
   waitSeconds: Float64  # in paceFrame, waiting for the GPU
+  capWaitSeconds: Float64 = 0.0  # in paceFrame, holding the frame rate cap
   cPipelines: CPipelineWatch  # a C pipeline created mid-game is logged (render-perf-13)
   # the frame's marks and pacing in the event recorder (gpu/FramePacing)
   pacing: FramePacing = FramePacing {}
   # the failed work and the wait's limit (gpu/GpuFault)
   fault: GpuFault = {}
-  # When the last frame left the pacer (nowNs), for the frame rate cap (Gpu2d.setMaxFrameRate)
+  # The frame rate cap's last deadline (nowNs; Gpu2d.setMaxFrameRate)
   lastCapNs: Int = 0
 }
 
@@ -99,8 +102,10 @@ func webgpuWaitSubmission(index: UInt64) unsafe extern("rae_wgpu_wait_submission
 # The rate the pacer holds (Gpu2d.setMaxFrameRate's cap where nothing else holds it; 0: none)
 func nativeFrameRateCap() unsafe extern("rae_ext_Gpu2d_frameRateCap") ret Int
 
-# The frame rate cap: a frame leaves the pacer at least 1 / cap after the one before (a cap below
-# the screen's rate, with no display link holding it)
+# The frame rate cap (a cap below the screen's rate, with no display link holding it): frames leave
+# the pacer on a fixed schedule of 1 / cap, each deadline one period after the last, so the wait's
+# own lateness does not add up and drift against the screen's refresh. A frame later than a whole
+# period starts the schedule again from now.
 func holdFrameRateCap(pacer: mod FramePacer) {
   var cap: Int = 0
   unsafe {
@@ -110,10 +115,17 @@ func holdFrameRateCap(pacer: mod FramePacer) {
     pacer.lastCapNs = 0
     ret
   }
-  if pacer.lastCapNs > 0 {
-    Time.waitUntil(deadlineNs: pacer.lastCapNs + 1000000000 / cap)
+  let period: Int = 1000000000 / cap
+  let now: Int = nowNs()
+  if pacer.lastCapNs <= 0 or now - pacer.lastCapNs > 2 * period {
+    pacer.lastCapNs = now
+    ret
   }
-  pacer.lastCapNs = nowNs()
+  let deadline: Int = pacer.lastCapNs + period
+  if deadline > now {
+    Time.waitUntil(deadlineNs: deadline)
+  }
+  pacer.lastCapNs = deadline
 }
 
 func createFramePacer() ret FramePacer {
@@ -200,21 +212,35 @@ func paceFrame(pacer: mod FramePacer) {
     }
   }
   pacer.previousEnd = frameEnd
+  let gpuWaitEnd: Float64 = frameClock()
   when Target.isNative {
     holdFrameRateCap(pacer: pacer)
   }
   let waitEnd: Float64 = frameClock()
   if pacer.measure {
-    recordFrameTiming(pacer: pacer, waitStart: waitStart, waitEnd: waitEnd)
+    recordFrameTiming(
+      pacer: pacer
+      waitStart: waitStart
+      gpuWaitEnd: gpuWaitEnd
+      waitEnd: waitEnd
+    )
   }
   pacer.frameStart = waitEnd
   pacingFrameStart(pacing: pacer.pacing)
 }
 
-func recordFrameTiming(pacer: mod FramePacer, waitStart: view Float64, waitEnd: view Float64) {
+# The frame's split: `waitStart` to `gpuWaitEnd` is the wait for the GPU, `gpuWaitEnd` to `waitEnd`
+# the frame rate cap's (reported apart: a capped frame is idle, not slow)
+func recordFrameTiming(
+  pacer: mod FramePacer
+  waitStart: view Float64
+  gpuWaitEnd: view Float64
+  waitEnd: view Float64
+) {
   if pacer.frameStart > 0.0 {
     let frame: Float64 = waitEnd - pacer.frameStart
-    let wait: Float64 = waitEnd - waitStart
+    let wait: Float64 = gpuWaitEnd - waitStart
+    let capWait: Float64 = waitEnd - gpuWaitEnd
     var present: Float64 = 0.0
     if pacer.presentStart > 0.0 {
       present = waitStart - pacer.presentStart
@@ -223,28 +249,31 @@ func recordFrameTiming(pacer: mod FramePacer, waitStart: view Float64, waitEnd: 
       }
     }
     pacer.lastFrameSeconds = frame
-    pacer.lastCpuSeconds = frame - present - wait - pacer.acquireThisFrame
+    pacer.lastCpuSeconds = frame - present - wait - capWait - pacer.acquireThisFrame
     pacer.lastAcquireSeconds = pacer.acquireThisFrame
     pacer.lastPresentSeconds = present
     pacer.lastWaitSeconds = wait
+    pacer.lastCapWaitSeconds = capWait
   }
   if pacer.frameStart > 0.0 and pacer.timing {
     let frame: Float64 = pacer.lastFrameSeconds
     let wait: Float64 = pacer.lastWaitSeconds
     let present: Float64 = pacer.lastPresentSeconds
+    let capWait: Float64 = pacer.lastCapWaitSeconds
     pacer.timedFrames = pacer.timedFrames + 1
     pacer.frameSeconds = pacer.frameSeconds + frame
     pacer.waitSeconds = pacer.waitSeconds + wait
+    pacer.capWaitSeconds = pacer.capWaitSeconds + capWait
     pacer.presentSeconds = pacer.presentSeconds + present
     pacer.acquireSeconds = pacer.acquireSeconds + pacer.acquireThisFrame
-    if frame > slowFrameSeconds or pacer.timingAll {
-      let cpu: Float64 = frame - present - wait - pacer.acquireThisFrame
+    if frame - capWait > slowFrameSeconds or pacer.timingAll {
+      let cpu: Float64 = pacer.lastCpuSeconds
       log(
         "[frame] slow: {roundTenth(value: frame * 1000.0)} ms = cpu {roundTenth(value: cpu * 1000.0)} + drawable acquire {roundTenth(
           value: pacer.acquireThisFrame * 1000.0
         )} + present {roundTenth(value: present * 1000.0)} + gpu wait {roundTenth(
           value: wait * 1000.0
-        )}"
+        )}{capWaitText(seconds: capWait)}"
       )
     }
   }
@@ -259,19 +288,29 @@ func recordFrameTiming(pacer: mod FramePacer, waitStart: view Float64, waitEnd: 
   let presentMs: Float64 = pacer.presentSeconds / count * 1000.0
   let waitMs: Float64 = pacer.waitSeconds / count * 1000.0
   let acquireMs: Float64 = pacer.acquireSeconds / count * 1000.0
-  let cpuMs: Float64 = frameMs - presentMs - waitMs - acquireMs
+  let capWaitSeconds: Float64 = pacer.capWaitSeconds / count
+  let cpuMs: Float64 = frameMs - presentMs - waitMs - acquireMs - capWaitSeconds * 1000.0
   log(
     "[frame] {pacer.framesInFlight} in flight: frame {roundTenth(value: frameMs)} ms = cpu {roundTenth(
       value: cpuMs
     )} + drawable acquire {roundTenth(value: acquireMs)} + present {roundTenth(value: presentMs)} + gpu wait {roundTenth(
       value: waitMs
-    )}"
+    )}{capWaitText(seconds: capWaitSeconds)}"
   )
   pacer.timedFrames = 0
   pacer.frameSeconds = 0.0
   pacer.presentSeconds = 0.0
   pacer.acquireSeconds = 0.0
   pacer.waitSeconds = 0.0
+  pacer.capWaitSeconds = 0.0
+}
+
+# " + cap wait N" in a [frame] line when the frame rate cap held the frame, else nothing
+func capWaitText(seconds: view Float64) ret String {
+  if seconds <= 0.00005 {
+    ret ""
+  }
+  ret " + cap wait {roundTenth(value: seconds * 1000.0)}"
 }
 
 func roundTenth(value: view Float64) ret Float64 {

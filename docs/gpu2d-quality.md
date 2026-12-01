@@ -87,15 +87,23 @@ window; a change holds from the next frame.
   the cap. iOS presents above 60 only for an app built with `RAE_IOS_HIGH_REFRESH=1`
   (tools/ios/README.md), which should cap itself to 60 unless the player asked for more.
 - **Desktop and Android:** a cap below the display's rate is held by the frame pacer
-  (lib/gpu/FramePacer.rae), which waits out the rest of each frame (`Time.waitUntil`); a cap at or
-  above it changes nothing, as presenting already waits for the screen. Android does not ask the
+  (lib/gpu/FramePacer.rae), which waits out the rest of each frame (`Time.waitUntil`) on a fixed
+  schedule: each deadline is one period after the last, so the wait's own lateness does not drift
+  against the screen's refresh. A cap at or above the display's rate changes nothing, as presenting
+  already waits for the screen. The display is the window's: a window moved from a 60 Hz monitor
+  to a 120 Hz one is held to a cap of 60 from then on. `RAE_FRAME_TIMING` reports that wait as
+  `cap wait`, apart from `gpu wait`, and a frame is "slow" only by its time without it. Android does not ask the
   platform for a higher refresh rate yet: it runs at what the system gives the window.
 - **The browser** runs at the page's frame callback; the cap is not held there.
 
 checks/gpu2dFrameRate switches the cap 60, none, 30 three times and counts each phase's second
 second. On an iPhone 15 Pro built with `RAE_IOS_HIGH_REFRESH=1` (2026-12-01): 56-60, 120, 30-39,
 60, 120, ... — 60 and 120 follow within a second; iOS brings the link down to 30 over a few
-seconds. On a 60 Hz Mac display: 60, 60, 30.
+seconds. On a 60 Hz Mac display: 60, 60, 30. On a MacBook Pro's 120 Hz built-in display (the
+window moved there; 2026-12-01, 0.4.207): 60, 87-120, 30, 60, 110-120, 30 ...; the frames under a cap
+of 60 take 16-18 ms and under 30 33-34 ms (RAE_FRAME_TIMING=all, none more than 4 ms off). With no
+cap the rate is 96-120 there whether or not a cap was ever set: macOS presents a window at up to 120,
+not always at 120.
 
 ## MSAA
 

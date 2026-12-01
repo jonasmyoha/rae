@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.207, 2026-12-01: the frame rate cap's wait is its own
+
+- On a 120 Hz Mac display, the frame pacer holds a cap of 60 or 30 on a fixed schedule (each deadline one
+  period after the last), so the frames take 16-18 ms and 33-34 ms with no drift against the refresh.
+- `RAE_FRAME_TIMING` reports the cap's wait as `cap wait`, no longer inside `gpu wait`, and a frame is
+  "slow" by its time without it: a cap of 30 printed a `[frame] slow:` line for every frame. The profiler's
+  `frame.cpu.us` and `frame.gpuWait.us` leave it out too (`FramePacer.lastCapWaitSeconds` has it).
+
 ## 0.4.206, 2026-12-01: the frame rate switched at run time
 
 - `Gpu2d.setMaxFrameRate(fps:)` caps the frame rate (0: the screen's fastest) and
