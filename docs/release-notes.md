@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.204, 2026-12-01: WobbleFx's two-axis waves, and the ambient effects run
+
+- `WobbleFx` takes the older engine's waves: per axis `ampX ampY speedX speedY phaseX phaseY` (radians a
+  second) and a second wave `ampX2 ... phaseY2` that `"algorithm": "TwoWave"` (the default) adds and
+  `"SingleWave"` leaves out. The first form (`amp freq secondAmp secondFreq`, a vertical wave in Hz) still works.
+- `WobbleFx`, `BackgroundPan` and `SmokeFx` now run in app3d/UiShell's `runUiSystems` and
+  `runScheduledUiSystems`, on a clock of their own that an app pauses with `setAmbientEffectsPaused` and reads
+  with `ambientEffectsMoving` (docs/ui-scene-format.md §63, case 1736). Example 121 no longer runs them itself.
+
 ## 0.4.203, 2026-12-01: defaults where nearly every call passed the same value
 
 - A parameter gets a default where nearly every call in the tree passed the same "nothing special" value, and

@@ -24,7 +24,7 @@ short fades, and a list that arrives from the side the thumb is on.
 | Piece | Where | What it does | Limit |
 | --- | --- | --- | --- |
 | `HoverScale` | animationSystem | Eases a scale at rest, hovered, pressed | Exponential ease only; one value |
-| `AnimFrames`, `WobbleFx`, `BackgroundPan`, `SmokeFx`, `Carousel` | EffectSystems | Looping effects | Each writes `RuntimeOffset`, `Opacity` or `TransformFx` itself |
+| `AnimFrames`, `WobbleFx`, `BackgroundPan`, `SmokeFx`, `Carousel` | EffectSystems | Looping effects | Each writes `RuntimeOffset`, `Opacity` or `TransformFx` itself; `WobbleFx`, `BackgroundPan` and `SmokeFx` run in the UI pipeline on a pausable clock (docs/ui-scene-format.md §63) |
 | `HeroTransition` | HeroTransitionSystem | Moves a sprite between two pages | Sprites only; pages in one world only; cannot be interrupted |
 | `listMotionSystem` | listMotionSystem | Rows glide to a new order | Moves only; no row enter or leave; own rate |
 | `ButtonHoverFade`, `SwitchSystem` | their systems | Fade a glow; move a knob | Each has its own ease |

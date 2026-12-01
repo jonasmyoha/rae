@@ -237,13 +237,9 @@ func openProjectScene(app: mod App, index: view Int) {
   }
 }
 
-# The hover fade and the six effect systems in schedule order; true while any is live.
-func effectSystems(
-  app: mod App
-  deltaTime: view Float
-  clock: view Float
-  input: view UiInput
-) ret Bool {
+# The hover fade and the effect systems in schedule order (the ambient ones run in
+# runScheduledUiSystems); true while any is live.
+func effectSystems(app: mod App, deltaTime: view Float, input: view UiInput) ret Bool {
   var live: Bool = false
   # A button under the finger dips (`pressable`, in the editor's own scene and in a document)
   if buttonHoverScaleUpdate(
@@ -262,13 +258,8 @@ func effectSystems(
     live = true
   }
   animTriggerSystem(world: app.world, uiSystems: app.uiSystems)
-  if wobbleFxSystem(world: app.world, uiSystems: app.uiSystems, time: clock) {
-    live = true
-  }
-  if backgroundPanSystem(world: app.world, uiSystems: app.uiSystems, time: clock) {
-    live = true
-  }
-  if smokeFxSystem(world: app.world, uiSystems: app.uiSystems, deltaTime: deltaTime) {
+  # WobbleFx, BackgroundPan and SmokeFx run in runScheduledUiSystems, on their own clock
+  if ambientEffectsMoving(world: app.world, uiSystems: app.uiSystems) {
     live = true
   }
   if carouselSystem(
@@ -455,7 +446,6 @@ func runApp(app: mod App) ret Int {
   var previousPressed: EntityId = noEntity()
   var previousNow: Float64 = Gpu2d.nowSeconds()
   var animating: Bool = false
-  var effectTime: Float = 0.0
 
   loop not Gpu2d.pollClose() {
     let unusedWritten: Bool = Profile.tick(profiler: app.profiler)
@@ -752,13 +742,7 @@ func runApp(app: mod App) ret Int {
     if deltaTime < 0.0 or deltaTime > 0.25 {
       deltaTime = 0.016667
     }
-    effectTime = effectTime + deltaTime
-    animating = effectSystems(
-      app: app
-      deltaTime: deltaTime
-      clock: effectTime
-      input: input
-    )
+    animating = effectSystems(app: app, deltaTime: deltaTime, input: input)
     animating = animating or animationInFlight(world: app.world, uiSystems: app.uiSystems) or debugOverlayAnimating(
       debugOverlay: app.debugOverlay
     )

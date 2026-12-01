@@ -145,6 +145,11 @@ type AnimationSystem {
   # Loop: the loops running now
   loopRuns: ComponentTable(LoopRun)
   lastFrameNs: Int = 0
+  # The ambient effects' clock (WobbleFx, BackgroundPan, SmokeFx; EffectSystems ambientEffectsRun):
+  # its seconds, the real clock at its last step (0: none yet), and whether the app paused it
+  effectSeconds: Float = 0.0
+  effectLastNs: Int = 0
+  effectsPaused: Bool = false
 }
 
 # The button system (buttonSystem/): the per-entity pointer state it derives

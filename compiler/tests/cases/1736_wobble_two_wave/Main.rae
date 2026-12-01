@@ -1,0 +1,109 @@
+# WobbleFx's two-axis waves (ui/Components Effects.rae, docs/ui-scene-format.md section 63): per
+# axis sin(t * speed + phase) * amp, plus the second wave with TwoWave, on the node's runtime
+# offset; SingleWave leaves the second wave out; the first form (a vertical wave in Hz) still
+# works. The effects' clock steps in the UI pipeline and stops while the app pauses it.
+import Math
+open ecs/ComponentTable
+open ecs/Entity
+open ui/Components
+open ui/Ecs
+open ui/Scene
+open ui/SceneLoader
+open ui/UiSystems
+open ui/AnimationSystem
+open ui/LayoutSystem
+open ui/Transform
+
+func sceneText() ret String {
+  ret "\{\"type\":\"Scene\",\"version\":2,\"sceneId\":\"battle\",\"root\":\"Page\",\"nodes\":\{\"Page\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":400,\"h\":400\},\"Children\":[\"Hero\",\"Single\",\"Old\"]\},\"Hero\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":100,\"h\":100\},\"WobbleFx\":\{\"algorithm\":\"TwoWave\",\"ampX\":6,\"ampY\":4,\"speedX\":1.5,\"speedY\":2,\"phaseX\":0.3,\"phaseY\":1,\"ampX2\":2,\"ampY2\":1.5,\"speedX2\":3.7,\"speedY2\":0.9,\"phaseX2\":0.5,\"phaseY2\":2\}\},\"Single\":\{\"Rect\":\{\"x\":0,\"y\":100,\"w\":100,\"h\":100\},\"WobbleFx\":\{\"algorithm\":\"SingleWave\",\"ampX\":6,\"ampY\":4,\"speedX\":1.5,\"speedY\":2,\"phaseX\":0.3,\"phaseY\":1,\"ampX2\":2,\"ampY2\":1.5,\"speedX2\":3.7,\"speedY2\":0.9,\"phaseX2\":0.5,\"phaseY2\":2\}\},\"Old\":\{\"Rect\":\{\"x\":0,\"y\":200,\"w\":100,\"h\":100\},\"WobbleFx\":\{\"amp\":3,\"freq\":0.3\}\}\}\}"
+}
+
+func nodeOf(world: view UiWorld, nodeId: view String) ret EntityId {
+  if let index: Int = world.nodeIds.get(k: nodeId) {
+    ret nodeEntityId(world: world, index: index)
+  }
+  ret noEntity()
+}
+
+func rounded(value: view Float) ret Float {
+  ret Math.round(x: value * 10000.0) / 10000.0
+}
+
+func offsetText(uiSystems: view UiSystems, entityId: view EntityId) ret String {
+  if componentHas(this: uiSystems.transform2d.runtimeOffsets, entityId: entityId) {
+    let delta: Vec2 = componentView(this: uiSystems.transform2d.runtimeOffsets, entityId: entityId).delta
+    ret "({rounded(value: delta.x)}, {rounded(value: delta.y)})"
+  }
+  ret "(none)"
+}
+
+# The effects' clock moved on to `seconds` (in steps of 0.1 s, the most one frame takes)
+func stepTo(world: mod UiWorld, uiSystems: mod UiSystems, seconds: view Float) {
+  loop uiSystems.animation.effectSeconds < seconds - 0.00001 {
+    let moved: Bool = ambientEffectsStep(
+      world: world
+      uiSystems: uiSystems
+      deltaTime: Math.min(a: 0.1, b: seconds - uiSystems.animation.effectSeconds)
+    )
+  }
+}
+
+func show(world: view UiWorld, uiSystems: view UiSystems, label: view String) {
+  log(
+    "{label} (clock {rounded(value: uiSystems.animation.effectSeconds)} s): TwoWave {offsetText(
+      uiSystems: uiSystems
+      entityId: nodeOf(world: world, nodeId: "Hero")
+    )}, SingleWave {offsetText(
+      uiSystems: uiSystems
+      entityId: nodeOf(world: world, nodeId: "Single")
+    )}, the first form {offsetText(
+      uiSystems: uiSystems
+      entityId: nodeOf(world: world, nodeId: "Old")
+    )}"
+  )
+}
+
+func main() {
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  world.layoutW = 400.0
+  world.layoutH = 400.0
+  let root: EntityId = loadScene(
+    world: world
+    uiSystems: uiSystems
+    scene: parseScene(source: sceneText())
+  )
+  let hero: view WobbleFx = componentView(
+    this: world.wobbleFxs
+    entityId: nodeOf(world: world, nodeId: "Hero")
+  )
+  log(
+    "Hero's WobbleFx: two waves {hero.algorithm is WobbleAlgorithm.twoWave}, ampX {hero.ampX}, speedY2 {hero.speedY2}, phaseX2 {hero.phaseX2}"
+  )
+  log("moving: {ambientEffectsMoving(world: world, uiSystems: uiSystems)}")
+  let first: Bool = ambientEffectsStep(world: world, uiSystems: uiSystems, deltaTime: 0.0)
+  show(world: world, uiSystems: uiSystems, label: "at 0 s")
+  stepTo(world: world, uiSystems: uiSystems, seconds: 2.0)
+  show(world: world, uiSystems: uiSystems, label: "at 2 s")
+  # one frame never takes more than 0.1 s (a stall, a trip to the background)
+  let stalled: Bool = ambientEffectsStep(world: world, uiSystems: uiSystems, deltaTime: 30.0)
+  log("after a 30 s frame the clock is at {rounded(value: uiSystems.animation.effectSeconds)} s")
+  setAmbientEffectsPaused(uiSystems: uiSystems, paused: true)
+  let whilePaused: Bool = ambientEffectsStep(world: world, uiSystems: uiSystems, deltaTime: 0.05)
+  log(
+    "paused: moving {ambientEffectsMoving(world: world, uiSystems: uiSystems)}, stepped {whilePaused}, clock {rounded(
+      value: uiSystems.animation.effectSeconds
+    )} s"
+  )
+  setAmbientEffectsPaused(uiSystems: uiSystems, paused: false)
+  let resumed: Bool = ambientEffectsStep(world: world, uiSystems: uiSystems, deltaTime: 0.05)
+  log("resumed: stepped {resumed}, clock {rounded(value: uiSystems.animation.effectSeconds)} s")
+  # what the UI pipelines call each frame: the real clock (its first frame only starts it)
+  let before: Float = uiSystems.animation.effectSeconds
+  let started: Bool = ambientEffectsRun(world: world, uiSystems: uiSystems)
+  let ran: Bool = ambientEffectsRun(world: world, uiSystems: uiSystems)
+  let advanced: Float = uiSystems.animation.effectSeconds - before
+  log(
+    "the pipeline's frames: moved {ran}, the clock went on by less than a frame's limit {advanced >= 0.0 and advanced <= 0.1}"
+  )
+}

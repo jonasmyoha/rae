@@ -54,11 +54,32 @@ type AnimTrigger {
   restartOnTrigger: Bool
 }
 
+# Which waves a WobbleFx adds: the first one only, or the second one too
+enum WobbleAlgorithm { twoWave, singleWave }
+
+# A node's ambient wobble of its runtime offset (EffectSystems wobbleFxSystem). Per axis, the older
+# engine's waves: x = sin(t * speedX + phaseX) * ampX, plus with `twoWave` (the default; a second
+# wave of amplitude 0 adds nothing) sin(t * speedX2 + phaseX2) * ampX2, and y the same; speeds in
+# radians a second, amplitudes in design units. The first form, kept: a vertical
+# `amp * sin(2 pi freq t) + secondAmp * sin(2 pi secondFreq t)` (frequencies in Hz), added to y.
 type WobbleFx {
-  amp: Float
-  freq: Float
-  secondAmp: Float
-  secondFreq: Float
+  amp: Float = 0.0
+  freq: Float = 0.0
+  secondAmp: Float = 0.0
+  secondFreq: Float = 0.0
+  algorithm: WobbleAlgorithm = WobbleAlgorithm.twoWave
+  ampX: Float = 0.0
+  ampY: Float = 0.0
+  speedX: Float = 0.0
+  speedY: Float = 0.0
+  phaseX: Float = 0.0
+  phaseY: Float = 0.0
+  ampX2: Float = 0.0
+  ampY2: Float = 0.0
+  speedX2: Float = 0.0
+  speedY2: Float = 0.0
+  phaseX2: Float = 0.0
+  phaseY2: Float = 0.0
 }
 
 # Hierarchy: `Children` and `Parent` are now defined ONCE in lib/ecs/hierarchy.rae

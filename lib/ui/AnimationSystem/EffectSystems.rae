@@ -188,25 +188,97 @@ func setRuntimeOffset(
   )
 }
 
-# WobbleFx: a two-sine vertical bob (amp at freq Hz plus a second harmonic)
-# on the runtime offset. `time` is the clock in seconds.
+# WobbleFx (ui/Components Effects.rae): each node's offset at `time` seconds on the effects' clock
 func wobbleFxSystem(world: mod UiWorld, uiSystems: mod UiSystems, time: view Float) ret Bool {
   let count: Int = componentCount(this: world.wobbleFxs)
   loop var i: Int = 0, i < count, ++i {
     let entityId: EntityId = componentEntityAt(this: world.wobbleFxs, i: i)
     let fx: view WobbleFx = queryViewAt(table: world.wobbleFxs, denseIndex: i)
-    let y: Float = fx.amp * Math.sin(x: time * fx.freq * twoPi) + fx.secondAmp * Math.sin(
-      x: time * fx.secondFreq * twoPi
-    )
+    let offset: Vec2 = wobbleOffset(fx: fx, time: time)
     setRuntimeOffset(
       world: world
       uiSystems: uiSystems
       entityId: entityId
-      x: 0.0
-      y: y
+      x: offset.x
+      y: offset.y
     )
   }
   ret count > 0
+}
+
+# A WobbleFx's offset at `time` seconds
+func wobbleOffset(fx: view WobbleFx, time: view Float) ret Vec2 {
+  var x: Float = Math.sin(x: time * fx.speedX + fx.phaseX) * fx.ampX
+  var y: Float = Math.sin(x: time * fx.speedY + fx.phaseY) * fx.ampY
+  if fx.algorithm is WobbleAlgorithm.twoWave {
+    x = x + Math.sin(x: time * fx.speedX2 + fx.phaseX2) * fx.ampX2
+    y = y + Math.sin(x: time * fx.speedY2 + fx.phaseY2) * fx.ampY2
+  }
+  y = y + fx.amp * Math.sin(x: time * fx.freq * twoPi) + fx.secondAmp * Math.sin(
+    x: time * fx.secondFreq * twoPi
+  )
+  ret Vec2 { x: x, y: y }
+}
+
+# ----- the ambient effects' clock --------------------------------------------
+# WobbleFx, BackgroundPan and SmokeFx move on their own clock (uiSystems.animation.effectSeconds),
+# which the UI pipelines step each frame (app3d/UiShell runUiSystems / runScheduledUiSystems) and an
+# app can pause: a program that halts its ambient motion after a while without input, to save
+# battery, pauses it and its loop may idle; resumed, the motion goes on from where it stopped.
+
+# The longest step the effects take in one frame: a frame after a long stall (a trip to the
+# background) moves them as one frame, not by the whole time away
+const ambientEffectsMaxStep: Float = 0.1
+
+# Pause or resume the ambient effects
+func setAmbientEffectsPaused(uiSystems: mod UiSystems, paused: view Bool) {
+  uiSystems.animation.effectsPaused = paused
+  uiSystems.animation.effectLastNs = 0
+}
+
+# Is there an ambient effect that moves (one exists and the effects are not paused)? An app ORs
+# this into its loop's "animating", so it keeps drawing while they run
+func ambientEffectsMoving(world: view UiWorld, uiSystems: view UiSystems) ret Bool {
+  if uiSystems.animation.effectsPaused {
+    ret false
+  }
+  ret componentCount(this: world.wobbleFxs) > 0 or componentCount(this: world.smokeFxs) > 0 or componentCount(
+    this: world.backgroundPans
+  ) > 0
+}
+
+# Step the ambient effects by `deltaTime` seconds of their clock (nothing while paused); true when
+# one moved
+func ambientEffectsStep(
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  deltaTime: view Float
+) ret Bool {
+  if not ambientEffectsMoving(world: world, uiSystems: uiSystems) {
+    ret false
+  }
+  let step: Float = Math.clamp(val: deltaTime, low: 0.0, high: ambientEffectsMaxStep)
+  uiSystems.animation.effectSeconds = uiSystems.animation.effectSeconds + step
+  let time: Float = uiSystems.animation.effectSeconds
+  var moved: Bool = wobbleFxSystem(world: world, uiSystems: uiSystems, time: time)
+  moved = backgroundPanSystem(world: world, uiSystems: uiSystems, time: time) or moved
+  moved = smokeFxSystem(world: world, uiSystems: uiSystems, deltaTime: step) or moved
+  ret moved
+}
+
+# A frame of the ambient effects on the real clock (what the UI pipelines call)
+func ambientEffectsRun(world: mod UiWorld, uiSystems: mod UiSystems) ret Bool {
+  if not ambientEffectsMoving(world: world, uiSystems: uiSystems) {
+    uiSystems.animation.effectLastNs = 0
+    ret false
+  }
+  let now: Int = nowNs()
+  var step: Float = 0.0
+  if uiSystems.animation.effectLastNs > 0 {
+    step = (now - uiSystems.animation.effectLastNs).toFloat() / 1000000000.0
+  }
+  uiSystems.animation.effectLastNs = now
+  ret ambientEffectsStep(world: world, uiSystems: uiSystems, deltaTime: step)
 }
 
 # BackgroundPan: a slow sine drift of the runtime offset — `amplitude` design

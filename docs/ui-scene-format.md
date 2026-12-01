@@ -2098,3 +2098,34 @@ units a second times the time, per axis, wrapped by the tile, and the node itsel
 `backgroundPanSystem` (ui/AnimationSystem) runs it, as it runs the drift; it reports that it is
 animating, so an idle loop keeps rendering.
 
+## 63. `WobbleFx`: an ambient wobble, and the effects' clock
+
+`WobbleFx` moves a node's runtime offset (no relayout) in waves, per axis, in the older engine's
+form: `x = sin(t * speedX + phaseX) * ampX`, and with `"algorithm": "TwoWave"` (the default) a
+second wave added, `sin(t * speedX2 + phaseX2) * ampX2`; `y` the same with the Y fields. Speeds are
+radians a second, amplitudes design units. `"SingleWave"` leaves the second wave out.
+
+```json
+"Hero": { "WobbleFx": { "algorithm": "TwoWave", "ampX": 6, "ampY": 4, "speedX": 1.5, "speedY": 2,
+                        "phaseX": 0.3, "phaseY": 1, "ampX2": 2, "ampY2": 1.5, "speedX2": 3.7,
+                        "speedY2": 0.9, "phaseX2": 0.5, "phaseY2": 2 } }
+```
+
+The first form still works and is added to `y`: `amp * sin(2 pi freq t) + secondAmp * sin(2 pi
+secondFreq t)`, frequencies in Hz.
+
+**The effects run in the UI pipeline.** `WobbleFx`, `BackgroundPan` and `SmokeFx` move on their own
+clock (`uiSystems.animation.effectSeconds`), which app3d/UiShell's `runUiSystems` and
+`runScheduledUiSystems` step each frame from the real clock (`ambientEffectsRun`), a frame at most
+0.1 s, so a trip to the background moves them by one frame and not by the time away. Until 0.4.204
+nothing ran them unless the app called each system itself. An app:
+
+- ORs `ambientEffectsMoving(world:, uiSystems:)` into its loop's "animating", so it keeps drawing
+  while they move;
+- pauses them with `setAmbientEffectsPaused(uiSystems:, paused: true)`, for example after a while
+  without input to save battery (then `ambientEffectsMoving` is false and the loop may idle), and
+  resumes them where they stopped;
+- in a test, steps them by a given time with `ambientEffectsStep(world:, uiSystems:, deltaTime:)`.
+
+Case 1736.
+
