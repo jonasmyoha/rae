@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.205, 2026-12-01: waitEvents says whether an event ended the wait
+
+- `Gpu2d.waitEvents` returns a Bool: true when an event ended the wait (input, a resize, an OS redraw request, a
+  lifecycle change, `EventLoop.wake`), false when the timeout did. An event-driven loop draws on true (or while it
+  animates) only, so a still screen's heartbeat timeout no longer draws a frame on every tick (ui/EventLoop's
+  docs; checks/gpu2dWaitEvents). A call that ignores the answer works as before.
+
 ## 0.4.204, 2026-12-01: WobbleFx's two-axis waves, and the ambient effects run
 
 - `WobbleFx` takes the older engine's waves: per axis `ampX ampY speedX speedY phaseX phaseY` (radians a

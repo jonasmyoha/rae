@@ -918,16 +918,20 @@ rae_Bool rae_ext_Gpu2d_pollClose(void) {
  * headless run's own loop -- and therefore its RAE_SDL_HEADLESS_MS budget --
  * stays in control regardless of the app's idle policy. */
 #define RAE_HEADLESS_WAIT_EVENTS_CAP_MS 20
-void rae_ext_Gpu2d_waitEvents(float timeoutSec){
+/* 1 when an event ended the wait (input, a resize, an OS redraw request, a lifecycle change, a
+ * posted wake), 0 when the timeout did: an event-driven loop draws on 1 only. A live-resize frame
+ * waits for nothing and answers 1 (the resize is the event). */
+rae_Bool rae_ext_Gpu2d_waitEvents(float timeoutSec){
     int ms = (int)(timeoutSec * 1000.0);
     if (ms < 0) ms = 0;
     if (rae_g2d_headless_requested() && ms > RAE_HEADLESS_WAIT_EVENTS_CAP_MS) {
         ms = RAE_HEADLESS_WAIT_EVENTS_CAP_MS;
     }
-    if (g_g2d_live_frame_depth > 0) return;   /* a live-resize frame waits for nothing */
+    if (g_g2d_live_frame_depth > 0) return 1;
     g_g2d_at_frame_boundary = 1;
-    SDL_WaitEventTimeout(NULL, ms);
+    bool woke = SDL_WaitEventTimeout(NULL, ms);
     g_g2d_at_frame_boundary = 0;
+    return woke ? 1 : 0;
 }
 
 /* Thread-safe waker (#950, lib/ui/EventLoop.rae `wake`): post a user event so

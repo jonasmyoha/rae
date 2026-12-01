@@ -10,6 +10,14 @@
 # The removed raylib backend kept its own copy on purpose (its frame/vsync
 # model differed); the gpu2d path is the only one now.
 #
+# Draw after a wait only when something happened. Gpu2d.waitEvents answers true when an event
+# ended it (input, a resize, an OS redraw request, a lifecycle change, `wake`) and false when the
+# timeout did; an event-driven loop draws on true (or while it animates) and not on false, so the
+# heartbeat timeout of a still screen wakes the loop without drawing a frame:
+#
+#   let woke: Bool = Gpu2d.waitEvents(timeoutSeconds: nextWaitTimeoutSeconds(...))
+#   needsRender = woke or animating
+#
 # Deliberately dependency-free: the monitor-refresh helper that used to sit
 # beside this lives with its backend accessor instead, so lib/ui does not
 # have to know how a window reports its refresh rate.

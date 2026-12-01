@@ -1,0 +1,77 @@
+# Hardware check that Gpu2d.waitEvents says whether an event ended the wait (ui/EventLoop): with
+# nothing pending, a wait of 0.3 s answers false after about its timeout; after EventLoop's wake
+# (what a worker posts), and after a simulated touch, a wait of 5 s answers true at once. An
+# event-driven loop draws on true only. Exit code 0 = passed.
+import Gpu2d
+import Gpu2dSimulatedInput
+open ui/EventLoop
+
+# Take every pending event (the window's own at start-up), so the next wait has none
+func drain() {
+  loop var i: Int = 0, i < 50, ++i {
+    let closing: Bool = Gpu2d.pollClose()
+    if not Gpu2d.waitEvents(timeoutSeconds: 0.0) {
+      ret
+    }
+  }
+}
+
+# A wait: its answer and how long it took
+type TimedWait {
+  woke: Bool
+  seconds: Float64
+}
+
+func timedWait(timeoutSeconds: view Float) ret TimedWait {
+  let start: Float64 = Gpu2d.nowSeconds()
+  let woke: Bool = Gpu2d.waitEvents(timeoutSeconds: timeoutSeconds)
+  ret TimedWait { woke: woke, seconds: Gpu2d.nowSeconds() - start }
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 320, height: 240, title: "waitEvents check")
+  # let the window's start-up events arrive, then take them
+  loop var i: Int = 0, i < 10, ++i {
+    let unusedWoke: Bool = Gpu2d.waitEvents(timeoutSeconds: 0.05)
+    drain()
+  }
+  var passed: Bool = true
+  let quiet: TimedWait = timedWait(timeoutSeconds: 0.3)
+  log("nothing pending, a 0.3 s wait: event {quiet.woke}, {quiet.seconds} s")
+  if quiet.woke or quiet.seconds < 0.25 {
+    passed = false
+  }
+  drain()
+  wake()
+  let woken: TimedWait = timedWait(timeoutSeconds: 5.0)
+  log("after wake(), a 5 s wait: event {woken.woke}, {woken.seconds} s")
+  if not woken.woke or woken.seconds > 0.1 {
+    passed = false
+  }
+  drain()
+  Gpu2dSimulatedInput.simulateTouch(
+    kind: 0
+    id: 1
+    x: 0.5
+    y: 0.5
+  )
+  let touched: TimedWait = timedWait(timeoutSeconds: 5.0)
+  log("after a touch, a 5 s wait: event {touched.woke}, {touched.seconds} s")
+  if not touched.woke or touched.seconds > 0.1 {
+    passed = false
+  }
+  Gpu2dSimulatedInput.simulateTouch(
+    kind: 2
+    id: 1
+    x: 0.5
+    y: 0.5
+  )
+  drain()
+  Gpu2d.closeWindow()
+  if not passed {
+    log("FAIL: waitEvents did not tell a timeout from an event")
+    ret 1
+  }
+  log("WAIT EVENTS OK: false after the timeout, true at once for an event")
+  ret 0
+}

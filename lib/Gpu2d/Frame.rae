@@ -15,11 +15,16 @@ open Gpu2dWindowIcon
 # already queued), without dequeuing it — the following pollClose drains it.
 # Park here when idle so the app sits at ~0% CPU; busy-render (timeout 0) while
 # animating. See docs/ui-render-loop-performance.md.
-func nativeWaitEvents(timeoutSeconds: Float) mainThread unsafe extern("rae_ext_Gpu2d_waitEvents")
+# True when an event ended the wait (input, a resize, an OS redraw request, a lifecycle change,
+# EventLoop's wake), false when the timeout did: an event-driven loop draws after a true only, so a
+# still screen with a heartbeat timeout does not draw on every tick (ui/EventLoop).
+func nativeWaitEvents(
+  timeoutSeconds: Float
+) mainThread unsafe extern("rae_ext_Gpu2d_waitEvents") ret Bool
 
-func waitEvents(timeoutSeconds: copy Float) {
+func waitEvents(timeoutSeconds: copy Float) ret Bool {
   unsafe {
-    nativeWaitEvents(timeoutSeconds: timeoutSeconds)
+    ret nativeWaitEvents(timeoutSeconds: timeoutSeconds)
   }
 }
 
