@@ -29,7 +29,11 @@ func show(
   var options: QrOptions = qrOptions(level: level)
   options.version = version
   options.mask = mask
-  if let symbol: QrSymbol = qrEncodeIn(bytes: textBytes(text: text), mode: mode, options: options) {
+  if let symbol: QrSymbol = qrEncodeBytes(
+    bytes: textBytes(text: text)
+    mode: mode
+    options: options
+  ) {
     log("case {name} {symbol.version} {qrLevelName(level: symbol.level)} {symbol.mask}")
     let grid: String = qrText(symbol: symbol)
     log(grid.sub(start: 0, len: grid.length() - 1))
