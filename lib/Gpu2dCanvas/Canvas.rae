@@ -271,12 +271,30 @@ type Gpu2dCanvas {
   imageBinds: List(BindGroupId)  # per-draw-slot bind groups, cached by handle
   imageBindHandles: List(Int)
   imageDrawCursor: Int  # draw slots used so far this frame
+  # The most draw slots, clip runs and flushes a frame used since the pools were last trimmed, and
+  # the frames since then (Gpu2dCanvasFrame canvasTrimPools)
+  imagePeak: Int = 0
+  clipPeak: Int = 0
+  flushPeak: Int = 0
+  poolFrames: Int = 0
+  # A frame drew more images than canvasImageDrawLimit (said once)
+  imageLimitLogged: Bool = false
   imageScratch: List(Float)  # one command's 16 floats, staged for the upload
   # --- text pass ---
   textPipeMade: Bool
   textPipeline: RenderPipelineId
   textAtlases: List(Gpu2dTextAtlas)  # index = atlas handle - 1, sized to the C atlas max
 }
+
+# A frame draws at most this many images (one uniform and one bind group each, kept for the next
+# frames): a quarter of the manager's slots, so a frame with an image per particle of an
+# unbounded effect (tens of thousands) leaves the rest of the canvas its buffers and bind groups.
+# The rest of such a frame's images are not drawn, and the log says so once.
+const canvasImageDrawLimit: Int = 4096
+
+# Frames over which the per-slot pools keep what the busiest frame used; then the slots above it
+# are let go (canvasTrimPools)
+const canvasPoolTrimFrames: Int = 120
 
 # Slot budget: a buffer per flush and per image draw (kept and reused by the
 # next frames), a bind group per same-clip run. A canvas zoomed in on hundreds

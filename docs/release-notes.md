@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.202, 2026-11-30: one busy frame cannot use up the 2D canvas's GPU tables
+
+- A frame draws at most 4,096 images (`canvasImageDrawLimit`; the rest are not drawn and the log says so once),
+  and the canvas's per-slot pools (image draws, clip runs, flushes) are trimmed every 120 frames to what the
+  busiest of them used. One frame of tens of thousands of images used to fill the manager's buffers and bind
+  groups tables for the rest of the run, so nothing new was drawn (game proto4 on an iPhone, after 18 minutes
+  in the background).
+- `heartbeatUpdate` takes the app's GPU manager (`resources: canvas.gpuResources`, optional) and the `[beat]`
+  line counts its buffers, bind groups and textures, live and retired-but-pinned (docs/gpu2d-quality.md "The
+  canvas's GPU objects", checks/gpu2dRenderScaleCap).
+
 ## 0.4.201, 2026-11-30: a tiled sprite's pattern pans
 
 - `Sprite.tileOffset` (design units, wrapped by the tile) moves a tiled sprite's pattern inside its box, drawn

@@ -92,3 +92,36 @@ are smoothed, as before, and there is no inner edge to seam. Any other image has
 scales. One pose has a box smaller than its borders, another a stage scaled by 0.83. Every pixel
 more than 1.5 pixels inside must be white. With nine quads the slice boundaries read green 142 to
 153 of 255; with one quad 255.
+
+## The canvas's GPU objects
+
+The 2D canvas keeps a pool of GPU objects per slot from frame to frame: a uniform buffer and a bind
+group per image draw, a uniform per clip run, an instance buffer per flush. A pool grows to the
+busiest frame. Its manager's tables hold 16,384 of each kind, live and retired-but-pinned together,
+and a full table makes every new one fail, so what needs it is not drawn.
+
+That is how game proto4's menu stopped drawing card art and list rows on an iPhone (2026-11-30,
+Rae 0.4.201): 0.26 s after it came back from 18 minutes in the background, the buffers table was
+full, and two minutes later the bind groups table. One frame with 20,000 images does the same on
+any platform (`checks/gpu2dRenderScaleCap`); an effect whose particles kept being made while the
+app did not draw is such a frame. The render scale cap's changes, the surface made again and the
+trips to the background leaked nothing, measured on an iPhone 15 Pro, in the iOS Simulator and on
+the Mac.
+
+Since 0.4.202:
+
+- **A frame draws at most `canvasImageDrawLimit` (4,096) images**, a quarter of the tables; the rest
+  of such a frame's images are not drawn, and the log says so once (`[gpu2d] a frame drew more than
+  4096 images`).
+- **The pools are trimmed:** every `canvasPoolTrimFrames` (120) frames, the slots above what the
+  busiest of those frames used are let go (Gpu2dCanvasFrame `canvasTrimPools`), so a burst gives
+  its buffers and bind groups back.
+- **The `[beat]` line counts them:** `heartbeatUpdate(..., resources: canvas.gpuResources)` adds
+  `gpu buffers 73 +0, bind groups 49 +0, textures 180 +0 of 16384` (each table's live objects and,
+  after the +, those retired but still held by a submission), so a phone's log shows a leak as it
+  grows.
+
+`checks/gpu2dRenderScaleCap` changes the render scale cap 300 times (each change making the surface
+again) with the counts unchanged, and draws one frame of 20,000 images: at most the limit's slots,
+and the counts back once the pools are trimmed.
+

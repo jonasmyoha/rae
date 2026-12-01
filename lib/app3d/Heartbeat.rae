@@ -10,6 +10,9 @@ import Target
 import Vec3
 open app3d/FrameLog
 open app3d/RenderScale
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/SlotTable
 
 const heartbeatPeriodSeconds: Float = 5.0
 
@@ -26,6 +29,8 @@ type HeartbeatState {
   thermal: Int
   eye: Vec3
   target: Vec3
+  # The GPU manager's objects (gpuCountsText), "" when the app gave none
+  gpu: String = ""
 }
 
 type Heartbeat {
@@ -102,6 +107,9 @@ func heartbeatLine(state: view HeartbeatState, note: view String) ret String {
   let looking: String = placeText(place: direction)
   let camera: String = "camera {place} looking {looking}"
   var line: String = "[beat] frame {state.frame}, {fps} fps, longest {longest} ms, {memory}, thermal {state.thermal}, {camera}"
+  if state.gpu.length() > 0 {
+    line = "{line}, {state.gpu}"
+  }
   if note.length() > 0 {
     line = "{line}, {note}"
   }
@@ -130,12 +138,39 @@ func heartbeatSeconds(heartbeat: view Heartbeat, now: view Int) ret Float {
   ret ((now - heartbeat.beatNs) as Float) / 1000000000.0
 }
 
-# Once a frame, with the camera's eye and what it looks at. True when it logged.
+# The GPU manager's objects for the beat: each table's live ones and (+) those retired but still
+# held by a submission. A table holds the manager's capacity of both together, and a full one
+# draws nothing that needs a new one, so a leak shows here as it grows.
+func gpuCountsText(resources: view GpuResources) ret String {
+  ret "gpu buffers {liveBufferCount(resources: resources)} +{pendingCount(
+    table: resources.buffers
+    capacity: resources.capacity
+  )}, bind groups {liveBindGroupCount(resources: resources)} +{pendingCount(
+    table: resources.bindGroups
+    capacity: resources.capacity
+  )}, textures {liveTextureCount(resources: resources)} +{pendingCount(
+    table: resources.textures
+    capacity: resources.capacity
+  )} of {resources.capacity}"
+}
+
+# The beat's GPU counts, "" without a manager
+func heartbeatGpuText(resources: opt view GpuResources) ret String {
+  if let manager: view GpuResources = resources {
+    ret gpuCountsText(resources: manager)
+  }
+  ret ""
+}
+
+# Once a frame, with the camera's eye and what it looks at, and the app's GPU manager when it has
+# one (the 2D canvas's: `resources: canvas.gpuResources`), whose objects the line then counts.
+# True when it logged.
 func heartbeatUpdate(
   heartbeat: mod Heartbeat
   eye: view Vec3
   target: view Vec3
   note: view String
+  resources: opt view GpuResources = none
 ) ret Bool {
   if not heartbeat.on {
     ret false
@@ -154,6 +189,7 @@ func heartbeatUpdate(
     thermal: thermalState()
     eye: eye
     target: target
+    gpu: heartbeatGpuText(resources: resources)
   }
   log(heartbeatLine(state: state, note: note))
   heartbeat.frames = 0

@@ -1,0 +1,313 @@
+# Hardware check that changing the render scale cap mid-run leaks no GPU objects
+# (Gpu2d.setRenderScaleCap, docs/gpu2d-quality.md): a window draws boxes, rounded boxes, images
+# (two of them, one tiled), cached layers and two backdrop blurs every frame while the cap goes 2,
+# 1.5, 1, 1.5, 2, ...
+# every few frames, each change making the surface again at once. The GPU manager's live buffers,
+# bind groups, textures and texture views after the changes are where they were before them
+# (within a few: a frame's own). Exit code 0 = passed.
+import Gpu2d
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuTextures
+open gpu/SlotTable
+open Gpu2dCanvas
+open Gpu2dCanvasCache
+open Gpu2dCanvasImage
+open Gpu2dCanvasBackdrop
+
+const capChanges: Int = 300
+
+const framesPerChange: Int = 3
+
+type Counts {
+  buffers: Int
+  bindGroups: Int
+  textures: Int
+  views: Int
+  # retired, waiting for the submissions that used them: slots a table cannot give out either
+  pendingBuffers: Int
+  pendingBindGroups: Int
+  submissions: Int
+}
+
+func countsOf(canvas: view Gpu2dCanvas) ret Counts {
+  if let resources: view GpuResources = canvas.gpuResources {
+    ret Counts {
+      buffers: liveBufferCount(resources: resources)
+      bindGroups: liveBindGroupCount(resources: resources)
+      textures: liveTextureCount(resources: resources)
+      views: liveTextureViewCount(resources: resources)
+      pendingBuffers: pendingCount(table: resources.buffers, capacity: resources.capacity)
+      pendingBindGroups: pendingCount(table: resources.bindGroups, capacity: resources.capacity)
+      submissions: liveSubmissionCount(resources: resources)
+    }
+  }
+  ret Counts {
+    buffers: -1
+    bindGroups: -1
+    textures: -1
+    views: -1
+    pendingBuffers: -1
+    pendingBindGroups: -1
+    submissions: -1
+  }
+}
+
+func countsText(counts: view Counts) ret String {
+  ret "buffers {counts.buffers} (+{counts.pendingBuffers} retired, pinned), bind groups {counts.bindGroups} (+{counts.pendingBindGroups}), textures {counts.textures}, views {counts.views}, submissions {counts.submissions}"
+}
+
+# More than a frame's own few (and nothing retired left pinned) since `from`
+func grew(from: view Counts, to: view Counts) ret Bool {
+  let slack: Int = 4
+  ret to.buffers + to.pendingBuffers > from.buffers + from.pendingBuffers + slack or to.bindGroups + to.pendingBindGroups > from.bindGroups + from.pendingBindGroups + slack or to.textures > from.textures + slack or to.views > from.views + slack
+}
+
+func makeImage(canvas: mod Gpu2dCanvas, color: view Int) ret Int {
+  var handle: Int = 0
+  unsafe {
+    let pixels: Buffer(Int) = rae_ext_rae_buf_alloc(size: 16 * 16, elemSize: sizeof(Int))
+    loop var i: Int = 0, i < 16 * 16, ++i {
+      rae_ext_rae_buf_set(buf: pixels, index: i, value: color)
+    }
+    handle = canvasRegisterImageRgba(
+      canvas: canvas
+      pixels: pixels
+      width: 16
+      height: 16
+    )
+    rae_ext_rae_buf_free(buf: pixels)
+  }
+  ret handle
+}
+
+func drawFrame(canvas: mod Gpu2dCanvas, frame: view Int) {
+  Gpu2d.beginFrame(
+    canvas: canvas
+    r: 0.1
+    g: 0.1
+    b: 0.12
+    a: 1.0
+  )
+  # a cached layer of a fixed size and one the frame's size (made again with each resize)
+  let sized: Int = canvasCacheBegin(
+    canvas: canvas
+    key: 7
+    width: 64
+    height: 64
+  )
+  Gpu2d.drawRect(
+    canvas: canvas
+    x: 0.0
+    y: 0.0
+    w: 64.0
+    h: 64.0
+    color: 0xFF3060C0
+  )
+  canvasCacheEnd(canvas: canvas)
+  let framed: Int = canvasCacheBegin(canvas: canvas, key: 8)
+  Gpu2d.drawRect(
+    canvas: canvas
+    x: 10.0
+    y: 10.0
+    w: 30.0
+    h: 30.0
+    color: 0xFFE0E0E0
+  )
+  canvasCacheEnd(canvas: canvas)
+  loop var i: Int = 0, i < 20, ++i {
+    let x: Int = (i * 17 + frame) % 300
+    Gpu2d.drawRect(
+      canvas: canvas
+      x: x.toFloat()
+      y: (i * 13).toFloat()
+      w: 40.0
+      h: 20.0
+      color: 0xFFC08030
+    )
+  }
+  canvasDrawImageKey(
+    canvas: canvas
+    key: "red"
+    x: 20.0
+    y: 300.0
+    w: 60.0
+    h: 60.0
+    radius: 8.0
+    tint: 0xFFFFFFFF
+  )
+  canvasDrawImageKeyTiled(
+    canvas: canvas
+    key: "green"
+    x: 100.0
+    y: 300.0
+    w: 120.0
+    h: 60.0
+    radius: 0.0
+    tint: 0xFFFFFFFF
+    tileX: 3.0
+    tileY: 1.5
+    shiftX: frame.toFloat() * 0.01
+  )
+  if sized >= 0 {
+    canvasDrawCache(
+      canvas: canvas
+      slot: sized
+      fromX: 0.0
+      fromY: 0.0
+      fromW: 64.0
+      fromH: 64.0
+      x: 240.0
+      y: 300.0
+      w: 64.0
+      h: 64.0
+    )
+  }
+  if framed >= 0 {
+    canvasDrawCache(
+      canvas: canvas
+      slot: framed
+      fromX: 0.0
+      fromY: 0.0
+      fromW: 60.0
+      fromH: 60.0
+      x: 320.0
+      y: 300.0
+      w: 60.0
+      h: 60.0
+    )
+  }
+  # frosted glass over what is drawn so far (a bind group a frame over the frame's own target),
+  # with a box drawn over it and a second blur over that
+  let blurred: Bool = canvasBackdropBlur(
+    canvas: canvas
+    x: 20.0
+    y: 20.0
+    w: 200.0
+    h: 120.0
+    radius: 12.0
+    blurRadius: 10.0
+    alpha: 1.0
+  )
+  canvasBackdropLayer(canvas: canvas)
+  Gpu2d.drawRect(
+    canvas: canvas
+    x: 60.0
+    y: 60.0
+    w: 80.0
+    h: 40.0
+    color: 0xFFE04040
+  )
+  let blurredAgain: Bool = canvasBackdropBlur(
+    canvas: canvas
+    x: 40.0
+    y: 160.0
+    w: 160.0
+    h: 80.0
+    radius: 8.0
+    blurRadius: 40.0
+    alpha: 1.0
+  )
+  Gpu2d.endFrame(canvas: canvas)
+}
+
+func main() ret Int {
+  Gpu2d.setRenderScaleCap(cap: 2.0)
+  Gpu2d.initWindow(width: 420, height: 420, title: "2D render scale cap check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  canvasRegisterImageKey(
+    canvas: canvas
+    key: "red"
+    handle: makeImage(canvas: canvas, color: 0xFF2020E0)
+  )
+  canvasRegisterImageKey(
+    canvas: canvas
+    key: "green"
+    handle: makeImage(canvas: canvas, color: 0xFF20E020)
+  )
+  var frame: Int = 0
+  loop frame < 60 and not Gpu2d.pollClose() {
+    drawFrame(canvas: canvas, frame: frame)
+    frame = frame + 1
+  }
+  let before: Counts = countsOf(canvas: canvas)
+  log("before the changes: {countsText(counts: before)}")
+  let caps: List(Float) = { 1.5, 1.0, 1.5, 2.0 }
+  var resized: Int = 0
+  loop var change: Int = 0, change < capChanges and not Gpu2d.pollClose(), ++change {
+    Gpu2d.setRenderScaleCap(cap: caps.copyAtDefault(index: change % caps.length))
+    if Gpu2d.windowResized() {
+      resized = resized + 1
+    }
+    loop var k: Int = 0, k < framesPerChange, ++k {
+      drawFrame(canvas: canvas, frame: frame)
+      frame = frame + 1
+    }
+    if change % 50 is 49 {
+      log("after {change + 1} changes: {countsText(counts: countsOf(canvas: canvas))}")
+    }
+  }
+  # the cap back where it was, and frames to let the last ones settle
+  Gpu2d.setRenderScaleCap(cap: 2.0)
+  loop var k: Int = 0, k < 200 and not Gpu2d.pollClose(), ++k {
+    drawFrame(canvas: canvas, frame: frame)
+    frame = frame + 1
+  }
+  let after: Counts = countsOf(canvas: canvas)
+  log(
+    "after {capChanges} changes ({resized} made the surface again) and 200 frames: {countsText(
+      counts: after
+    )}"
+  )
+  # a burst: one frame of 20,000 images
+  Gpu2d.beginFrame(
+    canvas: canvas
+    r: 0.0
+    g: 0.0
+    b: 0.0
+    a: 1.0
+  )
+  loop var i: Int = 0, i < 20000, ++i {
+    canvasDrawImageKey(
+      canvas: canvas
+      key: "red"
+      x: (i % 400).toFloat()
+      y: 400.0
+      w: 4.0
+      h: 4.0
+      radius: 0.0
+      tint: 0xFFFFFFFF
+    )
+  }
+  Gpu2d.endFrame(canvas: canvas)
+  let burst: Counts = countsOf(canvas: canvas)
+  log("the frame of 20000 images: {countsText(counts: burst)}")
+  loop var k: Int = 0, k < 260 and not Gpu2d.pollClose(), ++k {
+    drawFrame(canvas: canvas, frame: frame)
+    frame = frame + 1
+  }
+  let trimmed: Counts = countsOf(canvas: canvas)
+  log("260 frames later: {countsText(counts: trimmed)}")
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if grew(from: before, to: after) {
+    log("FAIL: the GPU manager's objects grew with the render scale cap's changes")
+    ret 1
+  }
+  if burst.buffers > before.buffers + canvasImageDrawLimit + 8 or burst.bindGroups > before.bindGroups + canvasImageDrawLimit + 8 {
+    log("FAIL: one frame of many images took more than canvasImageDrawLimit slots")
+    ret 1
+  }
+  if grew(from: before, to: trimmed) {
+    log("FAIL: the burst's buffers and bind groups were kept after the pools were trimmed")
+    ret 1
+  }
+  if resized is 0 {
+    log("FAIL: no change made the surface again (is the window shown?)")
+    ret 1
+  }
+  log(
+    "CANVAS GPU OBJECTS OK: where they were after {capChanges} render scale cap changes, and after a frame of 20000 images once the pools were trimmed"
+  )
+  ret 0
+}

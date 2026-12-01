@@ -184,6 +184,7 @@ func boxFrameEnd(canvas: mod Gpu2dCanvas) {
     canvas.frameBinds.clear()
     gpu2dBindCacheFrameEnd(cache: canvas.bindCache, resources: resources)
     pollSubmissions(inFlight: canvas.inFlight, resources: resources)
+    canvasTrimPools(canvas: canvas, resources: resources)
     let compacted: Bool = compactDependencies(resources: resources)
   }
   canvasReleaseImages(canvas: canvas)
@@ -199,6 +200,57 @@ func boxFrameEnd(canvas: mod Gpu2dCanvas) {
       atlas.flushIndex = 0
     }
   }
+}
+
+# The per-slot pools (an image draw's uniform and bind group, a clip run's uniform, a flush's
+# instance buffer) are kept from frame to frame and grow to the busiest frame. Every
+# canvasPoolTrimFrames frames the slots above the most any of those frames used are let go (their
+# submission still holds what the last one drew), so a burst (a frame of thousands of images,
+# after a long trip to the background) gives its buffers and bind groups back instead of keeping
+# them, and the manager's tables, for the rest of the run.
+func canvasTrimPools(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
+  canvas.imagePeak = Math.max(a: canvas.imagePeak, b: canvas.imageDrawCursor)
+  canvas.clipPeak = Math.max(a: canvas.clipPeak, b: canvas.clipCursor)
+  canvas.flushPeak = Math.max(a: canvas.flushPeak, b: canvas.flushIndex)
+  canvas.poolFrames = canvas.poolFrames + 1
+  if canvas.poolFrames < canvasPoolTrimFrames {
+    ret
+  }
+  loop canvas.imageUniforms.length > canvas.imagePeak {
+    let last: Int = canvas.imageUniforms.length - 1
+    let unusedBind: Bool = retireBindGroup(
+      resources: resources
+      id: canvas.imageBinds.copyAtFallback(index: last, fallback: noBindGroupId())
+    )
+    let unusedBuffer: Bool = retireBuffer(
+      resources: resources
+      id: canvas.imageUniforms.copyAtFallback(index: last, fallback: noBufferId())
+    )
+    canvas.imageUniforms.removeAt(index: last)
+    canvas.imageBinds.removeAt(index: last)
+    canvas.imageBindHandles.removeAt(index: last)
+  }
+  loop canvas.clipUniforms.length > canvas.clipPeak {
+    let last: Int = canvas.clipUniforms.length - 1
+    let unusedClip: Bool = retireBuffer(
+      resources: resources
+      id: canvas.clipUniforms.copyAtFallback(index: last, fallback: noBufferId())
+    )
+    canvas.clipUniforms.removeAt(index: last)
+  }
+  loop canvas.frameBuffers.length > canvas.flushPeak {
+    let last: Int = canvas.frameBuffers.length - 1
+    let unusedFlush: Bool = retireBuffer(
+      resources: resources
+      id: canvas.frameBuffers.copyAtFallback(index: last, fallback: noBufferId())
+    )
+    canvas.frameBuffers.removeAt(index: last)
+    canvas.frameCapacities.removeAt(index: last)
+  }
+  canvas.imagePeak = 0
+  canvas.clipPeak = 0
+  canvas.flushPeak = 0
+  canvas.poolFrames = 0
 }
 
 # Retire every manager object and drop the manager (app shutdown, BEFORE

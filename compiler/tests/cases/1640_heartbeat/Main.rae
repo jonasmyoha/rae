@@ -49,4 +49,9 @@ func main() {
   var desktop: HeartbeatState = state
   desktop.memoryLeftKb = -1
   log(heartbeatLine(state: desktop, note: ""))
+  # with the app's GPU manager's counts (heartbeatUpdate's `resources`), before the app's note
+  var withGpu: HeartbeatState = state
+  withGpu.gpu = "gpu buffers 73 +2, bind groups 49 +0, textures 180 +0 of 16384"
+  log(heartbeatLine(state: withGpu, note: "menu battle"))
+  log("without a manager: '{heartbeatGpuText(resources: none)}'")
 }

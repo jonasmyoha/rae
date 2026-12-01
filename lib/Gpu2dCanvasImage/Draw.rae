@@ -570,6 +570,15 @@ func imageDrawCommand(
 ) {
   let i: Int = index
   let slot: Int = canvas.imageDrawCursor
+  if slot >= canvasImageDrawLimit {
+    if not canvas.imageLimitLogged {
+      canvas.imageLimitLogged = true
+      log(
+        "[gpu2d] a frame drew more than {canvasImageDrawLimit} images: the rest of them are not drawn (each image a frame draws keeps a uniform and a bind group)"
+      )
+    }
+    ret
+  }
   canvas.imageDrawCursor = slot + 1
   let uniform: BufferId = imageUniformAt(canvas: canvas, resources: resources, slot: slot)
   canvas.imageScratch.clear()
