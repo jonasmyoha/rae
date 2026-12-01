@@ -62,6 +62,27 @@ type AnimState {
 type SmokeState {
   ages: List(Float)
   spawnTimerMs: Float
+  # the emitter form: its live puffs, the seconds since the last spawn and its random sequence
+  puffs: List(SmokePuff) = {}
+  spawnSeconds: Float = 0.0
+  seed: Int = 0
+}
+
+# One of an emitter's puffs (SmokeFx's emitter form): where its center is on screen (design units),
+# its velocity, its age and life (seconds), the phase of its sway, its start, peak and end scale (of
+# the texture's pixels) and the emitter's scale when it was made
+type SmokePuff {
+  x: Float
+  y: Float
+  velocityX: Float
+  velocityY: Float
+  age: Float
+  life: Float
+  swayPhase: Float
+  startScale: Float
+  peakScale: Float
+  endScale: Float
+  emitterScale: Float
 }
 
 # #1005 runtime state of a Carousel: the current page, the eased scroll offset

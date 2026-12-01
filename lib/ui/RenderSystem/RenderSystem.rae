@@ -585,6 +585,14 @@ func paintSubtreeG(
       if masked {
         Gpu2d.popClipRect(canvas: canvas)
       }
+      if range.started {
+        paintSmokePuffsG(
+          world: world
+          uiSystems: uiSystems
+          entityId: entityId
+          canvas: canvas
+        )
+      }
       ret
     }
     # Clip descendants to this entity's box when it opts in via
@@ -670,6 +678,15 @@ func paintSubtreeG(
     }
     if masked {
       Gpu2d.popClipRect(canvas: canvas)
+    }
+    # a SmokeFx emitter's puffs, over its subtree (RenderSmoke)
+    if range.started and not range.stopped {
+      paintSmokePuffsG(
+        world: world
+        uiSystems: uiSystems
+        entityId: entityId
+        canvas: canvas
+      )
     }
   }
 }

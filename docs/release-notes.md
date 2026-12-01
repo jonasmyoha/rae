@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.209, 2026-12-01: SmokeFx's emitter, the older engine's smoke
+
+- A `SmokeFx` node with no children is an emitter, in the older engine's form: `textureKey`, `spawnInterval`
+  (seconds), `emitXFactor`/`emitYFactor`, `emitOffsetX`/`Y`, `jitterX`/`Y`, `lifeMin`/`lifeMax`,
+  `velXMin..velYMax` and `scaleMin`/`scaleMax` (of the texture's pixels, as design units). Its puffs move,
+  grow and shrink, fade in and out, are drawn over the node's subtree, run on the ambient effects' clock and
+  end fast when the node hides (docs/ui-scene-format.md section 64, case 1737, checks/uiSmokeEmitter). Until
+  now such a node decoded to nothing and drew no smoke. A node with children and `lifetimeMs` is still the
+  pool of authored puffs.
+
 ## 0.4.208, 2026-12-01: the debug overlay reads 120 at 120 Hz
 
 - The debug overlay's fps (ui/DebugOverlay) is the mean frame interval over its window, the rare slow

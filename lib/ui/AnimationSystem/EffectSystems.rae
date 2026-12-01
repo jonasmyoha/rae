@@ -350,7 +350,8 @@ func slotJitter(slot: view Int) ret Float {
   ret Math.sin(x: (slot * 7 + 3).toFloat() * 12.9898)
 }
 
-# SmokeFx: the node's authored children are the puff pool (a fixed set — no
+# SmokeFx (ui/Components Effects.rae), its pool form: the node's authored children are the puff
+# pool (a fixed set — no
 # runtime entity for layout). Every spawnIntervalMs an idle puff starts at
 # the emitter, then drifts (driftX/Y units per second, plus a horizontal
 # jitter), scales from scaleStart to scaleEnd over lifetimeMs and fades out
@@ -363,6 +364,18 @@ func smokeFxSystem(world: mod UiWorld, uiSystems: mod UiSystems, deltaTime: view
     let fx: view SmokeFx = queryViewAt(table: world.smokeFxs, denseIndex: i)
     let pool: List(EntityId) = childrenOf(world: world, entityId: entityId)
     if pool.length is 0 or fx.lifetimeMs <= 0.0 {
+      # the emitter form (SmokeEmitter.rae)
+      if fx.spawnInterval > 0.0 or componentHas(
+        this: uiSystems.animation.smokeStates
+        entityId: entityId
+      ) {
+        live = smokeEmitterStep(
+          world: world
+          uiSystems: uiSystems
+          entityId: entityId
+          deltaTime: deltaTime
+        ) or live
+      }
       continue
     }
     if componentHas(this: uiSystems.animation.smokeStates, entityId: entityId) is false {

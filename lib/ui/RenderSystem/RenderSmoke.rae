@@ -1,0 +1,61 @@
+# RenderSmoke — a SmokeFx emitter's puffs (ui/AnimationSystem SmokeEmitter.rae), drawn over the
+# emitter's subtree: each its texture at its scale of the texture's pixels (times the emitter's
+# scale), centered on the puff, at its opacity times the emitter's.
+import Gpu2d
+import Math
+import ui/AnimationSystem
+import ui/Components
+open ecs/ComponentTable
+open ecs/Entity
+open Gpu2dCanvas
+open ui/Ecs
+open ui/UiSystems
+open ui/Transform
+
+func paintSmokePuffsG(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  entityId: view EntityId
+  canvas: mod Gpu2dCanvas
+) {
+  if not componentHas(this: uiSystems.animation.smokeStates, entityId: entityId) {
+    ret
+  }
+  let state: view SmokeState = componentView(
+    this: uiSystems.animation.smokeStates
+    entityId: entityId
+  )
+  if state.puffs.length is 0 or not componentHas(this: world.smokeFxs, entityId: entityId) {
+    ret
+  }
+  let key: view String = componentView(this: world.smokeFxs, entityId: entityId).textureKey
+  if not Gpu2d.hasImageKey(canvas: canvas, key: key) {
+    ret
+  }
+  let visual: WorldVisual = worldVisualOf(world: world, uiSystems: uiSystems, entityId: entityId)
+  if not visual.visible {
+    ret
+  }
+  let width: Float = Gpu2d.imageKeyWidth(canvas: canvas, key: key).toFloat()
+  let height: Float = Gpu2d.imageKeyHeight(canvas: canvas, key: key).toFloat()
+  loop let puff: view SmokePuff in state.puffs {
+    let alpha: Float = smokePuffAlpha(puff: puff) * visual.alpha
+    let alpha255: Int = Math.clamp(val: (alpha * 255.0).toInt(), low: 0, high: 255)
+    if alpha255 is 0 {
+      continue
+    }
+    let scale: Float = smokePuffScale(puff: puff) * puff.emitterScale
+    let w: Float = width * scale
+    let h: Float = height * scale
+    Gpu2d.drawImageKey(
+      canvas: canvas
+      key: key
+      x: puff.x - w / 2.0
+      y: puff.y - h / 2.0
+      w: w
+      h: h
+      radius: 0.0
+      tint: alpha255 * 16777216 + 0xFFFFFF
+    )
+  }
+}

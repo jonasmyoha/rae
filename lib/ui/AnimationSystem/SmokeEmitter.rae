@@ -1,0 +1,175 @@
+# SmokeEmitter — SmokeFx's emitter form (the older engine's smoke; ui/Components Effects.rae,
+# docs/ui-scene-format.md section 64): puffs made at the emitter on the effects' clock, kept in its
+# SmokeState (runtime only, no entities), moved, scaled and faded here, and drawn over the
+# emitter's subtree by ui/RenderSystem (RenderSmoke.rae). Split out of EffectSystems.rae.
+import Math
+import ui/Ecs
+import ui/Components
+open ecs/Entity
+open ecs/ComponentTable
+open ui/UiSystems
+open ui/Transform
+
+# The share of a puff's life it grows over (to its peak scale); it shrinks after
+const smokeGrowShare: Float = 0.6
+
+# The share of a puff's life it fades in over
+const smokeFadeInShare: Float = 0.2
+
+# The life a puff has left once its emitter is hidden: it fades out fast
+const smokeHiddenSeconds: Float = 0.08
+
+# The most puffs one emitter keeps (a long frame cannot fill memory)
+const smokePuffLimit: Int = 256
+
+const smokeTwoPi: Float = 6.28318530718
+
+# The next number of an emitter's random sequence, in [0, 1)
+func smokeRandom(state: mod SmokeState) ret Float {
+  state.seed = (state.seed * 1103515245 + 12345) % 2147483648
+  ret state.seed.toFloat() / 2147483648.0
+}
+
+# A number rolled in low..high
+func smokeRoll(state: mod SmokeState, low: view Float, high: view Float) ret Float {
+  ret low + smokeRandom(state: state) * (high - low)
+}
+
+# Is the emitter on screen: laid out, placed and visible (an inactive ancestor hides it)
+func smokeEmitterShown(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  entityId: view EntityId
+) ret Bool {
+  if not componentHas(this: uiSystems.layout.computedRects, entityId: entityId) {
+    ret false
+  }
+  if not componentHas(this: uiSystems.transform2d.worldTransforms, entityId: entityId) {
+    ret false
+  }
+  let visual: WorldVisual = worldVisualOf(world: world, uiSystems: uiSystems, entityId: entityId)
+  ret visual.visible and visual.alpha > 0.0
+}
+
+# A new puff of `fx` at the emitter's place now
+func smokeSpawn(
+  fx: view SmokeFx
+  state: mod SmokeState
+  placed: view WorldRect
+  scale: view Float
+) {
+  if state.puffs.length >= smokePuffLimit {
+    ret
+  }
+  let jitterX: Float = (smokeRandom(state: state) - 0.5) * fx.jitterX
+  let jitterY: Float = (smokeRandom(state: state) - 0.5) * fx.jitterY
+  let startScale: Float = smokeRoll(state: state, low: fx.scaleMin, high: fx.scaleMax)
+  let peakScale: Float = startScale * smokeRoll(state: state, low: 2.0, high: 3.2)
+  let endScale: Float = startScale * smokeRoll(state: state, low: 0.3, high: 0.5)
+  let life: Float = smokeRoll(state: state, low: fx.lifeMin, high: fx.lifeMax)
+  let velocityX: Float = smokeRoll(state: state, low: fx.velXMin, high: fx.velXMax)
+  let velocityY: Float = smokeRoll(state: state, low: fx.velYMin, high: fx.velYMax)
+  let swayPhase: Float = smokeRoll(state: state, low: 0.0, high: smokeTwoPi)
+  state.puffs.add(value: SmokePuff {
+    x: placed.x + placed.w * fx.emitXFactor + (fx.emitOffsetX + jitterX) * scale
+    y: placed.y + placed.h * fx.emitYFactor + (fx.emitOffsetY + jitterY) * scale
+    velocityX: velocityX * scale
+    velocityY: velocityY * scale
+    age: 0.0
+    life: life
+    swayPhase: swayPhase
+    startScale: startScale
+    peakScale: peakScale
+    endScale: endScale
+    emitterScale: scale
+  })
+}
+
+# A step of one emitter: puffs made every spawnInterval while it shows, the live ones moved and
+# aged, the ended ones dropped; once it hides, its puffs fade out fast. True while it shows or has
+# puffs
+func smokeEmitterStep(
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  entityId: view EntityId
+  deltaTime: view Float
+) ret Bool {
+  let fx: view SmokeFx = componentView(this: world.smokeFxs, entityId: entityId)
+  if not componentHas(this: uiSystems.animation.smokeStates, entityId: entityId) {
+    componentSet(
+      this: uiSystems.animation.smokeStates
+      entityId: entityId
+      data: SmokeState { ages: {}, spawnTimerMs: 0.0, seed: entityId.index * 7919 + 1 }
+    )
+  }
+  let shown: Bool = smokeEmitterShown(world: world, uiSystems: uiSystems, entityId: entityId)
+  let state: mod SmokeState = componentMod(
+    this: uiSystems.animation.smokeStates
+    entityId: entityId
+  )
+  if shown and fx.spawnInterval > 0.0 and fx.textureKey.length() > 0 {
+    let transform: view WorldTransform2D = componentView(
+      this: uiSystems.transform2d.worldTransforms
+      entityId: entityId
+    )
+    let rect: view ComputedRect = componentView(
+      this: uiSystems.layout.computedRects
+      entityId: entityId
+    )
+    let placed: WorldRect = worldRectOf(wt: transform, cr: rect)
+    state.spawnSeconds = state.spawnSeconds + deltaTime
+    loop state.spawnSeconds >= fx.spawnInterval {
+      state.spawnSeconds = state.spawnSeconds - fx.spawnInterval
+      smokeSpawn(
+        fx: fx
+        state: state
+        placed: placed
+        scale: transform.scale.x
+      )
+    }
+  } else {
+    state.spawnSeconds = 0.0
+  }
+  var kept: Int = 0
+  loop var i: Int = 0, i < state.puffs.length, ++i {
+    if var puff: SmokePuff = state.puffs.copyAt(index: i) {
+      if not shown {
+        puff.life = Math.min(a: puff.life, b: puff.age + smokeHiddenSeconds)
+      }
+      puff.age = puff.age + deltaTime
+      if puff.age >= puff.life {
+        continue
+      }
+      let progress: Float = puff.age / puff.life
+      let sway: Float = Math.sin(x: puff.swayPhase + progress * smokeTwoPi) * fx.sway * puff.emitterScale
+      puff.x = puff.x + (puff.velocityX + sway) * deltaTime
+      puff.y = puff.y + puff.velocityY * deltaTime
+      state.puffs.set(index: kept, value: puff)
+      kept = kept + 1
+    }
+  }
+  loop state.puffs.length > kept {
+    state.puffs.removeAt(index: state.puffs.length - 1)
+  }
+  ret shown or kept > 0
+}
+
+# A puff's scale now (of the texture's pixels, before the emitter's scale): up to its peak over the
+# first 60% of its life, then down to its end
+func smokePuffScale(puff: view SmokePuff) ret Float {
+  let progress: Float = Math.min(a: puff.age / Math.max(a: puff.life, b: 0.0001), b: 1.0)
+  if progress < smokeGrowShare {
+    ret puff.startScale + (puff.peakScale - puff.startScale) * progress / smokeGrowShare
+  }
+  let shrink: Float = (progress - smokeGrowShare) / (1.0 - smokeGrowShare)
+  ret puff.peakScale + (puff.endScale - puff.peakScale) * shrink
+}
+
+# A puff's opacity now: the older engine's curve, at most 0.75 at mid-life, faded in over the first
+# 20% and out toward the end
+func smokePuffAlpha(puff: view SmokePuff) ret Float {
+  let progress: Float = Math.min(a: puff.age / Math.max(a: puff.life, b: 0.0001), b: 1.0)
+  let fadeIn: Float = Math.min(a: progress / smokeFadeInShare, b: 1.0)
+  let peak: Float = Math.max(a: 0.0, b: 0.75 - Math.abs(value: progress - 0.5) * 0.9)
+  ret peak * fadeIn * (1.0 - progress)
+}

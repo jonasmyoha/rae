@@ -1,0 +1,21 @@
+{
+  "type": "Scene",
+  "version": 2,
+  "sceneId": "smokeEmitterCheck",
+  "root": "Shelf",
+  "nodes": {
+    "Shelf": {
+      "Rect": {"x": 0, "y": 0, "w": 800, "h": 600},
+      "Children": ["Chimney"]
+    },
+    "Chimney": {
+      "Rect": {"x": 390, "y": 440, "w": 20, "h": 20},
+      "SmokeFx": {
+        "textureKey": "puff", "spawnInterval": 0.05, "emitXFactor": 0.5, "emitYFactor": 0,
+        "jitterX": 10, "jitterY": 4, "lifeMin": 2, "lifeMax": 2.5,
+        "velXMin": -10, "velXMax": 10, "velYMin": -120, "velYMax": -90,
+        "scaleMin": 0.5, "scaleMax": 0.7
+      }
+    }
+  }
+}

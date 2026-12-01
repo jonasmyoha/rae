@@ -1,0 +1,160 @@
+# SmokeFx's emitter form on the GPU (ui/AnimationSystem SmokeEmitter.rae, ui/RenderSystem
+# RenderSmoke.rae; case 1737 has the numbers without a GPU): a 20 x 20 node with no children makes
+# a puff of a soft white disc every 0.05 s, rising about 100 units a second, through the real UI
+# pipeline (runScheduledUiSystems steps the effects' clock) for two seconds. The frame is written
+# as a BMP (RAE_GPU2D_SCREENSHOT; a file in the temp folder when it is not set) and read back:
+# smoke above the emitter, none below it. Exit 0 when that holds.
+#
+#   compiler/bin/rae run checks/uiSmokeEmitter/Main.rae
+import Gpu2d
+import Math
+import Sys
+open app3d/UiShell
+open ecs/Entity
+open ecs/Schedule
+open ui/Ecs
+open ui/Pipeline
+open ui/RenderSystem
+open ui/SceneFile
+open ui/SceneLoader
+open ui/UiSystems
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+
+const designW: Int = 800
+
+const designH: Int = 600
+
+func readLe(bytes: view List(Int), at: view Int, count: view Int) ret Int {
+  var value: Int = 0
+  loop var i: Int = count - 1, i >= 0, --i {
+    value = value * 256 + bytes.copyAtFallback(index: at + i, fallback: 0)
+  }
+  ret value
+}
+
+# The brightness (the largest channel) at a design-unit point of the 32-bit BMP (blue, green, red,
+# alpha; rows bottom-up)
+func brightnessAt(bytes: view List(Int), x: view Float, y: view Float) ret Int {
+  let offset: Int = readLe(bytes: bytes, at: 10, count: 4)
+  let width: Int = readLe(bytes: bytes, at: 18, count: 4)
+  let height: Int = readLe(bytes: bytes, at: 22, count: 4)
+  let px: Int = (x * width.toFloat() / designW.toFloat()).toInt()
+  let py: Int = (y * height.toFloat() / designH.toFloat()).toInt()
+  let at: Int = offset + ((height - 1 - py) * width + px) * 4
+  var most: Int = 0
+  loop var channel: Int = 0, channel < 3, ++channel {
+    most = Math.max(a: most, b: bytes.copyAtFallback(index: at + channel, fallback: 0))
+  }
+  ret most
+}
+
+# The brightest point of a row band (y0..y1) across the middle (x 300..500), every 4 units
+func brightestIn(bytes: view List(Int), y0: view Float, y1: view Float) ret Int {
+  var most: Int = 0
+  loop var y: Float = y0, y < y1, y += 4.0 {
+    loop var x: Float = 300.0, x < 500.0, x += 4.0 {
+      most = Math.max(a: most, b: brightnessAt(bytes: bytes, x: x, y: y))
+    }
+  }
+  ret most
+}
+
+func main() ret Int {
+  var shot: String = Sys.getEnv(name: "RAE_GPU2D_SCREENSHOT")
+  if shot.length() is 0 {
+    var folder: String = Sys.getEnv(name: "TMPDIR")
+    if folder.length() is 0 {
+      folder = "/tmp"
+    }
+    shot = "{folder}/rae-uiSmokeEmitter.bmp"
+    let unusedShotSet: Bool = Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: shot)
+  }
+  if Sys.getEnv(name: "RAE_HEADLESS_FRAMES").length() is 0 {
+    let unusedFramesSet: Bool = Sys.setEnv(name: "RAE_HEADLESS_FRAMES", value: "5")
+  }
+  Gpu2d.initWindow(width: designW, height: designH, title: "SmokeFx emitter check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let gpuUi: Gpu2dUi = loadUiAssets(
+    dir: "examples/104_ui_hello/assets/"
+    textFontName: "Roboto-Regular"
+    iconFontName: "MaterialIconsRound-Regular"
+    themeFile: "Theme.raescene"
+  )
+  # the puff: a soft white disc, 64 x 64, its alpha falling to 0 at the edge
+  var pixels: List(Int) = List.create(Int, cap: 64 * 64)
+  loop var i: Int = 0, i < 64 * 64, ++i {
+    let dx: Float = (i % 64).toFloat() - 31.5
+    let dy: Float = (i / 64).toFloat() - 31.5
+    let edge: Float = Math.clamp(
+      val: 1.0 - Math.sqrt(x: dx * dx + dy * dy) / 32.0
+      low: 0.0
+      high: 1.0
+    )
+    let alpha: Int = (edge * 255.0).toInt()
+    pixels.add(value: 255 + 255 * 256 + 255 * 65536 + alpha * 16777216)
+  }
+  let handle: Int = Gpu2d.registerImageRgba(
+    canvas: canvas
+    key: "puff"
+    pixels: pixels.data
+    w: 64
+    h: 64
+  )
+  var world: UiWorld = create()
+  var uiSystems: UiSystems = createUiSystems()
+  seedWorldTheme(world: world, res: gpuUi)
+  Gpu2d.setDesignResolution(width: designW.toFloat(), height: designH.toFloat(), fit: 0)
+  world.layoutW = designW.toFloat()
+  world.layoutH = designH.toFloat()
+  let scene: Scene = loadSceneFile(path: "checks/uiSmokeEmitter/page.raescene")
+  if scene.ok is false or handle <= 0 {
+    log("SMOKE EMITTER FAILED: the scene ({scene.errorMsg}) or the image did not load")
+    Gpu2d.closeWindow()
+    ret 1
+  }
+  let root: EntityId = loadScene(world: world, uiSystems: uiSystems, scene: scene)
+  var schedule: Schedule = createUiPipeline(world: world)
+  # two seconds of the effects' clock, whatever the frame rate
+  let start: Float64 = Gpu2d.nowSeconds()
+  var frames: Int = 0
+  loop not Gpu2d.pollClose() and Gpu2d.nowSeconds() - start < 2.0 {
+    runScheduledUiSystems(
+      schedule: schedule
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+    )
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+    )
+    renderSystemGpu2d(
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+      canvas: canvas
+    )
+    Gpu2d.endFrame(canvas: canvas)
+    frames = frames + 1
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  let bytes: List(Int) = Sys.readFileBytes(path: shot)
+  if bytes.length < 54 {
+    log("SMOKE EMITTER FAILED: no picture at {shot} (root {isNone(this: root)})")
+    ret 1
+  }
+  # the puffs rise from the emitter at (400, 440) about 100 units a second for 2-2.5 s
+  let above: Int = brightestIn(bytes: bytes, y0: 250.0, y1: 430.0)
+  let below: Int = brightestIn(bytes: bytes, y0: 500.0, y1: 600.0)
+  log("{frames} frames: the brightest smoke above the emitter {above}, below it {below}")
+  if above < 40 or below > 8 {
+    log("SMOKE EMITTER FAILED: no smoke rising from the emitter, or smoke where it never goes")
+    ret 1
+  }
+  log("SMOKE EMITTER OK")
+  ret 0
+}

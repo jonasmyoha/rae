@@ -2129,3 +2129,42 @@ nothing ran them unless the app called each system itself. An app:
 
 Case 1736.
 
+## 64. `SmokeFx`: an emitter of puffs (the older engine's smoke)
+
+A node with `SmokeFx` and no children is an emitter, in the older engine's form. On the effects'
+clock (section 63) it makes a puff every `spawnInterval` seconds while it shows, and draws its puffs
+over its own subtree:
+
+```json
+"Smoke": { "Rect": { "x": 0, "y": 30, "w": 20, "h": 20 },
+           "SmokeFx": { "textureKey": "menu.smokeCloud", "spawnInterval": 0.34375,
+                        "emitXFactor": 0, "emitYFactor": 0, "emitOffsetX": 0, "emitOffsetY": 0,
+                        "jitterX": 5.333, "jitterY": 3.333, "lifeMin": 3.2, "lifeMax": 4,
+                        "velXMin": -8, "velXMax": -4, "velYMin": -10, "velYMax": -6.667,
+                        "scaleMin": 0.07, "scaleMax": 0.15 } }
+```
+
+- **Where a puff starts:** the node's box on screen, plus its width times `emitXFactor` and its
+  height times `emitYFactor`, plus `emitOffsetX`/`Y`, plus a jitter of up to half `jitterX`/`jitterY`
+  each way (design units).
+- **How it moves:** at a velocity rolled in `velXMin..velXMax` and `velYMin..velYMax` (design units a
+  second), with a sideways sway of `sway` units a second (default 2: the older engine's 6 canvas
+  units) once over its life. A puff stays where it was made when the node moves.
+- **How long:** a life rolled in `lifeMin..lifeMax` seconds.
+- **Its size:** a scale rolled in `scaleMin..scaleMax` of the texture's pixels, as design units (a
+  512-pixel texture at 0.1 is 51.2 units), times the node's world scale. It grows to 2-3.2 times that
+  over 60% of its life and shrinks to 0.3-0.5 times it by the end.
+- **Its opacity:** the older engine's curve: in over the first 20% of the life, at most 0.75 in the
+  middle, out toward the end; times the node's own opacity.
+- **Hidden** (inactive, or under an inactive ancestor): no new puffs, and the live ones end within
+  0.08 s. An emitter keeps at most 256 puffs.
+
+The older engine also declared `driftXMin..driftYMax`, `scaleEndMin`/`scaleEndMax` and `fadeIn`,
+`sustain`, `fadeOut`, but its smoke never read them, so they are not fields here (a scene that has
+them still loads). The rolls come from a sequence seeded by the node, so a run repeats.
+
+The first form stays: a node with children and a `lifetimeMs` animates its authored children as a
+pool (`spawnIntervalMs`, `jitter`, `driftX`/`Y`, `scaleStart`/`scaleEnd`, `fadeMs`).
+
+`ui/AnimationSystem` SmokeEmitter.rae steps it; `ui/RenderSystem` RenderSmoke.rae draws it. Case
+1737 has the numbers, `checks/uiSmokeEmitter` the pixels.

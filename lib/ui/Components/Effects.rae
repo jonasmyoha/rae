@@ -24,15 +24,44 @@ type Carousel {
   autoAdvanceSeconds: Float
 }
 
+# A smoke effect (EffectSystems smokeFxSystem, docs/ui-scene-format.md section 64), in one of two
+# forms. The emitter (the older engine's): every `spawnInterval` seconds a puff of `textureKey` is
+# made at the node's box + its size times `emitXFactor`/`emitYFactor` + `emitOffsetX`/`Y`, jittered
+# by up to half of `jitterX`/`jitterY`; it moves at a velocity rolled in `velXMin..velXMax`,
+# `velYMin..velYMax` (design units a second) with a sideways sway of `sway` units a second, lives a
+# time rolled in `lifeMin..lifeMax` seconds, grows from a scale rolled in `scaleMin..scaleMax` (of
+# the texture's pixels, as design units) to 2-3.2 times it over 60% of its life and shrinks to
+# 0.3-0.5 times it, fading in and out; the puffs are drawn over the node's subtree. The pool (the
+# first form): the node's authored children are the puffs, every `spawnIntervalMs` one starts at
+# the emitter, drifts `driftX/Y` units a second, scales `scaleStart..scaleEnd` over `lifetimeMs`
+# and fades over the last `fadeMs`. A node with children and a `lifetimeMs` is a pool.
 type SmokeFx {
-  spawnIntervalMs: Float
-  jitter: Float
-  lifetimeMs: Float
-  driftX: Float
-  driftY: Float
-  scaleStart: Float
-  scaleEnd: Float
-  fadeMs: Float
+  spawnIntervalMs: Float = 0.0
+  jitter: Float = 0.0
+  lifetimeMs: Float = 0.0
+  driftX: Float = 0.0
+  driftY: Float = 0.0
+  scaleStart: Float = 0.0
+  scaleEnd: Float = 0.0
+  fadeMs: Float = 0.0
+  textureKey: String = ""
+  spawnInterval: Float = 0.0
+  emitXFactor: Float = 0.0
+  emitYFactor: Float = 0.0
+  emitOffsetX: Float = 0.0
+  emitOffsetY: Float = 0.0
+  jitterX: Float = 0.0
+  jitterY: Float = 0.0
+  lifeMin: Float = 0.0
+  lifeMax: Float = 0.0
+  velXMin: Float = 0.0
+  velXMax: Float = 0.0
+  velYMin: Float = 0.0
+  velYMax: Float = 0.0
+  scaleMin: Float = 0.0
+  scaleMax: Float = 0.0
+  # the older engine's 6 canvas units a second (2 points)
+  sway: Float = 2.0
 }
 
 type AnimFrames {
