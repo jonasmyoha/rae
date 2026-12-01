@@ -57,6 +57,8 @@ static int g_g2d_display_link_requests = 0;
 static double g_g2d_display_link_gaps = 0.0;
 static int g_g2d_display_link_given_up = 0;
 static IMP g_g2d_layer_next_drawable = NULL;
+/* The app's frame rate cap (Gpu2d.setMaxFrameRate; 0: the screen's fastest) */
+static long g_g2d_display_link_cap = 0;
 
 static void* rae_g2d_send(void* target, const char* selector) {
     return ((void* (*)(void*, SEL))objc_msgSend)(target, sel_registerName(selector));
@@ -146,6 +148,32 @@ static void rae_g2d_display_link_stop(void) {
     rae_g2d_display_link_drop_drawable();
 }
 
+/* The screen's fastest rate (UIScreen.maximumFramesPerSecond: 120 on ProMotion, 60 elsewhere) */
+static long rae_g2d_screen_fastest(void) {
+    void* screen = rae_g2d_send((void*)objc_getClass("UIScreen"), "mainScreen");
+    long fastest = ((long (*)(void*, SEL))objc_msgSend)(screen, sel_registerName("maximumFramesPerSecond"));
+    return fastest > 0 ? fastest : 60;
+}
+
+/* The link's rate: the app's cap, else the screen's fastest (at most that). Without the app's
+ * Info.plist key (RAE_IOS_HIGH_REFRESH=1) iOS holds 60 whatever is asked. */
+static void rae_g2d_display_link_apply_rate(void* link) {
+    long fastest = rae_g2d_screen_fastest();
+    long wanted = g_g2d_display_link_cap > 0 && g_g2d_display_link_cap < fastest ? g_g2d_display_link_cap : fastest;
+    float rate = (float)wanted;
+    g_g2d_display_link_interval = 1.0 / rate;
+    RaeDisplayLinkRange range = { rate, rate, rate };
+    ((void (*)(void*, SEL, RaeDisplayLinkRange))objc_msgSend)(link, sel_registerName("setPreferredFrameRateRange:"), range);
+}
+
+/* Gpu2d.setMaxFrameRate: kept for the next link, and set on the running one at once */
+static void rae_g2d_display_link_set_cap(long fps) {
+    g_g2d_display_link_cap = fps;
+    g_g2d_display_link_requests = 0;
+    g_g2d_display_link_gaps = 0.0;
+    if (g_g2d_display_link) rae_g2d_display_link_apply_rate(g_g2d_display_link);
+}
+
 /* After wgpuSurfaceConfigure: give the layer its subclass once, and a new link */
 static void rae_g2d_display_link_start(void* layer) {
     const char* setting = getenv("RAE_METAL_DISPLAY_LINK");
@@ -176,12 +204,7 @@ static void rae_g2d_display_link_start(void* layer) {
     link = ((void* (*)(void*, SEL, void*))objc_msgSend)(link, sel_registerName("initWithMetalLayer:"), layer);
     if (!link) return;
     ((void (*)(void*, SEL, void*))objc_msgSend)(link, sel_registerName("setDelegate:"), delegate);
-    void* screen = rae_g2d_send((void*)objc_getClass("UIScreen"), "mainScreen");
-    long fastest = ((long (*)(void*, SEL))objc_msgSend)(screen, sel_registerName("maximumFramesPerSecond"));
-    float rate = fastest > 0 ? (float)fastest : 60.0f;
-    g_g2d_display_link_interval = 1.0 / rate;
-    RaeDisplayLinkRange range = { rate, rate, rate };
-    ((void (*)(void*, SEL, RaeDisplayLinkRange))objc_msgSend)(link, sel_registerName("setPreferredFrameRateRange:"), range);
+    rae_g2d_display_link_apply_rate(link);
     ((void (*)(void*, SEL, float))objc_msgSend)(link, sel_registerName("setPreferredFrameLatency:"), 1.0f);
     void* runLoop = rae_g2d_send((void*)objc_getClass("NSRunLoop"), "currentRunLoop");
     ((void (*)(void*, SEL, void*, const void*))objc_msgSend)(link, sel_registerName("addToRunLoop:forMode:"), runLoop, CFSTR("kCFRunLoopDefaultMode"));

@@ -40,6 +40,7 @@
 # its "bound by" mark (lib/app3d/FrameLog frameLogCounters).
 import Sys
 import Target
+import Time
 open gpu/PipelineWatch
 open gpu/FramePacing
 open gpu/GpuFault
@@ -74,6 +75,8 @@ type FramePacer {
   pacing: FramePacing = FramePacing {}
   # the failed work and the wait's limit (gpu/GpuFault)
   fault: GpuFault = {}
+  # When the last frame left the pacer (nowNs), for the frame rate cap (Gpu2d.setMaxFrameRate)
+  lastCapNs: Int = 0
 }
 
 const timingWindow: Int = 120
@@ -92,6 +95,26 @@ func frameClock() ret Float64 {
 }
 
 func webgpuWaitSubmission(index: UInt64) unsafe extern("rae_wgpu_wait_submission")
+
+# The rate the pacer holds (Gpu2d.setMaxFrameRate's cap where nothing else holds it; 0: none)
+func nativeFrameRateCap() unsafe extern("rae_ext_Gpu2d_frameRateCap") ret Int
+
+# The frame rate cap: a frame leaves the pacer at least 1 / cap after the one before (a cap below
+# the screen's rate, with no display link holding it)
+func holdFrameRateCap(pacer: mod FramePacer) {
+  var cap: Int = 0
+  unsafe {
+    cap = nativeFrameRateCap()
+  }
+  if cap <= 0 {
+    pacer.lastCapNs = 0
+    ret
+  }
+  if pacer.lastCapNs > 0 {
+    Time.waitUntil(deadlineNs: pacer.lastCapNs + 1000000000 / cap)
+  }
+  pacer.lastCapNs = nowNs()
+}
 
 func createFramePacer() ret FramePacer {
   var framesInFlight: Int = 2
@@ -177,6 +200,9 @@ func paceFrame(pacer: mod FramePacer) {
     }
   }
   pacer.previousEnd = frameEnd
+  when Target.isNative {
+    holdFrameRateCap(pacer: pacer)
+  }
   let waitEnd: Float64 = frameClock()
   if pacer.measure {
     recordFrameTiming(pacer: pacer, waitStart: waitStart, waitEnd: waitEnd)

@@ -281,6 +281,30 @@ func setRenderScaleCap(cap: copy Float) {
   }
 }
 
+# The frame rate cap (docs/gpu2d-quality.md "The frame rate"): at most `fps` frames a second, 0 for
+# the screen's fastest. Set at any time, it holds from the next frame: on iOS the display link's
+# rate is set again at once; elsewhere, and on iOS without the link, the frame pacer waits out the
+# rest of each frame. An iOS app built with RAE_IOS_HIGH_REFRESH=1 (120 Hz allowed) sets 60 here
+# unless the player asked for more; without that key iOS holds 60 whatever is asked.
+func nativeSetMaxFrameRate(fps: Int) mainThread unsafe extern("rae_ext_Gpu2d_setMaxFrameRate")
+
+func setMaxFrameRate(fps: copy Int) {
+  unsafe {
+    nativeSetMaxFrameRate(fps: fps)
+  }
+}
+
+# The screen's fastest rate: 120 on a ProMotion iPhone or iPad, the display's refresh rate on a
+# desktop, 60 where it is not known. An app shows a "120 fps" choice only where this is above 60.
+func nativeMaxDisplayFrameRate() mainThread unsafe extern("rae_ext_Gpu2d_maxDisplayFrameRate") ret
+  Int
+
+func maxDisplayFrameRate() ret Int {
+  unsafe {
+    ret nativeMaxDisplayFrameRate()
+  }
+}
+
 func nativeRenderScaleCap() unsafe extern("rae_ext_Gpu2d_renderScaleCap") ret Float
 
 func renderScaleCap() ret Float {

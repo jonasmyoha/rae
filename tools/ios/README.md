@@ -78,6 +78,16 @@ value for all three (a Makefile sets it once with the other `RAE_IOS_*`
 options). It is one folder name: no `/`. It names only the folder: the
 bundle id and the display name stay `RAE_IOS_BUNDLE_ID` / `RAE_IOS_NAME`.
 
+**120 Hz: `RAE_IOS_HIGH_REFRESH=1`.** iOS holds every app to 60 frames a second
+unless its Info.plist has `CADisableMinimumFrameDurationOnPhone`; this option
+writes it, so the app may present at a ProMotion screen's 120. It costs battery
+and heat, so an app built with it should cap itself to 60 with
+`Gpu2d.setMaxFrameRate(fps: 60)` at start and lift the cap (`fps: 0`) only when
+the player asked for more, from a setting shown where
+`Gpu2d.maxDisplayFrameRate()` is above 60 (docs/gpu2d-quality.md "The frame
+rate"). `run-ios.sh` and `upload-ios.sh` generate the project again, so set it
+for them too.
+
 ## Upload to App Store Connect (TestFlight)
 
 ```sh

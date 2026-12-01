@@ -12,6 +12,9 @@ rae_Bool rae_gpu_lost_message(rae_String title, rae_String text) { (void)title; 
 int64_t rae_wgpu_device_is_lost(void) { return 0; }
 #endif
 rae_Bool rae_ext_Gpu2d_waitEvents(float timeoutSec){ (void)timeoutSec; return 0; }
+void rae_ext_Gpu2d_setMaxFrameRate(int64_t fps){ (void)fps; }
+int64_t rae_ext_Gpu2d_maxDisplayFrameRate(void){ return 60; }
+int64_t rae_ext_Gpu2d_frameRateCap(void){ return 0; }
 rae_Bool rae_ext_Gpu2d_headlessRequested(void) { return 0; }
 int64_t rae_ext_Gpu2d_decodeImageProbe(rae_String path) { (void)path; return 0; }
 float rae_ext_Gpu2d_pointerX(void){ return 0.0; }

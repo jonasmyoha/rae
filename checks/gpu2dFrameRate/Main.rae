@@ -1,0 +1,105 @@
+# Hardware check of the frame rate cap switched at run time (Gpu2d.setMaxFrameRate,
+# docs/gpu2d-quality.md "The frame rate"): a window draws moving boxes while the cap goes 60, the
+# screen's fastest, 30, 60, ... every 2 seconds. The frames of each phase's second second are
+# counted: under a cap about the cap a second, and with no cap, on a screen faster than 60 (a
+# ProMotion iPhone built with RAE_IOS_HIGH_REFRESH=1), clearly more than 60. On a 60 Hz screen the
+# cap of 30 is held by the frame pacer's wait; on iOS by the display link, which reaches 30 more
+# slowly. Exit code 0 = passed.
+import Gpu2d
+open Gpu2dCanvas
+
+const phases: Int = 9
+
+const phaseSeconds: Float64 = 2.0
+
+func drawFrame(canvas: mod Gpu2dCanvas, frame: view Int) {
+  Gpu2d.beginFrame(
+    canvas: canvas
+    r: 0.1
+    g: 0.1
+    b: 0.12
+  )
+  loop var i: Int = 0, i < 20, ++i {
+    let x: Int = (i * 17 + frame * 3) % 300
+    Gpu2d.drawRect(
+      canvas: canvas
+      x: x.toFloat()
+      y: (i * 13).toFloat()
+      w: 40.0
+      h: 20.0
+      color: 0xFFC08030
+    )
+  }
+  Gpu2d.endFrame(canvas: canvas)
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 420, height: 420, title: "2D frame rate cap check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let fastest: Int = Gpu2d.maxDisplayFrameRate()
+  log("the screen's fastest rate: {fastest}")
+  var frame: Int = 0
+  # frames to let the window settle
+  loop frame < 30 and not Gpu2d.pollClose() {
+    drawFrame(canvas: canvas, frame: frame)
+    frame = frame + 1
+  }
+  var passed: Bool = true
+  # frames drawn while the window was not shown (presenting then waits for no screen)
+  var hiddenFrames: Int = 0
+  loop var phase: Int = 0, phase < phases and not Gpu2d.pollClose(), ++phase {
+    let caps: List(Int) = { 60, 0, 30 }
+    let cap: Int = caps.copyAtDefault(index: phase % caps.length)
+    Gpu2d.setMaxFrameRate(fps: cap)
+    let start: Float64 = Gpu2d.nowSeconds()
+    var counted: Int = 0
+    var countStart: Float64 = 0.0
+    var now: Float64 = start
+    loop now - start < phaseSeconds and not Gpu2d.pollClose() {
+      drawFrame(canvas: canvas, frame: frame)
+      frame = frame + 1
+      now = Gpu2d.nowSeconds()
+      if not Gpu2d.windowVisible() {
+        hiddenFrames = hiddenFrames + 1
+      }
+      if now - start >= phaseSeconds - 1.0 {
+        if counted is 0 {
+          countStart = now
+        }
+        counted = counted + 1
+      }
+    }
+    var rate: Float64 = 0.0
+    if now > countStart and counted > 1 {
+      rate = ((counted - 1) as Float64) / (now - countStart)
+    }
+    log("phase {phase + 1}, cap {cap} (0: the screen's fastest): {rate} frames a second")
+    let wanted: Float64 = cap as Float64
+    # iOS takes the display link down to 30 over a few seconds (30 to 39 in the phase's second
+    # second), so under the cap of 30 the rate is only held clearly below 60
+    var highest: Float64 = wanted * 1.1
+    if cap < 60 {
+      highest = 48.0
+    }
+    if cap > 0 and (rate < wanted * 0.8 or rate > highest) {
+      log("FAIL: under the cap of {cap} the rate was {rate}")
+      passed = false
+    }
+    if cap is 0 and fastest > 80 and rate < 80.0 {
+      log("FAIL: with no cap on a {fastest} Hz screen the rate was {rate}")
+      passed = false
+    }
+  }
+  Gpu2d.setMaxFrameRate(fps: 0)
+  if hiddenFrames > 0 {
+    log("FAIL: {hiddenFrames} frames were drawn with the window not shown; run it in front")
+    passed = false
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if not passed {
+    ret 1
+  }
+  log("FRAME RATE CAP OK: the rate followed the cap within a second, {phases} times")
+  ret 0
+}

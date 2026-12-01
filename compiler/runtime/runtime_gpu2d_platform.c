@@ -1470,6 +1470,43 @@ void rae_ext_Gpu2d_setRenderScaleCap(float cap){
 
 float rae_ext_Gpu2d_renderScaleCap(void){ return g_g2d_render_scale_cap; }
 
+/* The frame rate (Gpu2d.setMaxFrameRate, docs/gpu2d-quality.md): the app's cap, 0 for the
+ * screen's fastest. On iOS the display link's rate is set at once (and kept when the link is made
+ * again around a configure); without the link, and elsewhere, the frame pacer holds the cap
+ * (rae_ext_Gpu2d_frameRateCap). */
+static int64_t g_g2d_max_frame_rate = 0;
+
+void rae_ext_Gpu2d_setMaxFrameRate(int64_t fps){
+    g_g2d_max_frame_rate = fps > 0 ? fps : 0;
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
+    rae_g2d_display_link_set_cap((long)g_g2d_max_frame_rate);
+#endif
+}
+
+/* The screen's fastest rate: UIScreen.maximumFramesPerSecond on iOS, the display mode's refresh
+ * rate elsewhere; 60 when it is not known */
+int64_t rae_ext_Gpu2d_maxDisplayFrameRate(void){
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
+    return (int64_t)rae_g2d_screen_fastest();
+#else
+    SDL_DisplayID display = g_sdl_win ? SDL_GetDisplayForWindow(g_sdl_win) : SDL_GetPrimaryDisplay();
+    const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : NULL;
+    if (mode && mode->refresh_rate > 1.0f) return (int64_t)(mode->refresh_rate + 0.5f);
+    return 60;
+#endif
+}
+
+/* The rate the frame pacer holds (0: none): the app's cap where it is below the screen's fastest
+ * and no display link already holds it */
+int64_t rae_ext_Gpu2d_frameRateCap(void){
+    if (g_g2d_max_frame_rate <= 0) return 0;
+    if (g_g2d_max_frame_rate >= rae_ext_Gpu2d_maxDisplayFrameRate()) return 0;
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
+    if (g_g2d_display_link) return 0;
+#endif
+    return g_g2d_max_frame_rate;
+}
+
 float rae_ext_Gpu2d_dpr(void){
 #ifdef __ANDROID__
     /* SDL's window units are physical pixels on Android, so the ratio below is

@@ -65,6 +65,38 @@ reads the display's (2 on a Retina Mac), with the window resized. A frame under 
 the window's size in points (400 x 300 for a 400 x 300 window on a 2x display, 800 x 600 without
 it; read with `RAE_GPU2D_SCREENSHOT`).
 
+## The frame rate
+
+```rae
+if Gpu2d.maxDisplayFrameRate() > 60 and settings.highFrameRate {
+  Gpu2d.setMaxFrameRate(fps: 0)       # the screen's fastest
+} else {
+  Gpu2d.setMaxFrameRate(fps: 60)
+}
+```
+
+`setMaxFrameRate(fps:)` caps the frames a second; `0` is the screen's fastest.
+`maxDisplayFrameRate()` is that fastest: 120 on a ProMotion iPhone or iPad, the display's refresh
+rate on a desktop, 60 where it is not known. Either may be called at any time, before or after the
+window; a change holds from the next frame.
+
+- **iOS:** the display link's rate range is set again at once (`setPreferredFrameRateRange:`) and kept
+  when the link is made again around a surface configure. The slow-app count starts over, so a
+  switch from 60 to 120 does not read as an app slower than the screen. Without the link
+  (`RAE_METAL_DISPLAY_LINK=0`, iOS before 17, or after a slow app gave it up) the frame pacer holds
+  the cap. iOS presents above 60 only for an app built with `RAE_IOS_HIGH_REFRESH=1`
+  (tools/ios/README.md), which should cap itself to 60 unless the player asked for more.
+- **Desktop and Android:** a cap below the display's rate is held by the frame pacer
+  (lib/gpu/FramePacer.rae), which waits out the rest of each frame (`Time.waitUntil`); a cap at or
+  above it changes nothing, as presenting already waits for the screen. Android does not ask the
+  platform for a higher refresh rate yet: it runs at what the system gives the window.
+- **The browser** runs at the page's frame callback; the cap is not held there.
+
+checks/gpu2dFrameRate switches the cap 60, none, 30 three times and counts each phase's second
+second. On an iPhone 15 Pro built with `RAE_IOS_HIGH_REFRESH=1` (2026-12-01): 56-60, 120, 30-39,
+60, 120, ... — 60 and 120 follow within a second; iOS brings the link down to 30 over a few
+seconds. On a 60 Hz Mac display: 60, 60, 30.
+
 ## MSAA
 
 The 2D canvas does not use MSAA: its pipelines draw one sample a pixel (`sampleCount: 1`), and a

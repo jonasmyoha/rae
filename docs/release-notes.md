@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.206, 2026-12-01: the frame rate switched at run time
+
+- `Gpu2d.setMaxFrameRate(fps:)` caps the frame rate (0: the screen's fastest) and
+  `Gpu2d.maxDisplayFrameRate()` says what that fastest is, both callable at any time. On iOS the display link
+  takes the new rate at once and keeps it when it is made again; elsewhere, and on iOS without the link, the
+  frame pacer waits out the rest of a frame under a cap below the screen's rate. An iOS app built with
+  `RAE_IOS_HIGH_REFRESH=1` should cap itself to 60 unless the player asked for more (tools/ios/README.md,
+  docs/gpu2d-quality.md "The frame rate", checks/gpu2dFrameRate). Android does not ask for a higher refresh
+  rate yet.
+
 ## 0.4.205, 2026-12-01: waitEvents says whether an event ended the wait
 
 - `Gpu2d.waitEvents` returns a Bool: true when an event ended the wait (input, a resize, an OS redraw request, a
