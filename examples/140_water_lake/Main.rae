@@ -143,8 +143,8 @@ func main() ret Int {
   # 2D (the debug overlay) is drawn in the window's points (app3d/UiShell)
   syncDesignResolution()
 
-  let boxData: MeshData = makeBox(size: 1.0)
-  let planeData: MeshData = makePlane(size: lakeExtent, segments: 1)
+  let boxData: MeshData = makeBox()
+  let planeData: MeshData = makePlane(size: lakeExtent)
   var renderer: DeferredRenderer = createDeferredRenderer(withUi: true)
   let box: MeshHandle = uploadMeshData(renderer: renderer, meshData: boxData)
   let ground: MeshHandle = uploadMeshData(renderer: renderer, meshData: planeData)

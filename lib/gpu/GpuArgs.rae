@@ -186,7 +186,7 @@ func uploadArgs(
   writer: mod ArgWriter
   resources: view GpuResources
   buffer: view BufferId
-  offset: view Int
+  offset: view Int = 0
 ) ret Bool {
   finalizeArgs(writer: writer)
   ret writeBuffer(
@@ -216,8 +216,8 @@ func computeCommand(
   pipeline: view PipelineId
   bindGroup: view BindGroupId
   workgroupsX: view Int
-  workgroupsY: view Int
-  workgroupsZ: view Int
+  workgroupsY: view Int = 1
+  workgroupsZ: view Int = 1
 ) ret ComputeCommand {
   ret ComputeCommand {
     pipeline: pipeline

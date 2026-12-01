@@ -166,7 +166,6 @@ func shadowMetaballs(
     wrote = writeBufferFromPtr(
       resources: resources
       id: shadow.sdf.balls.copyAtFallback(index: ci, fallback: noBufferId())
-      offset: 0
       data: packedBalls.data
       size: balls * 16
     )
@@ -347,7 +346,6 @@ func shadowSdfDraw(
         let wrote: Bool = writeBufferFromPtr(
           resources: resources
           id: shadow.sdf.uniforms.copyAtFallback(index: ui, fallback: noBufferId())
-          offset: 0
           data: shadow.sdf.scratch.data
           size: shadowSdfUniformBytes
         )
@@ -363,9 +361,6 @@ func shadowSdfDraw(
             pipeline: shadow.sdf.pipeline
             bindGroup: shadow.sdf.binds.copyAtFallback(index: ui, fallback: noBindGroupId())
             vertexCount: 6
-            instanceCount: 1
-            firstVertex: 0
-            firstInstance: 0
           )
         }
       }

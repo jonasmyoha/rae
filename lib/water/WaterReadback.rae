@@ -156,7 +156,6 @@ func updateWaterReadback(waterSystem: mod WaterSystem, resources: mod GpuResourc
         bindGroup: waterSystem.cache.binds.copyAtFallback(index: i, fallback: noBindGroupId())
         workgroupsX: (fftCacheSize + 7) / 8
         workgroupsY: (fftCacheSize + 7) / 8
-        workgroupsZ: 1
       )
       var submitted: Bool = false
       if var recording: Recording = beginRecording(resources: resources) {
@@ -165,9 +164,7 @@ func updateWaterReadback(waterSystem: mod WaterSystem, resources: mod GpuResourc
             recording: recording
             resources: resources
             source: storage
-            sourceOffset: 0
             destination: staging
-            destinationOffset: 0
             size: fftCacheBytes
           ) {
             if let submission: SubmissionId = waterSubmit(
@@ -187,7 +184,6 @@ func updateWaterReadback(waterSystem: mod WaterSystem, resources: mod GpuResourc
       if let request: ReadbackId = startReadback(
         resources: resources
         buffer: staging
-        offset: 0
         size: fftCacheBytes
       ) {
         waterSystem.cache.requests.set(index: i, value: request)

@@ -397,7 +397,6 @@ func ensureGrassForward(
     if let pipeline: RenderPipelineId = createRenderPipelineWithConstants(
       resources: resources
       shader: grassShader
-      vertexEntry: "vs"
       fragmentEntry: "fsForward"
       spec: forwardMaterialSpec(
         litFormat: litFormat
@@ -568,7 +567,6 @@ func ensureGrassGpu(grass: mod GrassCompute, resources: mod GpuResources) {
   if let renderPipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: renderShader
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: gbufferProceduralPipelineSpec()
   ) {
@@ -594,12 +592,7 @@ func ensureGrassSurfaceField(grass: mod GrassCompute, resources: mod GpuResource
     loop let value: view Float in grass.surfaceField {
       pushF32(writer: writer, value: value)
     }
-    let uploaded: Bool = uploadArgs(
-      writer: writer
-      resources: resources
-      buffer: buffer
-      offset: 0
-    )
+    let uploaded: Bool = uploadArgs(writer: writer, resources: resources, buffer: buffer)
   }
 }
 
@@ -781,12 +774,7 @@ func grassGenerate(
   # the trees' (lib/wind.wgsl windGustAt)
   # l: a ring's inner edge and its fade band; bend: what bends the blades near it
   pushGrassRingAndBenders(writer: grass.uniformArgs, settings: settings, benders: grass.benders)
-  uploadArgs(
-    writer: grass.uniformArgs
-    resources: resources
-    buffer: grass.uniform
-    offset: 0
-  )
+  uploadArgs(writer: grass.uniformArgs, resources: resources, buffer: grass.uniform)
 
   # Reset the indirect args so this frame's atomic append counts from 0.
   resetArgs(writer: grass.resetArgs)
@@ -795,12 +783,7 @@ func grassGenerate(
   pushU32(writer: grass.resetArgs, value: 0)
   pushU32(writer: grass.resetArgs, value: 0)
   pushU32(writer: grass.resetArgs, value: 0)
-  uploadArgs(
-    writer: grass.resetArgs
-    resources: resources
-    buffer: grass.indirect
-    offset: 0
-  )
+  uploadArgs(writer: grass.resetArgs, resources: resources, buffer: grass.indirect)
 
   # ceil(blades / 64) workgroups; the kernel's bounds check skips the last
   # group's extra invocations (lib/gpu/GpuCompute)
@@ -902,9 +885,7 @@ func grassReadVisible(grass: mod GrassCompute, resources: mod GpuResources) ret 
       recording: recording
       resources: resources
       source: grass.indirect
-      sourceOffset: 0
       destination: grass.staging
-      destinationOffset: 0
       size: grassIndirectBytes
     ) {
       if let submission: SubmissionId = trackSubmission(
@@ -924,7 +905,6 @@ func grassReadVisible(grass: mod GrassCompute, resources: mod GpuResources) ret 
   if let read: ReadbackId = startReadback(
     resources: resources
     buffer: grass.staging
-    offset: 0
     size: grassIndirectBytes
   ) {
     if waitReadback(resources: resources, id: read) {

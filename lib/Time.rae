@@ -171,7 +171,7 @@ func civilText(civil: view CivilTime, withTime: view Bool) ret String {
     bytes.add(value: 58)
     appendPadded(bytes: bytes, value: civil.second, width: 2)
   }
-  ret fromBytes(bytes: bytes, start: 0, count: bytes.length)
+  ret fromBytes(bytes: bytes, count: bytes.length)
 }
 
 # Epoch milliseconds to whole seconds the way the former C did (truncating)

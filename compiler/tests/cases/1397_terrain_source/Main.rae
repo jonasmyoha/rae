@@ -159,17 +159,13 @@ func main() {
   }
   # the east cell's ground in the physics world, every second point: a ray down onto the ridge's
   # crest (a point it keeps) lands on its height, and one between points on the field's line
-  var physics: Physics = createPhysics(
-    def: defaultPhysicsWorldDef()
-    fixedStep: 1.0 / 60.0
-    subSteps: 4
-  )
+  var physics: Physics = createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0)
   if let shape: ShapeId = addTerrainPatchField(
     physics: physics
     patch: east
     cellSize: cellSize
     step: 2
-    def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    def: defaultShapeDef()
   ) {
     let crest: PhysicsHit = raycastClosest(
       physics: physics

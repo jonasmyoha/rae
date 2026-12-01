@@ -161,12 +161,7 @@ func uploadFloats(
       pushF32(writer: writer, value: value)
     }
   }
-  ret uploadArgs(
-    writer: writer
-    resources: resources
-    buffer: buffer
-    offset: 0
-  )
+  ret uploadArgs(writer: writer, resources: resources, buffer: buffer)
 }
 
 func uploadInts(
@@ -180,12 +175,7 @@ func uploadInts(
       pushI32(writer: writer, value: value as Int)
     }
   }
-  ret uploadArgs(
-    writer: writer
-    resources: resources
-    buffer: buffer
-    offset: 0
-  )
+  ret uploadArgs(writer: writer, resources: resources, buffer: buffer)
 }
 
 # Reinterprets the first `count` * 4 readback bytes as f32 into `floats`.

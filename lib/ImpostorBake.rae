@@ -392,12 +392,7 @@ func bindImpostorAtlas(
   ret isValidTextureView(resources: resources, id: atlas.binding.albedo) and isValidTextureView(
     resources: resources
     id: atlas.binding.normalDepth
-  ) and uploadArgs(
-    writer: frames
-    resources: resources
-    buffer: atlas.binding.frames
-    offset: 0
-  )
+  ) and uploadArgs(writer: frames, resources: resources, buffer: atlas.binding.frames)
 }
 
 # Level 0 of every layer: one render pass per layer, each part one draw of
@@ -485,22 +480,11 @@ func recordImpostorViews(
     size: argsLength(writer: frames)
     usage: storage
   )
-  if not (uploadArgs(
-    writer: uniform
-    resources: resources
-    buffer: uniformBuffer
-    offset: 0
-  ) and uploadArgs(
+  if not (uploadArgs(writer: uniform, resources: resources, buffer: uniformBuffer) and uploadArgs(
     writer: parts
     resources: resources
     buffer: partsBuffer
-    offset: 0
-  ) and uploadArgs(
-    writer: frames
-    resources: resources
-    buffer: framesBuffer
-    offset: 0
-  )) {
+  ) and uploadArgs(writer: frames, resources: resources, buffer: framesBuffer)) {
     ret false
   }
   # One pipeline for ordinary meshes (32-byte vertices) and one for leaf

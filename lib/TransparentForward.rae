@@ -377,7 +377,6 @@ func ensureTransparentPipeline(
   if let pipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: forwardShader
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: transparentPipelineSpec(litFormat: litFormat)
   ) {
@@ -597,8 +596,6 @@ func drawTransparentBatch(
         pipeline: cache.tintPipeline
         bindGroup: cache.tintBind
         vertexCount: 3
-        instanceCount: 1
-        firstVertex: 0
         firstInstance: base + count
       )
       used = count + 1

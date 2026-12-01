@@ -168,7 +168,7 @@ func urlEncode(text: view String) ret String {
       bytes.add(value: hexDigits.byteAt(index: byte bitand 15) as UInt8)
     }
   }
-  ret fromBytes(bytes: bytes, start: 0, count: bytes.length)
+  ret fromBytes(bytes: bytes, count: bytes.length)
 }
 
 # Search-and-play. Plays the top hit of Spotify's search for `query`, in one

@@ -115,11 +115,7 @@ func main() {
   # Colliders and markers as entities
   var allocator: EntityAllocator = createEntityAllocator()
   var colliders: ComponentTable(Collider) = createComponentTable(Collider)
-  var physics: Physics = createPhysics(
-    def: defaultPhysicsWorldDef()
-    fixedStep: 1.0 / 60.0
-    subSteps: 4
-  )
+  var physics: Physics = createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0)
   var made: Int = 0
   loop let item: view LevelItem in read.items {
     if item.kind is LevelItemKind.collider {
@@ -128,7 +124,7 @@ func main() {
         colliders: colliders
         entityId: allocEntity(this: allocator)
         mesh: item.mesh
-        def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+        def: defaultShapeDef()
       ) {
         made = made + 1
       }

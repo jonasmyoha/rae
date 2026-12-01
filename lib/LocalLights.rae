@@ -80,12 +80,7 @@ func localLightsUpload(
       w: bounds.radius
     )
   }
-  let uploaded: Bool = uploadArgs(
-    writer: writer
-    resources: resources
-    buffer: localLights.uniform
-    offset: 0
-  )
+  let uploaded: Bool = uploadArgs(writer: writer, resources: resources, buffer: localLights.uniform)
 }
 
 # The pipeline, the uniform and the bind, made once and again for new targets;
@@ -118,7 +113,6 @@ func ensureLocalLights(
     if let made: RenderPipelineId = createRenderPipeline(
       resources: resources
       shader: lightShader
-      vertexEntry: "vs"
       fragmentEntry: "fs"
       spec: spec
     ) {
@@ -212,8 +206,6 @@ func localLightsPass(
       bindGroup: localLights.bind
       vertexCount: 6
       instanceCount: chosen.length
-      firstVertex: 0
-      firstInstance: 0
     )
     wgpuRenderPassEncoderEnd(renderPassEncoder: pass)
     wgpuRenderPassEncoderRelease(renderPassEncoder: pass)

@@ -111,9 +111,6 @@ func runFullscreen(
       pipeline: pipeline
       bindGroup: bind
       vertexCount: 3
-      instanceCount: 1
-      firstVertex: 0
-      firstInstance: 0
     )
     endFullscreen(fullscreen: fullscreen)
   }
@@ -232,7 +229,6 @@ func runFullscreenInBatchInstances(
       bindGroup: bind
       vertexCount: 3
       instanceCount: count
-      firstVertex: 0
       firstInstance: instance
     )
     wgpuRenderPassEncoderEnd(renderPassEncoder: pass)

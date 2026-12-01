@@ -69,7 +69,7 @@ func setEntityMaterial(world: mod World3d, entityIndex: view Int, colorIndex: vi
 # TetrisRenderState. `world` is a named owning local at its last use in the return
 # struct literal, so it MOVES into the field (#798); no helper split is needed.
 func createTetrisRenderState(renderer: mod DeferredRenderer) ret TetrisRenderState {
-  let cubeData: MeshData = makeBox(size: 1.0)
+  let cubeData: MeshData = makeBox()
   let cube: MeshHandle = uploadTetrisMesh(renderer: renderer, meshData: cubeData)
   var world: World3d = create()
   let hidden: Transform3d = hiddenTransform()

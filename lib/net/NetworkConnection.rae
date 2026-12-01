@@ -296,7 +296,7 @@ func networkNextEvent(connection: view NetworkConnection, timeoutMs: view Int) r
   var text: String = ""
   let textual: Bool = kind is not NetworkEventKind.message or (connection.mode is NetworkMode.webSocket and code is webSocketText)
   if textual and length > 0 {
-    text = String.fromBytes(bytes: bytes, start: 0, count: length)
+    text = String.fromBytes(bytes: bytes, count: length)
   }
   ret NetworkEvent { kind: kind, code: code, bytes: own bytes, text: own text }
 }

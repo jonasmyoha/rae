@@ -358,10 +358,7 @@ func createWalkerApp(settings: view WalkerAppSettings) ret WalkerApp {
       capacity: 1 + cloneCount + remoteCapacity
     )
     # The physics cubes: one unit box, scaled per cube (app3d/WalkerPhysics)
-    let cubeMesh: MeshHandle = uploadMeshDataForTerrain(
-      renderer: renderer
-      mesh: makeBox(size: 1.0)
-    )
+    let cubeMesh: MeshHandle = uploadMeshDataForTerrain(renderer: renderer, mesh: makeBox())
     var cubeBatch: InstanceBatch = createInstanceBatch(mesh: cubeMesh, capacity: 64)
 
     var camera: Camera3d = defaultCamera3d()
@@ -668,7 +665,7 @@ func createWalkerApp(settings: view WalkerAppSettings) ret WalkerApp {
 
     let startT: Float64 = Gpu2d.nowSeconds()
     let windSettings: WindSettings = windSettingsFromEnv(settings: defaultWindSettings())
-    var drs: RenderScaleController = createRenderScaleController(targetFps: 60.0)
+    var drs: RenderScaleController = createRenderScaleController()
 
     # #905: the renderer owns the mesh store the water grid and the particle
     # quad are uploaded into, so both systems are built before it moves into

@@ -177,11 +177,7 @@ func main() {
     ) and propPoolPlacingDue(moved: 0.0, moveDistance: 3.0, changed: true)
   )
   # ----- the pool in a Box3D world ---------------------------------------------------
-  var physics: Physics = createPhysics(
-    def: defaultPhysicsWorldDef()
-    fixedStep: 1.0 / 60.0
-    subSteps: 4
-  )
+  var physics: Physics = createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0)
   var rigidBodies: ComponentTable(RigidBody) = ComponentTable.create(RigidBody)
   var colliders: ComponentTable(Collider) = ComponentTable.create(Collider)
   var transforms: ComponentTable(Transform3D) = ComponentTable.create(Transform3D)

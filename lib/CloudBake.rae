@@ -124,12 +124,7 @@ func cloudBakeKeepLight(
       bake.light = made
     }
   }
-  let uploaded: Bool = uploadArgs(
-    writer: writer
-    resources: resources
-    buffer: bake.light
-    offset: 0
-  )
+  let uploaded: Bool = uploadArgs(writer: writer, resources: resources, buffer: bake.light)
 }
 
 # The map, the tile, the uniform and the pipeline, made once and again for
@@ -288,12 +283,7 @@ func drawCloudBake(
       z: row.toFloat()
       w: 0.0
     )
-    let uploaded: Bool = uploadArgs(
-      writer: writer
-      resources: resources
-      buffer: bake.uniform
-      offset: 0
-    )
+    let uploaded: Bool = uploadArgs(writer: writer, resources: resources, buffer: bake.uniform)
   }
   unsafe {
     if bake.work.begins {

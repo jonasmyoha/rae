@@ -426,12 +426,7 @@ func drawCloudSlab(
     z: slab.width.toFloat()
     w: slab.height.toFloat()
   )
-  let uploaded: Bool = uploadArgs(
-    writer: writer
-    resources: resources
-    buffer: slab.uniform
-    offset: 0
-  )
+  let uploaded: Bool = uploadArgs(writer: writer, resources: resources, buffer: slab.uniform)
   unsafe {
     runFullscreenInBatchTimed(
       encoder: encoder

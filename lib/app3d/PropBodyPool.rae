@@ -90,7 +90,7 @@ func trunkCapsuleOf(radius: view Float, height: view Float) ret Capsule {
 }
 
 func poolShapeDef(settings: view PropPoolSettings, restitution: view Float) ret ShapeDef {
-  var shapeDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+  var shapeDef: ShapeDef = defaultShapeDef()
   shapeDef.filter.categoryBits = settings.categoryBits
   shapeDef.baseMaterial.friction = settings.friction
   shapeDef.baseMaterial.restitution = restitution
@@ -105,7 +105,7 @@ func spawnPoolBody(
   at: view Vec3
 ) ret EntityId {
   let entityId: EntityId = allocEntity(this: allocator)
-  var bodyDef: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var bodyDef: BodyDef = defaultBodyDef()
   bodyDef.bodyType = BodyType.staticBody
   bodyDef.position = at
   let bodyId: BodyId = spawnRigidBody(

@@ -288,12 +288,7 @@ func recordImpostorLevel(
     size: cells * 4
     usage: storage
   )
-  if not uploadArgs(
-    writer: uniform
-    resources: resources
-    buffer: uniformBuffer
-    offset: 0
-  ) {
+  if not uploadArgs(writer: uniform, resources: resources, buffer: uniformBuffer) {
     ret false
   }
   let targetAlbedo: TextureViewId = scratchView(

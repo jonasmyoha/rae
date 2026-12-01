@@ -21,7 +21,7 @@ func staticBody(
   entityId: view EntityId
   position: view Vec3
 ) {
-  var def: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var def: BodyDef = defaultBodyDef()
   def.bodyType = BodyType.staticBody
   def.position = position
   let bodyId: BodyId = spawnRigidBody(
@@ -56,11 +56,7 @@ func main() {
   var transforms: ComponentTable(Transform3D) = createComponentTable(Transform3D)
   var rigidBodies: ComponentTable(RigidBody) = createComponentTable(RigidBody)
   var colliders: ComponentTable(Collider) = createComponentTable(Collider)
-  var physics: Physics = createPhysics(
-    def: defaultPhysicsWorldDef()
-    fixedStep: 1.0 / 60.0
-    subSteps: 4
-  )
+  var physics: Physics = createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0)
   let rockId: EntityId = allocEntity(this: allocator)
   staticBody(
     physics: physics
@@ -74,7 +70,7 @@ func main() {
     rigidBodies: rigidBodies
     colliders: colliders
     entityId: rockId
-    def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    def: defaultShapeDef()
     sphere: Sphere { center: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, radius: 1.0 }
   )
   let trunkId: EntityId = allocEntity(this: allocator)
@@ -90,7 +86,7 @@ func main() {
     rigidBodies: rigidBodies
     colliders: colliders
     entityId: trunkId
-    def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    def: defaultShapeDef()
     capsule: Capsule {
       center1: Vec3 { x: 0.0, y: 0.0, z: 0.3 }
       center2: Vec3 { x: 0.0, y: 0.0, z: 2.0 }

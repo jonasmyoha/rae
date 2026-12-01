@@ -170,7 +170,7 @@ func createLevelWorld() ret LevelWorld {
     transforms: createComponentTable(Transform3D)
     rigidBodies: createComponentTable(RigidBody)
     colliders: createComponentTable(Collider)
-    physics: createPhysics(def: defaultPhysicsWorldDef(), fixedStep: fixedStep, subSteps: 4)
+    physics: createPhysics(def: defaultPhysicsWorldDef(), fixedStep: fixedStep)
     surfaceMap: createCodedSurfaceMap(
       centerX: 0.0
       centerY: 0.0
@@ -274,7 +274,7 @@ func buildLevel(
         colliders: world.colliders
         entityId: entityId
         mesh: item.mesh
-        def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+        def: defaultShapeDef()
       ) is false {
         log("[level] Box3D refused the collider {item.nodeName}")
         refused = refused + 1
@@ -825,8 +825,8 @@ func runWindowed() ret Int {
   let spawnFeet: Vec3 = spawnPoint(world: world)
   let meshes: LevelMeshes = {
     capsule: uploadMeshData(renderer: renderer, meshData: makeSphere(rings: 16, segments: 24))
-    visor: uploadMeshData(renderer: renderer, meshData: makeBox(size: 1.0))
-    footprint: uploadMeshData(renderer: renderer, meshData: makeBox(size: 1.0))
+    visor: uploadMeshData(renderer: renderer, meshData: makeBox())
+    footprint: uploadMeshData(renderer: renderer, meshData: makeBox())
   }
   spawnCharacter(world: world, feet: spawnFeet, meshes: meshes)
   log(

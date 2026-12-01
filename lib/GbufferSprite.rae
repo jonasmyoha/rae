@@ -258,7 +258,6 @@ func ensureSpritePipeline(
     if let pipeline: RenderPipelineId = createRenderPipeline(
       resources: resources
       shader: billboardShader
-      vertexEntry: "vs"
       fragmentEntry: "fs"
       spec: gbufferProceduralPipelineSpec()
     ) {
@@ -267,7 +266,6 @@ func ensureSpritePipeline(
     if let pipeline: RenderPipelineId = createRenderPipeline(
       resources: resources
       shader: billboardShader
-      vertexEntry: "vs"
       fragmentEntry: "fsQuadDepth"
       spec: gbufferProceduralPipelineSpec()
     ) {
@@ -432,12 +430,7 @@ func writeSpriteUniform(cache: mod SpriteCache, resources: mod GpuResources, ban
     z: 0.0
     w: 0.0
   )
-  uploadArgs(
-    writer: args
-    resources: resources
-    buffer: cache.uniform
-    offset: 0
-  )
+  uploadArgs(writer: args, resources: resources, buffer: cache.uniform)
   cache.uploadedBand = band
 }
 
@@ -555,7 +548,6 @@ func ensureSpriteForward(
     if let pipeline: RenderPipelineId = createRenderPipelineWithConstants(
       resources: resources
       shader: billboardShader
-      vertexEntry: "vs"
       fragmentEntry: "fsForward"
       spec: forwardMaterialSpec(
         litFormat: materials.litFormat
@@ -660,7 +652,6 @@ func drawSpriteInstances(
       bindGroup: bindGroup
       vertexCount: 6
       instanceCount: count
-      firstVertex: 0
       firstInstance: base
     ) {
       gbAdvanceDraws(cache: gbuffer, count: count)

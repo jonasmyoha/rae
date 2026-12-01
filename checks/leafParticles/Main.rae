@@ -73,9 +73,7 @@ func readRingOf(
         recording: recording
         resources: resources
         source: leafParticles.leaves
-        sourceOffset: 0
         destination: staging
-        destinationOffset: 0
         size: size
       ) {
         if let submission: SubmissionId = submit(resources: resources, recording: recording) {
@@ -83,7 +81,6 @@ func readRingOf(
             if let read: ReadbackId = startReadback(
               resources: resources
               buffer: staging
-              offset: 0
               size: size
             ) {
               if waitReadback(resources: resources, id: read) {

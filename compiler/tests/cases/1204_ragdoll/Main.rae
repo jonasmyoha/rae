@@ -103,13 +103,9 @@ func main() {
   var colliders: ComponentTable(Collider) = createComponentTable(Collider)
   var ragdolls: ComponentTable(Ragdoll) = createComponentTable(Ragdoll)
   var knockedDown: ComponentTable(KnockedDown) = createComponentTable(KnockedDown)
-  var physics: Physics = createPhysics(
-    def: defaultPhysicsWorldDef()
-    fixedStep: 1.0 / 60.0
-    subSteps: 4
-  )
+  var physics: Physics = createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0)
   let floor: EntityId = allocEntity(this: allocator)
-  var floorDef: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var floorDef: BodyDef = defaultBodyDef()
   floorDef.bodyType = BodyType.staticBody
   floorDef.position = Vec3.create(x: 0.0, y: 0.0, z: -0.5)
   let floorBody: BodyId = spawnRigidBody(
@@ -124,7 +120,7 @@ func main() {
     rigidBodies: rigidBodies
     colliders: colliders
     entityId: floor
-    def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    def: defaultShapeDef()
     halfExtents: Vec3.create(x: 50.0, y: 50.0, z: 0.5)
     transform: transformIdentity()
   )

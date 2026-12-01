@@ -40,11 +40,7 @@ func main() {
     options: keychainDefaultReadOptions()
   )
   log(
-    "replace: {again.kind}, now '{String.fromBytes(
-      bytes: reread.bytes
-      start: 0
-      count: reread.bytes.length
-    )}'"
+    "replace: {again.kind}, now '{String.fromBytes(bytes: reread.bytes, count: reread.bytes.length)}'"
   )
   let deleted: KeychainError = keychainDelete(service: service, account: account)
   log("delete: {deleted.kind}")

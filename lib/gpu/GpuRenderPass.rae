@@ -129,9 +129,9 @@ func recordDrawInPass(
   pipeline: view RenderPipelineId
   bindGroup: view BindGroupId
   vertexCount: view Int
-  instanceCount: view Int
-  firstVertex: view Int
-  firstInstance: view Int
+  instanceCount: view Int = 1
+  firstVertex: view Int = 0
+  firstInstance: view Int = 0
 ) unsafe ret Bool {
   if isValidRenderPipeline(resources: resources, id: pipeline) is false {
     ret false

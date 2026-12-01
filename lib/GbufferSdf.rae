@@ -103,7 +103,6 @@ func ensureSdfObjects(sdf: mod SdfPassCache, resources: mod GpuResources) {
   if let pipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: sdfShader
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: sdfPipelineSpec()
   ) {
@@ -281,12 +280,7 @@ func uploadSdfFrame(
     z: camZ
     w: 0.0
   )
-  ret uploadArgs(
-    writer: cache.sdf.args
-    resources: resources
-    buffer: cache.sdf.frameUniform
-    offset: 0
-  )
+  ret uploadArgs(writer: cache.sdf.args, resources: resources, buffer: cache.sdf.frameUniform)
 }
 
 func pushMatrix(sdf: mod SdfPassCache, m: view Mat4) {
@@ -352,7 +346,6 @@ func drawMetaballs(
     let wroteBalls: Bool = writeBufferFromPtr(
       resources: resources
       id: cache.sdf.balls.copyAtFallback(index: gi, fallback: noBufferId())
-      offset: 0
       data: packedBalls
       size: balls * 16
     )
@@ -363,7 +356,6 @@ func drawMetaballs(
       let wroteColors: Bool = writeBufferFromPtr(
         resources: resources
         id: cache.sdf.colors.copyAtFallback(index: gi, fallback: noBufferId())
-        offset: 0
         data: packedColors
         size: balls * 16
       )
@@ -406,7 +398,6 @@ func drawMetaballs(
     writer: cache.sdf.args
     resources: resources
     buffer: cache.sdf.params.copyAtFallback(index: gi, fallback: noBufferId())
-    offset: 0
   )
   # A forward frame draws with the forward material (ForwardMain made it)
   var pipeline: RenderPipelineId = cache.sdf.pipeline
@@ -436,9 +427,6 @@ func drawMetaballs(
       pipeline: pipeline
       bindGroup: bind
       vertexCount: 3
-      instanceCount: 1
-      firstVertex: 0
-      firstInstance: 0
     )
   }
   # No restore: every G-buffer draw binds its own pipeline + group (#912).

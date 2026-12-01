@@ -39,7 +39,7 @@ func addBox(
   category: view UInt64
 ) {
   let entityId: EntityId = allocEntity(this: allocator)
-  var def: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var def: BodyDef = defaultBodyDef()
   def.bodyType = BodyType.staticBody
   def.position = at
   let body: BodyId = spawnRigidBody(
@@ -49,7 +49,7 @@ func addBox(
     entityId: entityId
     def: def
   )
-  var shapeDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+  var shapeDef: ShapeDef = defaultShapeDef()
   shapeDef.filter.categoryBits = category
   let shape: ShapeId = addBoxCollider(
     physics: physics
@@ -135,11 +135,7 @@ func main() {
   var transforms: ComponentTable(Transform3D) = createComponentTable(Transform3D)
   var rigidBodies: ComponentTable(RigidBody) = createComponentTable(RigidBody)
   var colliders: ComponentTable(Collider) = createComponentTable(Collider)
-  var physics: Physics = createPhysics(
-    def: defaultPhysicsWorldDef()
-    fixedStep: 1.0 / 60.0
-    subSteps: 4
-  )
+  var physics: Physics = createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0)
   let open: Float = distanceAfterPull(physics: physics, camera: camera)
   # A loose cube behind the target (its own category): the camera stays out
   addBox(
@@ -175,11 +171,7 @@ func main() {
   var againstTransforms: ComponentTable(Transform3D) = createComponentTable(Transform3D)
   var againstBodies: ComponentTable(RigidBody) = createComponentTable(RigidBody)
   var againstColliders: ComponentTable(Collider) = createComponentTable(Collider)
-  var againstPhysics: Physics = createPhysics(
-    def: defaultPhysicsWorldDef()
-    fixedStep: 1.0 / 60.0
-    subSteps: 4
-  )
+  var againstPhysics: Physics = createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0)
   addBox(
     physics: againstPhysics
     allocator: againstAllocator

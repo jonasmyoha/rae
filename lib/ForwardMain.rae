@@ -171,7 +171,6 @@ func ensureForwardPipelines(
   if let pipeline: RenderPipelineId = createRenderPipelineWithConstants(
     resources: resources
     shader: staticShader
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: forwardPipelineSpec(
       litFormat: litFormat
@@ -203,7 +202,6 @@ func ensureForwardPipelines(
   if let pipeline: RenderPipelineId = createRenderPipelineWithConstants(
     resources: resources
     shader: sdfShader
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: forwardPipelineSpec(
       litFormat: litFormat
@@ -221,7 +219,6 @@ func ensureForwardPipelines(
   if let pipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: skyShader
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: forwardPipelineSpec(
       litFormat: litFormat
@@ -517,9 +514,6 @@ func endForwardMain(
       pipeline: forward.skyPipeline
       bindGroup: forward.skyBind
       vertexCount: 3
-      instanceCount: 1
-      firstVertex: 0
-      firstInstance: 0
     )
   }
   if let recording: mod Recording = gbuffer.recording {

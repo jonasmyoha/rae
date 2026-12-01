@@ -65,7 +65,7 @@ func bytesOf(text: view String) ret List(UInt8) {
 func textsOf(messages: view List(WalkerGameMessage)) ret String {
   var text: String = ""
   loop let message: view WalkerGameMessage in messages {
-    text = "{text}[{String.fromBytes(bytes: message.bytes, start: 0, count: message.bytes.length)}]"
+    text = "{text}[{String.fromBytes(bytes: message.bytes, count: message.bytes.length)}]"
   }
   ret text
 }
@@ -123,7 +123,7 @@ func main() ret Int {
   var fromSecond: String = ""
   var firstPeer: Int = -1
   loop let message: view WalkerGameMessage in atHost {
-    let text: String = String.fromBytes(bytes: message.bytes, start: 0, count: message.bytes.length)
+    let text: String = String.fromBytes(bytes: message.bytes, count: message.bytes.length)
     if text.startsWith(prefix: "a") {
       fromFirst = "{fromFirst}{text} "
       firstPeer = message.peerId

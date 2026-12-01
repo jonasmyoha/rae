@@ -236,13 +236,11 @@ func shadowSpritePrepare(shadow: mod ShadowCache, resources: mod GpuResources) r
     wrote = writeBufferFromPtr(
       resources: resources
       id: shadow.sprites.sprites
-      offset: 0
       data: shadow.sprites.floats.data
       size: shadow.sprites.count * shadowSpriteFloats * 4
     ) and writeBufferFromPtr(
       resources: resources
       id: shadow.sprites.params
-      offset: 0
       data: params.data
       size: 16
     )
@@ -304,8 +302,6 @@ func shadowSpriteDraw(
       bindGroup: shadow.sprites.binds.copyAtFallback(index: cascade, fallback: noBindGroupId())
       vertexCount: 6
       instanceCount: shadow.sprites.count
-      firstVertex: 0
-      firstInstance: 0
     )
   }
 }

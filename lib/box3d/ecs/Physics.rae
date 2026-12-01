@@ -99,7 +99,7 @@ func defaultPhysicsWorldDef() ret WorldDef {
 
 # A physics resource over a new world of `def`, stepping `fixedStep`
 # seconds in `subSteps` sub-steps, at most 4 fixed steps per frame.
-func createPhysics(def: view WorldDef, fixedStep: view Float, subSteps: view Int) ret Physics {
+func createPhysics(def: view WorldDef, fixedStep: view Float, subSteps: view Int = 4) ret Physics {
   unsafe {
     let taskSystem: UInt64 = rae_b3CreateTaskSystem(workerCount: def.workerCount as Int32)
     let worldDef: b3WorldDef = toB3WorldDef(def: def)

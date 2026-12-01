@@ -593,7 +593,6 @@ func imageDrawCommand(
     if not writeBufferFromPtr(
       resources: resources
       id: uniform
-      offset: 0
       data: canvas.imageScratch.data
       size: imageUniformFloats * 4
     ) {
@@ -651,9 +650,6 @@ func imageDrawCommand(
       pipeline: canvas.imagePipeline
       bindGroup: bind
       vertexCount: 6
-      instanceCount: 1
-      firstVertex: 0
-      firstInstance: 0
     )
     if drawn {
       canvas.drawCalls = canvas.drawCalls + 1

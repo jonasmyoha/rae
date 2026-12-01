@@ -180,7 +180,7 @@ func parseHttpResponse(bytes: view List(UInt8)) ret HttpGetResult {
   if end < 0 {
     ret httpGetFailed(error: "the response has no complete header ({bytes.length} bytes)")
   }
-  let head: String = String.fromBytes(bytes: bytes, start: 0, count: end)
+  let head: String = String.fromBytes(bytes: bytes, count: end)
   var statusLine: String = "{head}"
   var headers: String = ""
   if let firstEnd: Int = head.indexOf(sub: "\r\n") {

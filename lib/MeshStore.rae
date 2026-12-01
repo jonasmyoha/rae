@@ -111,14 +111,12 @@ func meshStoreUploadStride(
         let wroteVerts: Bool = writeBufferFromPtr(
           resources: resources
           id: vbuf
-          offset: 0
           data: verts.data
           size: vertexBytes
         )
         let wroteIndices: Bool = writeBufferFromPtr(
           resources: resources
           id: ibuf
-          offset: 0
           data: store.indexScratch.data
           size: indexBytes
         )
@@ -160,7 +158,6 @@ func meshStoreUpdateVerts(
       let wrote: Bool = writeBufferFromPtr(
         resources: resources
         id: entry.vbuf
-        offset: 0
         data: verts.data
         size: count * meshVertexFloats * 4
       )
@@ -190,7 +187,6 @@ func meshStoreUpdateIndices(
       wrote = writeBufferFromPtr(
         resources: resources
         id: entry.ibuf
-        offset: 0
         data: store.indexScratch.data
         size: indices.length * 4
       )

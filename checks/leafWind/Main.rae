@@ -36,13 +36,7 @@ func runCheck(resources: mod GpuResources) ret Int {
             if not recordComputeCommand(
               recording: recording
               resources: resources
-              command: computeCommand(
-                pipeline: pipeline
-                bindGroup: bind
-                workgroupsX: 1
-                workgroupsY: 1
-                workgroupsZ: 1
-              )
+              command: computeCommand(pipeline: pipeline, bindGroup: bind, workgroupsX: 1)
             ) {
               ret 2
             }
@@ -50,9 +44,7 @@ func runCheck(resources: mod GpuResources) ret Int {
               recording: recording
               resources: resources
               source: storage
-              sourceOffset: 0
               destination: staging
-              destinationOffset: 0
               size: 512
             ) {
               ret 3
@@ -69,7 +61,6 @@ func runCheck(resources: mod GpuResources) ret Int {
               if let read: ReadbackId = startReadback(
                 resources: resources
                 buffer: staging
-                offset: 0
                 size: 512
               ) {
                 var status: Int = 0

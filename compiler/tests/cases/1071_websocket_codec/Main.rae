@@ -51,7 +51,7 @@ func hexOf(buffer: view ByteBuffer, limit: view Int) ret String {
     bytes.add(value: digits.byteAt(index: byte / 16) as UInt8)
     bytes.add(value: digits.byteAt(index: byte % 16) as UInt8)
   }
-  ret fromBytes(bytes: bytes, start: 0, count: bytes.length)
+  ret fromBytes(bytes: bytes, count: bytes.length)
 }
 
 # Every message the buffer holds, one line each, then how it ended

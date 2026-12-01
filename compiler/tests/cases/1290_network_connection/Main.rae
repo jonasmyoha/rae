@@ -100,7 +100,6 @@ func main() ret Int {
   log(
     "GET: ok {page.ok}, status {page.status}, '{String.fromBytes(
       bytes: page.body
-      start: 0
       count: page.body.length
     )}', content-type {headerValue(headers: page.headers, name: "content-type")}"
   )
@@ -121,13 +120,7 @@ func main() ret Int {
     chunkedBytes.add(value: chunked.byteAt(index: i) as UInt8)
   }
   let decoded: HttpGetResult = parseHttpResponse(bytes: chunkedBytes)
-  log(
-    "chunked: {decoded.ok} '{String.fromBytes(
-      bytes: decoded.body
-      start: 0
-      count: decoded.body.length
-    )}'"
-  )
+  log("chunked: {decoded.ok} '{String.fromBytes(bytes: decoded.body, count: decoded.body.length)}'")
   let cut: HttpGetResult = parseHttpResponse(
     bytes: networkTextBytes(text: "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort")
   )

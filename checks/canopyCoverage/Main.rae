@@ -145,7 +145,6 @@ func createPicture(resources: mod GpuResources) ret Picture {
         "lib/sprite_billboard.wgsl"
       ]
     )
-    vertexEntry: "vs"
     fragmentEntry: "fsQuadDepth"
     spec: gbufferProceduralPipelineSpec()
   ) {
@@ -262,22 +261,11 @@ func drawPicture(
   loop var i: Int = 0, i < batch.count * instanceRecordFloats, ++i {
     pushF32(writer: draws, value: batch.records.copyAtFallback(index: i, fallback: 0.0))
   }
-  if not (uploadArgs(
-    writer: frame
-    resources: resources
-    buffer: picture.frame
-    offset: 0
-  ) and uploadArgs(
+  if not (uploadArgs(writer: frame, resources: resources, buffer: picture.frame) and uploadArgs(
     writer: sprite
     resources: resources
     buffer: picture.sprite
-    offset: 0
-  ) and uploadArgs(
-    writer: draws
-    resources: resources
-    buffer: picture.draws
-    offset: 0
-  )) {
+  ) and uploadArgs(writer: draws, resources: resources, buffer: picture.draws)) {
     ret -1
   }
   var entries: List(ResourceRef) = List.create(ResourceRef, cap: 7)
@@ -331,8 +319,6 @@ func drawPicture(
               bindGroup: bindGroup
               vertexCount: 6
               instanceCount: batch.count
-              firstVertex: 0
-              firstInstance: 0
             )
             endRenderPass(pass: pass)
           }
@@ -379,12 +365,7 @@ func drawPicture(
 func countCovered(resources: mod GpuResources, pixels: view BufferId) ret Int {
   let size: Int = pictureWidth * 4 * pictureHeight
   var covered: Int = -1
-  if let read: ReadbackId = startReadback(
-    resources: resources
-    buffer: pixels
-    offset: 0
-    size: size
-  ) {
+  if let read: ReadbackId = startReadback(resources: resources, buffer: pixels, size: size) {
     if waitReadback(resources: resources, id: read) {
       var bytes: List(UInt8) = List.create(UInt8, cap: size)
       loop var i: Int = 0, i < size, ++i {

@@ -61,7 +61,7 @@ func addGround(scene: mod Scene) ret Bool {
       position: Vec3 { x: -half, y: half, z: 0.0 }
       rotation: Quat.fromAxisAngle(axis: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, angle: Math.pi * 0.5)
     }
-    def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    def: defaultShapeDef()
   ) {
     ret true
   }
@@ -70,7 +70,7 @@ func addGround(scene: mod Scene) ret Bool {
 
 func addCube(scene: mod Scene, center: view Vec3, halfSize: view Float) {
   let entityId: EntityId = allocEntity(this: scene.allocator)
-  var bodyDef: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var bodyDef: BodyDef = defaultBodyDef()
   bodyDef.bodyType = BodyType.dynamicBody
   bodyDef.position = center
   let bodyId: BodyId = spawnRigidBody(
@@ -80,7 +80,7 @@ func addCube(scene: mod Scene, center: view Vec3, halfSize: view Float) {
     entityId: entityId
     def: bodyDef
   )
-  var shapeDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+  var shapeDef: ShapeDef = defaultShapeDef()
   shapeDef.density = 200.0
   let shapeId: ShapeId = addBoxCollider(
     physics: scene.physics
@@ -136,7 +136,7 @@ func main() {
     rigidBodies: createComponentTable(RigidBody)
     colliders: createComponentTable(Collider)
     characters: createComponentTable(CharacterBody)
-    physics: createPhysics(def: def, fixedStep: 1.0 / 60.0, subSteps: 4)
+    physics: createPhysics(def: def, fixedStep: 1.0 / 60.0)
     cubeIds: List.create(EntityId, cap: 12)
     characterId: noEntity()
   }

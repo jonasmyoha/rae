@@ -148,7 +148,6 @@ func writeSlotViewport(
     ret writeBufferFromPtr(
       resources: resources
       id: slot.viewportCopy
-      offset: 0
       data: transform.data
       size: 32
     )
@@ -306,9 +305,7 @@ func cacheCaptureOpen(canvas: mod Gpu2dCanvas, slot: view Int) ret Int {
           recording: recording
           resources: resources
           source: held.viewportCopy
-          sourceOffset: 0
           destination: canvas.viewport
-          destinationOffset: 0
           size: 32
         )
       }
@@ -385,7 +382,6 @@ func uploadViewport(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
     let written: Bool = writeBufferFromPtr(
       resources: resources
       id: canvas.viewport
-      offset: 0
       data: canvas.xform.data
       size: 32
     )
@@ -393,7 +389,6 @@ func uploadViewport(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
       let kept: Bool = writeBufferFromPtr(
         resources: resources
         id: canvas.caches.frameViewport
-        offset: 0
         data: canvas.xform.data
         size: 32
       )
@@ -419,9 +414,7 @@ func canvasCacheEnd(canvas: mod Gpu2dCanvas) {
           recording: recording
           resources: resources
           source: canvas.caches.frameViewport
-          sourceOffset: 0
           destination: canvas.viewport
-          destinationOffset: 0
           size: 32
         )
       }

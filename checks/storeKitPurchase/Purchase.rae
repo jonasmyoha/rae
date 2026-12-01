@@ -32,7 +32,7 @@ func base64UrlText(part: view String) ret opt String {
     standard = "{standard}="
   }
   if let bytes: List(UInt8) = base64Decode(text: standard) {
-    ret String.fromBytes(bytes: bytes, start: 0, count: bytes.length)
+    ret String.fromBytes(bytes: bytes, count: bytes.length)
   }
   ret none
 }

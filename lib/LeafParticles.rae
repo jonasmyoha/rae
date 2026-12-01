@@ -305,12 +305,7 @@ func ensureLeafGpu(leafParticles: mod LeafParticles, resources: mod GpuResources
     pushU32(writer: args, value: leafParticles.capacity)
     pushU32(writer: args, value: 0)
     pushU32(writer: args, value: 0)
-    let unusedUploaded: Bool = uploadArgs(
-      writer: args
-      resources: resources
-      buffer: indirect
-      offset: 0
-    )
+    let unusedUploaded: Bool = uploadArgs(writer: args, resources: resources, buffer: indirect)
   }
   if let spawnBounds: ComputeBounds = createComputeBounds(
     resources: resources
@@ -372,7 +367,6 @@ func ensureLeafGpu(leafParticles: mod LeafParticles, resources: mod GpuResources
   if let renderPipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: shader(files: ["lib/leaf_render.wgsl"])
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: gbufferProceduralPipelineSpec()
   ) {
@@ -579,20 +573,17 @@ func prepareLeafStep(
     writer: leafParticles.drawArgs
     resources: resources
     buffer: leafParticles.indirect
-    offset: 0
   )
   let unusedUniform: Bool = uploadArgs(
     writer: leafParticles.uniformArgs
     resources: resources
     buffer: leafParticles.uniform
-    offset: 0
   )
   if emitCount > 0 {
     let unusedEmits: Bool = uploadArgs(
       writer: leafParticles.emitArgs
       resources: resources
       buffer: leafParticles.emitBuffer
-      offset: 0
     )
   }
   ret true
@@ -694,7 +685,6 @@ func ensureLeafForward(
     if let pipeline: RenderPipelineId = createRenderPipelineWithConstants(
       resources: resources
       shader: leafShader
-      vertexEntry: "vs"
       fragmentEntry: "fsForward"
       spec: forwardMaterialSpec(
         litFormat: litFormat

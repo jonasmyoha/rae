@@ -128,7 +128,7 @@ func hexOf(buffer: view ByteBuffer, start: view Int, count: view Int) ret String
     bytes.add(value: digits.byteAt(index: byte / 16) as UInt8)
     bytes.add(value: digits.byteAt(index: byte % 16) as UInt8)
   }
-  ret fromBytes(bytes: bytes, start: 0, count: bytes.length)
+  ret fromBytes(bytes: bytes, count: bytes.length)
 }
 
 # HTTP text with each Date header's value masked (the clock is real)

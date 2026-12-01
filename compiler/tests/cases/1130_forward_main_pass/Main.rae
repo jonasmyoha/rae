@@ -50,10 +50,7 @@ func buildScene(renderer: mod DeferredRenderer) ret World3d {
     renderer: renderer
     meshData: makeSphere(rings: 24, segments: 32)
   )
-  let ground: MeshHandle = uploadMeshData(
-    renderer: renderer
-    meshData: makePlane(size: 40.0, segments: 1)
-  )
+  let ground: MeshHandle = uploadMeshData(renderer: renderer, meshData: makePlane(size: 40.0))
   var world: World3d = create()
   let noEmission: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
   let noRotation: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)

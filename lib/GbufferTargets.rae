@@ -639,7 +639,6 @@ func taaBegin(targets: mod DeferredTargets, resources: mod GpuResources) ret Int
     writer: targets.args
     resources: resources
     buffer: targets.taaUniform
-    offset: 0
   )
   ret targets.taaCur
 }
@@ -694,12 +693,7 @@ func uploadSsaoUniform(
       w: 0.0
     )
   }
-  ret uploadArgs(
-    writer: targets.args
-    resources: resources
-    buffer: targets.lightUniform
-    offset: 0
-  )
+  ret uploadArgs(writer: targets.args, resources: resources, buffer: targets.lightUniform)
 }
 
 # The cooked Hosek-Wilkie coefficients for the light uniform: three vec4 per
@@ -928,12 +922,7 @@ func uploadLightUniform(
     w: moonUmbra
   )
   pushSkyClouds(writer: targets.args, clouds: targets.clouds)
-  ret uploadArgs(
-    writer: targets.args
-    resources: resources
-    buffer: targets.lightUniform
-    offset: 0
-  )
+  ret uploadArgs(writer: targets.args, resources: resources, buffer: targets.lightUniform)
 }
 
 # The encoder of the frame's open post recording, opened on first use. A

@@ -33,7 +33,7 @@ type Precipitation {
 }
 
 func createPrecipitation(renderer: mod DeferredRenderer) ret Precipitation {
-  let box: MeshData = makeBox(size: 1.0)
+  let box: MeshData = makeBox()
   let flake: MeshData = makeSphere(rings: 3, segments: 4)
   ret Precipitation {
     rainBatch: createInstanceBatch(

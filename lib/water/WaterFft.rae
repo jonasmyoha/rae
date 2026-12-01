@@ -344,7 +344,6 @@ func dispatchFft(
     bindGroup: bind
     workgroupsX: workgroups(extent: width)
     workgroupsY: workgroups(extent: height)
-    workgroupsZ: 1
   )
   if var recording: Recording = beginRecording(resources: resources) {
     if recordComputeCommand(recording: recording, resources: resources, command: command) {
@@ -629,7 +628,6 @@ func addDispatch(
     bindGroup: bind
     workgroupsX: workgroups(extent: width)
     workgroupsY: workgroups(extent: height)
-    workgroupsZ: 1
   ))
 }
 

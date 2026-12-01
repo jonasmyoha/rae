@@ -100,7 +100,7 @@ func spawnRagdoll(
     )
     let radius: Float = rig.radii.copyAtFallback(index: i, fallback: 0.0) * radiusScale
     let boneId: EntityId = allocEntity(this: allocator)
-    var bodyDef: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+    var bodyDef: BodyDef = defaultBodyDef()
     bodyDef.bodyType = BodyType.dynamicBody
     bodyDef.position = start
     bodyDef.rotation = rotation
@@ -119,7 +119,7 @@ func spawnRagdoll(
       entityId: boneId
       def: bodyDef
     )
-    var shapeDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    var shapeDef: ShapeDef = defaultShapeDef()
     shapeDef.filter.categoryBits = collisionCategory
     shapeDef.density = ragdollDensity
     shapeDef.baseMaterial.friction = 0.8

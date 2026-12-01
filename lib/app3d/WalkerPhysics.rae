@@ -225,7 +225,7 @@ func addGroundAround(physicsSystem: mod WalkerPhysics, center: view Vec3) ret Bo
       ))
     }
   }
-  var groundDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+  var groundDef: ShapeDef = defaultShapeDef()
   groundDef.baseMaterial.friction = 0.8
   # Not a wall to the camera (app3d/CameraObstruction): it stays over the
   # ground by OrbitGround instead
@@ -574,7 +574,7 @@ func addTreeTrunk(
   entityId: view EntityId
   height: view Float
 ) {
-  var bodyDef: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var bodyDef: BodyDef = defaultBodyDef()
   bodyDef.bodyType = BodyType.staticBody
   bodyDef.position = componentView(this: transforms, entityId: entityId).position
   bodyDef.rotation = componentView(this: transforms, entityId: entityId).rotation
@@ -585,7 +585,7 @@ func addTreeTrunk(
     entityId: entityId
     def: bodyDef
   )
-  var shapeDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+  var shapeDef: ShapeDef = defaultShapeDef()
   shapeDef.baseMaterial.friction = 0.6
   let shapeId: ShapeId = addCapsuleCollider(
     physics: physicsSystem.physics

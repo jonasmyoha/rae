@@ -405,12 +405,7 @@ func bloomPass(
     z: exposure
     w: 0.0
   )
-  let uploaded: Bool = uploadArgs(
-    writer: cache.args
-    resources: resources
-    buffer: cache.uniform
-    offset: 0
-  )
+  let uploaded: Bool = uploadArgs(writer: cache.args, resources: resources, buffer: cache.uniform)
   unsafe {
     let encoder: Ptr = postEncoder(targets: targets, resources: resources)
     runFullscreenInBatch(

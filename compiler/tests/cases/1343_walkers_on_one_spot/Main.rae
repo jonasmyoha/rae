@@ -67,7 +67,7 @@ func addCharacter(client: mod Client, x: view Float, y: view Float) ret EntityId
 
 func createClient(index: view Int, startX: view List(Float), startY: view List(Float)) ret Client {
   var client: Client = {
-    physics: createPhysics(def: defaultPhysicsWorldDef(), fixedStep: stepSeconds, subSteps: 4)
+    physics: createPhysics(def: defaultPhysicsWorldDef(), fixedStep: stepSeconds)
     allocator: createEntityAllocator()
     rigidBodies: ComponentTable.create(RigidBody)
     colliders: ComponentTable.create(Collider)
@@ -89,7 +89,7 @@ func createClient(index: view Int, startX: view List(Float), startY: view List(F
   }
   # The floor
   let floorEntityId: EntityId = allocEntity(this: client.allocator)
-  var bodyDef: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var bodyDef: BodyDef = defaultBodyDef()
   bodyDef.bodyType = BodyType.staticBody
   bodyDef.position = Vec3.create(x: 0.0, y: 0.0, z: -0.5)
   let bodyId: BodyId = spawnRigidBody(
@@ -104,7 +104,7 @@ func createClient(index: view Int, startX: view List(Float), startY: view List(F
     rigidBodies: client.rigidBodies
     colliders: client.colliders
     entityId: floorEntityId
-    def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    def: defaultShapeDef()
     halfExtents: Vec3.create(x: 200.0, y: 200.0, z: 0.5)
     transform: transformIdentity()
   )

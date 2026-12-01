@@ -42,7 +42,7 @@ func addFlatGround(scene: mod Scene) ret Bool {
       position: Vec3 { x: -10.0, y: 10.0, z: 0.0 }
       rotation: Quat.fromAxisAngle(axis: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, angle: Math.pi * 0.5)
     }
-    def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    def: defaultShapeDef()
   ) {
     ret true
   }
@@ -73,7 +73,7 @@ func main() {
     transforms: createComponentTable(Transform3D)
     rigidBodies: createComponentTable(RigidBody)
     characters: createComponentTable(CharacterBody)
-    physics: createPhysics(def: def, fixedStep: 1.0 / 60.0, subSteps: 4)
+    physics: createPhysics(def: def, fixedStep: 1.0 / 60.0)
   }
   log("ground: {addFlatGround(scene: scene)}")
   var allocator: EntityAllocator = createEntityAllocator()

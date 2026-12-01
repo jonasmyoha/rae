@@ -4,6 +4,19 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.203, 2026-12-01: defaults where nearly every call passed the same value
+
+- A parameter gets a default where nearly every call in the tree passed the same "nothing special" value, and
+  those calls drop it: `Gpu2d.beginFrame`'s `a` (1.0); the GPU offsets of `uploadArgs`, `startReadback`,
+  `writeBufferFromPtr` and `recordCopyBuffer` (0); `recordDrawInPass`'s `instanceCount`, `firstVertex`,
+  `firstInstance` and `computeCommand`'s `workgroupsY`/`Z` (WebGPU's own 1, 0, 0 and 1); the render pipelines'
+  `vertexEntry` ("vs"); `String.fromBytes`'s `start` (0); `animationTo`'s `delaySeconds` (0.0); box3d ecs's
+  `createPhysics` `subSteps` (4, Box3D's) and its `default*Def` `lengthUnitsPerMeter` (1.0); `makePlane`'s
+  `segments` (1), `makeBox`'s `size` (1.0), `createRenderScaleController`'s `targetFps` (60.0); the test
+  harness's `updateUiInputWith` `wheel` (0.0). About 480 arguments are gone; calls that pass the value still
+  work. Values a caller chooses on purpose (hosts, ports, clear colors, shadow tuning, event-loop flags) stay
+  required.
+
 ## 0.4.202, 2026-11-30: one busy frame cannot use up the 2D canvas's GPU tables
 
 - A frame draws at most 4,096 images (`canvasImageDrawLimit`; the rest are not drawn and the log says so once),

@@ -100,7 +100,7 @@ func spawnCubeOfType(
   bodyType: view BodyType
 ) ret EntityId {
   let entityId: EntityId = allocEntity(this: allocator)
-  var bodyDef: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var bodyDef: BodyDef = defaultBodyDef()
   bodyDef.bodyType = bodyType
   bodyDef.position = center
   let bodyId: BodyId = spawnRigidBody(
@@ -110,7 +110,7 @@ func spawnCubeOfType(
     entityId: entityId
     def: bodyDef
   )
-  var shapeDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+  var shapeDef: ShapeDef = defaultShapeDef()
   shapeDef.density = 200.0
   shapeDef.baseMaterial.friction = 0.6
   # A loose cube does not stop the camera (app3d/CameraObstruction)

@@ -140,12 +140,12 @@ func main() ret Int {
   syncDesignResolution()
 
   # Match the lake's depth and shoreline fixture; extend the bed to the horizon.
-  let planeData: MeshData = makePlane(size: 6000.0, segments: 1)
+  let planeData: MeshData = makePlane(size: 6000.0)
   var hour: Float = 15.5
   var sky: Sky = skyForHour(hour: hour)
   var renderer: DeferredRenderer = createDeferredRendererWithUiSky(sky: sky)
   let ground: MeshHandle = uploadMeshData(renderer: renderer, meshData: planeData)
-  let boxData: MeshData = makeBox(size: 1.0)
+  let boxData: MeshData = makeBox()
   let box: MeshHandle = uploadMeshData(renderer: renderer, meshData: boxData)
   var sceneWorld: World3d = buildScene(renderer: renderer, box: box, ground: ground)
   let buoyancyDemo: Bool = Sys.getEnv(name: "RAE_WATER_BUOYANCY") is "1"

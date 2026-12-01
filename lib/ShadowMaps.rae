@@ -508,7 +508,6 @@ func shadowBegin(
       let wroteCascade: Bool = writeBufferFromPtr(
         resources: resources
         id: shadow.cascadeUniforms.copyAtFallback(index: c, fallback: noBufferId())
-        offset: 0
         data: shadow.scratch.data
         size: shadowCascadeUniformBytes
       )
@@ -549,7 +548,6 @@ func shadowBegin(
     let wroteFrame: Bool = writeBufferFromPtr(
       resources: resources
       id: shadow.frameUniform
-      offset: 0
       data: shadow.scratch.data
       size: shadowFrameBytes
     )
@@ -772,14 +770,12 @@ func shadowEnd(shadow: mod ShadowCache, resources: mod GpuResources) {
       let wroteModels: Bool = writeBufferFromPtr(
         resources: resources
         id: shadow.models
-        offset: 0
         data: shadow.modelFloats.data
         size: shadow.drawCount * shadowCasterFloats * 4
       )
       let wroteBases: Bool = writeBufferFromPtr(
         resources: resources
         id: shadow.paletteBases
-        offset: 0
         data: shadow.paletteBaseRows.data
         size: shadow.drawCount * 4
       )

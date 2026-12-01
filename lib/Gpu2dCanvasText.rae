@@ -36,7 +36,6 @@ func ensureTextPipeline(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
   if let pipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: textShader
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: boxPipelineSpec(format: format as Int32)
   ) {
@@ -332,7 +331,6 @@ func textFlushAtlas(
       uploaded = writeBufferFromPtr(
         resources: resources
         id: glyphs
-        offset: 0
         data: batch.glyphs.data
         size: count * strideBytes
       )
@@ -373,7 +371,6 @@ func textFlushAtlas(
             bindGroup: bind
             vertexCount: 6
             instanceCount: runEnd - runStart
-            firstVertex: 0
             firstInstance: runStart
           )
           if drawn {

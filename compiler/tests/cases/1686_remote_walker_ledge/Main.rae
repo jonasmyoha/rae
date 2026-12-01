@@ -47,7 +47,7 @@ type Side {
 
 func addBox(side: mod Side, center: view Vec3, half: view Vec3) {
   let entityId: EntityId = allocEntity(this: side.allocator)
-  var bodyDef: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var bodyDef: BodyDef = defaultBodyDef()
   bodyDef.bodyType = BodyType.staticBody
   bodyDef.position = center
   let unusedBodyId: BodyId = spawnRigidBody(
@@ -62,7 +62,7 @@ func addBox(side: mod Side, center: view Vec3, half: view Vec3) {
     rigidBodies: side.rigidBodies
     colliders: side.colliders
     entityId: entityId
-    def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    def: defaultShapeDef()
     halfExtents: half
     transform: transformIdentity()
   )
@@ -71,7 +71,7 @@ func addBox(side: mod Side, center: view Vec3, half: view Vec3) {
 # A floor, the ledge over x < 0, and one walker on the ledge at x = startX
 func createSide(startX: view Float) ret Side {
   var side: Side = {
-    physics: createPhysics(def: defaultPhysicsWorldDef(), fixedStep: stepSeconds, subSteps: 4)
+    physics: createPhysics(def: defaultPhysicsWorldDef(), fixedStep: stepSeconds)
     allocator: createEntityAllocator()
     rigidBodies: ComponentTable.create(RigidBody)
     colliders: ComponentTable.create(Collider)

@@ -134,12 +134,7 @@ func main() ret Int {
         size: 144
         usage: WGPUBufferUsage_Uniform + WGPUBufferUsage_CopyDst
       ) {
-        if uploadArgs(
-          writer: writer
-          resources: resources
-          buffer: uniform
-          offset: 0
-        ) is false {
+        if uploadArgs(writer: writer, resources: resources, buffer: uniform) is false {
           ret fail(message: "upload")
         }
         if let storage: BufferId = createBuffer(
@@ -175,8 +170,6 @@ func main() ret Int {
                   pipeline: pipeline
                   bindGroup: bindGroup
                   workgroupsX: 1
-                  workgroupsY: 1
-                  workgroupsZ: 1
                 )
                 if var recording: Recording = beginRecording(resources: resources) {
                   if recordComputeCommand(
@@ -190,9 +183,7 @@ func main() ret Int {
                     recording: recording
                     resources: resources
                     source: storage
-                    sourceOffset: 0
                     destination: readback
-                    destinationOffset: 0
                     size: 64
                   ) is false {
                     ret fail(message: "copy")
@@ -208,7 +199,6 @@ func main() ret Int {
                     if let read: ReadbackId = startReadback(
                       resources: resources
                       buffer: readback
-                      offset: 0
                       size: 64
                     ) {
                       if awaitReadback(resources: resources, id: read) is not 1 {

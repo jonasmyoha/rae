@@ -39,7 +39,7 @@ func place(
   material: view Material3d
   position: view Vec3
   scale: view Vec3
-  rotation: view Float
+  rotation: view Float = 0.0
 ) {
   let handle: MeshHandle = uploadFoliage(renderer: renderer, mesh: mesh)
   let entityId: EntityId = world3dAddMeshInstance(
@@ -90,7 +90,6 @@ func plantTree(
       material: bark
       position: position
       scale: unit
-      rotation: 0
     )
     loop var tone: Int = 0, tone < 3, ++tone {
       let leaves: MeshData = palmLeaves(
@@ -107,7 +106,6 @@ func plantTree(
         material: foliagePaint(species: species, tone: tone)
         position: position
         scale: unit
-        rotation: 0
       )
     }
     ret
@@ -120,7 +118,6 @@ func plantTree(
     material: bark
     position: position
     scale: unit
-    rotation: 0
   )
   loop var tone: Int = 0, tone < 3, ++tone {
     let leaves: MeshData = broadleafLeaves(
@@ -138,7 +135,6 @@ func plantTree(
       material: foliagePaint(species: species, tone: tone)
       position: position
       scale: unit
-      rotation: 0
     )
   }
 }
@@ -533,7 +529,7 @@ func buildGrove(renderer: mod DeferredRenderer) ret Grove {
   var obstacles: List(GroveObstacle) = List.create(GroveObstacle, cap: 80)
   let origin: Vec3 = Vec3.create(x: 0, y: 0, z: 0)
   let unit: Vec3 = Vec3.create(x: 1, y: 1, z: 1)
-  let backdrop: MeshData = makePlane(size: 1000, segments: 1)
+  let backdrop: MeshData = makePlane(size: 1000)
   place(
     world: world
     renderer: renderer
@@ -541,7 +537,6 @@ func buildGrove(renderer: mod DeferredRenderer) ret Grove {
     material: paint(red: 0.11, green: 0.25, blue: 0.29)
     position: Vec3.create(x: 0, y: 0, z: -1.2)
     scale: unit
-    rotation: 0
   )
   let edge: MeshData = gardenEdge()
   place(
@@ -551,7 +546,6 @@ func buildGrove(renderer: mod DeferredRenderer) ret Grove {
     material: paint(red: 0.20, green: 0.16, blue: 0.085)
     position: origin
     scale: unit
-    rotation: 0
   )
   let ground: MeshData = gardenGround()
   place(
@@ -561,7 +555,6 @@ func buildGrove(renderer: mod DeferredRenderer) ret Grove {
     material: paint(red: groveGroundRed, green: groveGroundGreen, blue: groveGroundBlue)
     position: origin
     scale: unit
-    rotation: 0
   )
   place(
     world: world
@@ -570,7 +563,6 @@ func buildGrove(renderer: mod DeferredRenderer) ret Grove {
     material: paint(red: 0.48, green: 0.32, blue: 0.16)
     position: origin
     scale: unit
-    rotation: 0
   )
   let path: MeshData = gardenPath()
   place(
@@ -580,7 +572,6 @@ func buildGrove(renderer: mod DeferredRenderer) ret Grove {
     material: paint(red: 0.48, green: 0.32, blue: 0.16)
     position: origin
     scale: unit
-    rotation: 0
   )
   loop let spot: view GroveTreeSpot in groveTreeSpots() {
     plantTree(
@@ -649,7 +640,6 @@ func buildGrove(renderer: mod DeferredRenderer) ret Grove {
         z: 0
       )
       scale: unit
-      rotation: 0
     )
   }
   addCamphorGrove(world: world, renderer: renderer, obstacles: obstacles)

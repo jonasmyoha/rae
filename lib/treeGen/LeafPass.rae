@@ -153,7 +153,6 @@ func uploadLeafPlacements(leaves: mod LeafPass, resources: mod GpuResources) {
     writer: writer
     resources: resources
     buffer: leaves.placementBuffer
-    offset: 0
   )
 }
 
@@ -187,12 +186,7 @@ func ensureLeafGpu(leaves: mod LeafPass, resources: mod GpuResources) {
     loop let value: view Float in leaves.cards.floats {
       pushF32(writer: writer, value: value)
     }
-    let uploaded: Bool = uploadArgs(
-      writer: writer
-      resources: resources
-      buffer: cardBuffer
-      offset: 0
-    )
+    let uploaded: Bool = uploadArgs(writer: writer, resources: resources, buffer: cardBuffer)
   }
   if let uniform: BufferId = createBuffer(
     resources: resources
@@ -205,7 +199,6 @@ func ensureLeafGpu(leaves: mod LeafPass, resources: mod GpuResources) {
   if let pipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: leafShader
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: gbufferProceduralPipelineSpec()
   ) {
@@ -332,7 +325,6 @@ func drawLeaves(
     writer: leaves.uniformArgs
     resources: resources
     buffer: leaves.uniform
-    offset: 0
   )
   unsafe {
     if not gbufferFrameActive(cache: gbuffer) {
@@ -345,8 +337,6 @@ func drawLeaves(
       bindGroup: leaves.drawBind
       vertexCount: 6
       instanceCount: leaves.cards.count * leaves.placementCount
-      firstVertex: 0
-      firstInstance: 0
     )
   }
 }

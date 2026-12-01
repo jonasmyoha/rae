@@ -91,7 +91,7 @@ func labForestSetName(setIndex: view Int) ret String {
 # The lab's ground and clouds, and a meadow under the whole forest
 func buildLabForestWorld(meshes: view LabMeshes, renderer: mod DeferredRenderer) ret World3d {
   var world: World3d = buildLabGround(meshes: meshes)
-  let meadow: MeshData = makePlane(size: labForestGroundSize, segments: 1)
+  let meadow: MeshData = makePlane(size: labForestGroundSize)
   let unusedEntityId: EntityId = world3dAddMeshInstance(
     world: world
     mesh: uploadLabMesh(renderer: renderer, meshData: meadow)

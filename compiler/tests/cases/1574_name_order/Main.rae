@@ -121,7 +121,7 @@ func main() {
   var bytes: List(UInt8) = {}
   bytes.add(value: 97)
   bytes.add(value: 233)
-  let broken: String = String.fromBytes(bytes: bytes, start: 0, count: 2)
+  let broken: String = String.fromBytes(bytes: bytes, count: 2)
   log("not UTF-8: after ab {compareNames(fold: fold, a: broken, b: "ab") > 0}")
   var many: List(String) = {}
   loop var i: Int = 0, i < 100000, ++i {

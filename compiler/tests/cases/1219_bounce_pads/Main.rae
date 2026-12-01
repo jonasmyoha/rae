@@ -52,7 +52,7 @@ func addBox(
   loose: view Bool
 ) {
   let entityId: EntityId = allocEntity(this: world.allocator)
-  var bodyDef: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var bodyDef: BodyDef = defaultBodyDef()
   bodyDef.bodyType = BodyType.staticBody
   if loose {
     bodyDef.bodyType = BodyType.dynamicBody
@@ -70,7 +70,7 @@ func addBox(
     rigidBodies: world.rigidBodies
     colliders: world.colliders
     entityId: entityId
-    def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    def: defaultShapeDef()
     halfExtents: half
     transform: transformIdentity()
   )
@@ -137,7 +137,7 @@ func main() {
     ) is 0.0
   )
   var world: TestWorld = {
-    physics: createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0, subSteps: 4)
+    physics: createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0)
     allocator: createEntityAllocator()
     rigidBodies: ComponentTable.create(RigidBody)
     colliders: ComponentTable.create(Collider)

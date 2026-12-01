@@ -136,11 +136,11 @@ func main() ret Int {
     majorSegs: 96
     minorSegs: 40
   )
-  let planeData: MeshData = makePlane(size: 36.0, segments: 1)
+  let planeData: MeshData = makePlane(size: 36.0)
   # Unit box, flat shaded (24 verts, not 8 — a shared corner cannot carry
   # three face normals). Scene 1 uses it for the voxel mountains and the
   # two spinning cubes.
-  let boxData: MeshData = makeBox(size: 1.0)
+  let boxData: MeshData = makeBox()
   # #905: the renderer owns the mesh store, so it exists before the uploads; the
   # sky is applied below once the settings are loaded.
   var renderer: DeferredRenderer = createForwardRenderer(withUi: true, ssao: true)

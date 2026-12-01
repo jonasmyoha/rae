@@ -67,7 +67,7 @@ func addRockBody(
   entityId: view EntityId
 ) {
   let transform: Transform3D = natureBodyPose(transforms: transforms, entityId: entityId)
-  var bodyDef: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var bodyDef: BodyDef = defaultBodyDef()
   bodyDef.bodyType = BodyType.staticBody
   bodyDef.position = transform.position
   bodyDef.rotation = transform.rotation
@@ -78,7 +78,7 @@ func addRockBody(
     entityId: entityId
     def: bodyDef
   )
-  var shapeDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+  var shapeDef: ShapeDef = defaultShapeDef()
   shapeDef.baseMaterial.friction = 0.7
   let shapeId: ShapeId = addSphereCollider(
     physics: physics

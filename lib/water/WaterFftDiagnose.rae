@@ -81,7 +81,6 @@ func readbackFloat4(
   if let read: ReadbackId = startReadback(
     resources: resources
     buffer: waterSystem.fft.readback
-    offset: 0
     size: bytes
   ) {
     if waitReadback(resources: resources, id: read) {

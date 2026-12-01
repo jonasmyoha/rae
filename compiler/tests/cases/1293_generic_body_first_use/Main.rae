@@ -17,7 +17,7 @@ type Crate {
 func describe(T: type, item: view T) ret String {
   var bytes: List(UInt8) = List.create(UInt8, cap: 1)
   bytes.add(value: 65)
-  ret String.fromBytes(bytes: bytes, start: 0, count: 1)
+  ret String.fromBytes(bytes: bytes, count: 1)
 }
 
 func letters(T: type, item: view T, count: view Int) ret String {
@@ -25,7 +25,7 @@ func letters(T: type, item: view T, count: view Int) ret String {
   loop var i: Int = 0, i < count, ++i {
     bytes.add(value: (66 + i) as UInt8)
   }
-  ret String.fromBytes(bytes: bytes, start: 0, count: count)
+  ret String.fromBytes(bytes: bytes, count: count)
 }
 
 func outer(T: type, item: view T) ret String {

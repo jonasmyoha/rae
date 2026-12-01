@@ -340,7 +340,6 @@ func boxFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
     if not writeBufferFromPtr(
       resources: resources
       id: instances
-      offset: 0
       data: canvas.prims.data
       size: count * strideBytes
     ) {
@@ -377,7 +376,6 @@ func boxFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
           bindGroup: bind
           vertexCount: 6
           instanceCount: runEnd - runStart
-          firstVertex: 0
           firstInstance: runStart
         )
         if drawn {

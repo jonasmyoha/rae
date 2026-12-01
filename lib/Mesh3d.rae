@@ -241,7 +241,7 @@ func makeOpenCylinder(segments: view Int) ret MeshData {
 }
 
 # Flat ground plane in XY (normal +Z), centered, `size` on a side.
-func makePlane(size: view Float, segments: view Int) pub ret MeshData {
+func makePlane(size: view Float, segments: view Int = 1) pub ret MeshData {
   var verts: List(Float) = List.create(Float, cap: (segments + 1) * (segments + 1) * 8)
   var indices: List(Int) = List.create(Int, cap: segments * segments * 6)
   var yi: Int = 0
@@ -410,7 +410,7 @@ func makeFbmTerrain(
 # picture's top is toward +y; on the bottom, seen from below, too). Checked
 # with a QR code, whose one corner without a finder square shows a flip of
 # either axis (example 147; mesh/RoundedBox does the same).
-func makeBox(size: view Float) pub ret MeshData {
+func makeBox(size: view Float = 1.0) pub ret MeshData {
   var verts: List(Float) = List.create(Float, cap: 24 * 8)
   var indices: List(Int) = List.create(Int, cap: 36)
   let h: Float = size * 0.5

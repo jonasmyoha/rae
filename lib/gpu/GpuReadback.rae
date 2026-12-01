@@ -60,7 +60,7 @@ func bufferIsMapped(resources: view GpuResources, bufferSlot: view Int) ret Bool
 func startReadback(
   resources: mod GpuResources
   buffer: view BufferId
-  offset: view Int
+  offset: view Int = 0
   size: view Int
 ) ret opt ReadbackId {
   if bufferRangeIsValid(

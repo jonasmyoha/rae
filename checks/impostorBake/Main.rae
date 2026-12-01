@@ -173,7 +173,6 @@ func readLevel(
           if let read: ReadbackId = startReadback(
             resources: resources
             buffer: buffer
-            offset: 0
             size: bytesPerRow * tall
           ) {
             if waitReadback(resources: resources, id: read) {
@@ -551,7 +550,7 @@ func checkCutout(
   store: mod MeshStore
   images: view SurfaceImages
 ) ret Int {
-  let mesh: MeshData = makePlane(size: 2.0, segments: 1)
+  let mesh: MeshData = makePlane(size: 2.0)
   let handle: MeshHandle = meshStoreUpload(
     store: store
     resources: resources

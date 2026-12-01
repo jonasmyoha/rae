@@ -149,7 +149,7 @@ func keychainError(status: view Int) ret KeychainError {
       length = rae_ext_Keychain_errorMessage(status: status, into: bytes.data, capacity: 512)
     }
     if length > 0 {
-      message = String.fromBytes(bytes: bytes, start: 0, count: length)
+      message = String.fromBytes(bytes: bytes, count: length)
     }
   }
   ret KeychainError { kind: kind, status: status, message: message }

@@ -162,7 +162,7 @@ func nullShapeId() ret ShapeId {
 }
 
 # b3DefaultWorldDef
-func defaultWorldDef(lengthUnitsPerMeter: view Float) ret WorldDef {
+func defaultWorldDef(lengthUnitsPerMeter: view Float = 1.0) ret WorldDef {
   ret WorldDef {
     gravity: Vec3 { x: 0.0, y: -10.0, z: 0.0 }
     restitutionThreshold: 1.0 * lengthUnitsPerMeter
@@ -192,7 +192,7 @@ func noMotionLocks() ret MotionLocks {
 }
 
 # b3DefaultBodyDef
-func defaultBodyDef(lengthUnitsPerMeter: view Float) ret BodyDef {
+func defaultBodyDef(lengthUnitsPerMeter: view Float = 1.0) ret BodyDef {
   ret BodyDef {
     bodyType: BodyType.staticBody
     position: zeroVector()
@@ -232,7 +232,7 @@ func defaultSurfaceMaterial() ret SurfaceMaterial {
 }
 
 # b3DefaultShapeDef
-func defaultShapeDef(lengthUnitsPerMeter: view Float) ret ShapeDef {
+func defaultShapeDef(lengthUnitsPerMeter: view Float = 1.0) ret ShapeDef {
   ret ShapeDef {
     baseMaterial: defaultSurfaceMaterial()
     density: 1000.0 / (lengthUnitsPerMeter * lengthUnitsPerMeter * lengthUnitsPerMeter)

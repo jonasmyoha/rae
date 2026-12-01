@@ -89,7 +89,7 @@ func driveToCap(drs: mod RenderScaleController) {
 
 func main() {
   # A light scene after the dip: 10 ms of work, padded to 33 ms
-  var recovering: RenderScaleController = createRenderScaleController(targetFps: 60.0)
+  var recovering: RenderScaleController = createRenderScaleController()
   driveToCap(drs: recovering)
   show(label: "after the dip", drs: recovering)
   frames(
@@ -116,7 +116,7 @@ func main() {
   show(label: "3 s later", drs: recovering)
 
   # Genuinely slow work (30 ms) keeps the cap
-  var slow: RenderScaleController = createRenderScaleController(targetFps: 60.0)
+  var slow: RenderScaleController = createRenderScaleController()
   driveToCap(drs: slow)
   frames(
     drs: slow
@@ -127,7 +127,7 @@ func main() {
   show(label: "slow work, 10 s later", drs: slow)
 
   # A cap the heat forced lifts when the heat falls, not on frame times
-  var hot: RenderScaleController = createRenderScaleController(targetFps: 60.0)
+  var hot: RenderScaleController = createRenderScaleController()
   frames(
     drs: hot
     count: 10
@@ -151,7 +151,7 @@ func main() {
   show(label: "cooled down", drs: hot)
 
   # 16.7 / 33 ms alternately: never 4 misses in a row, half the frames missed
-  var alternating: RenderScaleController = createRenderScaleController(targetFps: 60.0)
+  var alternating: RenderScaleController = createRenderScaleController()
   scattered(drs: alternating, count: 59, every: 2)
   show(label: "alternating, 59 frames", drs: alternating)
   scattered(drs: alternating, count: 1, every: 2)
@@ -160,15 +160,15 @@ func main() {
   show(label: "alternating, 10 s later", drs: alternating)
 
   # A slow frame one time in 8 (12%) steps down; one in 20 (5%) does not
-  var oneInEight: RenderScaleController = createRenderScaleController(targetFps: 60.0)
+  var oneInEight: RenderScaleController = createRenderScaleController()
   scattered(drs: oneInEight, count: 60, every: 8)
   show(label: "one slow frame in 8, 60 frames", drs: oneInEight)
-  var oneInTwenty: RenderScaleController = createRenderScaleController(targetFps: 60.0)
+  var oneInTwenty: RenderScaleController = createRenderScaleController()
   scattered(drs: oneInTwenty, count: 600, every: 20)
   show(label: "one slow frame in 20, 10 s", drs: oneInTwenty)
 
   # A steady 16.7 ms never steps down
-  var steady: RenderScaleController = createRenderScaleController(targetFps: 60.0)
+  var steady: RenderScaleController = createRenderScaleController()
   frames(
     drs: steady
     count: 600
@@ -179,7 +179,7 @@ func main() {
 
   # Misses only at full scale: back to it 4 times in a minute (after 3, 6, 12
   # and 24 s of good frames), not 12
-  var warm: RenderScaleController = createRenderScaleController(targetFps: 60.0)
+  var warm: RenderScaleController = createRenderScaleController()
   let raises: Int = missesAtFullScale(drs: warm)
   log("misses only at full scale, 60 s: {raises} raises back to 100%")
   show(label: "misses only at full scale, 60 s", drs: warm)

@@ -116,7 +116,6 @@ func source(
     writer: args
     resources: lab.resources
     buffer: lab.sourceUniform
-    offset: 0
   )
   var entries: List(ResourceRef) = { bufferRef(id: lab.sourceUniform) }
   pass(
@@ -159,7 +158,6 @@ func judged(lab: mod Lab, textureView: view TextureViewId) ret Counts {
   if let read: ReadbackId = startReadback(
     resources: lab.resources
     buffer: lab.pixels
-    offset: 0
     size: side * side * 4
   ) {
     var tries: Int = 0
@@ -275,7 +273,6 @@ func trial(
         writer: args
         resources: lab.resources
         buffer: lab.prefilterUniform
-        offset: 0
       )
       var entries: List(ResourceRef) = {
         bufferRef(id: lab.prefilterUniform)
@@ -361,7 +358,6 @@ func trial(
     writer: args
     resources: lab.resources
     buffer: lab.taaUniform
-    offset: 0
   )
   let stillShader: Shader = shader(files: ["still.wgsl"])
   let still: RenderPipelineId = createFullscreenPipeline(

@@ -33,7 +33,7 @@ func box(
   dynamic: view Bool
 ) ret EntityId {
   let entityId: EntityId = allocEntity(this: world.allocator)
-  var def: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var def: BodyDef = defaultBodyDef()
   def.bodyType = BodyType.staticBody
   if dynamic {
     def.bodyType = BodyType.dynamicBody
@@ -46,7 +46,7 @@ func box(
     entityId: entityId
     def: def
   )
-  var shapeDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+  var shapeDef: ShapeDef = defaultShapeDef()
   shapeDef.density = density
   addBoxCollider(
     physics: world.physics
@@ -78,7 +78,7 @@ func main() {
     rigidBodies: createComponentTable(RigidBody)
     colliders: createComponentTable(Collider)
     characters: createComponentTable(CharacterBody)
-    physics: createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0, subSteps: 4)
+    physics: createPhysics(def: defaultPhysicsWorldDef(), fixedStep: 1.0 / 60.0)
   }
   let light: EntityId = box(
     world: world

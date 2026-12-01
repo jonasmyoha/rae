@@ -368,12 +368,7 @@ func smaaPass(
     z: 0.0
     w: 0.0
   )
-  let uploaded: Bool = uploadArgs(
-    writer: cache.args
-    resources: resources
-    buffer: cache.uniform
-    offset: 0
-  )
+  let uploaded: Bool = uploadArgs(writer: cache.args, resources: resources, buffer: cache.uniform)
   if not ensureSmaaLookups(cache: cache, resources: resources, targets: targets) {
     ret
   }

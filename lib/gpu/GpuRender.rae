@@ -437,7 +437,7 @@ type RenderPipelineSpec {
 func createRenderPipeline(
   resources: mod GpuResources
   shader: view Shader
-  vertexEntry: view String
+  vertexEntry: view String = "vs"
   fragmentEntry: view String
   spec: view RenderPipelineSpec
 ) ret opt RenderPipelineId {
@@ -456,7 +456,7 @@ func createRenderPipeline(
 func createRenderPipelineWithConstants(
   resources: mod GpuResources
   shader: view Shader
-  vertexEntry: view String
+  vertexEntry: view String = "vs"
   fragmentEntry: view String
   spec: view RenderPipelineSpec
   constants: view List(ShaderConstant)

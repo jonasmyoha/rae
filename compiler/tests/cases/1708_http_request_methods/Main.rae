@@ -84,7 +84,7 @@ func show(label: view String, result: view HttpGetResult) {
     log("{label}: failed, {result.error}")
     ret
   }
-  let body: String = String.fromBytes(bytes: result.body, start: 0, count: result.body.length)
+  let body: String = String.fromBytes(bytes: result.body, count: result.body.length)
   log("{label}: status {result.status}, body {shown(text: body)}")
 }
 

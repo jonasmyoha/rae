@@ -31,7 +31,7 @@ func wasmHostCall(
     let address: Int = call.args.copyAtFallback(index: 0, fallback: wasmI32(value: 0)).integer
     let length: Int = call.args.copyAtFallback(index: 1, fallback: wasmI32(value: 0)).integer
     if let bytes: List(UInt8) = wasmMemoryRead(instance: instance, address: address, count: length) {
-      host.notes.add(value: String.fromBytes(bytes: bytes, start: 0, count: length))
+      host.notes.add(value: String.fromBytes(bytes: bytes, count: length))
       ret wasmAnswerNothing()
     }
     ret wasmTrap(message: "note: outside the memory")
@@ -169,7 +169,7 @@ func main() {
     )}'"
   )
   if let back: List(UInt8) = wasmMemoryRead(instance: instance, address: buffer, count: text.length) {
-    log("read back: '{String.fromBytes(bytes: back, start: 0, count: back.length)}'")
+    log("read back: '{String.fromBytes(bytes: back, count: back.length)}'")
   }
   log(
     "outside the memory: read {wasmMemoryRead(instance: instance, address: 100000000, count: 4) is none}, write {wasmMemoryWrite(

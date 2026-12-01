@@ -320,7 +320,7 @@ func wasmCallText(
   at: view Int
 ) ret opt String {
   if let bytes: List(UInt8) = wasmCallBytes(instance: instance, call: call, at: at) {
-    ret String.fromBytes(bytes: bytes, start: 0, count: bytes.length)
+    ret String.fromBytes(bytes: bytes, count: bytes.length)
   }
   ret none
 }

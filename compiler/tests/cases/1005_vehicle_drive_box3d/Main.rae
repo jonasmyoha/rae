@@ -27,7 +27,7 @@ func flatWorld(car: view VehicleDescription) ret VehicleWorld {
   var world: VehicleWorld = createVehicleWorld(workerCount: 1)
   let ground: ShapeId = addVenueBox(
     physics: world.physics
-    def: defaultShapeDef(lengthUnitsPerMeter: 1.0)
+    def: defaultShapeDef()
     halfExtents: Vec3 { x: 1000.0, y: 1000.0, z: 0.5 }
     transform: Transform { position: Vec3 { x: 0.0, y: 0.0, z: -0.5 }, rotation: Quat.identity() }
   )

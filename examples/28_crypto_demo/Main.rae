@@ -75,7 +75,7 @@ func agreeAndSeal() ret Bool {
     sealedCount: sealed.length
     output: opened
   )
-  log("   Bob opens it: {opens}, \"{fromBytes(bytes: opened, start: 0, count: opened.length)}\"")
+  log("   Bob opens it: {opens}, \"{fromBytes(bytes: opened, count: opened.length)}\"")
   log("8. One changed byte is refused")
   var changed: List(UInt8) = sealed
   changed.set(

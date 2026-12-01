@@ -198,7 +198,6 @@ func ensureBackdropResources(backdrop: mod Gpu2dBackdrop, resources: mod GpuReso
   if let pipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: backdropShader
-    vertexEntry: "vs"
     fragmentEntry: "down"
     spec: backdropPipelineSpec(format: format as Int32)
   ) {
@@ -207,7 +206,6 @@ func ensureBackdropResources(backdrop: mod Gpu2dBackdrop, resources: mod GpuReso
   if let pipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: backdropShader
-    vertexEntry: "vs"
     fragmentEntry: "down8"
     spec: backdropPipelineSpec(format: format as Int32)
   ) {
@@ -216,7 +214,6 @@ func ensureBackdropResources(backdrop: mod Gpu2dBackdrop, resources: mod GpuReso
   if let pipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: backdropShader
-    vertexEntry: "vs"
     fragmentEntry: "blur"
     spec: backdropPipelineSpec(format: format as Int32)
   ) {
@@ -340,7 +337,6 @@ func writeBackdropUniform(
     let written: Bool = writeBufferFromPtr(
       resources: resources
       id: backdrop.uniforms.copyAtFallback(index: index, fallback: noBufferId())
-      offset: 0
       data: backdrop.scratch.data
       size: 16
     )
@@ -391,9 +387,6 @@ func recordBackdropPass(
         pipeline: pipeline
         bindGroup: bind
         vertexCount: 3
-        instanceCount: 1
-        firstVertex: 0
-        firstInstance: 0
       )
       if drawn {
         canvas.drawCalls = canvas.drawCalls + 1

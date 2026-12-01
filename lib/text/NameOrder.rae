@@ -183,7 +183,7 @@ func foldedText(fold: view NameFold, text: view String) ret String {
     }
     at = at + point.length
   }
-  ret String.fromBytes(bytes: bytes, start: 0, count: bytes.length)
+  ret String.fromBytes(bytes: bytes, count: bytes.length)
 }
 
 # A number longer than this many digits is ordered by its first ones
@@ -224,7 +224,7 @@ func nameKey(fold: view NameFold, name: view String) ret String {
       at = at + point.length
     }
   }
-  ret String.fromBytes(bytes: bytes, start: 0, count: bytes.length)
+  ret String.fromBytes(bytes: bytes, count: bytes.length)
 }
 
 # The order of two names: < 0, 0 or > 0. For a few names; a long list makes its keys once.

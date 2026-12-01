@@ -242,5 +242,5 @@ func hexText(bytes: view List(UInt8)) ret String {
     out.add(value: digits.byteAt(index: byte shr 4) as UInt8)
     out.add(value: digits.byteAt(index: byte bitand 15) as UInt8)
   }
-  ret fromBytes(bytes: out, start: 0, count: out.length)
+  ret fromBytes(bytes: out, count: out.length)
 }

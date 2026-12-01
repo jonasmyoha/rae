@@ -84,21 +84,13 @@ func gpuGusts(resources: mod GpuResources) ret List(Float) {
             let computed: Bool = recordComputeCommand(
               recording: recording
               resources: resources
-              command: computeCommand(
-                pipeline: pipeline
-                bindGroup: bind
-                workgroupsX: 4
-                workgroupsY: 1
-                workgroupsZ: 1
-              )
+              command: computeCommand(pipeline: pipeline, bindGroup: bind, workgroupsX: 4)
             )
             let copied: Bool = recordCopyBuffer(
               recording: recording
               resources: resources
               source: storage
-              sourceOffset: 0
               destination: staging
-              destinationOffset: 0
               size: gustCheckBytes
             )
             if computed and copied {
@@ -112,7 +104,6 @@ func gpuGusts(resources: mod GpuResources) ret List(Float) {
                   if let read: ReadbackId = startReadback(
                     resources: resources
                     buffer: staging
-                    offset: 0
                     size: gustCheckBytes
                   ) {
                     var status: Int = 0

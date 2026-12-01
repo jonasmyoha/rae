@@ -486,9 +486,9 @@ func recordCopyBuffer(
   recording: mod Recording
   resources: view GpuResources
   source: view BufferId
-  sourceOffset: view Int
+  sourceOffset: view Int = 0
   destination: view BufferId
-  destinationOffset: view Int
+  destinationOffset: view Int = 0
   size: view Int
 ) ret Bool {
   if recordingIsOpen(recording: recording, resources: resources) is false {

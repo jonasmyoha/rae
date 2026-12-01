@@ -315,29 +315,17 @@ func recordCanopyViews(
     size: argsLength(writer: clusterArgs)
     usage: storage
   )
-  if not (uploadArgs(
-    writer: uniform
-    resources: resources
-    buffer: uniformBuffer
-    offset: 0
-  ) and uploadArgs(
+  if not (uploadArgs(writer: uniform, resources: resources, buffer: uniformBuffer) and uploadArgs(
     writer: treeArgs
     resources: resources
     buffer: treeBuffer
-    offset: 0
-  ) and uploadArgs(
-    writer: clusterArgs
-    resources: resources
-    buffer: clusterBuffer
-    offset: 0
-  )) {
+  ) and uploadArgs(writer: clusterArgs, resources: resources, buffer: clusterBuffer)) {
     ret false
   }
   var pipeline: RenderPipelineId = noRenderPipelineId()
   if let made: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: shader(files: ["lib/impostor_octahedral.wgsl", "lib/canopy_bake.wgsl"])
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: canopyBakePipelineSpec()
   ) {
@@ -460,7 +448,6 @@ func recordCanopyViews(
           bindGroup: bindGroup
           vertexCount: 6
           instanceCount: treeCount * viewCount
-          firstVertex: 0
           firstInstance: firstTree * viewCount
         )
       }

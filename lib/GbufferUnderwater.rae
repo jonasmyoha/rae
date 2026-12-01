@@ -117,7 +117,6 @@ func ensureUnderwaterObjects(
   if let pipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: fogShader
-    vertexEntry: "vs"
     fragmentEntry: "fs"
     spec: fullscreenPipelineSpec(format: litFormat)
   ) {
@@ -265,12 +264,7 @@ func underwaterPass(
     z: params.sunColor.z
     w: params.causticStrength
   )
-  let uploaded: Bool = uploadArgs(
-    writer: cache.args
-    resources: resources
-    buffer: cache.uniform
-    offset: 0
-  )
+  let uploaded: Bool = uploadArgs(writer: cache.args, resources: resources, buffer: cache.uniform)
   # Snapshot the composed frame (opaque + water + transparents) so the pass
   # can read it while writing the lit target — the same copy the refracting
   # surfaces used, free again now that they have drawn.

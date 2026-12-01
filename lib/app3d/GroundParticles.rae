@@ -96,7 +96,7 @@ type GroundParticles {
 
 # A pool of `capacity` particles, its two shapes' meshes in `renderer`
 func createGroundParticles(renderer: mod DeferredRenderer, capacity: view Int) ret GroundParticles {
-  let box: MeshData = makeBox(size: 1.0)
+  let box: MeshData = makeBox()
   let ball: MeshData = makeSphere(rings: 4, segments: 6)
   ret GroundParticles {
     particles: List.create(GroundParticle, cap: capacity)

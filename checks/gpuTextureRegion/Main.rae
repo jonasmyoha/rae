@@ -172,12 +172,7 @@ func readBackAndCompare(
         ret false
       }
       retireSubmission(resources: resources, id: submission)
-      if let read: ReadbackId = startReadback(
-        resources: resources
-        buffer: buffer
-        offset: 0
-        size: size
-      ) {
+      if let read: ReadbackId = startReadback(resources: resources, buffer: buffer, size: size) {
         if awaitReadback(resources: resources, id: read) is not 1 {
           log("FAIL: readback did not complete")
           ret false

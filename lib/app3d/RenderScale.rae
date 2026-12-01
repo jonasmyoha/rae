@@ -23,7 +23,7 @@
 # judged by its WORK time instead: the time from the frame's start to just
 # before the padding sleep, which capFrameSleep records on the controller.
 #
-#   var drs: RenderScaleController = createRenderScaleController(targetFps: 60.0)
+#   var drs: RenderScaleController = createRenderScaleController()
 #   updateRenderScale(drs: drs, deltaTime: deltaTime, profiler: profiler)
 #   ...render...
 #   capFrameSleep(drs: drs, frameStartSeconds: frameStart)        # end of the frame
@@ -109,7 +109,7 @@ type RenderScaleController {
   lastThermal: Int  # the OS thermal state last logged (-1: none yet)
 }
 
-func createRenderScaleController(targetFps: copy Float) ret RenderScaleController {
+func createRenderScaleController(targetFps: copy Float = 60.0) ret RenderScaleController {
   var fps: Float = targetFps
   if fps < 1.0 {
     fps = 60.0

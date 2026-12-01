@@ -11,7 +11,7 @@ open Particles
 open Math3d
 
 func createWaterParticles(renderer: mod DeferredRenderer, cap: copy Int) ret ParticleSystem {
-  let plane: MeshData = makePlane(size: 1.0, segments: 1)
+  let plane: MeshData = makePlane(size: 1.0)
   let mesh: MeshHandle = RendererDeferred.uploadMesh(
     renderer: renderer
     verts: plane.verts

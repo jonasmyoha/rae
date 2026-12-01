@@ -375,7 +375,7 @@ func wasmLastError(kind: view WasmErrorKind) ret WasmError {
       unsafe {
         rae_wasm_last_error_copy(into: bytes.data)
       }
-      message = String.fromBytes(bytes: bytes, start: 0, count: length)
+      message = String.fromBytes(bytes: bytes, count: length)
     }
   }
   ret WasmError { kind: kind, message: message }
@@ -461,8 +461,8 @@ func wasmReadImports(module: view Int) ret List(WasmImport) {
       }
       imports.add(value: WasmImport {
         kind: kind
-        module: String.fromBytes(bytes: moduleBytes, start: 0, count: moduleLength)
-        name: String.fromBytes(bytes: nameBytes, start: 0, count: nameLength)
+        module: String.fromBytes(bytes: moduleBytes, count: moduleLength)
+        name: String.fromBytes(bytes: nameBytes, count: nameLength)
         params: own params
         results: own results
       })
@@ -760,7 +760,7 @@ func wasmTrappedResult(
       }
     }
   }
-  let message: String = String.fromBytes(bytes: bytes, start: 0, count: length)
+  let message: String = String.fromBytes(bytes: bytes, count: length)
   if stopped {
     ret wasmCallFailed(
       kind: WasmErrorKind.timedOut

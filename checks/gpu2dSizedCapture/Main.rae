@@ -148,12 +148,7 @@ func readTexture(
           }
         }
         retireSubmission(resources: resources, id: submission)
-        if let read: ReadbackId = startReadback(
-          resources: resources
-          buffer: buffer
-          offset: 0
-          size: size
-        ) {
+        if let read: ReadbackId = startReadback(resources: resources, buffer: buffer, size: size) {
           var done: Int = 0
           loop var tries: Int = 0, done is 0 and tries < checkWaitTries, ++tries {
             done = pollReadback(resources: resources, id: read)
@@ -381,7 +376,6 @@ func main() ret Int {
       r: 0.0
       g: 0.0
       b: 0.0
-      a: 1.0
     )
     slot = canvasCacheBegin(
       canvas: canvas

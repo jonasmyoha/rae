@@ -259,9 +259,7 @@ func recordTimingResolve(
     recording: recording
     resources: resources
     source: timing.resolve
-    sourceOffset: 0
     destination: timing.readback
-    destinationOffset: 0
     size: bytes
   )
 }
@@ -275,12 +273,7 @@ func startTimingSample(timing: mod GpuTiming, resources: mod GpuResources) ret B
     ret false
   }
   let bytes: Int = timing.passCount * 2 * 8
-  if let id: ReadbackId = startReadback(
-    resources: resources
-    buffer: timing.readback
-    offset: 0
-    size: bytes
-  ) {
+  if let id: ReadbackId = startReadback(resources: resources, buffer: timing.readback, size: bytes) {
     timing.current = id
     timing.sampling = true
     timing.sampleBeginCpuNs = timing.frameBeginCpuNs

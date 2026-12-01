@@ -46,7 +46,7 @@ func createParticleSystem(
   cap: copy Int
   gravity: copy Float
 ) pub ret ParticleSystem {
-  let box: MeshData = makeBox(size: 1.0)
+  let box: MeshData = makeBox()
   let mesh: MeshHandle = RendererDeferred.uploadMesh(
     renderer: renderer
     verts: box.verts

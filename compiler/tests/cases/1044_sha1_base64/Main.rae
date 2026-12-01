@@ -28,7 +28,7 @@ func agrees(bytes: view List(UInt8)) ret Bool {
 
 func showDecoded(text: view String) {
   if let bytes: List(UInt8) = Base64.base64Decode(text: text) {
-    log("decode [{text}] -> [{fromBytes(bytes: bytes, start: 0, count: bytes.length)}]")
+    log("decode [{text}] -> [{fromBytes(bytes: bytes, count: bytes.length)}]")
   } else {
     log("decode [{text}] -> invalid")
   }

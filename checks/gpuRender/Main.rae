@@ -173,12 +173,7 @@ func checkAdditive(
             ret fail(message: "additive: the submission")
           }
           retireSubmission(resources: resources, id: submission)
-          if let read: ReadbackId = startReadback(
-            resources: resources
-            buffer: pixels
-            offset: 0
-            size: 1024
-          ) {
+          if let read: ReadbackId = startReadback(resources: resources, buffer: pixels, size: 1024) {
             if awaitReadback(resources: resources, id: read) is not 1 {
               ret fail(message: "additive: the readback")
             }
@@ -293,20 +288,10 @@ func main() ret Int {
         size: 12
         usage: WGPUBufferUsage_Index + WGPUBufferUsage_CopyDst
       ) {
-        if uploadArgs(
-          writer: vertices
-          resources: resources
-          buffer: vertexBuffer
-          offset: 0
-        ) is false {
+        if uploadArgs(writer: vertices, resources: resources, buffer: vertexBuffer) is false {
           ret 1
         }
-        if uploadArgs(
-          writer: indices
-          resources: resources
-          buffer: indexBuffer
-          offset: 0
-        ) is false {
+        if uploadArgs(writer: indices, resources: resources, buffer: indexBuffer) is false {
           ret 1
         }
         # Target: a 4x4 RGBA8 manager texture + view; a readback buffer of 4 rows of 256 bytes.
@@ -414,7 +399,6 @@ func main() ret Int {
                       if let read: ReadbackId = startReadback(
                         resources: resources
                         buffer: pixels
-                        offset: 0
                         size: 1024
                       ) {
                         if awaitReadback(resources: resources, id: read) is not 1 {

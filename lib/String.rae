@@ -43,7 +43,7 @@ func rae_ext_rae_str_from_bytes(
 
 # Bytes `start` .. `start + count` of `bytes` as a String. The bytes are
 # copied as they are: the caller decides what they encode.
-func fromBytes(bytes: view List(UInt8), start: view Int, count: view Int) ret String {
+func fromBytes(bytes: view List(UInt8), start: view Int = 0, count: view Int) ret String {
   if start < 0 or count <= 0 or start + count > bytes.length {
     ret ""
   }
@@ -549,7 +549,7 @@ func toUpper(this: view String) ret String {
     }
     bytes.add(value: byte as UInt8)
   }
-  ret String.fromBytes(bytes: bytes, start: 0, count: n)
+  ret String.fromBytes(bytes: bytes, count: n)
 }
 
 func trim(this: view String) ret String {
