@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.208, 2026-12-01: the debug overlay reads 120 at 120 Hz
+
+- The debug overlay's fps (ui/DebugOverlay) is the mean frame interval over its window, the rare slow
+  frames (over 1.5 x the median, at most a tenth of the window) left out. At 120 Hz a display link's frame
+  starts are uneven (most 8.0 ms apart, some longer): their median read 125 while the frames ran at 120; the
+  mean reads 120. A hitch still does not move it, and a real drop (every other frame late) shows as itself
+  (case 595). `lib/ui/DebugOverlay` is a module folder now (its frame rate in `FrameRate.rae`); imports
+  are unchanged.
+
 ## 0.4.207, 2026-12-01: the frame rate cap's wait is its own
 
 - On a 120 Hz Mac display, the frame pacer holds a cap of 60 or 30 on a fixed schedule (each deadline one

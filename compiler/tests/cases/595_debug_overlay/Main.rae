@@ -11,6 +11,22 @@ func check(label: view String, ok: view Bool) {
   }
 }
 
+# The readout after `frames` frames whose starts are the intervals (ms), repeated
+func fpsShown(intervalsMs: view List(Float64), frames: view Int) ret String {
+  var overlay: DebugOverlay = createDebugOverlay(
+    button: false
+    fps: true
+    memory: false
+    heartbeat: false
+  )
+  var at: Float64 = 3000.0
+  loop var frame: Int = 0, frame < frames, ++frame {
+    debugRecordFrame(debugOverlay: overlay, now: at, didRealWork: true)
+    at = at + intervalsMs.copyAtDefault(index: frame % intervalsMs.length) / 1000.0
+  }
+  ret formatDebugFps(fps: debugOverlayFps(debugOverlay: overlay))
+}
+
 func main() ret Int {
   var d: DebugOverlay = createDebugOverlay(
     button: true
@@ -83,6 +99,73 @@ func main() ret Int {
   check(
     label: "a 30 Hz pace with hitches reads 30"
     ok: formatDebugFps(fps: debugOverlayFps(debugOverlay: halved)) is "fps: 30"
+  )
+
+  # 120 Hz through a display link: the frame starts are uneven around the drawable's wait, the
+  # mean 8.333 ms (the median of these is 8.0 ms, which read 125)
+  check(
+    label: "120 Hz starts alternating 8.0 / 8.667 ms read 120"
+    ok: fpsShown(intervalsMs: List(Float64) { 8.0, 8.6667 }, frames: 240) is "fps: 120"
+  )
+  check(
+    label: "120 Hz starts of 7.9 / 8.0 / 9.1 ms read 120"
+    ok: fpsShown(intervalsMs: List(Float64) { 7.9, 8.0, 9.1 }, frames: 240) is "fps: 120"
+  )
+  check(
+    label: "120 Hz starts with a hitch twice a second read 120"
+    ok: fpsShown(
+      intervalsMs: List(Float64) {
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        8.6667
+        8.0
+        25.0
+      }
+      frames: 240
+    ) is "fps: 120"
+  )
+  check(
+    label: "60 Hz starts alternating 16.0 / 17.33 ms read 60"
+    ok: fpsShown(intervalsMs: List(Float64) { 16.0, 17.3333 }, frames: 120) is "fps: 60"
+  )
+  # a real drop shows as itself: a steady 13 ms (77), a steady 11 ms (90.9, within 3% of a 90 Hz
+  # screen's rate, so 90), and every other 120 Hz frame missed (80)
+  check(
+    label: "a steady 13 ms reads 77"
+    ok: fpsShown(intervalsMs: List(Float64) { 13.0 }, frames: 150) is "fps: 77"
+  )
+  check(
+    label: "a steady 11 ms reads 90"
+    ok: fpsShown(intervalsMs: List(Float64) { 11.0 }, frames: 180) is "fps: 90"
+  )
+  check(
+    label: "every other frame at 16.7 ms reads 80"
+    ok: fpsShown(intervalsMs: List(Float64) { 8.3333, 16.6667 }, frames: 160) is "fps: 80"
   )
 
   # Memory is one decimal of MB: enough to watch a leak, not so much that the
