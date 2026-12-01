@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.211, 2026-12-01: a scene's mount loads its emitters' and masks' textures
+
+- A scene's mount (app3d/UiShell `loadMountedSceneTextures`) loads every texture its nodes name, now listed by
+  `ui/SceneTextureKeys` `mountedSceneTextureKeys`: besides a Sprite's texture and the AnimFrames' frames, a
+  `SmokeFx` emitter's `textureKey`, a Sprite's `maskKey`, an `ImageSourceResolver`'s choices and a
+  `StateStyle`'s sprites. An emitter whose key was named nowhere else drew its puffs with a missing image
+  (docs/ui-scene-format.md section 4, case 1738, checks/uiSceneTextureKeys).
+
 ## 0.4.210, 2026-12-01: SmokeFx's puffs over the whole tree
 
 - `SmokeFx` takes `overlay` (default false): its emitter's puffs are drawn over the whole tree, after every

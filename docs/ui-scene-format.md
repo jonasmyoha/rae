@@ -208,6 +208,13 @@ the author, not of the loader.
 - `map` is texture key → file; `dirs` is searched as `<dir>/<key>.png`.
   Lookup is `map`, then `dirs`, in resolution order (§3). Paths are relative
   to the declaring file.
+- The mount loads every texture the mounted nodes name (ui/SceneTextureKeys):
+  a `Sprite`'s `textureKey` and `maskKey`, an `AnimFrames`' frames and
+  `onEndTextureKey`, an `ImageSourceResolver`'s `textureKeys`, a `StateStyle`'s
+  sprites (set by an instance's overrides) and a `SmokeFx` emitter's
+  `textureKey` (since 0.4.211). A key with no file is a `missingTexture`
+  diagnostic. A `BackdropImage`'s key is not loaded: the program registers that
+  picture itself.
 - `mat:<name>` icons draw from the stdlib's Material Icons atlas
   (`lib/assets/fonts`, every icon of the font, ui/MaterialIconFont), so a
   scene declares `icons` only for another icon font. A `mat:` name the font

@@ -30,6 +30,7 @@ open ui/Pipeline
 open ui/cameraSystem/CameraSystem
 open ecs/Schedule
 open ui/Components
+open ui/SceneTextureKeys
 open ui/Registry
 open ui/InputSystem
 open ui/MenuSystem
@@ -238,8 +239,8 @@ func loadUiAssets(
   ret resources
 }
 
-# Load every texture referenced by the mounted scene graph through the entry
-# scene's resolved `assets.textures` map / dirs. The app path reports a missing
+# Load every texture referenced by the mounted scene graph (mountedSceneTextureKeys) through the
+# entry scene's resolved `assets.textures` map / dirs. The app path reports a missing
 # declaration just like the viewer; it leaves presentation of that failure to
 # the app instead of installing the viewer's editing-only placeholder image.
 func loadMountedSceneTextures(
@@ -248,25 +249,12 @@ func loadMountedSceneTextures(
   assets: view SceneAssets
   sceneId: view String
 ) {
-  var wanted: List(String) = List.create(String, cap: 16)
-  var owners: List(EntityId) = List.create(EntityId, cap: 16)
-  loop var i: Int = 0, i < componentCount(this: world.sprites), ++i {
-    let owner: EntityId = componentEntityAt(this: world.sprites, i: i)
-    let sprite: view Sprite = componentView(this: world.sprites, entityId: owner)
-    wanted.add(value: "{sprite.textureKey}")
-    owners.add(value: owner)
-  }
-  loop var i: Int = 0, i < componentCount(this: world.animFrames), ++i {
-    let owner: EntityId = componentEntityAt(this: world.animFrames, i: i)
-    let frames: view AnimFrames = componentView(this: world.animFrames, entityId: owner)
-    loop var frame: Int = 0, frame < animFrameCount(frames: frames), ++frame {
-      wanted.add(value: animFrameKey(frames: frames, index: frame))
-      owners.add(value: owner)
-    }
-    if frames.onEndTextureKey.length() > 0 {
-      wanted.add(value: "{frames.onEndTextureKey}")
-      owners.add(value: owner)
-    }
+  let uses: List(SceneTextureUse) = mountedSceneTextureKeys(world: world)
+  var wanted: List(String) = List.create(String, cap: uses.length)
+  var owners: List(EntityId) = List.create(EntityId, cap: uses.length)
+  loop let use: view SceneTextureUse in uses {
+    wanted.add(value: "{use.key}")
+    owners.add(value: use.owner)
   }
 
   var settled: List(String) = List.create(String, cap: wanted.length)

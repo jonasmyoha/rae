@@ -1,0 +1,70 @@
+# A scene's mount loads every texture its nodes name (app3d/UiShell loadMountedSceneTextures,
+# ui/SceneTextureKeys): a Sprite's texture and mask, an ImageSourceResolver's choices and a SmokeFx
+# emitter's puff, not a `mat:` icon. A scene whose only use of a key is a SmokeFx emitter has that
+# key looked up at the mount (before 0.4.211 it was not, and its puffs drew a missing image): with
+# no file it is a missingTexture diagnostic, as a Sprite's is. Loading one needs a GPU:
+# checks/uiSceneTextureKeys mounts the same kind of scene and finds its key loaded.
+import Gpu2d
+open Gpu2dCanvas
+open app3d/UiShell
+open ecs/Entity
+open ui/Ecs
+open ui/MaterialIconFont
+open ui/SceneFile
+open ui/SceneInstance
+open ui/SceneLoader
+open ui/ScenePolicy
+open ui/SceneTextureKeys
+open ui/Theme
+open ui/ThemeResolved
+open ui/UiSystems
+
+const caseDir: String = "tests/cases/1738_scene_texture_keys/"
+
+func keysText(world: view UiWorld) ret String {
+  var text: String = ""
+  loop let use: view SceneTextureUse in mountedSceneTextureKeys(world: world) {
+    text = "{text} {use.key}"
+  }
+  ret text
+}
+
+func main() {
+  var every: UiWorld = createUiWorld()
+  var everySystems: UiSystems = createUiSystems()
+  let everyRoot: EntityId = loadScene(
+    world: every
+    uiSystems: everySystems
+    scene: loadSceneFile(path: "{caseDir}Every.raescene")
+  )
+  log("the keys a scene names:{keysText(world: every)}")
+
+  let fallbackText: SdfFont = loadMaterialIconFont()
+  let fallbackIcons: SdfFont = loadMaterialIconFont()
+  var resources: Gpu2dUi = {
+    textFont: own fallbackText
+    iconFont: own fallbackIcons
+    theme: createResolvedTheme()
+    activeTheme: lightTheme()
+  }
+  loop let sceneId: String in List(String) { "Missing" } {
+    var world: UiWorld = createUiWorld()
+    var uiSystems: UiSystems = createUiSystems()
+    var canvas: Gpu2dCanvas = createGpu2dCanvas()
+    var registry: SceneRegistry = createSceneRegistry()
+    let root: EntityId = mountSceneWithImports(
+      world: world
+      uiSystems: uiSystems
+      root: caseDir
+      sceneId: sceneId
+      resources: resources
+      canvas: canvas
+      registry: registry
+    )
+    log("{sceneId}: mounted {not isNone(this: root)}")
+    loop let diagnostic: view SceneDiagnostic in world.sceneDiagnostics {
+      log("  diagnostic {diagnostic.kind} on {diagnostic.nodeId}: {diagnostic.name}")
+    }
+    canvasShutdown(canvas: canvas)
+  }
+}

@@ -1,0 +1,67 @@
+# SceneTextureKeys — the texture keys a mounted scene graph names, which app3d/UiShell's
+# loadMountedSceneTextures loads with the scene. Pure: it reads the world's tables only.
+open ecs/ComponentTable
+open ecs/Entity
+open ui/AnimationSystem
+open ui/Components
+open ui/Ecs
+
+# A texture a mounted scene names, and the node that names it (for a diagnostic)
+type SceneTextureUse {
+  key: String
+  owner: EntityId
+}
+
+# Every texture key the mounted scene graph names, in the order met (repeats kept; an empty key or
+# a `mat:` icon is not a texture): a Sprite's texture and mask, an AnimFrames' frames and end
+# texture, a StateStyle's two sprites, an ImageSourceResolver's choices and a SmokeFx emitter's
+# puff. Not a BackdropImage's: the program registers that picture itself at run time.
+func mountedSceneTextureKeys(world: view UiWorld) ret List(SceneTextureUse) {
+  var uses: List(SceneTextureUse) = List.create(SceneTextureUse, cap: 16)
+  loop var i: Int = 0, i < componentCount(this: world.sprites), ++i {
+    let owner: EntityId = componentEntityAt(this: world.sprites, i: i)
+    let sprite: view Sprite = componentView(this: world.sprites, entityId: owner)
+    addTextureUse(uses: uses, key: sprite.textureKey, owner: owner)
+    addTextureUse(uses: uses, key: sprite.maskKey, owner: owner)
+  }
+  loop var i: Int = 0, i < componentCount(this: world.animFrames), ++i {
+    let owner: EntityId = componentEntityAt(this: world.animFrames, i: i)
+    let frames: view AnimFrames = componentView(this: world.animFrames, entityId: owner)
+    loop var frame: Int = 0, frame < animFrameCount(frames: frames), ++frame {
+      addTextureUse(uses: uses, key: animFrameKey(frames: frames, index: frame), owner: owner)
+    }
+    addTextureUse(uses: uses, key: frames.onEndTextureKey, owner: owner)
+  }
+  loop var i: Int = 0, i < componentCount(this: world.stateStyles), ++i {
+    let owner: EntityId = componentEntityAt(this: world.stateStyles, i: i)
+    let style: view StateStyle = componentView(this: world.stateStyles, entityId: owner)
+    addTextureUse(uses: uses, key: style.spriteKey, owner: owner)
+    addTextureUse(uses: uses, key: style.spriteKeySelected, owner: owner)
+  }
+  loop var i: Int = 0, i < componentCount(this: world.imageSourceResolvers), ++i {
+    let owner: EntityId = componentEntityAt(this: world.imageSourceResolvers, i: i)
+    let resolver: view ImageSourceResolver = componentView(
+      this: world.imageSourceResolvers
+      entityId: owner
+    )
+    loop let key: view String in resolver.textureKeys {
+      addTextureUse(uses: uses, key: key, owner: owner)
+    }
+  }
+  loop var i: Int = 0, i < componentCount(this: world.smokeFxs), ++i {
+    let owner: EntityId = componentEntityAt(this: world.smokeFxs, i: i)
+    addTextureUse(
+      uses: uses
+      key: componentView(this: world.smokeFxs, entityId: owner).textureKey
+      owner: owner
+    )
+  }
+  ret uses
+}
+
+func addTextureUse(uses: mod List(SceneTextureUse), key: view String, owner: view EntityId) {
+  if key.length() is 0 or key.startsWith(prefix: "mat:") {
+    ret
+  }
+  uses.add(value: SceneTextureUse { key: "{key}", owner: owner })
+}

@@ -1,0 +1,16 @@
+{
+  "type": "Scene",
+  "version": 2,
+  "root": "Root",
+  "nodes": {
+    "Root": { "Rect": { "x": 0, "y": 0, "w": 300, "h": 200 }, "Children": ["Art", "Icon", "Card", "Smoke"] },
+    "Art": { "Rect": { "x": 0, "y": 0, "w": 20, "h": 20 }, "Sprite": { "textureKey": "art", "maskKey": "artMask" } },
+    "Icon": { "Rect": { "x": 0, "y": 0, "w": 20, "h": 20 }, "Sprite": { "textureKey": "mat:home" } },
+    "Card": {
+      "Rect": { "x": 0, "y": 0, "w": 20, "h": 20 },
+      "Sprite": { "textureKey": "cardA" },
+      "ImageSourceResolver": { "mode": "Random", "textureKeys": ["cardA", "cardB"], "seed": "x" }
+    },
+    "Smoke": { "Rect": { "x": 0, "y": 30, "w": 20, "h": 20 }, "SmokeFx": { "textureKey": "smoke" } }
+  }
+}

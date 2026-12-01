@@ -1,0 +1,61 @@
+# A scene's mount loads a texture whose only use is a SmokeFx emitter's `textureKey` (app3d/UiShell
+# loadMountedSceneTextures, ui/SceneTextureKeys; case 1738 has the key list without a GPU): the
+# scene maps `menu.smokeCloud` to a PNG beside it and names it nowhere else, and after
+# mountSceneWithImports the canvas has the key, at the PNG's size (3 x 2), with no missingTexture
+# diagnostic. Before 0.4.211 the emitter's key was never loaded and its puffs drew nothing. Exit 0
+# when that holds.
+#
+#   compiler/bin/rae run checks/uiSceneTextureKeys/Main.rae
+import Gpu2d
+open Gpu2dCanvas
+open app3d/UiShell
+open ecs/Entity
+open ui/Ecs
+open ui/MaterialIconFont
+open ui/SceneInstance
+open ui/ScenePolicy
+open ui/Theme
+open ui/ThemeResolved
+open ui/UiSystems
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 320, height: 240, title: "Scene texture keys check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let fallbackText: SdfFont = loadMaterialIconFont()
+  let fallbackIcons: SdfFont = loadMaterialIconFont()
+  var resources: Gpu2dUi = {
+    textFont: own fallbackText
+    iconFont: own fallbackIcons
+    theme: createResolvedTheme()
+    activeTheme: lightTheme()
+  }
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  var registry: SceneRegistry = createSceneRegistry()
+  let root: EntityId = mountSceneWithImports(
+    world: world
+    uiSystems: uiSystems
+    root: "checks/uiSceneTextureKeys/"
+    sceneId: "Smoke"
+    resources: resources
+    canvas: canvas
+    registry: registry
+  )
+  let loaded: Bool = Gpu2d.hasImageKey(canvas: canvas, key: "menu.smokeCloud")
+  let width: Int = Gpu2d.imageKeyWidth(canvas: canvas, key: "menu.smokeCloud")
+  let height: Int = Gpu2d.imageKeyHeight(canvas: canvas, key: "menu.smokeCloud")
+  var diagnostics: Int = 0
+  loop let diagnostic: view SceneDiagnostic in world.sceneDiagnostics {
+    log("diagnostic {diagnostic.kind} on {diagnostic.nodeId}: {diagnostic.name}")
+    diagnostics = diagnostics + 1
+  }
+  log("mounted {not isNone(this: root)}, menu.smokeCloud loaded {loaded} at {width} x {height}")
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if isNone(this: root) or not loaded or width is not 3 or height is not 2 or diagnostics > 0 {
+    log("SCENE TEXTURE KEYS FAILED: the emitter's texture was not loaded with the scene")
+    ret 1
+  }
+  log("SCENE TEXTURE KEYS OK")
+  ret 0
+}
