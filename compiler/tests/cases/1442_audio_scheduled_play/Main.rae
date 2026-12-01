@@ -63,14 +63,11 @@ func renderLeft(audio: mod AudioEngine, frames: view Int, blockFrames: view Int)
 }
 
 func rampFrom(startFrame: view Int) ret List(Float) {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 128)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 128)
   let ramp: Sound = audio.addSound(data: rampSoundData(frames: rate))
-  let voice: VoiceId = audio.playFromAt(
+  let voice: VoiceId = audio.play(
     sound: ramp
     bus: AudioBusKind.effects
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
     startFrame: startFrame
     atSample: 3000
   )
@@ -80,16 +77,9 @@ func rampFrom(startFrame: view Int) ret List(Float) {
 }
 
 func stoppedBeforeStart() ret Bool {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 128)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 128)
   let ramp: Sound = audio.addSound(data: rampSoundData(frames: rate))
-  let voice: VoiceId = audio.playAt(
-    sound: ramp
-    bus: AudioBusKind.effects
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    atSample: 5000
-  )
+  let voice: VoiceId = audio.play(sound: ramp, bus: AudioBusKind.effects, atSample: 5000)
   audio.stopVoiceAt(voiceId: voice, atSample: 4000)
   let left: List(Float) = renderLeft(audio: audio, frames: 8000, blockFrames: 128)
   let stopped: Int = audio.stopAudio()
@@ -104,11 +94,7 @@ func stoppedBeforeStart() ret Bool {
 # Note 60 from 0, released and started again at `again`: the start sent
 # with the release (early), or when the render reaches `again` (late)
 func noteAgain(blockFrames: view Int, again: view Int, early: view Bool) ret Int {
-  var audio: AudioEngine = audioStartOffline(
-    sampleRate: rate
-    channels: 2
-    blockFrames: blockFrames
-  )
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: blockFrames)
   audio.playNoteAt(
     note: 60
     velocity: 0.7
@@ -186,16 +172,9 @@ func main() {
   }
   log("3. released and started on one sample, early or late, blocks of 1, 17, 512: same {same}")
   # 4
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 128)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 128)
   let held: Sound = audio.addSound(data: constantSoundData(frames: rate, value: 0.5))
-  let voice: VoiceId = audio.playAt(
-    sound: held
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: true
-    atSample: 0
-  )
+  let voice: VoiceId = audio.play(sound: held, bus: AudioBusKind.music, looping: true)
   audio.rampBusGainAt(
     bus: AudioBusKind.music
     gainDecibels: -12.0
@@ -222,8 +201,8 @@ func main() {
     )}"
   )
   # 5
-  var streaming: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 128)
-  let stream: VoiceId = streaming.playStreamFromAt(
+  var streaming: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 128)
+  let stream: VoiceId = streaming.playStream(
     path: "{caseDir}tone.flac"
     bus: AudioBusKind.music
     gainDecibels: -6.0

@@ -52,41 +52,33 @@ func frame(audio: mod AudioEngine, song: view VoiceId, events: mod EventQueue(Re
 }
 
 func main() {
-  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, channels: 2, blockFrames: 441)
+  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, blockFrames: 441)
   var events: EventQueue(RemoteCommandEvent) = createEventQueue(RemoteCommandEvent)
-  let song: VoiceId = audio.playStream(
-    path: "{caseDir}tone.m4a"
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-  )
+  let song: VoiceId = audio.playStream(path: "{caseDir}tone.m4a", bus: AudioBusKind.music)
   let queued: Bool = audio.queueNext(voiceId: song, path: "{caseDir}tone.m4a")
   let started: List(Float) = audio.renderOffline(frames: 4410)
   describe(audio: audio, song: song, label: "after 100 ms")
-  injectRemoteCommand(kind: RemoteCommandKind.togglePlayPause, positionSeconds: 0.0)
+  injectRemoteCommand(kind: RemoteCommandKind.togglePlayPause)
   frame(audio: audio, song: song, events: events)
   let paused: List(Float) = audio.renderOffline(frames: 4410)
   describe(audio: audio, song: song, label: "paused for 100 ms")
   injectRemoteCommand(kind: RemoteCommandKind.changePosition, positionSeconds: 0.3)
-  injectRemoteCommand(kind: RemoteCommandKind.nextTrack, positionSeconds: 0.0)
-  injectRemoteCommand(kind: RemoteCommandKind.previousTrack, positionSeconds: 0.0)
+  injectRemoteCommand(kind: RemoteCommandKind.nextTrack)
+  injectRemoteCommand(kind: RemoteCommandKind.previousTrack)
   frame(audio: audio, song: song, events: events)
   let moved: List(Float) = audio.renderOffline(frames: 4410)
   describe(audio: audio, song: song, label: "moved while paused")
-  injectRemoteCommand(kind: RemoteCommandKind.play, positionSeconds: 0.0)
+  injectRemoteCommand(kind: RemoteCommandKind.play)
   frame(audio: audio, song: song, events: events)
   let played: List(Float) = audio.renderOffline(frames: 4410)
   describe(audio: audio, song: song, label: "played 100 ms more")
-  injectRemoteCommand(kind: RemoteCommandKind.pause, positionSeconds: 0.0)
-  injectRemoteCommand(kind: RemoteCommandKind.play, positionSeconds: 0.0)
+  injectRemoteCommand(kind: RemoteCommandKind.pause)
+  injectRemoteCommand(kind: RemoteCommandKind.play)
   frame(audio: audio, song: song, events: events)
   log("no buttons: {takeRemoteCommands().length()} commands")
   let blocks: Int = audio.stopAudio()
-  var gapless: AudioEngine = audioStartOffline(sampleRate: 44100, channels: 2, blockFrames: 441)
-  let first: VoiceId = gapless.playStream(
-    path: "{caseDir}tone.m4a"
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-  )
+  var gapless: AudioEngine = audioStartOffline(sampleRate: 44100, blockFrames: 441)
+  let first: VoiceId = gapless.playStream(path: "{caseDir}tone.m4a", bus: AudioBusKind.music)
   let next: Bool = gapless.queueNext(voiceId: first, path: "{caseDir}tone.m4a")
   let rendered: List(Float) = gapless.renderOffline(frames: 26460)
   describe(audio: gapless, song: first, label: "600 ms into two files")
@@ -98,12 +90,8 @@ func main() {
 # the file heard now
 func seekKeepsTheQueue() {
   let decoded: SoundData = readAnySoundFile(path: "{caseDir}tone.m4a")
-  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, channels: 2, blockFrames: 441)
-  let song: VoiceId = audio.playStream(
-    path: "{caseDir}tone.m4a"
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-  )
+  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, blockFrames: 441)
+  let song: VoiceId = audio.playStream(path: "{caseDir}tone.m4a", bus: AudioBusKind.music)
   let queued: Bool = audio.queueNext(voiceId: song, path: "{caseDir}tone.m4a")
   let early: List(Float) = audio.renderOffline(frames: 4410)
   let moved: Bool = audio.seek(voiceId: song, seconds: 0.4)

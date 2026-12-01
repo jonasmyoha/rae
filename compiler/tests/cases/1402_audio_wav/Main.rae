@@ -91,10 +91,9 @@ func capture() {
     frequency: 300.0
     amplitude: 0.4
     frameCount: 1000
-    channels: 1
     sampleRate: 48000
   ))
-  let voiceId: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects, gainDecibels: 0.0)
+  let voiceId: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects)
   let rendered: List(Float) = audio.renderOffline(frames: 1200)
   let path: String = "{audio.capturePath}"
   let blocks: Int = audio.stopAudio()

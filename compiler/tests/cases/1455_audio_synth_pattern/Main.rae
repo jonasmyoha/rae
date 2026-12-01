@@ -31,7 +31,7 @@ func peakOf(samples: view List(Float), from: view Int, to: view Int) ret Float {
 }
 
 func main() {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 256)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 256)
   audio.setSynthSound(sound: SynthSound {
     waveform: SynthWaveform.triangle
     attackSeconds: 0.001

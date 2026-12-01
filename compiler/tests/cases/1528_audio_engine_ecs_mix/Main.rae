@@ -2,7 +2,7 @@
 # tracks, bus, sends and master of audio/AudioComponents compiled by
 # audio/graphSystem into the engine's own renderer (createAudioGraphStateFor),
 # which the engine renders as its output (useEcsMix) offline, with sound voices
-# played into the tracks' source slots (playIntoSlotFromAt) instead of a
+# played into the tracks' source slots (playIntoSlot) instead of a
 # program-filled buffer. A full-scale sine on a track panned hard left (fader
 # 0 dB, no inserts) meters 0 dBFS peak and -3.01 dB RMS; case 1438's session,
 # its sources played as voices, null-tests against the same formula, B's mute
@@ -179,35 +179,15 @@ func takeFrames(
 # each block (a program's frame), B muted before the block that holds muteAt
 # (the event lands at muteAt exactly), a silent track C added at frame 3000
 func run(block: view Int, left: view Buffer(Float), right: view Buffer(Float)) ret String {
-  var audio: AudioEngine = audioStartOffline(
-    sampleRate: sampleRate
-    channels: 2
-    blockFrames: maxFrames
-  )
+  var audio: AudioEngine = audioStartOffline(sampleRate: sampleRate, blockFrames: maxFrames)
   var session: Session = createSession()
   var state: AudioGraphState = createAudioGraphStateFor(audio: audio)
   let soundA: Sound = sineSound(audio: audio, slot: 0, frames: total)
   let soundB: Sound = sineSound(audio: audio, slot: 1, frames: total)
   audioGraphSystem(entities: session.audio, state: state)
   audio.useEcsMix(on: true)
-  let voiceA: VoiceId = audio.playIntoSlotFromAt(
-    sound: soundA
-    slot: 0
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    startFrame: 0
-    atSample: 0
-  )
-  let voiceB: VoiceId = audio.playIntoSlotFromAt(
-    sound: soundB
-    slot: 1
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    startFrame: 0
-    atSample: 0
-  )
+  let voiceA: VoiceId = audio.playIntoSlot(sound: soundA, slot: 0)
+  let voiceB: VoiceId = audio.playIntoSlot(sound: soundB, slot: 1)
   var done: Int = 0
   var muted: Bool = false
   var added: Bool = false
@@ -266,11 +246,7 @@ func decibelsOf(value: view Float) ret Float {
 # A full-scale 1 kHz sine (both channels) on a track panned hard left, fader
 # 0 dB, no inserts, into the master: the track's meter over 4800 frames
 func meterReading() ret String {
-  var audio: AudioEngine = audioStartOffline(
-    sampleRate: sampleRate
-    channels: 2
-    blockFrames: maxFrames
-  )
+  var audio: AudioEngine = audioStartOffline(sampleRate: sampleRate, blockFrames: maxFrames)
   var allocator: EntityAllocator = createEntityAllocator()
   var entities: AudioEntities = createAudioEntities()
   let master: EntityId = allocator.allocEntity()
@@ -303,15 +279,7 @@ func meterReading() ret String {
     sampleRate: sampleRate
     error: ""
   })
-  let voice: VoiceId = audio.playIntoSlotFromAt(
-    sound: sine
-    slot: 5
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    startFrame: 0
-    atSample: 0
-  )
+  let voice: VoiceId = audio.playIntoSlot(sound: sine, slot: 5)
   let rendered: List(Float) = audio.renderOffline(frames: total)
   audioFeedbackSystem(entities: entities, state: state)
   var line: String = "no meter"

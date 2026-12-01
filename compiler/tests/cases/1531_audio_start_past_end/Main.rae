@@ -30,16 +30,14 @@ func rampSoundData() ret SoundData {
 
 # The left channel of a render of the ramp played from `startFrame`
 func playedFrom(startFrame: view Int, looping: view Bool) ret List(Float) {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 128)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 128)
   let ramp: Sound = audio.addSound(data: rampSoundData())
-  let voice: VoiceId = audio.playFromAt(
+  let voice: VoiceId = audio.play(
     sound: ramp
     bus: AudioBusKind.effects
-    gainDecibels: 0.0
     pan: -1.0
     looping: looping
     startFrame: startFrame
-    atSample: 0
   )
   let rendered: List(Float) = audio.renderOffline(frames: renderFrames)
   var left: List(Float) = {}

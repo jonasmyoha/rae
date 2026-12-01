@@ -88,7 +88,7 @@ func parse() {
 }
 
 func renderNotes(sizes: view List(Int)) ret List(Float) {
-  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, channels: 2, blockFrames: 512)
+  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, blockFrames: 512)
   audio.playNoteAt(
     note: 60
     velocity: 0.8
@@ -177,7 +177,7 @@ func synth() {
 }
 
 func fromMidi() {
-  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, channels: 2, blockFrames: 512)
+  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, blockFrames: 512)
   var parser: MidiParser = createMidiParser()
   var played: Int = 0
   loop let byte: Int in List(Int) {

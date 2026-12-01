@@ -40,12 +40,11 @@ func sameDraws(a: view List(VariedPlay), b: view List(VariedPlay)) ret Bool {
 
 # Two varied shots of a 1 kHz tone, 100 ms apart, from `seed`
 func twoShots(seed: view Int) ret List(Float) {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 256)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 256)
   let tone: Sound = audio.addSound(data: sineSoundData(
     frequency: 1000.0
     amplitude: 0.5
     frameCount: 2400
-    channels: 1
     sampleRate: rate
   ))
   var random: Random = createRandom(seed: seed)

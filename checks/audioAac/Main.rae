@@ -103,12 +103,8 @@ func checkSeeks(name: view String) ret Bool {
 
 func checkStream() ret Bool {
   let decoded: SoundData = readAnySoundFile(path: "{folder}tone.m4a")
-  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, channels: 2, blockFrames: 512)
-  let song: VoiceId = audio.playStream(
-    path: "{folder}tone.m4a"
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-  )
+  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, blockFrames: 512)
+  let song: VoiceId = audio.playStream(path: "{folder}tone.m4a", bus: AudioBusKind.music)
   let rendered: List(Float) = audio.renderOffline(frames: 22050)
   var worst: Float = 0.0
   loop var i: Int = 0, i < 22050 * 2, ++i {

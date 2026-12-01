@@ -74,14 +74,7 @@ func main() {
     loop var i: Int = 0, i < 4, ++i {
       let at: Int = first + i * 24000
       clickTimes.add(value: at)
-      let voice: VoiceId = audio.playAt(
-        sound: sound
-        bus: AudioBusKind.effects
-        gainDecibels: 0.0
-        pan: 0.0
-        looping: false
-        atSample: at
-      )
+      let voice: VoiceId = audio.play(sound: sound, bus: AudioBusKind.effects, atSample: at)
     }
   }
   loop var tick: Int = 0, tick < 100, ++tick {

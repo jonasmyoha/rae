@@ -942,7 +942,7 @@ place of the four-bus plan, on the device (stage A and B) and offline
 - The voices, streams and synth notes mix into 64 source slots
   (`audioSourceSlots`, audio/MixerOutput); slots 0..3 are the four buses, and
   every slot is a source an `AudioTrack.sourceSlot` reads.
-  `playIntoSlotFromAt`, `playStreamIntoSlotFromAt` and `playNoteIntoSlotAt`
+  `playIntoSlot`, `playStreamIntoSlot` and `playNoteIntoSlotAt`
   play into a slot (the synth is one instrument: its notes sound in the slot
   its last note named).
 - `AudioMeter.rms` beside `peak`: the meter node sums each channel's squared
@@ -1703,3 +1703,24 @@ folders (`packages/audio/Audio.rae`, `packages/audio/graphSystem/GraphSystem.rae
 globals (the engine is a resource on the App), no `pub`, no `@` attributes, typed
 bindings, full words (`sampleRate`, `deltaTime`, `gainDecibels`, never `sr`,
 `dt`, `db`), US spelling.
+
+## One play per kind, with defaults (packages/audio 0.30.0, 2026-12-01)
+
+With Rae's default parameter values (docs/default-parameters.md) the play calls are one function
+each, their extras defaulted to the plain case: unity gain, centered, not looping, from the start,
+now.
+
+- `play(sound:, bus:, gainDecibels: = 0.0, pan: = 0.0, looping: = false, startFrame: = 0,
+  atSample: = 0)` was `play` (gain only), `playAt` (pan, looping, the start sample) and `playFromAt`
+  (the start frame too).
+- `playIntoSlot(...)` was `playIntoSlotFromAt`, with the same defaults.
+- `playStream(path:, bus:, gainDecibels: = 0.0, skipFrames: = 0, atSample: = 0)` was `playStream`
+  and `playStreamFromAt`; `playStreamIntoSlot(...)` was `playStreamIntoSlotFromAt`.
+- `audioStartOffline`'s channels default to 2, `sineSoundData`'s to 1, `injectRemoteCommand`'s
+  `positionSeconds` to 0.0.
+
+An older call keeps its arguments and changes only its name: `playAt(...)` and `playFromAt(...)`
+are `play(...)`. The named verbs over one command stay as they are (`stopVoice`, `pauseVoiceAt`,
+`resumeVoiceAt`, `sumNode`, `meterNode`, ...): their names say what they do. The package needs Rae
+0.4.203.
+

@@ -48,29 +48,20 @@ func main() {
     frequency: 220.0
     amplitude: 0.5
     frameCount: 48000
-    channels: 1
     sampleRate: 48000
   ))
   let chime: Sound = audio.addSound(data: sineSoundData(
     frequency: 880.0
     amplitude: 0.5
     frameCount: 2400
-    channels: 1
     sampleRate: 48000
   ))
-  let music: VoiceId = audio.playAt(
-    sound: song
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: true
-    atSample: 0
-  )
+  let music: VoiceId = audio.play(sound: song, bus: AudioBusKind.music, looping: true)
   log("the game's music starts")
   audioSessionSystem(audio: audio, events: events)
   let first: List(Float) = audio.renderOffline(frames: 4800)
   log("an alert over it")
-  let alert: VoiceId = audio.play(sound: chime, bus: AudioBusKind.alerts, gainDecibels: 0.0)
+  let alert: VoiceId = audio.play(sound: chime, bus: AudioBusKind.alerts)
   audioSessionSystem(audio: audio, events: events)
   let second: List(Float) = audio.renderOffline(frames: 4800)
   log("after the alert")

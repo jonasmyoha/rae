@@ -119,22 +119,8 @@ func startPair() ret Pair {
   let wetTones: Sound = wet.addSound(data: tonesSoundData())
   dry.setBusGain(bus: AudioBusKind.music, gainDecibels: 0.0)
   wet.setBusGain(bus: AudioBusKind.music, gainDecibels: 0.0)
-  let dryVoice: VoiceId = dry.playAt(
-    sound: dryTones
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: true
-    atSample: 0
-  )
-  let wetVoice: VoiceId = wet.playAt(
-    sound: wetTones
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: true
-    atSample: 0
-  )
+  let dryVoice: VoiceId = dry.play(sound: dryTones, bus: AudioBusKind.music, looping: true)
+  let wetVoice: VoiceId = wet.play(sound: wetTones, bus: AudioBusKind.music, looping: true)
   ret Pair { dry: own dry, wet: own wet, dryVoice: dryVoice, wetVoice: wetVoice }
 }
 

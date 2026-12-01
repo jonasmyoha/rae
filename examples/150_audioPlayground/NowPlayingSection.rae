@@ -89,10 +89,10 @@ func nowPlayingSection(playground: mod Playground) ret Bool {
 # The demo's commands, as the lock screen's buttons would send them
 func nowPlayingDemoStep(frame: view Int) {
   if frame is 200 {
-    injectRemoteCommand(kind: RemoteCommandKind.pause, positionSeconds: 0.0)
+    injectRemoteCommand(kind: RemoteCommandKind.pause)
   }
   if frame is 215 {
-    injectRemoteCommand(kind: RemoteCommandKind.play, positionSeconds: 0.0)
+    injectRemoteCommand(kind: RemoteCommandKind.play)
   }
   if frame is 230 {
     injectRemoteCommand(kind: RemoteCommandKind.changePosition, positionSeconds: 5.0)

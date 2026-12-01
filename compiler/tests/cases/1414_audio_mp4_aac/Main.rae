@@ -166,12 +166,8 @@ func listAsBuffer(values: view List(Float)) ret Buffer(Float) {
 func streams() {
   let first: SoundData = readAnySoundFile(path: "{caseDir}tone.m4a")
   let second: SoundData = readAnySoundFile(path: "{caseDir}toneApple.m4a")
-  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, channels: 2, blockFrames: 512)
-  let song: VoiceId = audio.playStream(
-    path: "{caseDir}tone.m4a"
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-  )
+  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, blockFrames: 512)
+  let song: VoiceId = audio.playStream(path: "{caseDir}tone.m4a", bus: AudioBusKind.music)
   log("duration {audio.durationSeconds(voiceId: song)} s")
   let queued: Bool = audio.queueNext(voiceId: song, path: "{caseDir}toneApple.m4a")
   let rendered: Buffer(Float) = listAsBuffer(values: audio.renderOffline(frames: 44100 + 2000))
@@ -198,12 +194,8 @@ func streams() {
   unsafe {
     rae_ext_rae_buf_free(buf: rendered)
   }
-  var seeking: AudioEngine = audioStartOffline(sampleRate: 44100, channels: 2, blockFrames: 441)
-  let again: VoiceId = seeking.playStream(
-    path: "{caseDir}tone.m4a"
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-  )
+  var seeking: AudioEngine = audioStartOffline(sampleRate: 44100, blockFrames: 441)
+  let again: VoiceId = seeking.playStream(path: "{caseDir}tone.m4a", bus: AudioBusKind.music)
   let before: List(Float) = seeking.renderOffline(frames: 4410)
   let moved: Bool = seeking.seek(voiceId: again, seconds: 0.25)
   # the new voice starts at once, under the old one's 5 ms fade, so after that

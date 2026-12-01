@@ -25,7 +25,7 @@ func countOf(trace: view String, piece: view String) ret Int {
 func main() {
   # the engine starts before the capture: its two idle tasks (and, with one worker, config.env,
   # their runs at the end) stay out of the trace, so its events are the same every run
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 480)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 480)
   var profiler: Profiler = Profile.createProfiler()
   let path: String = "/tmp/rae_case_1465_profile.json"
   Profile.startCapture(profiler: profiler, seconds: 60.0, outPath: path)
@@ -33,7 +33,6 @@ func main() {
     frequency: 1000.0
     amplitude: 0.5
     frameCount: 4800
-    channels: 1
     sampleRate: rate
   ))
   let unusedVoice: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects, gainDecibels: -6.0)

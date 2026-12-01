@@ -53,21 +53,19 @@ func main() {
     frequency: 440.0
     amplitude: 0.3
     frameCount: 96000
-    channels: 1
     sampleRate: 48000
   ))
   let chime: Sound = audio.addSound(data: sineSoundData(
     frequency: 880.0
     amplitude: 0.3
     frameCount: 96000
-    channels: 1
     sampleRate: 48000
   ))
-  let ambient: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects, gainDecibels: 0.0)
+  let ambient: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects)
   playFor(audio: audio, milliseconds: 300)
   log("audioSession: ambient tone: callbacks {audio.deviceCallbacks()}; {sessionDescription()}")
   playFor(audio: audio, milliseconds: 1800)
-  let alert: VoiceId = audio.play(sound: chime, bus: AudioBusKind.alerts, gainDecibels: 0.0)
+  let alert: VoiceId = audio.play(sound: chime, bus: AudioBusKind.alerts)
   playFor(audio: audio, milliseconds: 300)
   log("audioSession: alert chime: callbacks {audio.deviceCallbacks()}; {sessionDescription()}")
   playFor(audio: audio, milliseconds: 2000)
@@ -76,13 +74,11 @@ func main() {
   log(
     "audioSession: a second after the last sound: active {audio.sessionActive}; {sessionDescription()}"
   )
-  let music: VoiceId = audio.playAt(
+  let music: VoiceId = audio.play(
     sound: tone
     bus: AudioBusKind.music
     gainDecibels: -6.0
-    pan: 0.0
     looping: true
-    atSample: 0
   )
   log("audioSession: music for 20 s (unplug headphones, take a call, ask Siri now)")
   playFor(audio: audio, milliseconds: 2000)

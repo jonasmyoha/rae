@@ -54,22 +54,14 @@ func tens(value: view Float) ret Int {
 }
 
 func main() {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 256)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 256)
   let tone: Sound = audio.addSound(data: sineSoundData(
     frequency: 500.0
     amplitude: 0.5
     frameCount: 4800
-    channels: 1
     sampleRate: rate
   ))
-  let voiceId: VoiceId = audio.playAt(
-    sound: tone
-    bus: AudioBusKind.effects
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: true
-    atSample: 0
-  )
+  let voiceId: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects, looping: true)
   let natural: List(Float) = audio.renderOffline(frames: 4800)
   audio.setVoiceRate(voiceId: voiceId, rate: 2.0, seconds: 0.0)
   let octave: List(Float) = audio.renderOffline(frames: 4800)

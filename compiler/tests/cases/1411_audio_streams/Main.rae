@@ -79,12 +79,8 @@ func worstAgainst(
 }
 
 func streamAtFileRate(source: view SoundData) {
-  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, channels: 2, blockFrames: 512)
-  let song: VoiceId = audio.playStream(
-    path: "{caseDir}tone.flac"
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-  )
+  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, blockFrames: 512)
+  let song: VoiceId = audio.playStream(path: "{caseDir}tone.flac", bus: AudioBusKind.music)
   let queued: Bool = audio.queueNext(voiceId: song, path: "{caseDir}tone.flac")
   let rendered: List(Float) = audio.renderOffline(frames: 44100 + 2000)
   log("stream: the samples of the file: {worstAgainst(
@@ -110,12 +106,8 @@ func streamAtFileRate(source: view SoundData) {
 }
 
 func seekAndPause(source: view SoundData) {
-  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, channels: 2, blockFrames: 441)
-  let song: VoiceId = audio.playStream(
-    path: "{caseDir}tone.flac"
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-  )
+  var audio: AudioEngine = audioStartOffline(sampleRate: 44100, blockFrames: 441)
+  let song: VoiceId = audio.playStream(path: "{caseDir}tone.flac", bus: AudioBusKind.music)
   log("duration {audio.durationSeconds(voiceId: song)} s")
   let first: List(Float) = audio.renderOffline(frames: 4410)
   log("position after 0.1 s: {audio.positionSeconds(voiceId: song)}")
@@ -153,12 +145,8 @@ func seekAndPause(source: view SoundData) {
 }
 
 func streamResampled() {
-  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, channels: 2, blockFrames: 256)
-  let song: VoiceId = audio.playStream(
-    path: "{caseDir}tone.ogg"
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-  )
+  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, blockFrames: 256)
+  let song: VoiceId = audio.playStream(path: "{caseDir}tone.ogg", bus: AudioBusKind.music)
   let rendered: List(Float) = audio.renderOffline(frames: 24000)
   var peak: Float = 0.0
   loop var frame: Int = 4000, frame < 20000, ++frame {

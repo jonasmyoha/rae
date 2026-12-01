@@ -39,16 +39,14 @@ func ones() ret SoundData {
 
 # The scene rendered in blocks of `blockFrames`
 func render(blockFrames: view Int) ret List(Float) {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 512)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 512)
   audio.setBusGain(bus: AudioBusKind.effects, gainDecibels: 0.0)
   let sound: Sound = audio.addSound(data: ones())
-  let voiceId: VoiceId = audio.playFromAt(
+  let voiceId: VoiceId = audio.play(
     sound: sound
     bus: AudioBusKind.effects
     gainDecibels: silenceDecibels
-    pan: 0.0
     looping: true
-    startFrame: 0
     atSample: fadeInStart
   )
   audio.rampVoiceLinearGainAt(

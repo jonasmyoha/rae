@@ -136,7 +136,7 @@ func main() {
   var allocator: EntityAllocator = createEntityAllocator()
   let carEntityId: EntityId = allocator.allocEntity()
   var scene: Scene = {
-    audio: audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 256)
+    audio: audioStartOffline(sampleRate: rate, blockFrames: 256)
     placement: createAudioPlacement()
     transforms: createComponentTable(WorldTransform3D)
     allocator: allocator
@@ -148,7 +148,6 @@ func main() {
     frequency: 500.0
     amplitude: 0.5
     frameCount: rate
-    channels: 1
     sampleRate: rate
   ))
   moveCar(scene: scene, x: 5.0, y: 0.0)
@@ -259,7 +258,6 @@ func main() {
     frequency: 900.0
     amplitude: 0.5
     frameCount: 2400
-    channels: 1
     sampleRate: rate
   ))
   let farShotEntityId: EntityId = scene.allocator.allocEntity()

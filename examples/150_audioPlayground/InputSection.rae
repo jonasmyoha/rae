@@ -133,12 +133,10 @@ func startTake(playground: mod Playground) {
   playground.inputDemo.clickSamples = {}
   loop var click: Int = 0, click < takeClickCount, ++click {
     let at: Int = start + rate / 2 + click * rate / 2
-    let unusedVoice: VoiceId = playground.audio.playAt(
+    let unusedVoice: VoiceId = playground.audio.play(
       sound: playground.click
       bus: AudioBusKind.effects
       gainDecibels: -6.0
-      pan: 0.0
-      looping: false
       atSample: at
     )
     playground.inputDemo.clickSamples.add(value: at)
@@ -218,22 +216,17 @@ func playTake(playground: mod Playground) {
       b: ((playground.inputDemo.clickOffsetMs * (rate as Float)) / 1000.0).toInt()
     )
   }
-  let unusedTake: VoiceId = playground.audio.playFromAt(
+  let unusedTake: VoiceId = playground.audio.play(
     sound: playground.inputDemo.take
     bus: AudioBusKind.effects
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
     startFrame: correction
     atSample: at
   )
   loop let played: Int in playground.inputDemo.clickSamples {
-    let unusedClick: VoiceId = playground.audio.playAt(
+    let unusedClick: VoiceId = playground.audio.play(
       sound: playground.click
       bus: AudioBusKind.effects
       gainDecibels: -6.0
-      pan: 0.0
-      looping: false
       atSample: at + played - playground.inputDemo.takeAlignedStart
     )
   }

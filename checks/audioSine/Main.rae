@@ -43,13 +43,11 @@ func sineFrame(check: mod SineCheck) ret Bool {
   check.audio.update()
   let elapsed: Int = elapsedMs(check: check)
   if check.step is 0 and elapsed >= 1100 {
-    check.left = check.audio.playAt(
+    check.left = check.audio.play(
       sound: check.tone
       bus: AudioBusKind.effects
       gainDecibels: -3.0
       pan: -1.0
-      looping: false
-      atSample: 0
     )
     check.step = 1
   }
@@ -108,10 +106,9 @@ func main() {
     frequency: 440.0
     amplitude: 0.2
     frameCount: 48000
-    channels: 1
     sampleRate: 48000
   ))
-  let middle: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects, gainDecibels: 0.0)
+  let middle: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects)
   var check: SineCheck = {
     audio: own audio
     tone: tone

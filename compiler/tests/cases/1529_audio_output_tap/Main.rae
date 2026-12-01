@@ -38,7 +38,7 @@ func main() {
   settings.outputTap = true
   var audio: AudioEngine = audioStart(settings: settings)
   let sine: Sound = sineSound(audio: audio, frames: sampleRate)
-  let voice: VoiceId = audio.play(sound: sine, bus: AudioBusKind.music, gainDecibels: 0.0)
+  let voice: VoiceId = audio.play(sound: sine, bus: AudioBusKind.music)
 
   # renders of several sizes, each taken after it: the same samples, in place
   let sizes: List(Int) = {

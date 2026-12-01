@@ -28,23 +28,18 @@ func renderVoice(
   changeAt: view Int
   laterRate: view Float
 ) ret List(Float) {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 256)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 256)
   let tone: Sound = audio.addSound(data: sineSoundData(
     frequency: 500.0
     amplitude: 0.5
     frameCount: soundFrames
-    channels: 1
     sampleRate: rate
   ))
   if shuttleRate is 0.0 {
-    let voiceId: VoiceId = audio.playFromAt(
+    let voiceId: VoiceId = audio.play(
       sound: tone
       bus: AudioBusKind.effects
-      gainDecibels: 0.0
-      pan: 0.0
-      looping: false
       startFrame: startFrame
-      atSample: 0
     )
   } else {
     let voiceId: VoiceId = audio.playShuttleAt(

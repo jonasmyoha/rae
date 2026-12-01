@@ -42,12 +42,11 @@ func fireBurst(playground: mod Playground) {
   let start: Int = playground.audio.nextSafeSampleTime()
   let gapFrames: Int = (shotGapSeconds * (playground.audio.sampleRate as Float)).toInt()
   loop var shot: Int = 0, shot < burstShots, ++shot {
-    let unusedVoice: VoiceId = playground.audio.playAt(
+    let unusedVoice: VoiceId = playground.audio.play(
       sound: playground.shot
       bus: AudioBusKind.effects
       gainDecibels: -8.0
       pan: playground.pan
-      looping: false
       atSample: start + shot * gapFrames
     )
   }

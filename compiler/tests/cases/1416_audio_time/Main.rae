@@ -145,19 +145,17 @@ func delayLockedLoop() {
 
 # One engine, the scheduled events, rendered in parts of `sizes` (cycled)
 func renderScene(sizes: view List(Int)) ret List(Float) {
-  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, channels: 2, blockFrames: 512)
+  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, blockFrames: 512)
   let tone: Sound = audio.addSound(data: sineSoundData(
     frequency: 440.0
     amplitude: 0.5
     frameCount: 48000
-    channels: 1
     sampleRate: 48000
   ))
   let low: Sound = audio.addSound(data: sineSoundData(
     frequency: 110.0
     amplitude: 0.5
     frameCount: 48000
-    channels: 1
     sampleRate: 48000
   ))
   audio.duckWhilePlaying(
@@ -165,35 +163,14 @@ func renderScene(sizes: view List(Int)) ret List(Float) {
     target: AudioBusKind.music
     gainDecibels: -12.0
   )
-  let music: VoiceId = audio.playAt(
-    sound: low
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: true
-    atSample: 0
-  )
-  let voice: VoiceId = audio.playAt(
-    sound: tone
-    bus: AudioBusKind.effects
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    atSample: 1000
-  )
+  let music: VoiceId = audio.play(sound: low, bus: AudioBusKind.music, looping: true)
+  let voice: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects, atSample: 1000)
   audio.setVoiceGainAt(voiceId: voice, gainDecibels: -6.0, atSample: 2500)
   audio.setVoicePanAt(voiceId: voice, pan: 0.5, atSample: 3101)
   audio.pauseVoiceAt(voiceId: voice, atSample: 4000)
   audio.resumeVoiceAt(voiceId: voice, atSample: 4700)
   audio.setBusGainAt(bus: AudioBusKind.effects, gainDecibels: -3.0, atSample: 5203)
-  let alert: VoiceId = audio.playAt(
-    sound: tone
-    bus: AudioBusKind.alerts
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    atSample: 6000
-  )
+  let alert: VoiceId = audio.play(sound: tone, bus: AudioBusKind.alerts, atSample: 6000)
   audio.stopVoiceAt(voiceId: alert, atSample: 6800)
   audio.fadeOutAt(voiceId: music, seconds: 0.02, atSample: 8000)
   audio.stopVoiceAt(voiceId: voice, atSample: 7001)
@@ -253,22 +230,14 @@ func blockSizes() {
 
 # Each event on its frame: one voice alone, its pause and its stop
 func eventFrames() {
-  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, channels: 2, blockFrames: 512)
+  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, blockFrames: 512)
   let tone: Sound = audio.addSound(data: sineSoundData(
     frequency: 440.0
     amplitude: 0.5
     frameCount: 48000
-    channels: 1
     sampleRate: 48000
   ))
-  let voice: VoiceId = audio.playAt(
-    sound: tone
-    bus: AudioBusKind.effects
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    atSample: 1000
-  )
+  let voice: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects, atSample: 1000)
   audio.pauseVoiceAt(voiceId: voice, atSample: 2049)
   audio.resumeVoiceAt(voiceId: voice, atSample: 3000)
   let rendered: List(Float) = audio.renderOffline(frames: 4000)
@@ -292,14 +261,7 @@ func eventFrames() {
   }
   # the sine is 0 at its first frame, so the sound is heard from the next
   log("one voice: heard from {firstSound}, paused from {pausedFrom}, on again at {resumedAt}")
-  let late: VoiceId = audio.playAt(
-    sound: tone
-    bus: AudioBusKind.effects
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    atSample: 0
-  )
+  let late: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects)
   audio.setVoiceGainAt(voiceId: late, gainDecibels: -6.0, atSample: 100)
   audio.setVoiceGainAt(voiceId: late, gainDecibels: -6.0, atSample: audio.nextSafeSampleTime())
   let more: List(Float) = audio.renderOffline(frames: 512)

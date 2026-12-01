@@ -45,12 +45,11 @@ func ln(x: view Float) ret Float {
 }
 
 func nullTest() {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 64)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 64)
   let tone: Sound = audio.addSound(data: sineSoundData(
     frequency: 1000.0
     amplitude: 0.5
     frameCount: 4800
-    channels: 1
     sampleRate: rate
   ))
   let voiceId: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects, gainDecibels: -6.0)
@@ -78,29 +77,25 @@ func nullTest() {
 
 # The scene of part 2, rendered in blocks of `blockFrames`
 func renderScene(blockFrames: view Int) ret List(Float) {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 512)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 512)
   let tone: Sound = audio.addSound(data: sineSoundData(
     frequency: 440.0
     amplitude: 0.5
     frameCount: 9600
-    channels: 1
     sampleRate: rate
   ))
-  let late: VoiceId = audio.playAt(
+  let late: VoiceId = audio.play(
     sound: tone
     bus: AudioBusKind.effects
-    gainDecibels: 0.0
     pan: -0.5
-    looping: false
     atSample: 1000
   )
-  let held: VoiceId = audio.playAt(
+  let held: VoiceId = audio.play(
     sound: tone
     bus: AudioBusKind.music
     gainDecibels: -3.0
     pan: 0.5
     looping: true
-    atSample: 0
   )
   var rendered: List(Float) = audio.renderOfflineInBlocks(frames: 3000, blockFrames: blockFrames)
   audio.stopVoice(voiceId: held)
@@ -138,22 +133,14 @@ func blockSizes() {
 }
 
 func exactStart() {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 256)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 256)
   let click: Sound = audio.addSound(data: sineSoundData(
     frequency: 12000.0
     amplitude: 0.8
     frameCount: 64
-    channels: 1
     sampleRate: rate
   ))
-  let voiceId: VoiceId = audio.playAt(
-    sound: click
-    bus: AudioBusKind.effects
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    atSample: 1000
-  )
+  let voiceId: VoiceId = audio.play(sound: click, bus: AudioBusKind.effects, atSample: 1000)
   let rendered: List(Float) = audio.renderOffline(frames: 2048)
   var first: Int = -1
   loop var frame: Int = 0, frame < 2048 and first < 0, ++frame {
@@ -167,19 +154,18 @@ func exactStart() {
 }
 
 func stopFade() {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 128)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 128)
   var flat: SoundData = sineSoundData(
     frequency: 0.0
     amplitude: 0.0
     frameCount: 4800
-    channels: 1
     sampleRate: rate
   )
   loop var frame: Int = 0, frame < 4800, ++frame {
     setSampleAt(samples: flat.samples, index: frame, value: 0.5)
   }
   let level: Sound = audio.addSound(data: flat)
-  let voiceId: VoiceId = audio.play(sound: level, bus: AudioBusKind.effects, gainDecibels: 0.0)
+  let voiceId: VoiceId = audio.play(sound: level, bus: AudioBusKind.effects)
   let before: List(Float) = audio.renderOffline(frames: 1024)
   audio.stopVoice(voiceId: voiceId)
   let fade: List(Float) = audio.renderOffline(frames: 1024)
@@ -224,7 +210,7 @@ func renderBudget(audio: mod AudioEngine, calibration: view Int) {
 func duck() {
   # this machine's speed now, for the render budget below (lib/perf/PerfBudget)
   let calibration: Int = perfCalibrationNs()
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 256)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 256)
   audio.duckWhilePlaying(
     source: AudioBusKind.alerts
     target: AudioBusKind.music
@@ -234,7 +220,6 @@ func duck() {
     frequency: 0.0
     amplitude: 0.0
     frameCount: 48000
-    channels: 1
     sampleRate: rate
   )
   loop var frame: Int = 0, frame < 48000, ++frame {
@@ -245,13 +230,12 @@ func duck() {
     frequency: 880.0
     amplitude: 0.0
     frameCount: 9600
-    channels: 1
     sampleRate: rate
   ))
-  let music: VoiceId = audio.play(sound: level, bus: AudioBusKind.music, gainDecibels: 0.0)
+  let music: VoiceId = audio.play(sound: level, bus: AudioBusKind.music)
   let calm: List(Float) = audio.renderOffline(frames: 4800)
   let full: Float = calm.copyAtFallback(index: 4799 * 2, fallback: 0.0)
-  let alert: VoiceId = audio.play(sound: alarm, bus: AudioBusKind.alerts, gainDecibels: 0.0)
+  let alert: VoiceId = audio.play(sound: alarm, bus: AudioBusKind.alerts)
   let ducked: List(Float) = audio.renderOffline(frames: 4800)
   let down: Float = ducked.copyAtFallback(index: 4799 * 2, fallback: 0.0)
   let after: List(Float) = audio.renderOffline(frames: 38400)
@@ -265,15 +249,14 @@ func duck() {
 }
 
 func freePlaying() {
-  var audio: AudioEngine = audioStartOffline(sampleRate: rate, channels: 2, blockFrames: 256)
+  var audio: AudioEngine = audioStartOffline(sampleRate: rate, blockFrames: 256)
   let tone: Sound = audio.addSound(data: sineSoundData(
     frequency: 440.0
     amplitude: 0.5
     frameCount: 48000
-    channels: 1
     sampleRate: rate
   ))
-  let voiceId: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects, gainDecibels: 0.0)
+  let voiceId: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects)
   let first: List(Float) = audio.renderOffline(frames: 512)
   audio.freeSound(sound: tone)
   let second: List(Float) = audio.renderOffline(frames: 512)

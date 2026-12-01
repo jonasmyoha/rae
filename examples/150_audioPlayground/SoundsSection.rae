@@ -8,13 +8,11 @@ open app3d/UiShell
 open Playground
 
 func playSoundOn(playground: mod Playground, sound: view Sound, bus: view AudioBusKind) {
-  let unusedVoiceId: VoiceId = playground.audio.playAt(
+  let unusedVoiceId: VoiceId = playground.audio.play(
     sound: sound
     bus: bus
     gainDecibels: -3.0
     pan: playground.pan
-    looping: false
-    atSample: 0
   )
   playground.soundsPlayed = playground.soundsPlayed + 1
 }

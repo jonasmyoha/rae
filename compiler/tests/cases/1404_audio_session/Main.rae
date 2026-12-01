@@ -56,26 +56,17 @@ func main() {
     frequency: 220.0
     amplitude: 0.5
     frameCount: 48000
-    channels: 1
     sampleRate: 48000
   ))
   let chime: Sound = audio.addSound(data: sineSoundData(
     frequency: 880.0
     amplitude: 0.5
     frameCount: 2400
-    channels: 1
     sampleRate: 48000
   ))
-  let music: VoiceId = audio.playAt(
-    sound: song
-    bus: AudioBusKind.music
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: true
-    atSample: 0
-  )
+  let music: VoiceId = audio.play(sound: song, bus: AudioBusKind.music, looping: true)
   frame(audio: audio, events: events, label: "music")
-  let alert: VoiceId = audio.play(sound: chime, bus: AudioBusKind.alerts, gainDecibels: 0.0)
+  let alert: VoiceId = audio.play(sound: chime, bus: AudioBusKind.alerts)
   frame(audio: audio, events: events, label: "an alert over it")
   frame(audio: audio, events: events, label: "after the alert")
   audio.injectSessionEvent(kind: AudioSessionEventKind.routeLost, value: 0)
@@ -83,7 +74,7 @@ func main() {
   frame(audio: audio, events: events, label: "still out")
   audio.resumeMusic()
   frame(audio: audio, events: events, label: "resumed by the program")
-  let second: VoiceId = audio.play(sound: chime, bus: AudioBusKind.alerts, gainDecibels: 0.0)
+  let second: VoiceId = audio.play(sound: chime, bus: AudioBusKind.alerts)
   audio.injectSessionEvent(kind: AudioSessionEventKind.interruptionBegan, value: 0)
   frame(audio: audio, events: events, label: "a call")
   audio.injectSessionEvent(kind: AudioSessionEventKind.interruptionEnded, value: 1)

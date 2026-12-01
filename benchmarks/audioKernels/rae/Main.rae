@@ -126,23 +126,15 @@ func main() {
       fallback: 0.0
     )} {sampleAt(samples: outBuffer, index: 100)} {total > 0.0})"
   )
-  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, channels: 2, blockFrames: 512)
+  var audio: AudioEngine = audioStartOffline(sampleRate: 48000, blockFrames: 512)
   let tone: Sound = audio.addSound(data: sineSoundData(
     frequency: 440.0
     amplitude: 0.01
     frameCount: 48000
-    channels: 1
     sampleRate: 48000
   ))
   loop var v: Int = 0, v < 64, ++v {
-    let voice: VoiceId = audio.playAt(
-      sound: tone
-      bus: AudioBusKind.effects
-      gainDecibels: 0.0
-      pan: 0.0
-      looping: true
-      atSample: 0
-    )
+    let voice: VoiceId = audio.play(sound: tone, bus: AudioBusKind.effects, looping: true)
   }
   var bestMix: Int = 999999999
   loop var pass: Int = 0, pass < 4, ++pass {

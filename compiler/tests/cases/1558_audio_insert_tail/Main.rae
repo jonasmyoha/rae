@@ -131,11 +131,7 @@ func render(
   secondAtFrame: view Int
   wet: view Float
 ) ret Run {
-  var audio: AudioEngine = audioStartOffline(
-    sampleRate: sampleRate
-    channels: 2
-    blockFrames: maxFrames
-  )
+  var audio: AudioEngine = audioStartOffline(sampleRate: sampleRate, blockFrames: maxFrames)
   var allocator: EntityAllocator = createEntityAllocator()
   var entities: AudioEntities = createAudioEntities()
   let master: EntityId = allocator.allocEntity()
@@ -156,24 +152,8 @@ func render(
   audio.useEcsMix(on: true)
   let soundA: Sound = sineSound(audio: audio, frames: firstFrames, frequency: 440.0)
   let soundB: Sound = sineSound(audio: audio, frames: total - secondAt, frequency: 660.0)
-  let unusedA: VoiceId = audio.playIntoSlotFromAt(
-    sound: soundA
-    slot: 0
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    startFrame: 0
-    atSample: 0
-  )
-  let unusedB: VoiceId = audio.playIntoSlotFromAt(
-    sound: soundB
-    slot: 0
-    gainDecibels: 0.0
-    pan: 0.0
-    looping: false
-    startFrame: 0
-    atSample: secondAt
-  )
+  let unusedA: VoiceId = audio.playIntoSlot(sound: soundA, slot: 0)
+  let unusedB: VoiceId = audio.playIntoSlot(sound: soundB, slot: 0, atSample: secondAt)
   var run: Run = {
     left: {}
     error: ""
