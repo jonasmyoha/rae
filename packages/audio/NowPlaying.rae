@@ -91,7 +91,7 @@ func nowPlayingDescription() ret String {
   unsafe {
     length = rae_audio_now_playing_describe(into: bytes.data, capacity: 512)
   }
-  ret String.fromBytes(bytes: bytes, start: 0, count: length)
+  ret String.fromBytes(bytes: bytes, count: length)
 }
 
 # Turn the buttons on: play, pause and play/pause always, the others when
@@ -174,7 +174,7 @@ func takeRemoteCommands() ret List(RemoteCommandEvent) {
 
 # As if the person had pressed a button (tests, and a program's own controls
 # that should act like the lock screen's)
-func injectRemoteCommand(kind: view RemoteCommandKind, positionSeconds: view Float64) {
+func injectRemoteCommand(kind: view RemoteCommandKind, positionSeconds: view Float64 = 0.0) {
   unsafe {
     rae_audio_remote_inject(
       kind: remoteCommandNumber(kind: kind)

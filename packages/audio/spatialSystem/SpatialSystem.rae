@@ -39,13 +39,12 @@ func playPlaced(
     ret VoiceId { value: -1 }
   }
   var placed: AudioSource = source
-  placed.voiceId = this.playAt(
+  placed.voiceId = this.play(
     sound: sound
     bus: bus
     gainDecibels: gainToDecibels(gain: gain)
     pan: listenerPan(listener: listener, position: source.position)
     looping: source.looping
-    atSample: 0
   )
   placed.parked = false
   placed.silentFrames = 0

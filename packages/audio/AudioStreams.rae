@@ -101,35 +101,18 @@ func startStream(
   }
 }
 
-# Play a long file as it is read; a VoiceId that names nothing if the file
-# cannot be decoded
+# Play a long file as it is read (a VoiceId that names nothing if the file cannot be decoded),
+# skipping the file's first `skipFrames` frames (counted at the engine's rate), heard from the
+# sample time `atSample` (0: now). The streaming thread starts reading at once, so a start later
+# than now is pre-rolled: the ring is full when the first sample is due (a timeline opens a clip
+# this way ahead of its start, §7.2).
 func playStream(
   this: mod AudioEngine
   path: view String
   bus: view AudioBusKind
-  gainDecibels: view Float
-) ret VoiceId {
-  ret this.playStreamFromAt(
-    path: path
-    bus: bus
-    gainDecibels: gainDecibels
-    skipFrames: 0
-    atSample: 0
-  )
-}
-
-# Like playStream, skipping the file's first `skipFrames` frames (counted at
-# the engine's rate), heard from the sample time `atSample`. The streaming
-# thread starts reading at once, so a start later than now is pre-rolled: the
-# ring is full when the first sample is due (a timeline opens a clip this way
-# ahead of its start, §7.2).
-func playStreamFromAt(
-  this: mod AudioEngine
-  path: view String
-  bus: view AudioBusKind
-  gainDecibels: view Float
-  skipFrames: view Int
-  atSample: view Int
+  gainDecibels: view Float = 0.0
+  skipFrames: view Int = 0
+  atSample: view Int = 0
 ) ret VoiceId {
   ret this.playStreamIntoSlotAt(
     path: path
@@ -141,15 +124,15 @@ func playStreamFromAt(
   )
 }
 
-# Like playStreamFromAt, into source slot `slot` of the program's ECS mix (an
+# Like playStream, into source slot `slot` of the program's ECS mix (an
 # AudioTrack's sourceSlot, audio/graphSystem)
-func playStreamIntoSlotFromAt(
+func playStreamIntoSlot(
   this: mod AudioEngine
   path: view String
   slot: view Int
-  gainDecibels: view Float
-  skipFrames: view Int
-  atSample: view Int
+  gainDecibels: view Float = 0.0
+  skipFrames: view Int = 0
+  atSample: view Int = 0
 ) ret VoiceId {
   ret this.playStreamIntoSlotAt(
     path: path

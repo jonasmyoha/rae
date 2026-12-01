@@ -91,10 +91,10 @@ func createPlaygroundMeshes(
     sceneGrounds.add(value: meshHandle(id: -1, generation: 0))
   }
   ret PlaygroundMeshes {
-    box: uploadMeshData(renderer: renderer, meshData: makeBox(size: 1.0))
+    box: uploadMeshData(renderer: renderer, meshData: makeBox())
     sphere: uploadMeshData(renderer: renderer, meshData: makeSphere(rings: 16, segments: 24))
     wheel: uploadMeshData(renderer: renderer, meshData: makeCylinder(segments: 24))
-    flatGround: uploadMeshData(renderer: renderer, meshData: makePlane(size: 1600.0, segments: 1))
+    flatGround: uploadMeshData(renderer: renderer, meshData: makePlane(size: 1600.0))
     sceneGrounds: sceneGrounds
   }
 }

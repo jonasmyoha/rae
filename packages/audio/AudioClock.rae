@@ -138,7 +138,7 @@ func deviceBackendName(device: view Int) ret String {
   unsafe {
     length = rae_audio_device_backend_name(device: device, into: bytes.data, capacity: 64)
   }
-  ret String.fromBytes(bytes: bytes, start: 0, count: length)
+  ret String.fromBytes(bytes: bytes, count: length)
 }
 
 # One observation: sample `sampleTime` reaches the speaker at `hostNs`. A

@@ -5,7 +5,7 @@
 #     audio.duckWhilePlaying(source: AudioBusKind.alerts, target: AudioBusKind.music, gainDecibels:
 #     -12.0)
 #     let alarm: Sound = audio.loadSound(path: "assets/alarm.wav")
-#     let voiceId: VoiceId = audio.play(sound: alarm, bus: AudioBusKind.alerts, gainDecibels: 0.0)
+#     let voiceId: VoiceId = audio.play(sound: alarm, bus: AudioBusKind.alerts)
 #     audio.fadeOut(voiceId: voiceId, seconds: 0.3)
 #     audio.update()                       # once per frame, on the main thread
 #     stopAudio(this: audio)               # at the end: frees every sound
@@ -381,7 +381,7 @@ func audioStart(settings: view AudioSettings) ret AudioEngine {
 # An engine with no device, for tests and offline renders
 func audioStartOffline(
   sampleRate: view Int
-  channels: view Int
+  channels: view Int = 2
   blockFrames: view Int
 ) ret AudioEngine {
   let settings: AudioSettings = {
@@ -458,37 +458,18 @@ func busIndex(bus: view AudioBusKind) ret Int {
   ret bus as Int
 }
 
-# Play `sound` on `bus`, now or at the sample time `atSample`
-func playAt(
+# Play `sound` on `bus` at `gainDecibels` (0: as it is), `pan` (-1 left .. 1 right), looping or
+# not, from the sound's frame `startFrame` (a clip entered part-way), now or at the sample time
+# `atSample` (0: now)
+func play(
   this: mod AudioEngine
   sound: view Sound
   bus: view AudioBusKind
-  gainDecibels: view Float
-  pan: view Float
-  looping: view Bool
-  atSample: view Int
-) ret VoiceId {
-  ret this.playFromAt(
-    sound: sound
-    bus: bus
-    gainDecibels: gainDecibels
-    pan: pan
-    looping: looping
-    startFrame: 0
-    atSample: atSample
-  )
-}
-
-# Like playAt, from the sound's frame `startFrame` (a clip entered part-way)
-func playFromAt(
-  this: mod AudioEngine
-  sound: view Sound
-  bus: view AudioBusKind
-  gainDecibels: view Float
-  pan: view Float
-  looping: view Bool
-  startFrame: view Int
-  atSample: view Int
+  gainDecibels: view Float = 0.0
+  pan: view Float = 0.0
+  looping: view Bool = false
+  startFrame: view Int = 0
+  atSample: view Int = 0
 ) ret VoiceId {
   ret this.playVoiceAt(
     sound: sound
@@ -546,22 +527,6 @@ func playVoiceAt(
   this.applySession()
   let sent: Bool = this.sendCommand(command: command)
   ret VoiceId { value: voiceId }
-}
-
-func play(
-  this: mod AudioEngine
-  sound: view Sound
-  bus: view AudioBusKind
-  gainDecibels: view Float
-) ret VoiceId {
-  ret this.playAt(
-    sound: sound
-    bus: bus
-    gainDecibels: gainDecibels
-    pan: 0.0
-    looping: false
-    atSample: 0
-  )
 }
 
 func sendVoiceCommand(
@@ -956,7 +921,7 @@ func sessionDescription() ret String {
   unsafe {
     length = rae_audio_session_describe(into: bytes.data, capacity: 512)
   }
-  ret String.fromBytes(bytes: bytes, start: 0, count: length)
+  ret String.fromBytes(bytes: bytes, count: length)
 }
 
 # The Focus status (docs/audio-design.md §9.2)

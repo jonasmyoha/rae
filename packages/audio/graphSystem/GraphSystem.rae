@@ -86,7 +86,7 @@ func createAudioGraphState(sampleRate: view Int, maxFrames: view Int) ret AudioG
 # The state for an engine's own ECS mix: its plans go to the engine's mixer,
 # which renders them as its output after `audio.useEcsMix(on: true)`, on the
 # device or offline; voices, streams and notes reach a track through its
-# sourceSlot (audio.playIntoSlotFromAt, playStreamIntoSlotFromAt,
+# sourceSlot (audio.playIntoSlot, playStreamIntoSlot,
 # playNoteIntoSlotAt). Send parameterSystem's events for engine sample times
 # (audio.nextSafeSampleTime()). Free it before stopAudio, which frees the
 # renderer.

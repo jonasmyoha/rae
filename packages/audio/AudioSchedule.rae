@@ -5,7 +5,7 @@
 # from `audio.nextSafeSampleTime()` to never be late.
 #
 #     let at: Int = audio.nextSafeSampleTime()
-#     let voice: VoiceId = audio.playAt(sound: kick, ..., atSample: at)
+#     let voice: VoiceId = audio.play(sound: kick, ..., atSample: at)
 #     audio.setVoiceGainAt(voiceId: voice, gainDecibels: -6.0, atSample: at + 24000)
 #     audio.stopVoiceAt(voiceId: voice, atSample: at + 48000)
 #
@@ -69,12 +69,10 @@ func playShuttleAt(
   rate: view Float
   atSample: view Int
 ) ret VoiceId {
-  let voiceId: VoiceId = this.playFromAt(
+  let voiceId: VoiceId = this.play(
     sound: sound
     bus: bus
     gainDecibels: gainDecibels
-    pan: 0.0
-    looping: false
     startFrame: startFrame
     atSample: atSample
   )
@@ -181,7 +179,7 @@ func setBusGainAt(
 # frames from sample `atSample` (a timeline clip's fade, a sound faded in); `frames` 0 is the
 # 5 ms smoothing, less than 0 at once. Frame k of the ramp plays at start + (target - start) *
 # k / frames exactly. A fade-in plays the voice at silenceDecibels and ramps it up from its
-# first sample: playFromAt(..., gainDecibels: silenceDecibels, atSample: at) then
+# first sample: play(..., gainDecibels: silenceDecibels, atSample: at) then
 # rampVoiceGainAt(..., atSample: at).
 func rampVoiceGainAt(
   this: view AudioEngine

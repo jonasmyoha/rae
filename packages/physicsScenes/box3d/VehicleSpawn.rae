@@ -98,10 +98,10 @@ func bodyTypeOf(sceneType: view SceneBodyType) ret BodyType {
 func spawnShapeBody(
   world: mod VehicleWorld
   body: view SceneBody
-  fastRotation: view Bool
+  fastRotation: view Bool = false
 ) ret EntityId {
   let entityId: EntityId = allocEntity(this: world.allocator)
-  var def: BodyDef = defaultBodyDef(lengthUnitsPerMeter: 1.0)
+  var def: BodyDef = defaultBodyDef()
   def.bodyType = bodyTypeOf(sceneType: body.bodyType)
   def.position = body.position
   def.rotation = body.rotation
@@ -114,7 +114,7 @@ func spawnShapeBody(
     entityId: entityId
     def: def
   )
-  var shapeDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+  var shapeDef: ShapeDef = defaultShapeDef()
   shapeDef.density = body.density
   shapeDef.baseMaterial.friction = body.friction
   if body.shape.kind is SceneShapeKind.sphere {
@@ -165,7 +165,7 @@ func despawnBody(world: mod VehicleWorld, entityId: view EntityId) {
 # The course's terrain and its static ramps and wall (the crates come with
 # spawnCrates).
 func spawnCourse(world: mod VehicleWorld, course: view VehicleCourse) {
-  var groundDef: ShapeDef = defaultShapeDef(lengthUnitsPerMeter: 1.0)
+  var groundDef: ShapeDef = defaultShapeDef()
   groundDef.baseMaterial.friction = course.terrainFriction
   let terrain: opt ShapeId = addVenueHeightField(
     physics: world.physics
@@ -177,10 +177,10 @@ func spawnCourse(world: mod VehicleWorld, course: view VehicleCourse) {
     def: groundDef
   )
   loop let fixture: view SceneBody in course.fixtures {
-    let fixtureId: EntityId = spawnShapeBody(world: world, body: fixture, fastRotation: false)
+    let fixtureId: EntityId = spawnShapeBody(world: world, body: fixture)
   }
   loop let mover: view CourseMover in course.movers {
-    world.moverIds.add(value: spawnShapeBody(world: world, body: mover.body, fastRotation: false))
+    world.moverIds.add(value: spawnShapeBody(world: world, body: mover.body))
     world.movers.add(value: mover)
   }
 }
@@ -205,7 +205,7 @@ func driveMovers(world: mod VehicleWorld) {
 
 func spawnCrates(world: mod VehicleWorld, course: view VehicleCourse) {
   loop let crate: view SceneBody in course.crates {
-    world.crateIds.add(value: spawnShapeBody(world: world, body: crate, fastRotation: false))
+    world.crateIds.add(value: spawnShapeBody(world: world, body: crate))
   }
   copyTransforms(from: world.transforms, into: world.previousTransforms)
 }
@@ -231,7 +231,7 @@ func spawnVehicle(world: mod VehicleWorld, car: view VehicleDescription) {
   chassis.rotation = chassisStartRotation(car: car)
   chassis.density = car.chassisDensity
   chassis.hue = car.chassisHue
-  world.chassisId = spawnShapeBody(world: world, body: chassis, fastRotation: false)
+  world.chassisId = spawnShapeBody(world: world, body: chassis)
   let uprightAdded: Bool = addParallelJointToVenue(
     physics: world.physics
     rigidBodies: world.rigidBodies
