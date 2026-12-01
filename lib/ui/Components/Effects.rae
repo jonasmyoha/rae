@@ -31,7 +31,9 @@ type Carousel {
 # `velYMin..velYMax` (design units a second) with a sideways sway of `sway` units a second, lives a
 # time rolled in `lifeMin..lifeMax` seconds, grows from a scale rolled in `scaleMin..scaleMax` (of
 # the texture's pixels, as design units) to 2-3.2 times it over 60% of its life and shrinks to
-# 0.3-0.5 times it, fading in and out; the puffs are drawn over the node's subtree. The pool (the
+# 0.3-0.5 times it, fading in and out; the puffs are drawn over the node's subtree, or with
+# `overlay`
+# over the whole tree. The pool (the
 # first form): the node's authored children are the puffs, every `spawnIntervalMs` one starts at
 # the emitter, drifts `driftX/Y` units a second, scales `scaleStart..scaleEnd` over `lifetimeMs`
 # and fades over the last `fadeMs`. A node with children and a `lifetimeMs` is a pool.
@@ -62,6 +64,9 @@ type SmokeFx {
   scaleMax: Float = 0.0
   # the older engine's 6 canvas units a second (2 points)
   sway: Float = 2.0
+  # the emitter's puffs drawn over the whole tree (after every node, as the older engine's layer
+  # over its menu), not over the node's own subtree (RenderSmoke paintSmokeOverlayG)
+  overlay: Bool = false
 }
 
 type AnimFrames {

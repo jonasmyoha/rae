@@ -806,6 +806,8 @@ func renderSystemGpu2d(
   )
   # the guides and whatever the app draws after the UI are not inside any node's saturation
   canvasSetSaturation(canvas: canvas, saturation: 1.0)
+  # the overlay smoke emitters' puffs, over the whole tree (RenderSmoke)
+  paintSmokeOverlayG(world: world, uiSystems: uiSystems, canvas: canvas)
   # a dragged canvas node's snapping guides, over everything (ui/canvasGestureSystem)
   paintCanvasGuidesG(world: world, canvas: canvas)
 }

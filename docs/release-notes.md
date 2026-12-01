@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.210, 2026-12-01: SmokeFx's puffs over the whole tree
+
+- `SmokeFx` takes `overlay` (default false): its emitter's puffs are drawn over the whole tree, after every
+  node, as the older engine's smoke layer over its menu, not over the node's own subtree, where a node drawn
+  later (a banner) covered them. `renderSystemGpu2d` and the page transitions draw them; a program that
+  walks the paint plan itself calls `paintSmokeOverlayG` after its walk (docs/ui-scene-format.md section
+  64, checks/uiSmokeEmitter).
+
 ## 0.4.209, 2026-12-01: SmokeFx's emitter, the older engine's smoke
 
 - A `SmokeFx` node with no children is an emitter, in the older engine's form: `textureKey`, `spawnInterval`

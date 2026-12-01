@@ -512,6 +512,12 @@ func pageTransitionDraw(
     res: res
     canvas: canvas
   )
+  # each world's overlay smoke, over both pages (RenderSmoke)
+  canvasSetSaturation(canvas: canvas, saturation: 1.0)
+  loop let page: view LeavingWorld in system.leaving {
+    paintSmokeOverlayG(world: page.world, uiSystems: page.uiSystems, canvas: canvas)
+  }
+  paintSmokeOverlayG(world: world, uiSystems: uiSystems, canvas: canvas)
 }
 
 # A resident page stops at once, and is hidden

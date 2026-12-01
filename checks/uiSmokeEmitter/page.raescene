@@ -6,16 +6,33 @@
   "nodes": {
     "Shelf": {
       "Rect": {"x": 0, "y": 0, "w": 800, "h": 600},
-      "Children": ["Chimney"]
+      "Children": ["Chimney", "Banner", "OverlayChimney", "OverlayBanner"]
     },
     "Chimney": {
-      "Rect": {"x": 390, "y": 440, "w": 20, "h": 20},
+      "Rect": {"x": 190, "y": 440, "w": 20, "h": 20},
       "SmokeFx": {
         "textureKey": "puff", "spawnInterval": 0.05, "emitXFactor": 0.5, "emitYFactor": 0,
         "jitterX": 10, "jitterY": 4, "lifeMin": 2, "lifeMax": 2.5,
         "velXMin": -10, "velXMax": 10, "velYMin": -120, "velYMax": -90,
         "scaleMin": 0.5, "scaleMax": 0.7
       }
+    },
+    "Banner": {
+      "Rect": {"x": 120, "y": 260, "w": 160, "h": 100},
+      "Sprite": {"textureKey": "cover"}
+    },
+    "OverlayChimney": {
+      "Rect": {"x": 590, "y": 440, "w": 20, "h": 20},
+      "SmokeFx": {
+        "textureKey": "puff", "spawnInterval": 0.05, "emitXFactor": 0.5, "emitYFactor": 0,
+        "jitterX": 10, "jitterY": 4, "lifeMin": 2, "lifeMax": 2.5,
+        "velXMin": -10, "velXMax": 10, "velYMin": -120, "velYMax": -90,
+        "scaleMin": 0.5, "scaleMax": 0.7, "overlay": true
+      }
+    },
+    "OverlayBanner": {
+      "Rect": {"x": 520, "y": 260, "w": 160, "h": 100},
+      "Sprite": {"textureKey": "cover"}
     }
   }
 }

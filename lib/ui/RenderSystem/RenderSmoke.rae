@@ -1,6 +1,7 @@
 # RenderSmoke — a SmokeFx emitter's puffs (ui/AnimationSystem SmokeEmitter.rae), drawn over the
-# emitter's subtree: each its texture at its scale of the texture's pixels (times the emitter's
-# scale), centered on the puff, at its opacity times the emitter's.
+# emitter's subtree, or with `overlay` over the whole tree (paintSmokeOverlayG, after every node):
+# each its texture at its scale of the texture's pixels (times the emitter's scale), centered on
+# the puff, at its opacity times the emitter's.
 import Gpu2d
 import Math
 import ui/AnimationSystem
@@ -12,7 +13,47 @@ open ui/Ecs
 open ui/UiSystems
 open ui/Transform
 
+# The puffs of an emitter that draws them over its own subtree (none for an overlay emitter)
 func paintSmokePuffsG(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  entityId: view EntityId
+  canvas: mod Gpu2dCanvas
+) {
+  if not componentHas(this: world.smokeFxs, entityId: entityId) {
+    ret
+  }
+  if componentView(this: world.smokeFxs, entityId: entityId).overlay {
+    ret
+  }
+  paintSmokeEmitterG(
+    world: world
+    uiSystems: uiSystems
+    entityId: entityId
+    canvas: canvas
+  )
+}
+
+# The puffs of every `overlay` emitter, over everything drawn so far: renderSystemGpu2d and the
+# page transitions call it after the tree; a program that walks the paint plan itself calls it
+# after its walk
+func paintSmokeOverlayG(world: view UiWorld, uiSystems: view UiSystems, canvas: mod Gpu2dCanvas) {
+  let count: Int = componentCount(this: world.smokeFxs)
+  loop var i: Int = 0, i < count, ++i {
+    let entityId: EntityId = componentEntityAt(this: world.smokeFxs, i: i)
+    if componentView(this: world.smokeFxs, entityId: entityId).overlay {
+      paintSmokeEmitterG(
+        world: world
+        uiSystems: uiSystems
+        entityId: entityId
+        canvas: canvas
+      )
+    }
+  }
+}
+
+# An emitter's puffs
+func paintSmokeEmitterG(
   world: view UiWorld
   uiSystems: view UiSystems
   entityId: view EntityId

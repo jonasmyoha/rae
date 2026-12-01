@@ -2158,6 +2158,11 @@ over its own subtree:
   middle, out toward the end; times the node's own opacity.
 - **Hidden** (inactive, or under an inactive ancestor): no new puffs, and the live ones end within
   0.08 s. An emitter keeps at most 256 puffs.
+- **Where they are drawn:** over the node's own subtree, so a node drawn later (a banner over the
+  emitter) covers them. With `"overlay": true` they are drawn over the whole tree instead, after every
+  node and dialog, as the older engine drew its smoke in one layer over its menu.
+  `renderSystemGpu2d` and the page transitions draw them; a program that walks the paint plan itself
+  (`paintPlanStepRaeG`) calls `paintSmokeOverlayG(world:, uiSystems:, canvas:)` after its walk.
 
 The older engine also declared `driftXMin..driftYMax`, `scaleEndMin`/`scaleEndMax` and `fadeIn`,
 `sustain`, `fadeOut`, but its smoke never read them, so they are not fields here (a scene that has
@@ -2167,4 +2172,5 @@ The first form stays: a node with children and a `lifetimeMs` animates its autho
 pool (`spawnIntervalMs`, `jitter`, `driftX`/`Y`, `scaleStart`/`scaleEnd`, `fadeMs`).
 
 `ui/AnimationSystem` SmokeEmitter.rae steps it; `ui/RenderSystem` RenderSmoke.rae draws it. Case
-1737 has the numbers, `checks/uiSmokeEmitter` the pixels.
+1737 has the numbers, `checks/uiSmokeEmitter` the pixels (a banner after an emitter covers its smoke,
+and an `overlay` emitter's smoke shows over its banner).

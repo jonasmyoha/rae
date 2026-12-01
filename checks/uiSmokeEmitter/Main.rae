@@ -1,9 +1,13 @@
 # SmokeFx's emitter form on the GPU (ui/AnimationSystem SmokeEmitter.rae, ui/RenderSystem
-# RenderSmoke.rae; case 1737 has the numbers without a GPU): a 20 x 20 node with no children makes
-# a puff of a soft white disc every 0.05 s, rising about 100 units a second, through the real UI
-# pipeline (runScheduledUiSystems steps the effects' clock) for two seconds. The frame is written
-# as a BMP (RAE_GPU2D_SCREENSHOT; a file in the temp folder when it is not set) and read back:
-# smoke above the emitter, none below it. Exit 0 when that holds.
+# RenderSmoke.rae; case 1737 has the numbers without a GPU): two 20 x 20 nodes with no children
+# each make a puff of a soft white disc every 0.05 s, rising about 100 units a second, through the
+# real UI pipeline (runScheduledUiSystems steps the effects' clock) for two seconds. Each has an
+# opaque dark red banner after it in the tree, over its rising smoke: the left emitter draws its
+# puffs over its own subtree, so the banner hides them; the right one is `overlay`, so its puffs
+# are drawn over the whole tree and show on its banner. The frame is written as a BMP
+# (RAE_GPU2D_SCREENSHOT; a file in the temp folder when it is not set) and read back: smoke above
+# each emitter and none below it, the left banner plain, the right one smoked. Exit 0 when that
+# holds.
 #
 #   compiler/bin/rae run checks/uiSmokeEmitter/Main.rae
 import Gpu2d
@@ -33,28 +37,30 @@ func readLe(bytes: view List(Int), at: view Int, count: view Int) ret Int {
   ret value
 }
 
-# The brightness (the largest channel) at a design-unit point of the 32-bit BMP (blue, green, red,
-# alpha; rows bottom-up)
-func brightnessAt(bytes: view List(Int), x: view Float, y: view Float) ret Int {
+# The green at a design-unit point of the 32-bit BMP (blue, green, red, alpha; rows bottom-up): the
+# white smoke has it, the black ground and the dark red banners hardly any
+func greenAt(bytes: view List(Int), x: view Float, y: view Float) ret Int {
   let offset: Int = readLe(bytes: bytes, at: 10, count: 4)
   let width: Int = readLe(bytes: bytes, at: 18, count: 4)
   let height: Int = readLe(bytes: bytes, at: 22, count: 4)
   let px: Int = (x * width.toFloat() / designW.toFloat()).toInt()
   let py: Int = (y * height.toFloat() / designH.toFloat()).toInt()
   let at: Int = offset + ((height - 1 - py) * width + px) * 4
-  var most: Int = 0
-  loop var channel: Int = 0, channel < 3, ++channel {
-    most = Math.max(a: most, b: bytes.copyAtFallback(index: at + channel, fallback: 0))
-  }
-  ret most
+  ret bytes.copyAtFallback(index: at + 1, fallback: 0)
 }
 
-# The brightest point of a row band (y0..y1) across the middle (x 300..500), every 4 units
-func brightestIn(bytes: view List(Int), y0: view Float, y1: view Float) ret Int {
+# The most green in a box (x0..x1, y0..y1), every 4 units
+func greenestIn(
+  bytes: view List(Int)
+  x0: view Float
+  x1: view Float
+  y0: view Float
+  y1: view Float
+) ret Int {
   var most: Int = 0
   loop var y: Float = y0, y < y1, y += 4.0 {
-    loop var x: Float = 300.0, x < 500.0, x += 4.0 {
-      most = Math.max(a: most, b: brightnessAt(bytes: bytes, x: x, y: y))
+    loop var x: Float = x0, x < x1, x += 4.0 {
+      most = Math.max(a: most, b: greenAt(bytes: bytes, x: x, y: y))
     }
   }
   ret most
@@ -101,6 +107,18 @@ func main() ret Int {
     w: 64
     h: 64
   )
+  # the banners: an opaque dark red, 8 x 8
+  var coverPixels: List(Int) = List.create(Int, cap: 64)
+  loop var i: Int = 0, i < 64, ++i {
+    coverPixels.add(value: 120 + 10 * 256 + 10 * 65536 + 255 * 16777216)
+  }
+  let coverHandle: Int = Gpu2d.registerImageRgba(
+    canvas: canvas
+    key: "cover"
+    pixels: coverPixels.data
+    w: 8
+    h: 8
+  )
   var world: UiWorld = create()
   var uiSystems: UiSystems = createUiSystems()
   seedWorldTheme(world: world, res: gpuUi)
@@ -108,7 +126,7 @@ func main() ret Int {
   world.layoutW = designW.toFloat()
   world.layoutH = designH.toFloat()
   let scene: Scene = loadSceneFile(path: "checks/uiSmokeEmitter/page.raescene")
-  if scene.ok is false or handle <= 0 {
+  if scene.ok is false or handle <= 0 or coverHandle <= 0 {
     log("SMOKE EMITTER FAILED: the scene ({scene.errorMsg}) or the image did not load")
     Gpu2d.closeWindow()
     ret 1
@@ -147,12 +165,54 @@ func main() ret Int {
     log("SMOKE EMITTER FAILED: no picture at {shot} (root {isNone(this: root)})")
     ret 1
   }
-  # the puffs rise from the emitter at (400, 440) about 100 units a second for 2-2.5 s
-  let above: Int = brightestIn(bytes: bytes, y0: 250.0, y1: 430.0)
-  let below: Int = brightestIn(bytes: bytes, y0: 500.0, y1: 600.0)
-  log("{frames} frames: the brightest smoke above the emitter {above}, below it {below}")
-  if above < 40 or below > 8 {
-    log("SMOKE EMITTER FAILED: no smoke rising from the emitter, or smoke where it never goes")
+  # the puffs rise from the emitters at (200, 440) and (600, 440) about 100 units a second for
+  # 2-2.5 s; the banners cover 260..360 above each
+  let aboveLeft: Int = greenestIn(
+    bytes: bytes
+    x0: 120.0
+    x1: 280.0
+    y0: 370.0
+    y1: 430.0
+  )
+  let aboveRight: Int = greenestIn(
+    bytes: bytes
+    x0: 520.0
+    x1: 680.0
+    y0: 370.0
+    y1: 430.0
+  )
+  let below: Int = greenestIn(
+    bytes: bytes
+    x0: 0.0
+    x1: 800.0
+    y0: 500.0
+    y1: 600.0
+  )
+  let onLeftBanner: Int = greenestIn(
+    bytes: bytes
+    x0: 124.0
+    x1: 276.0
+    y0: 264.0
+    y1: 356.0
+  )
+  let onRightBanner: Int = greenestIn(
+    bytes: bytes
+    x0: 524.0
+    x1: 676.0
+    y0: 264.0
+    y1: 356.0
+  )
+  log(
+    "{frames} frames: smoke above the emitters {aboveLeft} and {aboveRight}, below them {below}; on the left banner {onLeftBanner}, on the overlay emitter's banner {onRightBanner}"
+  )
+  if aboveLeft < 40 or aboveRight < 40 or below > 8 {
+    log("SMOKE EMITTER FAILED: no smoke rising from an emitter, or smoke where it never goes")
+    ret 1
+  }
+  if onLeftBanner > 60 or onRightBanner < 120 {
+    log(
+      "SMOKE EMITTER FAILED: a banner after an emitter did not cover its smoke, or an overlay emitter's smoke was not over it"
+    )
     ret 1
   }
   log("SMOKE EMITTER OK")

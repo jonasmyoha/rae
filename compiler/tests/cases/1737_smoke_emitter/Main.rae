@@ -66,6 +66,7 @@ func main() {
     label: "the older engine's fields decode"
     ok: fx.textureKey is "menu.smokeCloud" and fx.spawnInterval is 0.34375 and fx.velYMin is -10.0 and fx.scaleMax is 0.15
   )
+  check(label: "it draws over its own subtree unless it is overlay", ok: not fx.overlay)
   check(
     label: "it counts as a moving effect"
     ok: ambientEffectsMoving(world: world, uiSystems: uiSystems)
