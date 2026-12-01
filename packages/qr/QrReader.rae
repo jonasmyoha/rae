@@ -570,7 +570,7 @@ func decodeGrid(
     ret failedGrid(version: version)
   }
   ret ok: true, version: version, result: QrReadResult {
-    text: fromBytes(bytes: bytes, start: 0, count: bytes.length)
+    text: fromBytes(bytes: bytes, count: bytes.length)
     bytes: bytes
     version: version
     level: level

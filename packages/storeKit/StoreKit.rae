@@ -197,7 +197,7 @@ func requestJson(request: view StoreRequest) ret String {
   unsafe {
     rae_storekit_result_copy(request: request.id, into: bytes.data)
   }
-  ret String.fromBytes(bytes: bytes, start: 0, count: length)
+  ret String.fromBytes(bytes: bytes, count: length)
 }
 
 # Forget a request and its result
@@ -283,7 +283,7 @@ func nextUpdate() ret opt StoreTransaction {
     unsafe {
       rae_storekit_update_take(into: bytes.data)
     }
-    ret StoreTransaction.fromJson(json: String.fromBytes(bytes: bytes, start: 0, count: length))
+    ret StoreTransaction.fromJson(json: String.fromBytes(bytes: bytes, count: length))
   } else {
     ret none
   }

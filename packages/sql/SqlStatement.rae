@@ -360,7 +360,7 @@ func sqlColumnText(statement: view SqlStatement, column: view Int) ret String {
   unsafe {
     rae_sql_column_text_copy(stmt: statement.handle, column: column, into: bytes.data)
   }
-  ret String.fromBytes(bytes: bytes, start: 0, count: length)
+  ret String.fromBytes(bytes: bytes, count: length)
 }
 
 # The column as bytes (a blob; text gives its UTF-8; null is none)
@@ -393,5 +393,5 @@ func sqlColumnName(statement: view SqlStatement, column: view Int) ret String {
   unsafe {
     rae_sql_column_name_copy(stmt: statement.handle, column: column, into: bytes.data)
   }
-  ret String.fromBytes(bytes: bytes, start: 0, count: length)
+  ret String.fromBytes(bytes: bytes, count: length)
 }

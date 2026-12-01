@@ -4,8 +4,8 @@
 #
 #   qrEncodeText(text:, level:)     the most compact single mode for the
 #                                   text (numeric, alphanumeric or byte)
-#   qrEncodeBytes(bytes:, options:) byte mode, with a forced version or
-#                                   mask if wanted
+#   qrEncodeBytes(bytes:, options:) byte mode (or `mode:` another), with a
+#                                   forced version or mask if wanted
 #
 # The steps: the data as one segment (mode indicator, character count,
 # data), the terminator and padding, the smallest version 1-40 it fits at
@@ -201,19 +201,14 @@ func qrEncodeText(text: view String, level: view QrErrorCorrection) ret opt QrSy
   loop var i: Int = 0, i < text.length(), ++i {
     bytes.add(value: text.byteAt(index: i) as UInt8)
   }
-  ret qrEncodeIn(bytes: bytes, mode: qrBestMode(bytes: bytes), options: qrOptions(level: level))
+  ret qrEncodeBytes(bytes: bytes, mode: qrBestMode(bytes: bytes), options: qrOptions(level: level))
 }
 
-func qrEncodeBytes(bytes: view List(UInt8), options: view QrOptions) ret opt QrSymbol {
-  ret qrEncodeIn(bytes: bytes, mode: QrMode.byte, options: options)
-}
-
-# Encode in `mode`: none when the data does not fit (any version 1-40, or
-# the forced one), the mode does not suit the data, or an option is out of
-# range
-func qrEncodeIn(
+# Encode in `mode` (byte mode by default): none when the data does not fit (any version 1-40, or
+# the forced one), the mode does not suit the data, or an option is out of range
+func qrEncodeBytes(
   bytes: view List(UInt8)
-  mode: view QrMode
+  mode: view QrMode = QrMode.byte
   options: view QrOptions
 ) ret opt QrSymbol {
   if options.mask < -1 or options.mask > 7 {

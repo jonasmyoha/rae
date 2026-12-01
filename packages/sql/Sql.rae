@@ -109,7 +109,7 @@ func sqlErrorOf(handle: view Int) ret SqlError {
   ret SqlError {
     code: code
     extendedCode: extendedCode
-    message: String.fromBytes(bytes: bytes, start: 0, count: length)
+    message: String.fromBytes(bytes: bytes, count: length)
   }
 }
 
@@ -134,7 +134,7 @@ func sqlErrorFor(handle: view Int, code: view Int) ret SqlError {
   ret SqlError {
     code: code
     extendedCode: code
-    message: String.fromBytes(bytes: bytes, start: 0, count: length)
+    message: String.fromBytes(bytes: bytes, count: length)
   }
 }
 
