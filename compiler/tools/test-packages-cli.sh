@@ -414,5 +414,30 @@ project_pack "../outside"
 OUT=$(cd "$PROJECT_ASSETS" && "$BIN" tree --project-assets 2>&1); [ $? -ne 0 ] && echo "$OUT" | grep -q "the project's assets names '../outside'" && ok project_assets_outside_refused || bad project_assets_outside_refused "[$OUT]"
 rm -rf "$PROJECT_ASSETS"
 
+# A package's own pack (format, version, meta, dependencies; no defaultTarget, no targets, as a
+# SUMU app's or its sdk's): its pin of its own dependencies moves as a project's does
+mkdir -p "$WORK/packageFolder"; cd "$WORK/packageFolder" || exit 1
+printf 'func viaPackage() ret String {\n  ret "package"\n}\n' > Lib.rae
+cat > Lib.raepack <<EOF
+pack Lib {
+  format: "raepack"
+  version: 1
+  meta: {
+    version: "0.1.0"
+  }
+  dependencies: {
+    dep gr: {
+      git: "$WORK/up"
+      version: "1.0.0"
+    }
+  }
+}
+EOF
+OUT=$("$BIN" fetch 2>&1); [ $? -eq 0 ] && grep -q 'hash: "git-tree:' Lib.raepack && ok package_pack_fetch || bad package_pack_fetch "[$OUT] $(cat Lib.raepack)"
+OUT=$("$BIN" update gr 2>&1); [ $? -eq 0 ] && grep -q 'version: "2.0.0"' Lib.raepack && ! grep -q 'version: "1.0.0"' Lib.raepack && ok package_pack_update_moves_version || bad package_pack_update_moves_version "[$OUT] $(grep -A5 'dep gr' Lib.raepack)"
+OUT=$("$BIN" add util --path ../vendor/util 2>&1); [ $? -eq 0 ] && grep -q 'dep util:' Lib.raepack && ! grep -q 'targets' Lib.raepack && ok package_pack_add || bad package_pack_add "[$OUT] $(cat Lib.raepack)"
+OUT=$("$BIN" add util --path x 2>&1); [ $? -ne 0 ] && echo "$OUT" | grep -q 'already declared' && ok package_pack_add_dup || bad package_pack_add_dup "[$OUT]"
+OUT=$("$BIN" tree 2>&1); echo "$OUT" | grep -q 'gr  git:.*2.0.0' && ok package_pack_tree || bad package_pack_tree "[$OUT]"
+
 echo "packages-cli: $PASS passed, $FAIL failed"
 [ $FAIL -eq 0 ]

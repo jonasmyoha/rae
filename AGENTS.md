@@ -937,7 +937,8 @@ The compiler has one version, `compiler/VERSION` — a single semver line
   the pack's versions (offline-safe); `rae update [<name>]` moves to the newest tagged
   version, dropping a commit, and rewrites its hash; `rae tree` prints the resolved
   graph (the stdlib `lib` edge + each dep with its version and short commit). All
-  four operate on the pack in the current directory. Checks:
+  four operate on the pack in the current directory, a project's or a package's (a pack with
+  no `defaultTarget` or `targets`, since 0.4.212). Checks:
   `compiler/tools/test-packages-cli.sh`.
 
 ---

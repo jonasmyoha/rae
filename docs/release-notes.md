@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.212, 2026-12-02: rae add, fetch, update and tree in a package's folder
+
+- `rae add`, `rae fetch`, `rae update` and `rae tree` read a package's own pack (format, version, meta,
+  dependencies; no `defaultTarget`, no `targets`) as a build of a project that depends on it does, so a
+  package's pin of its own dependencies moves the same way a project's does. They stopped with "raepack
+  requires format, version, defaultTarget, and targets" before (compiler/tools/test-packages-cli.sh,
+  `package_pack_*`).
+
 ## 0.4.211, 2026-12-01: a scene's mount loads its emitters' and masks' textures
 
 - A scene's mount (app3d/UiShell `loadMountedSceneTextures`) loads every texture its nodes name, now listed by

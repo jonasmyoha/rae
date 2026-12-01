@@ -6182,7 +6182,7 @@ static bool packages_move_lock_into_pack(const char* pack_path, const char* pack
 
   RaePack pack;
   diag_set_quiet(true);
-  bool parsed = raepack_parse_file(pack_path, &pack, false);
+  bool parsed = raepack_parse_library_file(pack_path, &pack);
   diag_set_quiet(false);
   if (!parsed) {
     free(lock_text);
@@ -6279,7 +6279,7 @@ static int cmd_add(int argc, char** argv) {
   /* Refuse a duplicate name up front (clearer than a post-edit parse error). */
   RaePack existing;
   diag_set_quiet(true);
-  bool parsed_existing = raepack_parse_file(pack_path, &existing, false);
+  bool parsed_existing = raepack_parse_library_file(pack_path, &existing);
   diag_set_quiet(false);
   if (parsed_existing) {
     for (const RaePackDep* dep = existing.deps; dep; dep = dep->next) {
@@ -6341,10 +6341,11 @@ static int cmd_add(int argc, char** argv) {
 }
 
 /* Shared resolve step for fetch/update/tree: parse the pack, resolve deps into
- * .rae/deps. `update_name` (NULL) / update_all drive re-resolution. Returns the
+ * .rae/deps. The pack is read as a package's may be (no defaultTarget, no targets): a
+ * package's pin of its own dependencies moves as a project's does. `update_name` (NULL) / update_all drive re-resolution. Returns the
  * parsed pack in *out (caller frees) or false on failure. */
 static bool packages_resolve(const char* pack_path, const char* pack_dir, RaePack* out) {
-  if (!raepack_parse_file(pack_path, out, false)) {
+  if (!raepack_parse_library_file(pack_path, out)) {
     fprintf(stderr, "error: could not parse %s\n", pack_path);
     return false;
   }
