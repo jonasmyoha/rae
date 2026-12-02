@@ -1,0 +1,85 @@
+# Hardware check of the GPU memory a load of many canvas images takes, made for Android (run by
+# measure.sh beside it, which reads the app's GL mtrack from `dumpsys meminfo`: an app cannot read
+# its GPU memory itself). 8 s after start the app uploads 200 images of 300-600 px, about 157 MB,
+# in one frame, as a game's menu does, and keeps drawing them. Each upload's staging copy lives
+# until
+# its submission is done; before 0.4.215 all of them lived until the frame's submission and wgpu's
+# Vulkan allocator kept their memory: on a Mali-G57 GL mtrack grew 386 MB for the 157 MB. Now the
+# canvas flushes its uploads every 16 MB (Gpu2dCanvasImage noteImageUpload): 258 MB, the textures'
+# own two 128 MB blocks. On the Mac it loads, draws and exits 0.
+#
+#   sh checks/androidTextureMemory/measure.sh
+import Gpu2d
+import Sys
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+
+const imageCount: Int = 200
+
+func runSeconds() ret Float64 {
+  let text: String = Sys.getEnv(name: "RAE_TEXTURE_CHECK_SECONDS")
+  if text.length() is 0 {
+    ret 20.0
+  }
+  ret text.toInt() as Float64
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 400, height: 800, title: "Texture memory check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let seconds: Float64 = runSeconds()
+  let start: Float64 = Gpu2d.nowSeconds()
+  var loaded: Int = 0
+  var total: Int = 0
+  loop Gpu2d.nowSeconds() - start < seconds and not Gpu2d.pollClose() {
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.1
+      g: 0.1
+      b: 0.2
+    )
+    if loaded is 0 and Gpu2d.nowSeconds() - start > 8.0 {
+      loop var i: Int = 0, i < imageCount, ++i {
+        let side: Int = 300 + (i * 53) % 300
+        let count: Int = side * side * 4
+        var bytes: List(UInt8) = List.create(UInt8, cap: count)
+        loop var b: Int = 0, b < count, ++b {
+          bytes.add(value: ((b * 7 + i) % 251) as UInt8)
+        }
+        let handle: Int = canvasRegisterImageBytes(
+          canvas: canvas
+          bytes: bytes
+          width: side
+          height: side
+        )
+        if handle > 0 {
+          canvasRegisterImageKey(canvas: canvas, key: "image{i}", handle: handle)
+          loaded = loaded + 1
+          total = total + count
+        }
+      }
+      log("[texture check] loaded {loaded} images, {total / 1048576} MB")
+    }
+    loop var i: Int = 0, i < loaded, ++i {
+      Gpu2d.drawImageKey(
+        canvas: canvas
+        key: "image{i}"
+        x: ((i % 20) * 20).toFloat()
+        y: ((i / 20) * 20).toFloat()
+        w: 18.0
+        h: 18.0
+        radius: 0.0
+        tint: 0xFFFFFFFF
+      )
+    }
+    Gpu2d.endFrame(canvas: canvas)
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if loaded is not imageCount {
+    log("TEXTURE CHECK FAILED: {loaded} of {imageCount} images loaded")
+    ret 1
+  }
+  log("TEXTURE CHECK: {loaded} images loaded and drawn")
+  ret 0
+}

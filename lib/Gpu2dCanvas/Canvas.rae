@@ -168,6 +168,9 @@ type Gpu2dCanvas {
   # `imageCapThreshold` pixels is uploaded with that side `imageCapTarget` (0: no cap)
   imageCapThreshold: Int = 0
   imageCapTarget: Int = 0
+  # bytes of images uploaded since the uploads were last flushed (Gpu2dCanvasImage
+  # noteImageUpload)
+  imageUploadPending: Int = 0
   frameTarget: FrameTarget  # the drawable or the offscreen this frame (gpu/Surface)
   backdrop: Gpu2dBackdrop  # BackdropBlur's copy of the frame (Gpu2dCanvasBackdrop)
   caches: Gpu2dCaches  # drawings kept to draw again (Gpu2dCanvasCache)

@@ -10,6 +10,7 @@
 # Load.rae: decoding, the size cap, upload, the key registry and release.
 import String
 import Math
+import Target
 open collections/StringMap
 open webgpu/Webgpu
 open webgpu/Context
@@ -19,6 +20,7 @@ open gpu/GpuRender
 open gpu/GpuRenderTransfer
 open gpu/GpuRenderPass
 open gpu/GpuIds
+open gpu/GpuFault
 open Gpu2dCanvas
 open ImageScale
 open Gpu2dCanvasClip
@@ -90,6 +92,35 @@ func canvasImageCapped(canvas: view Gpu2dCanvas, width: view Int, height: view I
   ret canvas.imageCapThreshold > 0 and canvas.imageCapTarget > 0 and Math.max(a: width, b: height) >= canvas.imageCapThreshold
 }
 
+# The most image bytes uploaded before the uploads are flushed: each upload's staging copy (as big
+# as the image) lives until the queue's next submission is done, and the memory it took stays with
+# wgpu's Vulkan allocator, reserved 128 MB at a time. Measured on a Mali-G57 (a Redmi Note 9 5G,
+# dumpsys meminfo's GL mtrack): 157 MB of images uploaded in one frame took 386 MB, flushed every
+# 16 MB 257 MB (the textures' own two 128 MB blocks).
+const imageUploadFlushBytes: Int = 16777216
+
+# After an image's upload of `bytes`: once imageUploadFlushBytes have gathered, they are submitted
+# and waited for, so their staging copies are let go before the next ones are made (a load of many
+# images waits for the GPU a few times; a frame's few uploads never do). Native only: a browser
+# cannot wait.
+func noteImageUpload(canvas: mod Gpu2dCanvas, bytes: view Int) {
+  canvas.imageUploadPending = canvas.imageUploadPending + bytes
+  if canvas.imageUploadPending < imageUploadFlushBytes {
+    ret
+  }
+  canvas.imageUploadPending = 0
+  when Target.isNative {
+    var index: UInt64 = 0
+    unsafe {
+      if webgpuQueue() is webgpuNull() {
+        ret
+      }
+      index = wgpuQueueSubmitForIndex(queue: webgpuQueue(), commandCount: 0, commands: webgpuNull())
+    }
+    let done: Bool = gpuWaitSubmission(fault: canvas.framePacer.fault, index: index)
+  }
+}
+
 # Decode an image file (C, stb_image) and upload it as an RGBA8 texture.
 # Returns the 1-based handle, 0 on failure (the caller renders its placeholder).
 func canvasLoadImage(canvas: mod Gpu2dCanvas, path: copy String) ret Int {
@@ -140,6 +171,7 @@ func canvasLoadImage(canvas: mod Gpu2dCanvas, path: copy String) ret Int {
             width: width
             height: height
           )
+          noteImageUpload(canvas: canvas, bytes: width * height * 4)
         } else {
           retireTexture(resources: resources, id: texture)
         }
@@ -196,6 +228,7 @@ func canvasRegisterImageRgba(
           width: width
           height: height
         )
+        noteImageUpload(canvas: canvas, bytes: width * height * 4)
       } else {
         retireTexture(resources: resources, id: texture)
       }
@@ -238,6 +271,7 @@ func canvasRegisterImageBytes(
           width: width
           height: height
         )
+        noteImageUpload(canvas: canvas, bytes: width * height * 4)
       } else {
         retireTexture(resources: resources, id: texture)
       }

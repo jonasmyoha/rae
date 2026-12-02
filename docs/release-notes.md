@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.215, 2026-12-02: a load of many images no longer keeps their staging copies
+
+- The 2D canvas flushes its image uploads every 16 MB (Gpu2dCanvasImage `noteImageUpload`: an empty submit
+  and a wait for it, native only). Each upload's staging copy, as big as the image, lived until the frame's
+  submission, and wgpu's Vulkan allocator kept the memory, reserved 128 MB at a time: on a Mali-G57 (a
+  Redmi Note 9 5G) 157 MB of images loaded in one frame took 386 MB of GPU memory (GL mtrack), now 258 MB,
+  the textures' own two blocks. A frame's few uploads never wait. checks/androidTextureMemory measures it
+  on a device.
+
 ## 0.4.214, 2026-12-02: the debug overlay's "mem" is the memory the OS charges
 
 - ui/DebugOverlay's "mem" (and its one-line form and the dialog's perf HUD) reads `Sys.processFootprintKb`,

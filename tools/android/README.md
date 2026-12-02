@@ -122,6 +122,12 @@ missing), `RAE_ANDROID_API` (the oldest Android, default 28 = Android 9) and
   `adb reverse tcp:8765 tcp:8765`): 26,538 requests answered and 544 of 544 echoes (0.4.213).
   Before 0.4.213 it aborted within seconds: Java ending a connection and Rae letting go of it
   could both free it, and bionic's FORTIFY stops a lock of the destroyed mutex.
+- GPU memory: wgpu's Vulkan allocator reserves memory 128 MB at a time, and on that phone
+  (Mali-G57) `dumpsys meminfo`'s GL mtrack counts what it reserved. The canvas flushes its image
+  uploads every 16 MB (0.4.215), so a load of many images keeps no staging copies: 157 MB of
+  images took 258 MB (two blocks) where they took 386 MB. Images of some sizes take more than
+  their pixels there (520 x 520: three blocks for 157 MB; sides that are multiples of 128 take
+  about their size): `checks/androidTextureMemory/measure.sh` measures a load.
 - `run-android.sh` installs with `--no-incremental`: on that phone adb's incremental install
   stalled at "Serving..." for good.
 - A crash names its thread (`[rae crash] on thread requestLoop`): Android has no
