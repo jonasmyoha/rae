@@ -4,6 +4,12 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.219, 2026-12-02: the Android safe area before Android 11 leaves out the hidden bars
+
+- On Android 9-10 the safe area counted the hidden navigation bar (the system window insets keep it in SDL's
+  stable immersive layout): a Redmi Note 9 5G (Android 10) reported a bottom of 130 px with no bar shown. While
+  the bars are hidden only the cutout counts: top 99 px (its camera hole), 0 elsewhere, the app to every edge.
+
 ## 0.4.218, 2026-12-02: an Android app fills the whole screen
 
 - An Android build fills the whole screen, as an iPhone build does: the window is fullscreen (SDL's sticky

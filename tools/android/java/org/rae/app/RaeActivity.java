@@ -174,10 +174,14 @@ public class RaeActivity extends SDLActivity {
         top = shown.top;
         bottom = shown.bottom;
       } else {
-        left = insets.getSystemWindowInsetLeft();
-        right = insets.getSystemWindowInsetRight();
-        top = insets.getSystemWindowInsetTop();
-        bottom = insets.getSystemWindowInsetBottom();
+        // Before Android 11 the system window insets keep the hidden bars' (SDL's immersive mode
+        // lays out stable): on a Redmi Note 9 5G (Android 10) a bottom of 130 px with no
+        // navigation bar shown. While the bars are hidden only the cutout counts.
+        boolean barsHidden = SDLActivity.mFullscreenModeActive;
+        left = barsHidden ? 0 : insets.getSystemWindowInsetLeft();
+        right = barsHidden ? 0 : insets.getSystemWindowInsetRight();
+        top = barsHidden ? 0 : insets.getSystemWindowInsetTop();
+        bottom = barsHidden ? 0 : insets.getSystemWindowInsetBottom();
         DisplayCutout cutout = insets.getDisplayCutout();
         if (cutout != null) {
           left = Math.max(left, cutout.getSafeInsetLeft());
