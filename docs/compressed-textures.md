@@ -10,23 +10,47 @@ samples, the same image takes a fraction:
 | ASTC 4x4 | 1 | Apple A8 and later, Apple Silicon Macs, most Android Vulkan GPUs (Mali, Adreno 4xx on) |
 | ASTC 6x6 (the default) | 0.44 | the same |
 | ASTC 8x8 | 0.25 | the same |
+| ETC2 RGBA8 (EAC alpha) | 1 | every GLES3 / Vulkan Android GPU, also the older ones without ASTC (Mali-T6xx, Adreno 3xx); Apple Silicon Macs and iPhones |
 
-ETC2 (every Vulkan and GLES3 Android, also where ASTC is missing) is not done yet (QUEUE.md).
+ASTC is the first choice; ETC2 is for the Android GPUs without it. It costs the build a second file
+per image (about the PNG's size), so a project asks for it with `--formats astc,etc2`.
 
 ## Build time: tools/compress-textures.sh
 
-`sh tools/compress-textures.sh <folder or PNG>... [--block 6x6] [--quality -medium]` writes `art.astc`
-beside each `art.png` (ARM's astcenc, linear LDR: the texture reads as the PNG's RGBA8Unorm does), and
-keeps an `.astc` newer than its PNG. astcenc is `$ASTCENC`, `astcenc` on the PATH, or ARM's release zip
-unpacked into `astcenc/` beside the Rae checkout. `.astc` files are in Git LFS. The app never encodes.
+`sh tools/compress-textures.sh <folder or PNG>... [--formats astc] [--block 6x6] [--quality -medium]
+[--effort 70]` writes `art.astc` beside each `art.png` (ARM's astcenc, linear LDR: the texture reads as
+the PNG's RGBA8Unorm does) and, with `--formats astc,etc2` (or `etc2`), `art.ktx2`: ETC2 RGBA8 in a
+KTX2 file (the image's real size, whole 4x4 blocks, one level). A file newer than its PNG is kept.
+`.astc` and `.ktx2` files are in Git LFS. The app never encodes.
+
+- astcenc is `$ASTCENC`, `astcenc` on the PATH, or ARM's release zip unpacked into `astcenc/` beside
+  the Rae checkout.
+- The ETC2 encoder is Google's etc2comp (Apache 2.0): `$ETCTOOL`, `EtcTool` on the PATH, or
+  `etc2comp/bin/EtcTool` beside the checkout. It has no release binaries; build it from
+  github.com/google/etc2comp without CMake: `clang++ -std=c++14 -O2 -w -IEtcLib/Etc -IEtcLib/EtcCodec
+  -IEtcTool -Ithird_party/lodepng EtcLib/Etc/*.cpp EtcLib/EtcCodec/*.cpp EtcTool/*.cpp
+  third_party/lodepng/*.cpp -o bin/EtcTool`, after changing `new char[c]` to `new char[c + 1]` in
+  `EtcTool/EtcTool.cpp` (it writes the output folder's terminating zero one byte past the end, which
+  aborts on a long output path). It runs with the `rgba` error metric (color weighted by alpha) and
+  `--effort` 70: about 2 s for a 416 x 600 frame, 6x faster at 40 with slightly worse hard edges.
+  etc2comp writes KTX1; `tools/ktx1ToKtx2.py` rewraps the blocks as KTX2.
+- etcpak, the fast ETC2 encoder, was tried and left out: on the check's image it put 296 values off
+  by more than 32 (up to 202, a blue of 40 decoded as 242 where a block straddles the disc's hard
+  edge), where etc2comp has none (largest 9).
 
 ## Run time
 
-`canvasLoadImage` / `Gpu2d.loadImageKey` (and so a scene's textures) loads `art.astc` instead of
-`art.png` when it is there, the device was created with `texture-compression-astc` (gpu/DeviceFeatures
-asks for it where the adapter has it; `RAE_COMPRESSED_TEXTURES=0` does not) and the image size cap
-would not make the image smaller (a capped image is made small from its PNG). `compressed: false`
-loads the PNG. A compressed texture is whole blocks (a 202 px wide image has a 204 px texture at 6x6),
+`canvasLoadImage` / `Gpu2d.loadImageKey` (and so a scene's textures) loads, in this order:
+
+1. `art.astc` when it is there and the device was created with `texture-compression-astc`;
+2. else `art.ktx2` when it is there and the device has `texture-compression-etc2`;
+3. else `art.png`.
+
+gpu/DeviceFeatures asks for both features where the adapter has them. `RAE_COMPRESSED_TEXTURES=0`
+asks for neither, `=astc` or `=etc2` for that one only (`=etc2` is how a Mac, which has both, runs
+the ETC2 path). A compressed file is not used when the image size cap would make the image smaller
+(a capped image is made small from its PNG). `compressed: false` loads the PNG. A compressed
+texture is whole blocks (a 202 px wide image has a 204 px texture at 6x6 and at 4x4),
 so each image keeps its texture's size and the draws (the image shader and the flow-frame shader,
 uImg[11]) sample its top-left corner only, between its edge texels' centers.
 
@@ -35,5 +59,7 @@ totals them, `canvasImageKeyGpuBytes(canvas:, key:)` gives one.
 
 checks/gpu2dCompressedImage: a 202 x 150 image as the PNG and as ASTC 6x6 on this Mac: a mean error
 of 0.64 a channel (no value off by more than 32, the largest 7 where a block straddles a hard edge),
-13,600 bytes on the GPU for 121,200. A shader that stretches the image over its whole-block texture
+13,600 bytes on the GPU for 121,200; as ETC2 (loaded too where the device takes both, as this Mac
+does): a mean error of 0.53 (the largest 9), 31,008 bytes in a 204 x 152 texture.
+`RAE_COMPRESSED_TEXTURES=etc2` runs it as a device with ETC2 only (the canvas picks the `.ktx2`). A shader that stretches the image over its whole-block texture
 (204 wide) gives 3.2 and 1.7% of the values off by more than 32, so the check fails it.

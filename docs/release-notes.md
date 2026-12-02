@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.224, 2026-12-03: ETC2-compressed images
+
+- `tools/compress-textures.sh --formats astc,etc2` also writes `art.ktx2` beside each PNG: ETC2 RGBA8
+  (EAC alpha, 1 byte a pixel) in a KTX2 file, encoded by Google's etc2comp (`etc2comp/bin/EtcTool`
+  beside the checkout, or `$ETCTOOL`; docs/compressed-textures.md says how to build it), for the
+  Android GPUs without ASTC. The 2D canvas loads the `.astc` where the device takes ASTC, else the
+  `.ktx2` where it takes ETC2, else the PNG. `RAE_COMPRESSED_TEXTURES=astc` / `=etc2` asks the device
+  for one of the two only; `gpu/DeviceFeatures` has `deviceHasEtc2()`.
+- `checks/gpu2dCompressedImage` checks what the canvas picks and, where the device takes both (a Mac),
+  the `.ktx2` too: ETC2 has a mean error of 0.53 a channel against the PNG (ASTC 6x6: 0.64), 31,008
+  bytes on the GPU.
+
 ## 0.4.223, 2026-12-03: compressed images drawn at their own size
 
 - 0.4.222 shipped without its shader half: `lib/gpu2d_image.wgsl` and `lib/gpu2d_flow.wgsl` ignored the share

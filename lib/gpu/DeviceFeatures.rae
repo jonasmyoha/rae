@@ -8,7 +8,8 @@
 #   the same shaders with `half` = f32). RAE_SHADER_F16=0 leaves it out, for
 #   comparisons;
 # - texture-compression-astc / -etc2: GPU-compressed images (Gpu2dCanvasImage
-#   Compressed.rae; else the PNG). RAE_COMPRESSED_TEXTURES=0 leaves them out.
+#   Compressed.rae; else the PNG). RAE_COMPRESSED_TEXTURES=0 leaves them out, =astc or =etc2 asks
+#   for that one only (=etc2 is how a Mac that has both checks the ETC2 path).
 # Gpu2d.initWindow calls chooseDeviceFeatures before the device exists.
 import Sys
 open webgpu/Webgpu
@@ -33,8 +34,11 @@ func chooseDeviceFeatures() {
     if Sys.getEnv(name: "RAE_SHADER_F16") is not "0" {
       wanted.add(value: WGPUFeatureName_ShaderF16)
     }
-    if Sys.getEnv(name: "RAE_COMPRESSED_TEXTURES") is not "0" {
+    let compressed: String = Sys.getEnv(name: "RAE_COMPRESSED_TEXTURES")
+    if compressed is not "0" and compressed is not "etc2" {
       wanted.add(value: WGPUFeatureName_TextureCompressionASTC)
+    }
+    if compressed is not "0" and compressed is not "astc" {
       wanted.add(value: WGPUFeatureName_TextureCompressionETC2)
     }
     var features: List(Int32) = List.create(Int32, cap: 3)
@@ -59,13 +63,22 @@ func deviceHasShaderF16() ret Bool {
   }
 }
 
-# The device takes ASTC-compressed textures (Gpu2dCanvasImage Compressed.rae)
-func deviceHasAstc() ret Bool {
+func deviceHasFeature(feature: view Int32) ret Bool {
   unsafe {
     let device: Ptr = webgpuDevice()
     if device is webgpuNull() {
       ret false
     }
-    ret wgpuDeviceHasFeature(device: device, feature: WGPUFeatureName_TextureCompressionASTC) is not 0
+    ret wgpuDeviceHasFeature(device: device, feature: feature) is not 0
   }
+}
+
+# The device takes ASTC-compressed textures (Gpu2dCanvasImage Compressed.rae)
+func deviceHasAstc() ret Bool {
+  ret deviceHasFeature(feature: WGPUFeatureName_TextureCompressionASTC)
+}
+
+# The device takes ETC2-compressed textures (Gpu2dCanvasImage Compressed.rae: the .ktx2 files)
+func deviceHasEtc2() ret Bool {
+  ret deviceHasFeature(feature: WGPUFeatureName_TextureCompressionETC2)
 }
