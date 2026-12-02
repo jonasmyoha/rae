@@ -1,0 +1,127 @@
+# Device check of what GPU-compressed images save in memory (docs/compressed-textures.md): 40
+# frame-sized images (416 x 600, a boss frame's size; assets/frame.png, makeFrame.py, loaded 40
+# times under 40 keys, each its own texture) loaded as the canvas picks them (the .astc beside the
+# PNG where the device takes ASTC, tools/compress-textures.sh) and, with
+# RAE_COMPRESSED_TEXTURES=0, as the PNG. It logs the process footprint (Sys.processFootprintKb:
+# phys_footprint on Apple, which counts the GPU's memory) before and after the load and the
+# images' GPU bytes, then draws the 40 in a grid for RAE_CHECK_SECONDS (default 2). RGBA8 is 40 x
+# 998,400 bytes (39 MB); ASTC 6x6 40 x 112,000 (4.3 MB). Exit code 0 = passed: every image loaded
+# and, compressed, takes its blocks' bytes.
+import Gpu2d
+import Sys
+open gpu/DeviceFeatures
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+
+const frameCount: Int = 40
+
+const frameWidth: Int = 416
+
+const frameHeight: Int = 600
+
+const columns: Int = 8
+
+func megabytes(kilobytes: view Int) ret Float {
+  ret kilobytes.toFloat() / 1024.0
+}
+
+# Draws the 40 frames in a grid of 8 x 5 filling the window
+func drawGrid(canvas: mod Gpu2dCanvas) {
+  let cellWidth: Float = Gpu2d.windowWidth().toFloat() / columns.toFloat()
+  let cellHeight: Float = cellWidth * frameHeight.toFloat() / frameWidth.toFloat()
+  Gpu2d.beginFrame(
+    canvas: canvas
+    r: 0.12
+    g: 0.14
+    b: 0.2
+  )
+  loop var i: Int = 0, i < frameCount, ++i {
+    Gpu2d.drawImageKey(
+      canvas: canvas
+      key: "frame{i}"
+      x: (i % columns).toFloat() * cellWidth
+      y: 60.0 + (i / columns).toFloat() * cellHeight
+      w: cellWidth
+      h: cellHeight
+      radius: 0.0
+      tint: 0xFFFFFFFF
+    )
+  }
+  Gpu2d.endFrame(canvas: canvas)
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 393, height: 852, title: "Compressed memory check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let astc: Bool = deviceHasAstc()
+  let compressed: Bool = Sys.getEnv(name: "RAE_COMPRESSED_TEXTURES") is not "0"
+  log("compressedMemory: the device takes ASTC: {astc}, ETC2: {deviceHasEtc2()}")
+  # a frame first, so the window, the device and the pipelines are made before the count
+  drawGrid(canvas: canvas)
+  let before: Int = Sys.processFootprintKb()
+  # the first frame alone: what the first image costs once (its pipeline, its first draw), apart
+  # from what each image costs
+  var loaded: Int = 0
+  if canvasLoadImageKey(
+    canvas: canvas
+    key: "frame0"
+    path: "checks/gpu2dCompressedMemory/assets/frame.png"
+  ) > 0 {
+    loaded = 1
+  }
+  loop var frame: Int = 0, frame < 3 and not Gpu2d.pollClose(), ++frame {
+    drawGrid(canvas: canvas)
+  }
+  let first: Int = Sys.processFootprintKb()
+  loop var i: Int = 1, i < frameCount, ++i {
+    if canvasLoadImageKey(
+      canvas: canvas
+      key: "frame{i}"
+      path: "checks/gpu2dCompressedMemory/assets/frame.png"
+    ) > 0 {
+      loaded = loaded + 1
+    }
+  }
+  # the uploads go with the next frames
+  loop var frame: Int = 0, frame < 3 and not Gpu2d.pollClose(), ++frame {
+    drawGrid(canvas: canvas)
+  }
+  let after: Int = Sys.processFootprintKb()
+  let gpuBytes: Int = canvasImagesGpuBytes(canvas: canvas)
+  log(
+    "compressedMemory: {loaded} of {frameCount} frames loaded ({frameWidth} x {frameHeight}), their GPU bytes {gpuBytes} ({megabytes(
+      kilobytes: gpuBytes / 1024
+    )} MB)"
+  )
+  log(
+    "compressedMemory: footprint {megabytes(kilobytes: before)} MB before the load, {megabytes(
+      kilobytes: first
+    )} MB after the first frame (+{megabytes(kilobytes: first - before)} MB), {megabytes(
+      kilobytes: after
+    )} MB after all {frameCount}: +{megabytes(kilobytes: after - first)} MB for the other {frameCount - 1}, {(after - first) / (frameCount - 1)} KB each (the texture {gpuBytes / frameCount / 1024} KB)"
+  )
+  var seconds: Int = 2
+  let asked: String = Sys.getEnv(name: "RAE_CHECK_SECONDS")
+  if asked is not "" {
+    seconds = asked.toInt()
+  }
+  let end: Int = nowMs() + seconds * 1000
+  loop nowMs() < end and not Gpu2d.pollClose() {
+    drawGrid(canvas: canvas)
+  }
+  log(
+    "compressedMemory: footprint {megabytes(kilobytes: Sys.processFootprintKb())} MB after {seconds} s of drawing"
+  )
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  var wanted: Int = frameCount * frameWidth * frameHeight * 4
+  if astc and compressed {
+    wanted = frameCount * 112000
+  }
+  if loaded is not frameCount or gpuBytes is not wanted {
+    log("COMPRESSED MEMORY FAILED: wanted {frameCount} frames and {wanted} GPU bytes")
+    ret 1
+  }
+  log("COMPRESSED MEMORY OK: {frameCount} frames, {gpuBytes} GPU bytes")
+  ret 0
+}

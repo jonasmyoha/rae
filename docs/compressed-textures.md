@@ -63,3 +63,24 @@ of 0.64 a channel (no value off by more than 32, the largest 7 where a block str
 does): a mean error of 0.53 (the largest 9), 31,008 bytes in a 204 x 152 texture.
 `RAE_COMPRESSED_TEXTURES=etc2` runs it as a device with ETC2 only (the canvas picks the `.ktx2`). A shader that stretches the image over its whole-block texture
 (204 wide) gives 3.2 and 1.7% of the values off by more than 32, so the check fails it.
+
+## Memory on a phone (iPhone 15 Pro, 2026-12-03)
+
+checks/gpu2dCompressedMemory loads 40 frames of 416 x 600 (a boss frame's size) and logs the
+process footprint (phys_footprint, which counts the GPU's memory on Apple) before the load, after
+the first frame and after all 40. On the iPhone 15 Pro (`sh tools/ios/run-ios.sh
+checks/gpu2dCompressedMemory`, then launched with `devicectl device process launch
+--environment-variables`):
+
+| loaded as | the 39 frames after the first | per frame | its texture |
+|---|---|---|---|
+| ASTC 6x6 (the `.astc`) | +8.2 MB | 214 KB | 109 KB |
+| RGBA8 (the PNG, `RAE_COMPRESSED_TEXTURES=0`) | +44.5 MB | 1,167 KB | 975 KB |
+
+So a frame costs 5.5 times less as ASTC (the textures alone: 9 times). About 100-190 KB a frame
+is not the texture in either case. The first image the canvas draws costs about 89 MB once, the
+same either way (35.8 -> 125 MB; it is not the texture, a QUEUE.md task looks into it). The
+screenshot (`RAE_GPU2D_SCREENSHOT=grid.png RAE_HEADLESS_FRAMES=100000`, written to the app's
+Documents) shows the 40 ASTC frames drawn right. The Mac's footprint tells less: there the same
+load costs 399 KB a compressed frame.
+
