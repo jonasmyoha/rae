@@ -1,0 +1,376 @@
+# Gpu2dCanvasImage Flow.rae — a frame animation blended along precomputed flow
+# (docs/flow-frames.md):
+# a sequence of frames drawn at a position between two of them, frame A warped forward by the flow
+# from A to B, frame B warped back by the flow from B to A, mixed by the position and the pair's
+# mask (lib/gpu2d_flow.wgsl). The flows are images of their own, `rg16float` textures holding the
+# displacement in the frame's pixels: from a 16-bit PNG (canvasLoadFlowKey; red 32768 + 64 dx,
+# green 32768 + 64 dy, so +-512 px in 1/64 px steps; at any size, usually a quarter of the frame's)
+# or from numbers (canvasRegisterFlow). A flow draw is queued as an image draw with a pipeline and a
+# bind group of its own.
+import Math
+import Sys
+open webgpu/Webgpu
+open webgpu/WebgpuEnums
+open webgpu/Context
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuRenderTransfer
+open gpu/GpuRenderPass
+open gpu/GpuIds
+open Gpu2dCanvas
+open Gpu2dCanvasClip
+open Gpu2dCanvasFrame
+
+# How a pair of frames is drawn between them
+const flowPairWarp: Int = 0
+
+const flowPairCrossfade: Int = 1
+
+const flowPairHold: Int = 2
+
+# The flow PNG's encoding: a channel is 32768 + flowPngScale * the displacement in frame pixels
+const flowPngScale: Float = 64.0
+
+func ensureFlowPipeline(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
+  if canvas.flowPipeMade {
+    ret
+  }
+  canvas.flowPipeMade = true
+  ensureImagePipeline(canvas: canvas, resources: resources)
+  let flowShader: Shader = shader(files: ["lib/gpu2d_flow.wgsl"])
+  var format: Int = 0
+  unsafe {
+    format = nativeG2dBoxFormat()
+  }
+  if let pipeline: RenderPipelineId = createRenderPipeline(
+    resources: resources
+    shader: flowShader
+    fragmentEntry: "fs"
+    spec: boxPipelineSpec(format: format as Int32)
+  ) {
+    canvas.flowPipeline = pipeline
+  }
+}
+
+# A 32-bit float's half-precision (IEEE 754 binary16) bits, rounded to the nearest; held to the
+# largest finite half
+func halfBits(value: view Float) ret Int {
+  var sign: Int = 0
+  var magnitude: Float = value
+  if value < 0.0 {
+    sign = 32768
+    magnitude = -value
+  }
+  if magnitude < 0.0000000596 {
+    ret sign
+  }
+  if magnitude >= 65504.0 {
+    ret sign + 31743
+  }
+  # the exponent by halving or doubling into 1 <= scaled < 2 (at most about 25 steps in the range
+  # above)
+  var scaled: Float = magnitude
+  var exponent: Int = 0
+  loop scaled >= 2.0 {
+    scaled = scaled / 2.0
+    exponent = exponent + 1
+  }
+  loop scaled < 1.0 {
+    scaled = scaled * 2.0
+    exponent = exponent - 1
+  }
+  if exponent < -14 {
+    # subnormal: steps of 2^-24
+    let steps: Int = Math.round(x: magnitude * 16777216.0).toInt()
+    ret sign + steps
+  }
+  var mantissa: Int = Math.round(x: (scaled - 1.0) * 1024.0).toInt()
+  if mantissa >= 1024 {
+    mantissa = 0
+    exponent = exponent + 1
+  }
+  ret sign + (exponent + 15) * 1024 + mantissa
+}
+
+# Upload `width` x `height` displacements (dx, dy in frame pixels for each pixel, row by row) as an
+# rg16float image under `key`; its handle, 0 on failure
+func uploadFlow(
+  canvas: mod Gpu2dCanvas
+  key: view String
+  displacements: view List(Float)
+  width: view Int
+  height: view Int
+) ret Int {
+  if width <= 0 or height <= 0 or displacements.length < width * height * 2 {
+    ret 0
+  }
+  ensureBoxResources(canvas: canvas)
+  var handle: Int = 0
+  if let resources: mod GpuResources = canvas.gpuResources {
+    var bytes: List(UInt8) = List.create(UInt8, cap: width * height * 4)
+    loop var i: Int = 0, i < width * height * 2, ++i {
+      let bits: Int = halfBits(value: displacements.copyAtFallback(index: i, fallback: 0.0))
+      bytes.add(value: (bits % 256) as UInt8)
+      bytes.add(value: (bits / 256) as UInt8)
+    }
+    if let texture: TextureId = createTexture(
+      resources: resources
+      width: width
+      height: height
+      format: WGPUTextureFormat_RG16Float
+      usage: WGPUTextureUsage_TextureBinding + WGPUTextureUsage_CopyDst
+    ) {
+      if writeTexture(
+        resources: resources
+        texture: texture
+        bytes: bytes
+        bytesPerRow: width * 4
+      ) {
+        handle = registerImageTexture(
+          canvas: canvas
+          resources: resources
+          texture: texture
+          width: width
+          height: height
+        )
+        noteImageUpload(canvas: canvas, bytes: width * height * 4)
+      } else {
+        retireTexture(resources: resources, id: texture)
+      }
+    }
+  }
+  canvasRegisterImageKey(canvas: canvas, key: key, handle: handle)
+  ret handle
+}
+
+# A flow from numbers: `displacements` holds dx, dy (frame pixels) for each of `width` x `height`
+# pixels, row by row. Registered under `key`; its handle, 0 on failure
+func canvasRegisterFlow(
+  canvas: mod Gpu2dCanvas
+  key: copy String
+  displacements: view List(Float)
+  width: copy Int
+  height: copy Int
+) ret Int {
+  ret uploadFlow(
+    canvas: canvas
+    key: key
+    displacements: displacements
+    width: width
+    height: height
+  )
+}
+
+# A flow from a 16-bit PNG at `path` (red 32768 + 64 dx, green 32768 + 64 dy, in frame pixels; blue
+# and alpha not read), registered under `key`; its handle, 0 when the file does not decode
+func canvasLoadFlowKey(canvas: mod Gpu2dCanvas, key: copy String, path: copy String) ret Int {
+  var displacements: List(Float) = {}
+  var width: Int = 0
+  var height: Int = 0
+  unsafe {
+    let rgba: Ptr = g2dDecodeImage16(path: path)
+    if rgba is webgpuNull() {
+      ret 0
+    }
+    width = g2dDecodedWidth()
+    height = g2dDecodedHeight()
+    let bytes: Buffer(UInt8) = rgba as Buffer(UInt8)
+    displacements = List.create(Float, cap: width * height * 2)
+    loop var i: Int = 0, i < width * height, ++i {
+      loop var channel: Int = 0, channel < 2, ++channel {
+        let at: Int = i * 8 + channel * 2
+        let high: Int = rae_ext_rae_buf_get(buf: bytes, index: at) as Int
+        let low: Int = rae_ext_rae_buf_get(buf: bytes, index: at + 1) as Int
+        displacements.add(value: (high * 256 + low - 32768).toFloat() / flowPngScale)
+      }
+    }
+    g2dDecodeFree(rgba: rgba)
+  }
+  ret uploadFlow(
+    canvas: canvas
+    key: key
+    displacements: displacements
+    width: width
+    height: height
+  )
+}
+
+# Draw a frame sequence at a position between two frames: `frameKey` (A) and `nextKey` (B) at
+# `blend` (0: A exactly, 1: B exactly) in the rect, A warped forward along `forwardFlowKey` (A to
+# B) and B back along `backwardFlowKey` (B to A), mixed by `blend` and `maskKey` (RIFE's merge
+# weight of A in its red; "": none). `mode` is flowPairWarp, flowPairCrossfade (no flow: a plain
+# mix) or flowPairHold (A only). A pair whose flows are not loaded is crossfaded. `frameWidth` and
+# `frameHeight` are the frames' pixels (the flow's unit).
+func canvasDrawFlowFrame(
+  canvas: mod Gpu2dCanvas
+  frameKey: view String
+  nextKey: view String
+  forwardFlowKey: view String
+  backwardFlowKey: view String
+  maskKey: view String
+  x: copy Float
+  y: copy Float
+  w: copy Float
+  h: copy Float
+  blend: copy Float
+  mode: copy Int = flowPairWarp
+  tint: copy Int = 0xFFFFFFFF
+) {
+  let frame: Int = canvasImageHandleForKey(canvas: canvas, key: frameKey)
+  if frame <= 0 {
+    ret
+  }
+  var next: Int = canvasImageHandleForKey(canvas: canvas, key: nextKey)
+  if next <= 0 {
+    next = frame
+    mode = flowPairHold
+  }
+  let forward: Int = canvasImageHandleForKey(canvas: canvas, key: forwardFlowKey)
+  let backward: Int = canvasImageHandleForKey(canvas: canvas, key: backwardFlowKey)
+  if mode is flowPairWarp and (forward <= 0 or backward <= 0) {
+    mode = flowPairCrossfade
+  }
+  var mask: Int = 0
+  if maskKey.length() > 0 {
+    mask = canvasImageHandleForKey(canvas: canvas, key: maskKey)
+  }
+  let before: Int = canvas.imageCommandHandles.length
+  queueImage(
+    canvas: canvas
+    x: x
+    y: y
+    w: w
+    h: h
+    radius: 0.0
+    handle: frame
+    tint: tint
+    u0: 0.0
+    v0: 0.0
+    u1: 1.0
+    v1: 1.0
+  )
+  if canvas.imageCommandHandles.length is before {
+    ret
+  }
+  var frameWidth: Float = 1.0
+  var frameHeight: Float = 1.0
+  if let image: Gpu2dImage = canvas.images.copyAt(index: frame - 1) {
+    frameWidth = image.width.toFloat()
+    frameHeight = image.height.toFloat()
+  }
+  # uImg[9] = (blend, mode, the frame's pixels), uImg[10].x = a mask
+  let base: Int = before * imageUniformFloats + 36
+  canvas.imageCommands.set(index: base, value: Math.clamp(val: blend, low: 0.0, high: 1.0))
+  canvas.imageCommands.set(index: base + 1, value: mode.toFloat())
+  canvas.imageCommands.set(index: base + 2, value: frameWidth)
+  canvas.imageCommands.set(index: base + 3, value: frameHeight)
+  var hasMask: Float = 0.0
+  if mask > 0 {
+    hasMask = 1.0
+  }
+  canvas.imageCommands.set(index: base + 4, value: hasMask)
+  canvas.imageCommandFlows.set(index: before, value: canvas.flowDraws.length)
+  canvas.flowDraws.add(
+    value: FlowDraw { next: next, forward: forward, backward: backward, mask: mask }
+  )
+}
+
+# The texture view of image `handle`, or `fallback` for none
+func flowView(
+  canvas: view Gpu2dCanvas
+  handle: view Int
+  fallback: view TextureViewId
+) ret TextureViewId {
+  if handle >= 1 {
+    if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
+      ret image.textureView
+    }
+  }
+  ret fallback
+}
+
+# One queued flow draw into the active pass: its uniform in the image draws' pool, a bind group of
+# its own (let go with the frame) and the flow pipeline
+func flowDrawCommand(
+  canvas: mod Gpu2dCanvas
+  resources: mod GpuResources
+  index: copy Int
+  handle: copy Int
+  flow: copy Int
+) {
+  ensureFlowPipeline(canvas: canvas, resources: resources)
+  if not isValidRenderPipeline(resources: resources, id: canvas.flowPipeline) {
+    ret
+  }
+  let slot: Int = canvas.imageDrawCursor
+  if slot >= canvasImageDrawLimit {
+    ret
+  }
+  canvas.imageDrawCursor = slot + 1
+  let uniform: BufferId = imageUniformAt(canvas: canvas, resources: resources, slot: slot)
+  # the slot's kept image bind group is not this draw's: the next plain image there makes its own
+  canvas.imageBindHandles.set(index: slot, value: -1)
+  canvas.imageScratch.clear()
+  loop var k: Int = 0, k < imageUniformFloats, ++k {
+    canvas.imageScratch.add(
+      value: canvas.imageCommands.copyAtFallback(
+        index: index * imageUniformFloats + k
+        fallback: 0.0
+      )
+    )
+  }
+  unsafe {
+    if not writeBufferFromPtr(
+      resources: resources
+      id: uniform
+      data: canvas.imageScratch.data
+      size: imageUniformFloats * 4
+    ) {
+      ret
+    }
+  }
+  let draw: FlowDraw = canvas.flowDraws.copyAtDefault(index: flow)
+  var frameView: TextureViewId = noTextureViewId()
+  if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
+    frameView = image.textureView
+  }
+  var entries: List(ResourceRef) = List.create(ResourceRef, cap: 8)
+  entries.add(value: bufferRef(id: canvas.viewport))
+  entries.add(value: bufferRef(id: uniform))
+  entries.add(value: textureViewRef(id: frameView))
+  entries.add(value: samplerRef(id: canvas.imageSampler))
+  entries.add(
+    value: textureViewRef(id: flowView(canvas: canvas, handle: draw.next, fallback: frameView))
+  )
+  entries.add(
+    value: textureViewRef(id: flowView(canvas: canvas, handle: draw.forward, fallback: frameView))
+  )
+  entries.add(
+    value: textureViewRef(id: flowView(canvas: canvas, handle: draw.backward, fallback: frameView))
+  )
+  entries.add(
+    value: textureViewRef(id: flowView(canvas: canvas, handle: draw.mask, fallback: frameView))
+  )
+  if let bind: BindGroupId = createRenderBindGroup(
+    resources: resources
+    pipeline: canvas.flowPipeline
+    entries: entries
+  ) {
+    canvas.frameBinds.add(value: bind)
+    let clip: Int = canvas.imageCommandClips.copyAtFallback(index: index, fallback: 0)
+    g2dScissor(canvas: canvas, clip: clip)
+    unsafe {
+      let drawn: Bool = recordDrawInPass(
+        resources: resources
+        pass: canvas.framePass
+        pipeline: canvas.flowPipeline
+        bindGroup: bind
+        vertexCount: 6
+      )
+      if drawn {
+        canvas.drawCalls = canvas.drawCalls + 1
+      }
+    }
+  }
+}

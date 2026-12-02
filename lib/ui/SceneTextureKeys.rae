@@ -56,6 +56,33 @@ func mountedSceneTextureKeys(world: view UiWorld) ret List(SceneTextureUse) {
       owner: owner
     )
   }
+  loop var i: Int = 0, i < componentCount(this: world.flowFrames), ++i {
+    let owner: EntityId = componentEntityAt(this: world.flowFrames, i: i)
+    let frames: view FlowFrames = componentView(this: world.flowFrames, entityId: owner)
+    loop let key: view String in frames.frameKeys {
+      addTextureUse(uses: uses, key: key, owner: owner)
+    }
+    loop let key: view String in frames.maskKeys {
+      addTextureUse(uses: uses, key: key, owner: owner)
+    }
+  }
+  ret uses
+}
+
+# The flow fields the mounted scene graph names (a FlowFrames' forward and backward flows): 16-bit
+# PNGs, loaded as flows (Gpu2dCanvasImage canvasLoadFlowKey), not as images
+func mountedSceneFlowKeys(world: view UiWorld) ret List(SceneTextureUse) {
+  var uses: List(SceneTextureUse) = List.create(SceneTextureUse, cap: 16)
+  loop var i: Int = 0, i < componentCount(this: world.flowFrames), ++i {
+    let owner: EntityId = componentEntityAt(this: world.flowFrames, i: i)
+    let frames: view FlowFrames = componentView(this: world.flowFrames, entityId: owner)
+    loop let key: view String in frames.forwardFlowKeys {
+      addTextureUse(uses: uses, key: key, owner: owner)
+    }
+    loop let key: view String in frames.backwardFlowKeys {
+      addTextureUse(uses: uses, key: key, owner: owner)
+    }
+  }
   ret uses
 }
 

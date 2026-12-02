@@ -76,6 +76,10 @@ func nativeG2dDecodedHeight() unsafe extern("rae_g2d_decoded_height") ret Int
 
 func g2dDecodeFree(rgba: Ptr) unsafe extern("rae_g2d_decode_free")
 
+# The same at 16 bits a channel (RGBA, 8 bytes a pixel, big-endian), for a flow field
+# (Gpu2dCanvasImage canvasLoadFlowKey); freed with g2dDecodeFree
+func g2dDecodeImage16(path: String) unsafe extern("rae_g2d_decode_image16") ret Ptr
+
 # The CPU MSDF atlas pixels (SdfText.loadAtlas), read for the atlas upload.
 func nativeG2dTextAtlasMax() unsafe extern("rae_g2d_text_atlas_max") ret Int
 
@@ -145,6 +149,16 @@ const textGlyphFloats: Int = 20
 
 # One uploaded image: its manager texture + default view and the size the
 # aspect-preserving scaled draw needs.
+# The other images of a flow draw (Gpu2dCanvasImage canvasDrawFlowFrame), as image handles: the
+# next frame, the flows to it and back (rg16float, Gpu2dCanvasImage canvasLoadFlowKey) and the
+# pair's mask (0: none)
+type FlowDraw {
+  next: Int
+  forward: Int
+  backward: Int
+  mask: Int
+}
+
 type Gpu2dImage {
   texture: TextureId
   textureView: TextureViewId
@@ -262,6 +276,12 @@ type Gpu2dCanvas {
   imageCommandClips: List(Int)
   # each queued draw's mask image handle, 0 for none (Gpu2dCanvasImage canvasSetImageMask)
   imageCommandMasks: List(Int) = {}
+  # each queued draw's flow draw (an index into flowDraws, -1 for a plain image): a frame
+  # animation blended along precomputed flow (Gpu2dCanvasImage Flow.rae)
+  imageCommandFlows: List(Int) = {}
+  flowDraws: List(FlowDraw) = {}
+  flowPipeMade: Bool = false
+  flowPipeline: RenderPipelineId = noRenderPipelineId()
   # the mask the next image draws use: an image handle (0 none), its rect in the window's points
   # and whether its luminance (not its alpha) is what lets the image through
   imageMask: Int = 0

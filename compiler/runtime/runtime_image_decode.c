@@ -118,6 +118,20 @@ static int rae_g2d_decode_rgba_limited(const char* path, int64_t max_pixels,
     return 0;
 }
 
+/* A PNG at 16 bits a channel (a flow field, Gpu2dCanvasImage Flow.rae): RGBA, each channel two
+ * bytes big-endian, as lodepng gives it (8-bit and gray files are widened). Platform reason: the
+ * vendored decoder's one call. */
+static int rae_g2d_decode_rgba16(const char* path, unsigned char** out_rgba, unsigned* out_w,
+                                 unsigned* out_h, const char** out_err) {
+    size_t len = 0;
+    unsigned char* bytes = rae_g2d_read_whole_file(path, &len);
+    if (!bytes) { *out_err = "could not read the file"; return 0; }
+    unsigned err = lodepng_decode_memory(out_rgba, out_w, out_h, bytes, len, LCT_RGBA, 16);
+    free(bytes);
+    if (err) { *out_err = lodepng_error_text(err); return 0; }
+    return 1;
+}
+
 static inline int rae_g2d_decode_rgba(const char* path, unsigned char** out_rgba,
                                       unsigned* out_w, unsigned* out_h,
                                       const char** out_err) {

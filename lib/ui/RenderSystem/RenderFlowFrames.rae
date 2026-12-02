@@ -1,0 +1,87 @@
+# RenderFlowFrames — a node's FlowFrames (ui/Components Effects.rae): the frame sequence at its
+# position, blended along its pairs' flow (Gpu2dCanvasImage canvasDrawFlowFrame) in the node's box,
+# at the node's opacity.
+import Math
+open ui/Ecs
+open ecs/ComponentTable
+open ecs/Entity
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+open ui/UiSystems
+open ui/Transform
+
+# The pair `position` falls in and how far through it (looping: the last pair from the last frame
+# back to the first; not: held on the last frame)
+type FlowPlace {
+  pair: Int
+  next: Int
+  blend: Float
+}
+
+func flowPlace(position: view Float, count: view Int, loopForever: view Bool) ret FlowPlace {
+  if count <= 1 {
+    ret FlowPlace { pair: 0, next: 0, blend: 0.0 }
+  }
+  var at: Float = position
+  if loopForever {
+    at = at - Math.floor(x: at / count.toFloat()) * count.toFloat()
+  } else {
+    at = Math.clamp(val: at, low: 0.0, high: (count - 1).toFloat())
+  }
+  var pair: Int = Math.floor(x: at).toInt()
+  if pair >= count {
+    pair = count - 1
+  }
+  let blend: Float = at - pair.toFloat()
+  var next: Int = pair + 1
+  if next >= count {
+    next = 0
+    if not loopForever {
+      next = pair
+    }
+  }
+  ret FlowPlace { pair: pair, next: next, blend: blend }
+}
+
+func paintFlowFramesG(
+  world: view UiWorld
+  entityId: view EntityId
+  wt: view WorldTransform2D
+  cr: view ComputedRect
+  chain255: view Int
+  canvas: mod Gpu2dCanvas
+) {
+  let frames: view FlowFrames = componentView(this: world.flowFrames, entityId: entityId)
+  let count: Int = frames.frameKeys.length
+  if count is 0 {
+    ret
+  }
+  let place: FlowPlace = flowPlace(
+    position: frames.position
+    count: count
+    loopForever: frames.loopForever
+  )
+  var mode: Int = flowPairWarp
+  if frames.crossfadePairs.contains(value: place.pair) {
+    mode = flowPairCrossfade
+  }
+  if frames.holdPairs.contains(value: place.pair) or place.next is place.pair {
+    mode = flowPairHold
+  }
+  let placed: WorldRect = worldRectOf(wt: wt, cr: cr)
+  canvasDrawFlowFrame(
+    canvas: canvas
+    frameKey: frames.frameKeys.copyAtFallback(index: place.pair, fallback: "")
+    nextKey: frames.frameKeys.copyAtFallback(index: place.next, fallback: "")
+    forwardFlowKey: frames.forwardFlowKeys.copyAtFallback(index: place.pair, fallback: "")
+    backwardFlowKey: frames.backwardFlowKeys.copyAtFallback(index: place.pair, fallback: "")
+    maskKey: frames.maskKeys.copyAtFallback(index: place.pair, fallback: "")
+    x: placed.x
+    y: placed.y
+    w: placed.w
+    h: placed.h
+    blend: place.blend
+    mode: mode
+    tint: chain255 * 16777216 + 0xFFFFFF
+  )
+}

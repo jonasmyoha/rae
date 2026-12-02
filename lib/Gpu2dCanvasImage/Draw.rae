@@ -164,6 +164,7 @@ func queueImage(
   canvas.imageCommandHandles.add(value: handle)
   canvas.imageCommandClips.add(value: clip)
   canvas.imageCommandMasks.add(value: canvas.imageMask)
+  canvas.imageCommandFlows.add(value: -1)
 }
 
 # Draw the next images only where the image `maskKey` lets them through: its alpha (or, with
@@ -534,6 +535,8 @@ func clearImageQueue(canvas: mod Gpu2dCanvas) {
   canvas.imageCommandHandles.clear()
   canvas.imageCommandClips.clear()
   canvas.imageCommandMasks.clear()
+  canvas.imageCommandFlows.clear()
+  canvas.flowDraws.clear()
 }
 
 func imageFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
@@ -569,6 +572,18 @@ func imageDrawCommand(
   handle: copy Int
 ) {
   let i: Int = index
+  # a flow draw has a pipeline and a bind group of its own (Flow.rae)
+  let flow: Int = canvas.imageCommandFlows.copyAtFallback(index: i, fallback: -1)
+  if flow >= 0 {
+    flowDrawCommand(
+      canvas: canvas
+      resources: resources
+      index: i
+      handle: handle
+      flow: flow
+    )
+    ret
+  }
   let slot: Int = canvas.imageDrawCursor
   if slot >= canvasImageDrawLimit {
     if not canvas.imageLimitLogged {

@@ -22,6 +22,7 @@
 # font is too small" rather than like a unit bug, which is why the
 # conversion lives in one place.
 import Gpu2d
+open Gpu2dCanvasImage
 open SdfText
 open ui/MaterialIconFont
 open ui/Ecs
@@ -252,9 +253,17 @@ func loadMountedSceneTextures(
   let uses: List(SceneTextureUse) = mountedSceneTextureKeys(world: world)
   var wanted: List(String) = List.create(String, cap: uses.length)
   var owners: List(EntityId) = List.create(EntityId, cap: uses.length)
+  var flows: List(Bool) = List.create(Bool, cap: uses.length)
   loop let use: view SceneTextureUse in uses {
     wanted.add(value: "{use.key}")
     owners.add(value: use.owner)
+    flows.add(value: false)
+  }
+  # a FlowFrames' flows: 16-bit PNGs read as flows (Gpu2dCanvasImage canvasLoadFlowKey)
+  loop let use: view SceneTextureUse in mountedSceneFlowKeys(world: world) {
+    wanted.add(value: "{use.key}")
+    owners.add(value: use.owner)
+    flows.add(value: true)
   }
 
   var settled: List(String) = List.create(String, cap: wanted.length)
@@ -269,7 +278,12 @@ func loadMountedSceneTextures(
     }
     let path: String = sceneAssetTexturePath(assets: assets, key: key)
     if path.length() > 0 {
-      let handle: Int = Gpu2d.loadImageKey(canvas: canvas, key: key, path: path)
+      var handle: Int = 0
+      if flows.copyAtFallback(index: i, fallback: false) {
+        handle = canvasLoadFlowKey(canvas: canvas, key: key, path: path)
+      } else {
+        handle = Gpu2d.loadImageKey(canvas: canvas, key: key, path: path)
+      }
       if handle > 0 {
         continue
       }

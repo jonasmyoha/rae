@@ -443,6 +443,16 @@ func paintEntityG(
       canvas: canvas
     )
   }
+  if componentHas(this: world.flowFrames, entityId: entityId) {
+    paintFlowFramesG(
+      world: world
+      entityId: entityId
+      wt: wt
+      cr: cr
+      chain255: chain255
+      canvas: canvas
+    )
+  }
   if componentHas(this: world.sprites, entityId: entityId) {
     paintSpriteG(
       world: world

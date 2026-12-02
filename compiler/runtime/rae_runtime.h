@@ -1472,6 +1472,7 @@ void rae_g2d_tick(void);
 void rae_g2d_xform(float* out);
 /* #908: CPU image decode for the Rae image pass (textures + upload are manager objects). */
 void* rae_g2d_decode_image(rae_String path);
+void* rae_g2d_decode_image16(rae_String path);
 int64_t rae_g2d_decoded_width(void);
 int64_t rae_g2d_decoded_height(void);
 void rae_g2d_decode_free(void* rgba);

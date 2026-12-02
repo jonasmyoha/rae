@@ -1,0 +1,77 @@
+# FlowFrames (ui/Components Effects.rae, docs/flow-frames.md): a frame animation blended along
+# precomputed flow. A scene's FlowFrames decodes (its lists too); on the ambient effects' clock its
+# position moves at its fps and wraps (a loop) or stops on the last frame; flowPlace says which
+# pair a position is in and how far through it; and a mount lists the frames and masks as images
+# and the flows apart (they load as flows). The draw itself is checks/gpu2dFlowFrames.
+import Math
+open ecs/ComponentTable
+open ecs/Entity
+open ui/Components
+open ui/Ecs
+open ui/Scene
+open ui/SceneLoader
+open ui/SceneTextureKeys
+open ui/UiSystems
+open ui/AnimationSystem
+open ui/RenderSystem
+
+func sceneText() ret String {
+  ret "\{\"type\":\"Scene\",\"version\":2,\"root\":\"Page\",\"nodes\":\{\"Page\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":400,\"h\":600\},\"Children\":[\"King\"]\},\"King\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":416,\"h\":600\},\"FlowFrames\":\{\"frameKeys\":[\"king0\",\"king1\",\"king2\"],\"forwardFlowKeys\":[\"flow01\",\"flow12\",\"flow20\"],\"backwardFlowKeys\":[\"flow10\",\"flow21\",\"flow02\"],\"maskKeys\":[\"mask01\",\"\",\"mask20\"],\"crossfadePairs\":[1],\"holdPairs\":[2],\"fps\":8,\"loopForever\":true\}\}\}\}"
+}
+
+func nodeOf(world: view UiWorld, nodeId: view String) ret EntityId {
+  if let index: Int = world.nodeIds.get(k: nodeId) {
+    ret nodeEntityId(world: world, index: index)
+  }
+  ret noEntity()
+}
+
+func rounded(value: view Float) ret Float {
+  ret Math.round(x: value * 1000.0) / 1000.0
+}
+
+func placeText(position: view Float, count: view Int, loopForever: view Bool) ret String {
+  let place: FlowPlace = flowPlace(position: position, count: count, loopForever: loopForever)
+  ret "pair {place.pair} to {place.next} at {rounded(value: place.blend)}"
+}
+
+func main() {
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  world.layoutW = 400.0
+  world.layoutH = 600.0
+  let root: EntityId = loadScene(
+    world: world
+    uiSystems: uiSystems
+    scene: parseScene(source: sceneText())
+  )
+  let king: EntityId = nodeOf(world: world, nodeId: "King")
+  let frames: view FlowFrames = componentView(this: world.flowFrames, entityId: king)
+  log(
+    "decoded: {frames.frameKeys.length} frames, flows {frames.forwardFlowKeys.length} and {frames.backwardFlowKeys.length}, masks {frames.maskKeys.length}, crossfade pairs {frames.crossfadePairs.length}, hold pairs {frames.holdPairs.length}, fps {frames.fps}, loop {frames.loopForever}"
+  )
+  log("moving: {ambientEffectsMoving(world: world, uiSystems: uiSystems)}")
+  # 0.1 s steps: 8 frames a second is 0.8 a step; 0.5 s is 4.0, wrapped by 3 frames to 1.0
+  loop var i: Int = 0, i < 5, ++i {
+    let moved: Bool = ambientEffectsStep(world: world, uiSystems: uiSystems, deltaTime: 0.1)
+  }
+  log(
+    "after 0.5 s at 8 fps: position {rounded(
+      value: componentView(this: world.flowFrames, entityId: king).position
+    )}"
+  )
+  log("1.25: {placeText(position: 1.25, count: 3, loopForever: true)}")
+  log("2.5, looping: {placeText(position: 2.5, count: 3, loopForever: true)}")
+  log("2.5, not: {placeText(position: 2.5, count: 3, loopForever: false)}")
+  log("-0.5, looping: {placeText(position: -0.5, count: 3, loopForever: true)}")
+  var images: String = ""
+  loop let use: view SceneTextureUse in mountedSceneTextureKeys(world: world) {
+    images = "{images} {use.key}"
+  }
+  var flows: String = ""
+  loop let use: view SceneTextureUse in mountedSceneFlowKeys(world: world) {
+    flows = "{flows} {use.key}"
+  }
+  log("images:{images}")
+  log("flows:{flows}")
+}

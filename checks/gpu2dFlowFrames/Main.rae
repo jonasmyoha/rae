@@ -1,0 +1,340 @@
+# Hardware check of a frame animation blended along precomputed flow (Gpu2dCanvasImage Flow.rae,
+# lib/gpu2d_flow.wgsl, docs/flow-frames.md): two 256 x 128 frames, a white 40 px square at x 60-100
+# in A and at 100-140 in B, and their flows at a quarter of the frame's size, a constant +40 px (A
+# to
+# B) and -40 px (B to A), as RIFE's would say for a move of 40 px a frame. Each draw goes into a
+# cached layer of the frame's size and is read back: at blend 0 the layer is frame A exactly, at 1
+# frame B exactly, at 0.5 the square's middle is at x 100 (+20 px), and a crossfade pair at 0.5 has
+# both squares at about half alpha; the same flows read from 16-bit PNGs (forward.png, backward.png,
+# written by makeFlows.py beside this file in Rae's flow encoding) put it at 100 too. Exit code 0 =
+# passed.
+import Gpu2d
+import Math
+import Sys
+open webgpu/Context
+open webgpu/WebgpuEnums
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuReadback
+open gpu/GpuRenderTransfer
+open Gpu2dCanvas
+open Gpu2dCanvasCache
+open Gpu2dCanvasImage
+
+const frameWidth: Int = 256
+
+const frameHeight: Int = 128
+
+const checkWaitTries: Int = 1000
+
+const glyphFloats: Int = 20
+
+func checkWaitForGpu() {
+  unsafe {
+    webgpuPoll(wait: 1)
+  }
+}
+
+# A pixel box: the first and last row and column whose alpha is at least half
+func byteAt(bytes: view List(UInt8), index: view Int) ret Int {
+  if let value: UInt8 = bytes.copyAt(index: index) {
+    ret value as Int
+  }
+  ret -1
+}
+
+func readTexture(
+  resources: mod GpuResources
+  texture: view TextureId
+  rowBytes: view Int
+  height: view Int
+) ret opt List(UInt8) {
+  let size: Int = rowBytes * height
+  if let buffer: BufferId = createBuffer(
+    resources: resources
+    size: size
+    usage: WGPUBufferUsage_MapRead + WGPUBufferUsage_CopyDst
+  ) {
+    if var recording: Recording = beginRecording(resources: resources) {
+      if not recordCopyTextureToBuffer(
+        recording: recording
+        resources: resources
+        texture: texture
+        buffer: buffer
+        bytesPerRow: rowBytes
+      ) {
+        log("FAIL: texture copy refused")
+        ret none
+      }
+      if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+        var status: Int = 0
+        loop var tries: Int = 0, status is 0 and tries < checkWaitTries, ++tries {
+          status = pollSubmission(resources: resources, id: submission)
+          if status is 0 {
+            checkWaitForGpu()
+          }
+        }
+        retireSubmission(resources: resources, id: submission)
+        if let read: ReadbackId = startReadback(resources: resources, buffer: buffer, size: size) {
+          var done: Int = 0
+          loop var tries: Int = 0, done is 0 and tries < checkWaitTries, ++tries {
+            done = pollReadback(resources: resources, id: read)
+            if done is 0 {
+              checkWaitForGpu()
+            }
+          }
+          var bytes: List(UInt8) = List.create(UInt8, cap: size)
+          loop var i: Int = 0, i < size, ++i {
+            bytes.add(value: 0)
+          }
+          let copied: Bool = copyReadback(resources: resources, id: read, destination: bytes)
+          retireReadback(resources: resources, id: read)
+          let retired: Bool = retireBuffer(resources: resources, id: buffer)
+          if copied {
+            ret bytes
+          }
+        }
+      }
+    }
+  }
+  log("FAIL: readback")
+  ret none
+}
+
+# A frame: transparent, a white square of 40 px from x `left`, y 44 to 84
+func squareFrame(left: view Int) ret List(Int) {
+  var pixels: List(Int) = List.create(Int, cap: frameWidth * frameHeight)
+  loop var y: Int = 0, y < frameHeight, ++y {
+    loop var x: Int = 0, x < frameWidth, ++x {
+      if x >= left and x < left + 40 and y >= 44 and y < 84 {
+        pixels.add(value: 0xFFFFFFFF)
+      } else {
+        pixels.add(value: 0)
+      }
+    }
+  }
+  ret pixels
+}
+
+func constantFlow(dx: view Float) ret List(Float) {
+  var values: List(Float) = {}
+  loop var i: Int = 0, i < (frameWidth / 4) * (frameHeight / 4), ++i {
+    values.add(value: dx)
+    values.add(value: 0.0)
+  }
+  ret values
+}
+
+func alphaAt(bytes: view List(UInt8), x: view Int, y: view Int) ret Int {
+  ret byteAt(bytes: bytes, index: (y * frameWidth + x) * 4 + 3)
+}
+
+# The middle of what is drawn in row 64 (alpha at least half), -1 when nothing is
+func middleX(bytes: view List(UInt8)) ret Float {
+  var sum: Int = 0
+  var count: Int = 0
+  loop var x: Int = 0, x < frameWidth, ++x {
+    if alphaAt(bytes: bytes, x: x, y: 64) >= 128 {
+      sum = sum + x
+      count = count + 1
+    }
+  }
+  if count is 0 {
+    ret -1.0
+  }
+  ret sum.toFloat() / count.toFloat() + 0.5
+}
+
+# How many pixels' alpha differs from `frame`'s (0 or 255 from the square)
+func differences(bytes: view List(UInt8), frame: view List(Int)) ret Int {
+  var count: Int = 0
+  loop var y: Int = 0, y < frameHeight, ++y {
+    loop var x: Int = 0, x < frameWidth, ++x {
+      var want: Int = 0
+      if frame.copyAtFallback(index: y * frameWidth + x, fallback: 0) is not 0 {
+        want = 255
+      }
+      if Math.abs(value: alphaAt(bytes: bytes, x: x, y: y) - want) > 1 {
+        count = count + 1
+      }
+    }
+  }
+  ret count
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 400, height: 300, title: "Flow frames check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let frameA: List(Int) = squareFrame(left: 60)
+  let frameB: List(Int) = squareFrame(left: 100)
+  var loaded: Bool = true
+  unsafe {
+    loaded = Gpu2d.registerImageRgba(
+      canvas: canvas
+      key: "frameA"
+      pixels: frameA.data
+      w: frameWidth
+      h: frameHeight
+    ) > 0 and loaded
+    loaded = Gpu2d.registerImageRgba(
+      canvas: canvas
+      key: "frameB"
+      pixels: frameB.data
+      w: frameWidth
+      h: frameHeight
+    ) > 0 and loaded
+  }
+  loaded = canvasRegisterFlow(
+    canvas: canvas
+    key: "forward"
+    displacements: constantFlow(dx: 40.0)
+    width: frameWidth / 4
+    height: frameHeight / 4
+  ) > 0 and loaded
+  loaded = canvasRegisterFlow(
+    canvas: canvas
+    key: "backward"
+    displacements: constantFlow(dx: -40.0)
+    width: frameWidth / 4
+    height: frameHeight / 4
+  ) > 0 and loaded
+  loaded = canvasLoadFlowKey(
+    canvas: canvas
+    key: "forwardPng"
+    path: "checks/gpu2dFlowFrames/forward.png"
+  ) > 0 and loaded
+  loaded = canvasLoadFlowKey(
+    canvas: canvas
+    key: "backwardPng"
+    path: "checks/gpu2dFlowFrames/backward.png"
+  ) > 0 and loaded
+  let blends: List(Float) = {
+    0.0
+    1.0
+    0.5
+    0.5
+    0.5
+  }
+  let modes: List(Int) = {
+    flowPairWarp
+    flowPairWarp
+    flowPairWarp
+    flowPairCrossfade
+    flowPairWarp
+  }
+  let forwardKeys: List(String) = {
+    "forward"
+    "forward"
+    "forward"
+    "forward"
+    "forwardPng"
+  }
+  let backwardKeys: List(String) = {
+    "backward"
+    "backward"
+    "backward"
+    "backward"
+    "backwardPng"
+  }
+  var slots: List(Int) = {
+    -1
+    -1
+    -1
+    -1
+    -1
+  }
+  loop var frame: Int = 0, frame < 3 and not Gpu2d.pollClose(), ++frame {
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+    )
+    loop var i: Int = 0, i < 5, ++i {
+      let slot: Int = canvasCacheBegin(
+        canvas: canvas
+        key: 20 + i
+        width: frameWidth
+        height: frameHeight
+      )
+      slots.set(index: i, value: slot)
+      canvasDrawFlowFrame(
+        canvas: canvas
+        frameKey: "frameA"
+        nextKey: "frameB"
+        forwardFlowKey: forwardKeys.copyAtDefault(index: i)
+        backwardFlowKey: backwardKeys.copyAtDefault(index: i)
+        maskKey: ""
+        x: 0.0
+        y: 0.0
+        w: frameWidth.toFloat()
+        h: frameHeight.toFloat()
+        blend: blends.copyAtDefault(index: i)
+        mode: modes.copyAtDefault(index: i)
+      )
+      canvasCacheEnd(canvas: canvas)
+    }
+    Gpu2d.endFrame(canvas: canvas)
+  }
+  var passed: Bool = loaded
+  if not loaded {
+    log("FAIL: the frames or the flows did not load")
+  }
+  if let resources: mod GpuResources = canvas.gpuResources {
+    loop var i: Int = 0, i < 5 and passed, ++i {
+      if let bytes: List(UInt8) = readTexture(
+        resources: resources
+        texture: canvasCacheTexture(canvas: canvas, slot: slots.copyAtDefault(index: i))
+        rowBytes: frameWidth * 4
+        height: frameHeight
+      ) {
+        if i is 0 {
+          let off: Int = differences(bytes: bytes, frame: frameA)
+          log(
+            "blend 0: {off} pixels differ from frame A, the square's middle at {middleX(
+              bytes: bytes
+            )}"
+          )
+          passed = off is 0
+        } else if i is 1 {
+          let off: Int = differences(bytes: bytes, frame: frameB)
+          log(
+            "blend 1: {off} pixels differ from frame B, the square's middle at {middleX(
+              bytes: bytes
+            )}"
+          )
+          passed = off is 0
+        } else if i is 2 or i is 4 {
+          let middle: Float = middleX(bytes: bytes)
+          var source: String = "numbers"
+          if i is 4 {
+            source = "16-bit PNGs"
+          }
+          log(
+            "blend 0.5 along the flow ({source}): the square's middle at {middle} (A's 80, B's 120)"
+          )
+          passed = Math.abs(value: middle - 100.0) <= 1.0
+        } else {
+          let left: Int = alphaAt(bytes: bytes, x: 70, y: 64)
+          let right: Int = alphaAt(bytes: bytes, x: 130, y: 64)
+          let outside: Int = alphaAt(bytes: bytes, x: 30, y: 64)
+          log("crossfade 0.5: alpha {left} in A's square, {right} in B's, {outside} outside both")
+          passed = left >= 110 and left <= 145 and right >= 110 and right <= 145 and outside is 0
+        }
+      } else {
+        log("FAIL: readback")
+        passed = false
+      }
+    }
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if not passed {
+    log("FLOW FRAMES FAILED")
+    ret 1
+  }
+  log(
+    "FLOW FRAMES OK: the frames exactly at 0 and 1, the square at +20 px at 0.5, a crossfade mixes"
+  )
+  ret 0
+}

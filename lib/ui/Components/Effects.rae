@@ -69,6 +69,29 @@ type SmokeFx {
   overlay: Bool = false
 }
 
+# A frame animation blended along precomputed flow at any rate (docs/flow-frames.md,
+# Gpu2dCanvasImage
+# Flow.rae): the node shows `frameKeys` at `position`, a frame index with a fraction: between frame
+# i and i + 1 at the fraction t, frame i warped forward by t along `forwardFlowKeys[i]` (i to i +
+# 1),
+# frame i + 1 back by 1 - t along `backwardFlowKeys[i]` (i + 1 to i), mixed by t and `maskKeys[i]`
+# (RIFE's merge weight; "" or none: a plain mix), the frames themselves at whole positions. A pair
+# in `crossfadePairs` is mixed with no warp, one in `holdPairs` shows frame i until the next. With
+# `fps` above 0 the position moves at that many frames a second on the ambient effects' clock
+# (looping with `loopForever`, the last pair from the last frame back to the first); with 0 the app
+# sets `position` itself (a ping-pong, a rewind, a pause).
+type FlowFrames {
+  frameKeys: List(String) = {}
+  forwardFlowKeys: List(String) = {}
+  backwardFlowKeys: List(String) = {}
+  maskKeys: List(String) = {}
+  crossfadePairs: List(Int) = {}
+  holdPairs: List(Int) = {}
+  position: Float = 0.0
+  fps: Float = 0.0
+  loopForever: Bool = true
+}
+
 type AnimFrames {
   baseKey: String
   frames: List(Int)

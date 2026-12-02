@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.221, 2026-12-03: frame animations blended along precomputed flow
+
+- A frame sequence authored at a low rate shows smoothly at the screen's rate: between two frames, the first
+  warped forward and the second back along precomputed flow (RIFE's, from a game's own tool), mixed by the
+  position and the pair's mask, premultiplied; the frames themselves at whole positions. Crossfade and hold
+  pairs. The UI component `FlowFrames` (a position the app sets, or an fps on the effects' clock) and the canvas
+  draw `canvasDrawFlowFrame`; flows are 16-bit PNGs (red 32768 + 64 dx, green 32768 + 64 dy, in frame pixels)
+  loaded as `rg16float` (`canvasLoadFlowKey`). docs/flow-frames.md, docs/ui-scene-format.md section 65, case
+  1740, checks/gpu2dFlowFrames.
+
 ## 0.4.220, 2026-12-02: Android's system bars over the whole-screen app, by choice
 
 - `RAE_ANDROID_SYSTEM_BARS` (tools/android/gen-android.sh): `hidden` (the default, as 0.4.218), `status` (the

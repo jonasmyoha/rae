@@ -244,7 +244,7 @@ func ambientEffectsMoving(world: view UiWorld, uiSystems: view UiSystems) ret Bo
   }
   ret componentCount(this: world.wobbleFxs) > 0 or componentCount(this: world.smokeFxs) > 0 or componentCount(
     this: world.backgroundPans
-  ) > 0
+  ) > 0 or flowFramesMoving(world: world)
 }
 
 # Step the ambient effects by `deltaTime` seconds of their clock (nothing while paused); true when
@@ -263,6 +263,7 @@ func ambientEffectsStep(
   var moved: Bool = wobbleFxSystem(world: world, uiSystems: uiSystems, time: time)
   moved = backgroundPanSystem(world: world, uiSystems: uiSystems, time: time) or moved
   moved = smokeFxSystem(world: world, uiSystems: uiSystems, deltaTime: step) or moved
+  moved = flowFramesSystem(world: world, deltaTime: step) or moved
   ret moved
 }
 
@@ -279,6 +280,41 @@ func ambientEffectsRun(world: mod UiWorld, uiSystems: mod UiSystems) ret Bool {
   }
   uiSystems.animation.effectLastNs = now
   ret ambientEffectsStep(world: world, uiSystems: uiSystems, deltaTime: step)
+}
+
+# Is a FlowFrames moving on the clock (its fps above 0)?
+func flowFramesMoving(world: view UiWorld) ret Bool {
+  loop var i: Int = 0, i < componentCount(this: world.flowFrames), ++i {
+    if queryViewAt(table: world.flowFrames, denseIndex: i).fps > 0.0 {
+      ret true
+    }
+  }
+  ret false
+}
+
+# FlowFrames on the clock: each with an fps moves its position by fps x deltaTime, wrapped (looping)
+# or stopped on its last frame
+func flowFramesSystem(world: mod UiWorld, deltaTime: view Float) ret Bool {
+  var moved: Bool = false
+  loop var i: Int = 0, i < componentCount(this: world.flowFrames), ++i {
+    let entityId: EntityId = componentEntityAt(this: world.flowFrames, i: i)
+    let frames: view FlowFrames = componentView(this: world.flowFrames, entityId: entityId)
+    let count: Int = frames.frameKeys.length
+    if frames.fps <= 0.0 or count is 0 {
+      continue
+    }
+    var position: Float = frames.position + frames.fps * deltaTime
+    if frames.loopForever {
+      position = position - Math.floor(x: position / count.toFloat()) * count.toFloat()
+    } else {
+      position = Math.clamp(val: position, low: 0.0, high: (count - 1).toFloat())
+    }
+    if position is not frames.position {
+      componentMod(this: world.flowFrames, entityId: entityId).position = position
+      moved = true
+    }
+  }
+  ret moved
 }
 
 # BackgroundPan: a slow sine drift of the runtime offset — `amplitude` design

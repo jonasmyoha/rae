@@ -92,6 +92,19 @@ void* rae_g2d_decode_image(rae_String path) {
     g_g2d_decoded_w = uw; g_g2d_decoded_h = uh;
     return (void*)rgba;
 }
+/* The same at 16 bits a channel (Gpu2dCanvasImage canvasLoadFlowKey): RGBA, 8 bytes a pixel,
+ * big-endian; freed with rae_g2d_decode_free */
+void* rae_g2d_decode_image16(rae_String path) {
+    if (!path.data) return NULL;
+    unsigned char* rgba = NULL; unsigned uw = 0, uh = 0;
+    const char* why = "decode failed";
+    if (!rae_g2d_decode_rgba16((const char*)path.data, &rgba, &uw, &uh, &why)) {
+        fprintf(stderr, "[gpu2d] image decode failed (%s): %s\n", (const char*)path.data, why);
+        return NULL;
+    }
+    g_g2d_decoded_w = uw; g_g2d_decoded_h = uh;
+    return (void*)rgba;
+}
 int64_t rae_g2d_decoded_width(void)  { return (int64_t)g_g2d_decoded_w; }
 int64_t rae_g2d_decoded_height(void) { return (int64_t)g_g2d_decoded_h; }
 void rae_g2d_decode_free(void* rgba) { free(rgba); }

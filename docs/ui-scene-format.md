@@ -2181,3 +2181,25 @@ pool (`spawnIntervalMs`, `jitter`, `driftX`/`Y`, `scaleStart`/`scaleEnd`, `fadeM
 `ui/AnimationSystem` SmokeEmitter.rae steps it; `ui/RenderSystem` RenderSmoke.rae draws it. Case
 1737 has the numbers, `checks/uiSmokeEmitter` the pixels (a banner after an emitter covers its smoke,
 and an `overlay` emitter's smoke shows over its banner).
+
+## 65. `FlowFrames`: a frame animation blended along precomputed flow
+
+A node with `FlowFrames` shows a frame sequence at a position between its frames, smooth at any
+rate: between frame i and i + 1, frame i warped forward and frame i + 1 back along the pair's
+precomputed flow (docs/flow-frames.md has the files and the draw).
+
+```json
+"King": { "Rect": { "x": 0, "y": 0, "w": 416, "h": 600 },
+          "FlowFrames": { "frameKeys": ["king0", "king1", "king2"],
+                          "forwardFlowKeys": ["flow01", "flow12", "flow20"],
+                          "backwardFlowKeys": ["flow10", "flow21", "flow02"],
+                          "maskKeys": ["mask01", "", "mask20"],
+                          "crossfadePairs": [1], "holdPairs": [], "fps": 8, "loopForever": true } }
+```
+
+Pair i is frame i to i + 1 (looping, the last is the last frame back to the first). `fps` above 0
+moves `position` on the ambient effects' clock (section 63); with 0 the app sets `position` (a frame
+index with a fraction) each frame. A pair in `crossfadePairs` mixes with no warp, one in `holdPairs`
+shows its first frame. The mount loads the frames and masks as images and the flows as flows
+(16-bit PNGs). Case 1740, checks/gpu2dFlowFrames.
+

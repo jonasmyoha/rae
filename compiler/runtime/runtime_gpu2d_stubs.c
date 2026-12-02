@@ -99,6 +99,7 @@ int64_t rae_g2d_surface_bindable(void) { return 0; }
 void rae_g2d_tick(void) {}
 void rae_g2d_xform(float* out) { if (out) { for (int i = 0; i < 8; i++) out[i] = (i == 2 || i == 3) ? 1.0f : 0.0f; } }
 void* rae_g2d_decode_image(rae_String path) { (void)path; return (void*)0; }
+void* rae_g2d_decode_image16(rae_String path) { (void)path; return (void*)0; }
 int64_t rae_g2d_decoded_width(void) { return 0; }
 int64_t rae_g2d_decoded_height(void) { return 0; }
 void rae_g2d_decode_free(void* rgba) { (void)rgba; }
