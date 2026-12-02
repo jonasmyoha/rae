@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Writes the check's art.png: 202 x 150 (not whole 6x6 blocks), RGBA8, color gradients, a disc with a
-# hard edge and an alpha ramp along the bottom. Standard library only. Then
+# hard edge, a dark 2 px stripe at x 190 (where an image squeezed into its whole-block texture would
+# be 2 px off) and an alpha ramp along the bottom. Standard library only. Then
 # `sh tools/compress-textures.sh checks/gpu2dCompressedImage` writes art.astc beside it.
 import math
 import struct
@@ -17,6 +18,8 @@ for y in range(height):
         a = 255
         if math.hypot(x - 70, y - 70) < 40:
             r, g, b = 250, 240, 40
+        if 190 <= x < 192:
+            r, g, b = 20, 20, 30
         if y >= 120:
             a = int(255 * x / (width - 1))
         row += bytes((r, g, b, a))

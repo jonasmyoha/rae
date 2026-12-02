@@ -34,5 +34,6 @@ Each image knows the bytes it takes on the GPU (`Gpu2dImage.gpuBytes`): `canvasI
 totals them, `canvasImageKeyGpuBytes(canvas:, key:)` gives one.
 
 checks/gpu2dCompressedImage: a 202 x 150 image as the PNG and as ASTC 6x6 on this Mac: a mean error
-of 1.1 a channel (0.4% of the values off by more than 32, where a block straddles a hard edge), 13,600
-bytes on the GPU for 121,200.
+of 0.64 a channel (no value off by more than 32, the largest 7 where a block straddles a hard edge),
+13,600 bytes on the GPU for 121,200. A shader that stretches the image over its whole-block texture
+(204 wide) gives 3.2 and 1.7% of the values off by more than 32, so the check fails it.

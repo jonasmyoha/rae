@@ -12,7 +12,18 @@
 // one quad: uImg[9] its drawn borders (left, top, right, bottom, in the quad's own units), uImg[10]
 // the source's (as fractions of the image); all 0 for any other image, which maps as before.
 @group(0) @binding(0) var<uniform> uXform: array<vec4<f32>, 2>;
-@group(0) @binding(1) var<uniform> uImg: array<vec4<f32>, 11>;
+// uImg[11]: the share of its texture the image fills (xy) and the mask's (zw), 1, 1 unless the
+// texture is larger than the image (a compressed one, whole blocks)
+@group(0) @binding(1) var<uniform> uImg: array<vec4<f32>, 12>;
+// `uv` (0..1 of the image) in a texture of which the image fills `share` from its top-left (a
+// compressed image's texture is whole blocks): kept between the image's edge texels' centers, so
+// filtering never reaches the padding, as the clamp sampler keeps an unpadded texture to its edge
+fn cornerUv(uv: vec2<f32>, share: vec2<f32>, size: vec2<f32>) -> vec2<f32> {
+  if (share.x >= 1.0 && share.y >= 1.0) { return uv; }
+  let edge = vec2<f32>(0.5) / size;
+  return clamp(uv * share, edge, share - edge);
+}
+
 // The clip in its node's own frame (Gpu2dCanvasClip): the design offset from its origin
 // taken into the frame by the 2x2, then the rounded box there, so a turned or scaled
 // node's corners stay round and the smoothing (fwidth in that frame) is about a pixel
@@ -111,7 +122,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
   let isSlice = drawn.x + drawn.y + drawn.z + drawn.w > 0.0;
   uv = select(uv, uImg[3].xy + sliced * uImg[3].zw, isSlice);
   if (uImg[2].z > 0.5) { uv = fract(uv); }
-  var texel = textureSample(tex, samp, uv);
+  var texel = textureSample(tex, samp, cornerUv(uv, uImg[11].xy, vec2<f32>(textureDimensions(tex))));
   if (uImg[5].z != 0.0 || uImg[5].w != 0.0) {
     texel = vec4<f32>(imageColor(texel.rgb, uImg[5].z, 1.0 + uImg[5].w), texel.a);
   }
@@ -123,7 +134,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
   }
   // sampled in uniform control flow (as fwidth below), used only with a mask
   let maskUv = (in.posD - uImg[8].xy) / max(uImg[8].zw, vec2<f32>(0.0001, 0.0001));
-  let maskTexel = textureSample(maskTex, samp, clamp(maskUv, vec2<f32>(0.0), vec2<f32>(1.0)));
+  let maskTexel = textureSample(maskTex, samp, cornerUv(clamp(maskUv, vec2<f32>(0.0), vec2<f32>(1.0)), uImg[11].zw, vec2<f32>(textureDimensions(maskTex))));
   let tint = uImg[1];
   let half = uImg[0].zw * 0.5;
   let rad = uImg[2].x;

@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.223, 2026-12-03: compressed images drawn at their own size
+
+- 0.4.222 shipped without its shader half: `lib/gpu2d_image.wgsl` and `lib/gpu2d_flow.wgsl` ignored the share
+  of the texture the image fills, so an ASTC image (in the corner of a whole-block texture) was drawn stretched
+  over the padding, about 1% narrower. Both shaders now sample the image's corner (`cornerUv`, clamped half a
+  texel inside it), for the image, its mask and both flow frames. `checks/gpu2dCompressedImage` has a dark
+  stripe near the right edge and tighter limits, so it fails the stretched draw (mean error 3.2 against 0.64).
+
 ## 0.4.222, 2026-12-03: GPU-compressed images (ASTC)
 
 - `tools/compress-textures.sh` writes an `.astc` (ARM's astcenc, ASTC 6x6 by default: 0.44 bytes a pixel, a ninth

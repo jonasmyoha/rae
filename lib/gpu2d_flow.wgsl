@@ -7,7 +7,18 @@
 // mixed with A's weight (1 - t) m / ((1 - t) m + t (1 - m)), m the mask (0.5 without one): the
 // frames themselves at t = 0 and 1. Mode 1 crossfade: no warp, A's weight 1 - t. Mode 2 hold: A.
 @group(0) @binding(0) var<uniform> uXform: array<vec4<f32>, 2>;
-@group(0) @binding(1) var<uniform> uImg: array<vec4<f32>, 11>;
+// uImg[11]: the share of their textures frames A (xy) and B (zw) fill (a compressed frame's is
+// padded to whole blocks)
+@group(0) @binding(1) var<uniform> uImg: array<vec4<f32>, 12>;
+// `uv` (0..1 of the image) in a texture of which the image fills `share` from its top-left (a
+// compressed image's texture is whole blocks): kept between the image's edge texels' centers, so
+// filtering never reaches the padding, as the clamp sampler keeps an unpadded texture to its edge
+fn cornerUv(uv: vec2<f32>, share: vec2<f32>, size: vec2<f32>) -> vec2<f32> {
+  if (share.x >= 1.0 && share.y >= 1.0) { return uv; }
+  let edge = vec2<f32>(0.5) / size;
+  return clamp(uv * share, edge, share - edge);
+}
+
 // The clip in its node's own frame (Gpu2dCanvasClip): the design offset from its origin
 // taken into the frame by the 2x2, then the rounded box there, so a turned or scaled
 // node's corners stay round and the smoothing (fwidth in that frame) is about a pixel
@@ -79,8 +90,8 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
   let warped = mode < 0.5;
   let uvA = select(uv, uv - t * forward / size, warped);
   let uvB = select(uv, uv - (1.0 - t) * backward / size, warped);
-  let texelA = textureSample(frameA, samp, uvA);
-  let texelB = textureSample(frameB, samp, uvB);
+  let texelA = textureSample(frameA, samp, cornerUv(uvA, uImg[11].xy, vec2<f32>(textureDimensions(frameA))));
+  let texelB = textureSample(frameB, samp, cornerUv(uvB, uImg[11].zw, vec2<f32>(textureDimensions(frameB))));
   let maskTexel = textureSample(flowMask, samp, uv);
   let a = vec4<f32>(texelA.rgb * texelA.a, texelA.a);
   let b = vec4<f32>(texelB.rgb * texelB.a, texelB.a);
