@@ -136,6 +136,24 @@ missing), `RAE_ANDROID_API` (the oldest Android, default 28 = Android 9) and
   `backtrace()`, and a thread that calls into Java is renamed "Thread-N" there, so the runtime
   keeps the name Rae gave it (a `spawn thread`'s function, "rae spawn", "rae worker N").
 
+## The whole screen, and the safe area
+
+An app fills the whole screen, as on an iPhone (0.4.218). The window is fullscreen, so SDL keeps
+the status and navigation bars hidden (sticky immersive: a swipe from an edge shows them for a
+moment), and `RaeActivity` lets the app draw into the display cutout (the camera's hole or notch,
+`LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`). The safe area (`Gpu2d.safeTop` / `safeBottom` /
+`safeLeft` / `safeRight`, ui/safeAreaSystem) is the cutout and the system bars while they show:
+on an emulated tall cutout (Android 15, 1080 x 2400) top 126 px and 0 elsewhere. SDL's own safe
+area counted the gesture areas too (the back swipe's edges, 78 px a side there), which cover
+nothing, and before Android 11 it sent none; `RaeActivity`'s surface sends this one instead.
+
+`RAE_ANDROID_FULLSCREEN=0` (gen-android.sh) keeps the bars: the app then draws under them and the
+safe area covers them (top 136, bottom 63 there).
+
+A check run by adb can start the app with `--ez raeWake true` to turn the screen on and show it
+over the lock screen (an app opened by a person never does it). MIUI does not allow it unless the
+app may "show on the lock screen" in its settings.
+
 ## Links that open the app
 
 `RAE_APP_LINKS` (`https` hosts and paths: verified app links) and

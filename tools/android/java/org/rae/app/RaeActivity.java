@@ -11,10 +11,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
+import android.view.DisplayCutout;
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.os.Bundle;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
 
 public class RaeActivity extends SDLActivity {
   private static native void nativeOpenLink(String url);
@@ -23,7 +30,24 @@ public class RaeActivity extends SDLActivity {
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
+    // Launched with the extra raeWake (a check run by adb on a device that is asleep): the screen
+    // turns on and the app shows over the lock screen. Only when asked: an app opened by a person
+    // never does it.
+    if (Build.VERSION.SDK_INT >= 27 && getIntent() != null && getIntent().getBooleanExtra("raeWake", false)) {
+      setShowWhenLocked(true);
+      setTurnScreenOn(true);
+    }
+    // The whole screen, the display cutout too (SDL asks for it from Android 11 on only; the
+    // safe area keeps the UI clear of it)
+    Window window = getWindow();
+    if (Build.VERSION.SDK_INT >= 28 && window != null) {
+      WindowManager.LayoutParams attributes = window.getAttributes();
+      attributes.layoutInDisplayCutoutMode =
+          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+      window.setAttributes(attributes);
+    }
     super.onCreate(savedInstanceState);
+
     // A restored activity still holds the link it was opened with: that one
     // was handed over before.
     if (savedInstanceState == null) {
@@ -114,6 +138,56 @@ public class RaeActivity extends SDLActivity {
       nativeOpenLink(link.toString());
     } catch (UnsatisfiedLinkError error) {
       // SDLActivity could not load libmain.so and shows its own error message
+    }
+  }
+
+  // The safe area: the display cutout and the system bars while they show (none in immersive
+  // mode), as an iPhone's. SDL's own (Android 11 and later) also counts the gesture areas (the
+  // back swipe's edges, the home gesture's bottom), which cover nothing: 78 px off each side of a
+  // 1080 px screen; and before Android 11 it sends none. SDL's handling still runs first (it tracks
+  // the on-screen keyboard), then this one's insets replace its.
+  @Override
+  protected SDLSurface createSDLSurface(Context context) {
+    return new RaeSurface(context);
+  }
+
+  static class RaeSurface extends SDLSurface {
+    RaeSurface(Context context) {
+      super(context);
+    }
+
+    @Override
+    public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
+      WindowInsets answer = super.onApplyWindowInsets(view, insets);
+      if (Build.VERSION.SDK_INT < 28) {
+        return answer;
+      }
+      int left;
+      int right;
+      int top;
+      int bottom;
+      if (Build.VERSION.SDK_INT >= 30) {
+        android.graphics.Insets shown = insets.getInsets(
+            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        left = shown.left;
+        right = shown.right;
+        top = shown.top;
+        bottom = shown.bottom;
+      } else {
+        left = insets.getSystemWindowInsetLeft();
+        right = insets.getSystemWindowInsetRight();
+        top = insets.getSystemWindowInsetTop();
+        bottom = insets.getSystemWindowInsetBottom();
+        DisplayCutout cutout = insets.getDisplayCutout();
+        if (cutout != null) {
+          left = Math.max(left, cutout.getSafeInsetLeft());
+          right = Math.max(right, cutout.getSafeInsetRight());
+          top = Math.max(top, cutout.getSafeInsetTop());
+          bottom = Math.max(bottom, cutout.getSafeInsetBottom());
+        }
+      }
+      SDLActivity.onNativeInsetsChanged(left, right, top, bottom);
+      return answer;
     }
   }
 }

@@ -112,6 +112,13 @@ fi
 #    wgpu-native. Objects compile in parallel.
 cflags="-std=c11 -fPIC -O2 -w -ffp-contract=off -g -DRAE_HAS_SDL3 -DRAE_HAS_WEBGPU
   -I$runtime_dir -I$deps/sdl3/include -I$deps/wgpu/include"
+# The app fills the whole screen (0.4.218): the window is fullscreen, so SDL keeps the status and
+# navigation bars hidden (sticky immersive: a swipe shows them for a moment), and it draws into the
+# display cutout too; the safe area keeps the UI clear of the cutout. RAE_ANDROID_FULLSCREEN=0
+# keeps the bars (a window under them).
+if [ "${RAE_ANDROID_FULLSCREEN:-1}" = "0" ]; then
+  cflags="$cflags -DRAE_ANDROID_WINDOWED"
+fi
 sources="$gen/app.c $runtime_dir/rae_runtime.c $here/android_bootstrap.c $root/tools/device_log.c"
 if grep -q 'box3d/box3d.h' "$gen/app.c"; then
   . "$root/tools/box3d/pin"

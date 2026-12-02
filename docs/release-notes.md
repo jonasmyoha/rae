@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.218, 2026-12-02: an Android app fills the whole screen
+
+- An Android build fills the whole screen, as an iPhone build does: the window is fullscreen (SDL's sticky
+  immersive mode hides the status and navigation bars) and the app draws into the display cutout. The safe
+  area is the cutout and the system bars while they show, on every Android from 9: SDL's own counted the
+  gesture areas as well (78 px off each side of a 1080 px screen) and before Android 11 sent none.
+  `RAE_ANDROID_FULLSCREEN=0` keeps the bars. tools/android/README.md, "The whole screen, and the safe area".
+
 ## 0.4.217, 2026-12-02: the canvas's scissors in its target's pixels
 
 - A clip's scissor is computed in the pixels of the target the canvas draws into and kept inside it
