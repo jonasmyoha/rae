@@ -96,7 +96,9 @@ missing), `RAE_ANDROID_API` (the oldest Android, default 28 = Android 9) and
   2. sets the `raeEnv` variables;
   3. copies the APK's assets into the app's internal storage, once for each
      build of the APK (Rae reads files with `fopen`; an APK's assets are not
-     files);
+     files), and removes the files there that the new APK no longer has (since
+     0.4.216: a file one build had, such as a server address, used to stay in
+     the next; `checks/androidBundleUpdate/run.sh` checks it);
   4. changes into that folder.
 
   Then it runs the app, and it logs `@@RAE_APP_EXIT@@ code=N` when the app

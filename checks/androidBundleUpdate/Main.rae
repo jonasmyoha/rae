@@ -1,0 +1,17 @@
+# Hardware check of the files an Android app finds after an update
+# (tools/android/android_bootstrap.c
+# unpacks the APK's files into its bundle once per stamp). run.sh beside it builds this app with
+# assets/old.txt and runs it, then builds it without that file, installs it over the first and runs
+# it again: the second run must not find old.txt (before 0.4.216 it did: the unpack copied the new
+# files and removed none, so a server address one build had stayed in the next). This program only
+# says which of the two files it finds; on the Mac it finds what the folder has.
+import Sys
+
+func main() ret Int {
+  log(
+    "[bundle] keep.txt {Sys.exists(path: "assets/keep.txt")}, old.txt {Sys.exists(
+      path: "assets/old.txt"
+    )}"
+  )
+  ret 0
+}

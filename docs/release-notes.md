@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.216, 2026-12-02: an Android update removes the files the new APK no longer has
+
+- tools/android/android_bootstrap.c unpacks the APK's files into the app's bundle once per stamp, and now
+  also removes the files there the new list does not name (and the folders left empty). A file one build had,
+  such as game proto4's server address, stayed in the next build's bundle, so the app kept reading it until it
+  was uninstalled. checks/androidBundleUpdate/run.sh: an APK with a file, then one without it.
+
 ## 0.4.215, 2026-12-02: a load of many images no longer keeps their staging copies
 
 - The 2D canvas flushes its image uploads every 16 MB (Gpu2dCanvasImage `noteImageUpload`: an empty submit

@@ -16,7 +16,9 @@
  *      into the APK's assets/) are copied to the app's internal storage once
  *      per APK: Rae reads files with fopen, and an APK's assets are not files.
  *      raeAssets.txt lists them; its first line is the bundle's stamp, and a
- *      copy is skipped when the stamp matches the last one;
+ *      copy is skipped when the stamp matches the last one. A new stamp also
+ *      removes the files the new list does not name (a file an earlier APK
+ *      had, such as a server address, is gone with it);
  *   4. the working directory becomes that copy, so every relative read
  *      ("assets/...", "lib/...") resolves as at the repo root;
  * then the app's main runs, and its exit code is logged as
@@ -32,6 +34,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ftw.h>
 #include <sys/stat.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
@@ -116,8 +119,49 @@ static void rae_android_make_parents(const char* path) {
   }
 }
 
-/* Copy the APK's bundled files to <internal storage>/bundle; false when the
- * bundle could not be made */
+static int rae_android_compare_names(const void* a, const void* b) {
+  return strcmp(*(const char* const*)a, *(const char* const*)b);
+}
+
+/* The new list's files, sorted, and the bundle's folder, for the walk below (nftw takes no
+ * context) */
+static char** g_rae_android_listed = NULL;
+static size_t g_rae_android_listed_count = 0;
+static size_t g_rae_android_bundle_length = 0;
+static int g_rae_android_removed = 0;
+
+/* One entry of the bundle, children first: a file the list does not name is removed, and a
+ * folder that is left empty (rmdir fails on one that is not) */
+static int rae_android_prune_entry(const char* path, const struct stat* info, int kind, struct FTW* walk) {
+  (void)info;
+  (void)walk;
+  if (strlen(path) <= g_rae_android_bundle_length) return 0;
+  const char* name = path + g_rae_android_bundle_length + 1;
+  if (kind == FTW_DP) {
+    rmdir(path);
+    return 0;
+  }
+  if (strcmp(name, ".raeStamp") == 0) return 0;
+  if (bsearch(&name, g_rae_android_listed, g_rae_android_listed_count, sizeof(char*),
+              rae_android_compare_names)) return 0;
+  if (unlink(path) == 0) g_rae_android_removed++;
+  return 0;
+}
+
+/* Remove what is in `bundle` and not among the `count` files of `listed` */
+static int rae_android_prune(const char* bundle, char** listed, size_t count) {
+  qsort(listed, count, sizeof(char*), rae_android_compare_names);
+  g_rae_android_listed = listed;
+  g_rae_android_listed_count = count;
+  g_rae_android_bundle_length = strlen(bundle);
+  g_rae_android_removed = 0;
+  nftw(bundle, rae_android_prune_entry, 16, FTW_DEPTH | FTW_PHYS);
+  g_rae_android_listed = NULL;
+  return g_rae_android_removed;
+}
+
+/* Copy the APK's bundled files to <internal storage>/bundle, and remove the ones the APK no longer
+ * has; false when the bundle could not be made */
 static int rae_android_unpack(const char* bundle) {
   size_t listSize = 0;
   char* list = (char*)SDL_LoadFile("raeAssets.txt", &listSize);  /* from the APK's assets/ */
@@ -139,7 +183,20 @@ static int rae_android_unpack(const char* bundle) {
   }
   int copied = 0, failed = 0;
   Uint64 started = SDL_GetTicks();
+  size_t listedCap = 256, listedCount = 0;
+  char** listed = (char**)malloc(listedCap * sizeof(char*));
   for (char* file = strtok_r(NULL, "\n", &save); file; file = strtok_r(NULL, "\n", &save)) {
+    if (listed && listedCount == listedCap) {
+      listedCap *= 2;
+      char** grown = (char**)realloc(listed, listedCap * sizeof(char*));
+      if (!grown) {
+        free(listed);
+        listed = NULL;
+      } else {
+        listed = grown;
+      }
+    }
+    if (listed) listed[listedCount++] = file;
     size_t size = 0;
     void* data = SDL_LoadFile(file, &size);
     char target[1024];
@@ -153,9 +210,12 @@ static int rae_android_unpack(const char* bundle) {
     }
     SDL_free(data);
   }
+  /* only with the whole list in hand: a partial one would remove files the APK still has */
+  int removed = listed ? rae_android_prune(bundle, listed, listedCount) : 0;
+  free(listed);
   if (failed == 0 && stamp) SDL_SaveFile(stampPath, stamp, strlen(stamp) + 1);
-  printf("[android] unpacked %d files into %s in %llu ms (%d failed)\n", copied, bundle,
-         (unsigned long long)(SDL_GetTicks() - started), failed);
+  printf("[android] unpacked %d files into %s in %llu ms (%d failed, %d no longer in the APK removed)\n",
+         copied, bundle, (unsigned long long)(SDL_GetTicks() - started), failed, removed);
   SDL_free(list);
   return failed == 0;
 }
