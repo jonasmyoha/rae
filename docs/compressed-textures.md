@@ -78,9 +78,36 @@ checks/gpu2dCompressedMemory`, then launched with `devicectl device process laun
 | RGBA8 (the PNG, `RAE_COMPRESSED_TEXTURES=0`) | +44.5 MB | 1,167 KB | 975 KB |
 
 So a frame costs 5.5 times less as ASTC (the textures alone: 9 times). About 100-190 KB a frame
-is not the texture in either case. The first image the canvas draws costs about 89 MB once, the
-same either way (35.8 -> 125 MB; it is not the texture, a QUEUE.md task looks into it). The
+is not the texture in either case. The first image seemed to cost about 89 MB once, the same either
+way; that is the cost of drawing at all, not of the image (below). The
 screenshot (`RAE_GPU2D_SCREENSHOT=grid.png RAE_HEADLESS_FRAMES=100000`, written to the app's
 Documents) shows the 40 ASTC frames drawn right. The Mac's footprint tells less: there the same
 load costs 399 KB a compressed frame.
+
+## The first frame (iPhone 15 Pro, 2026-12-03)
+
+The check's `step:` lines follow the footprint through the first frames. An app's first frames cost
+about 117 MB however little they draw, and nearly all of it is the system's:
+
+| step | footprint | what it is |
+|---|---|---|
+| the window and the device made | 6 MB | |
+| the first GPU submission | +41 MB | the Metal driver's (an empty submission before any present does it too; not Metal resources: `MTLDevice.currentAllocatedSize` stays at 1 MB) |
+| the first frame (an empty one) | +16 MB | the first drawable (12.5 MB: 1179 x 2556 x 4) |
+| 0.5 s later, nothing running | +36 MB | the system's after the first present (not Metal resources either) |
+| the second frame | +12 MB | the second drawable |
+| the third frame | +12 MB | the third drawable, which the 120 Hz display link holds (`RAE_METAL_DISPLAY_LINK=0`: not made) |
+| the first image (pipeline, texture, draw) | +2 MB | Rae's |
+
+Tried and changing nothing: the surface without `CopyDst` (so `framebufferOnly`), an opaque
+layer, no display link (only the third drawable). The 41 + 36 MB is what any Metal app on this phone
+pays; the drawables are the screen's size.
+
+The canvas no longer makes its offscreen target (a whole screen, 12.5 MB here) for a frame drawn
+straight into the drawable (since 0.4.225): `canvasSyncFrameSize` takes the frame's size from the
+surface, and the texture is made the first time a frame cannot go direct (a screenshot, a backdrop
+blur or a region read without a bindable drawable, a frame that loads its target, a resize, the 3D
+renderer's own passes). On the iPhone the unused texture's pages were never committed, so the
+footprint is the same (Metal's allocated size is 12.5 MB lower); on Vulkan (Android) a texture's
+memory is committed when it is made, so there it saves a screen.
 

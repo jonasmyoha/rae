@@ -560,8 +560,12 @@ func retireOffscreen(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
   canvas.offscreenHeight = 0
 }
 
-# True when the surface is configured and the target matches its size.
-func canvasEnsureOffscreen(canvas: mod Gpu2dCanvas) ret Bool {
+# The frame's size from the configured surface (canvas.offscreenWidth / offscreenHeight), without
+# making the offscreen texture; one of another size is let go. False when no surface is configured.
+# The 2D frame starts with this: a frame drawn straight into the drawable needs no offscreen
+# texture,
+# which is a whole screen of GPU memory (12.5 MB on an iPhone 15 Pro, docs/gpu2d-quality.md).
+func canvasSyncFrameSize(canvas: mod Gpu2dCanvas) ret Bool {
   var ready: Int = 0
   var width: Int = 0
   var height: Int = 0
@@ -575,10 +579,25 @@ func canvasEnsureOffscreen(canvas: mod Gpu2dCanvas) ret Bool {
   }
   ensureBoxResources(canvas: canvas)
   if let resources: mod GpuResources = canvas.gpuResources {
-    if width is canvas.offscreenWidth and height is canvas.offscreenHeight and isValidTextureView(
-      resources: resources
-      id: canvas.offscreenView
-    ) {
+    if width is not canvas.offscreenWidth or height is not canvas.offscreenHeight {
+      retireOffscreen(canvas: canvas, resources: resources)
+      canvas.offscreenWidth = width
+      canvas.offscreenHeight = height
+    }
+  }
+  ret true
+}
+
+# True when the surface is configured and the offscreen texture is there at its size (made now if
+# it was not).
+func canvasEnsureOffscreen(canvas: mod Gpu2dCanvas) ret Bool {
+  if not canvasSyncFrameSize(canvas: canvas) {
+    ret false
+  }
+  let width: Int = canvas.offscreenWidth
+  let height: Int = canvas.offscreenHeight
+  if let resources: mod GpuResources = canvas.gpuResources {
+    if isValidTextureView(resources: resources, id: canvas.offscreenView) {
       ret true
     }
     retireOffscreen(canvas: canvas, resources: resources)
@@ -615,11 +634,14 @@ func canvasEnsureOffscreen(canvas: mod Gpu2dCanvas) ret Bool {
 # the offscreen. The first call of a frame chooses.
 func canvasFrameTargetView(canvas: mod Gpu2dCanvas) unsafe ret Ptr {
   unsafe {
-    if not canvasEnsureOffscreen(canvas: canvas) {
+    if not canvasSyncFrameSize(canvas: canvas) {
       ret webgpuNull()
     }
     if canvasChooseTarget(canvas: canvas, loads: false) {
       ret canvas.frameTarget.drawableView
+    }
+    if not canvasEnsureOffscreen(canvas: canvas) {
+      ret webgpuNull()
     }
     if let resources: view GpuResources = canvas.gpuResources {
       ret refHandle(resources: resources, ref: textureViewRef(id: canvas.offscreenView))
@@ -634,6 +656,8 @@ func canvasFrameTargetRef(canvas: mod Gpu2dCanvas, loads: view Bool) ret Resourc
   if canvasChooseTarget(canvas: canvas, loads: loads) {
     ret frameTargetRef(target: canvas.frameTarget)
   }
+  # not drawn straight into the drawable: the offscreen texture, made when first needed
+  let made: Bool = canvasEnsureOffscreen(canvas: canvas)
   ret textureViewRef(id: canvas.offscreenView)
 }
 

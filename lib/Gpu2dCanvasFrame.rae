@@ -43,8 +43,9 @@ func canvasFrameBegin(canvas: mod Gpu2dCanvas) {
   canvasClearStage(canvas: canvas)
 }
 
-# Open the frame: a manager recording and a pass over the canvas's offscreen
-# target (rebuilt to the surface size, #920) held open for the flushes.
+# Open the frame: a manager recording and a pass over the frame's target held open for the flushes:
+# the window's drawable when the frame is drawn straight into it, else the canvas's offscreen target
+# (rebuilt to the surface size, #920; made only for such a frame).
 func canvasOpenFrame(
   canvas: mod Gpu2dCanvas
   clear: copy Bool
@@ -53,7 +54,7 @@ func canvasOpenFrame(
   b: copy Float
   a: copy Float
 ) {
-  if not canvasEnsureOffscreen(canvas: canvas) {
+  if not canvasSyncFrameSize(canvas: canvas) {
     ret
   }
   backdropSignOpen(

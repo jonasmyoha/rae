@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.225, 2026-12-03: no offscreen target for frames drawn straight into the drawable
+
+- The 2D canvas made its offscreen target (a texture of the whole screen) on its first frame even
+  when every frame is drawn straight into the window's drawable. It is now made the first time a
+  frame cannot go direct (a screenshot, a backdrop blur or region read that needs it, a frame that
+  loads its target, a resize, the 3D renderer's passes). `canvasSyncFrameSize` is the size-only
+  step. On an iPhone 15 Pro Metal's allocated memory is 12.5 MB lower; the footprint is the same
+  (iOS never committed the unused texture); on Vulkan the texture's memory is committed when made.
+- docs/compressed-textures.md "The first frame": where an app's first ~117 MB on an iPhone go (the
+  Metal driver's 41 MB at the first submission, 36 MB the system adds after the first present, a
+  drawable per frame in flight); `checks/gpu2dCompressedMemory` logs it step by step.
+
 ## 0.4.224, 2026-12-03: ETC2-compressed images
 
 - `tools/compress-textures.sh --formats astc,etc2` also writes `art.ktx2` beside each PNG: ETC2 RGBA8

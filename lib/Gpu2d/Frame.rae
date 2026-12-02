@@ -62,13 +62,24 @@ func nativeG2dPresent(
   height: Int
 ) mainThread unsafe extern("rae_g2d_present")
 
+func nativeWgpuReportPeriodic() mainThread unsafe extern("rae_wgpu_report_periodic")
+
 func g2dPresent(canvas: mod Gpu2dCanvas) {
   unsafe {
     let texture: Ptr = canvasOffscreenTexture(canvas: canvas)
-    if texture is webgpuNull() {
+    if texture is not webgpuNull() {
+      nativeG2dPresent(
+        texture: texture
+        width: canvas.offscreenWidth
+        height: canvas.offscreenHeight
+      )
+    } else if canvas.frameTarget.direct {
+      # what rae_g2d_present does first: RAE_WGPU_REPORT's line every 120 frames
+      nativeWgpuReportPeriodic()
+    } else {
       ret
     }
-    nativeG2dPresent(texture: texture, width: canvas.offscreenWidth, height: canvas.offscreenHeight)
+    # a frame drawn straight into the drawable has no offscreen texture
     presentCanvasToSurface(canvas: canvas)  # the drawable last (render-perf-11)
   }
 }
