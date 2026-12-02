@@ -58,13 +58,23 @@ func registerImageTexture(
   texture: view TextureId
   width: copy Int
   height: copy Int
+  textureWidth: copy Int = 0
+  textureHeight: copy Int = 0
+  gpuBytes: copy Int = 0
 ) ret Int {
   if let textureView: TextureViewId = createTextureView(resources: resources, texture: texture) {
+    var bytes: Int = gpuBytes
+    if bytes <= 0 {
+      bytes = width * height * 4
+    }
     let image: Gpu2dImage = {
       texture: texture
       textureView: textureView
       width: width
       height: height
+      textureWidth: textureWidth
+      textureHeight: textureHeight
+      gpuBytes: bytes
     }
     if canvas.imagesFree.length > 0 {
       let handle: Int = canvas.imagesFree.pop()
@@ -123,8 +133,19 @@ func noteImageUpload(canvas: mod Gpu2dCanvas, bytes: view Int) {
 
 # Decode an image file (C, stb_image) and upload it as an RGBA8 texture.
 # Returns the 1-based handle, 0 on failure (the caller renders its placeholder).
-func canvasLoadImage(canvas: mod Gpu2dCanvas, path: copy String) ret Int {
+func canvasLoadImage(
+  canvas: mod Gpu2dCanvas
+  path: copy String
+  compressed: copy Bool = true
+) ret Int {
   ensureBoxResources(canvas: canvas)
+  # the GPU-compressed form beside the PNG, where the device takes it (Compressed.rae)
+  if compressed {
+    let packed: Int = canvasLoadCompressedSibling(canvas: canvas, path: path)
+    if packed > 0 {
+      ret packed
+    }
+  }
   var handle: Int = 0
   if let resources: mod GpuResources = canvas.gpuResources {
     unsafe {
@@ -367,8 +388,13 @@ func canvasImageHandleForKey(canvas: view Gpu2dCanvas, key: view String) ret Int
 }
 
 # Decode + upload `path` and register it under `key` (handle, 0 on failure).
-func canvasLoadImageKey(canvas: mod Gpu2dCanvas, key: copy String, path: copy String) ret Int {
-  let handle: Int = canvasLoadImage(canvas: canvas, path: path)
+func canvasLoadImageKey(
+  canvas: mod Gpu2dCanvas
+  key: copy String
+  path: copy String
+  compressed: copy Bool = true
+) ret Int {
+  let handle: Int = canvasLoadImage(canvas: canvas, path: path, compressed: compressed)
   canvasRegisterImageKey(canvas: canvas, key: key, handle: handle)
   ret handle
 }

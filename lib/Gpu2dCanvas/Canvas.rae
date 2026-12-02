@@ -164,6 +164,12 @@ type Gpu2dImage {
   textureView: TextureViewId
   width: Int
   height: Int
+  # the texture's own size when it is larger than the image (a compressed image's, made of whole
+  # blocks: Gpu2dCanvasImage Compressed.rae; the image is its top-left corner), 0 when the same
+  textureWidth: Int = 0
+  textureHeight: Int = 0
+  # the bytes the texture takes on the GPU (4 a pixel for RGBA8, less compressed); 0: not counted
+  gpuBytes: Int = 0
 }
 
 type Gpu2dCanvas {
@@ -328,6 +334,11 @@ const canvasManagerCapacity: Int = 16384
 # rect, tint, params, uv, clip rect, clip params (#1003), the clip's frame, saturation and mask, the
 # mask's rect, a nine-slice's drawn and source borders — see gpu2d_image.wgsl.
 const imageUniformFloats: Int = 44
+
+# The uniform as the shaders read it: the queued floats and, added when the draw is recorded, the
+# share of its texture an image fills (uImg[11]: the image's and the mask's, a flow draw's frames A
+# and B; 1, 1 unless its texture is larger, as a compressed image's is)
+const imageUniformBufferFloats: Int = 48
 
 # One box primitive = 6 x vec4 (std430): rect, radius, fill, border, params, grad.
 const boxPrimFloats: Int = 24

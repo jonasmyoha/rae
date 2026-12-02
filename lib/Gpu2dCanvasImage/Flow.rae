@@ -320,17 +320,20 @@ func flowDrawCommand(
       )
     )
   }
+  let draw: FlowDraw = canvas.flowDraws.copyAtDefault(index: flow)
+  # uImg[11]: the share of their textures frames A and B fill (a compressed frame's is padded)
+  addImageShare(canvas: canvas, handle: handle)
+  addImageShare(canvas: canvas, handle: draw.next)
   unsafe {
     if not writeBufferFromPtr(
       resources: resources
       id: uniform
       data: canvas.imageScratch.data
-      size: imageUniformFloats * 4
+      size: imageUniformBufferFloats * 4
     ) {
       ret
     }
   }
-  let draw: FlowDraw = canvas.flowDraws.copyAtDefault(index: flow)
   var frameView: TextureViewId = noTextureViewId()
   if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
     frameView = image.textureView

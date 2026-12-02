@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.222, 2026-12-03: GPU-compressed images (ASTC)
+
+- `tools/compress-textures.sh` writes an `.astc` (ARM's astcenc, ASTC 6x6 by default: 0.44 bytes a pixel, a ninth
+  of RGBA8) beside each PNG at build time, and the 2D canvas loads it instead of the PNG where the device takes
+  ASTC (Apple A8 on, Apple Silicon Macs, most Android Vulkan GPUs; the device now asks for
+  `texture-compression-astc` and `-etc2` where the adapter has them). A compressed texture is whole blocks, so the
+  image and flow-frame draws sample its corner. Each image knows its GPU bytes (`canvasImagesGpuBytes`).
+  docs/compressed-textures.md, checks/gpu2dCompressedImage. ETC2 is not done yet.
+
 ## 0.4.221, 2026-12-03: frame animations blended along precomputed flow
 
 - A frame sequence authored at a low rate shows smoothly at the screen's rate: between two frames, the first

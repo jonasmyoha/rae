@@ -585,6 +585,50 @@ func writeTextureFromPtr(
   ret true
 }
 
+# Uploads a block-compressed texture's blocks (ASTC, ETC2): `blocksAcross` x `blocksDown` blocks of
+# `blockBytes` each, row by row, filling the whole texture (whose size is whole blocks). False when
+# the texture is not CopyDst or there is no data.
+func writeTextureBlocks(
+  resources: view GpuResources
+  texture: view TextureId
+  data: copy Ptr
+  blocksAcross: view Int
+  blocksDown: view Int
+  blockBytes: view Int
+) unsafe ret Bool {
+  if isValidTexture(resources: resources, id: texture) is false or blocksAcross < 1 or blocksDown < 1 {
+    ret false
+  }
+  unsafe {
+    if data is webgpuNull() {
+      ret false
+    }
+    let handle: Ptr = slotHandle(table: resources.textures, slot: texture.slot)
+    if hasUsageFlag(usage: wgpuTextureGetUsage(texture: handle), flag: WGPUTextureUsage_CopyDst) is false {
+      ret false
+    }
+    let destination: WGPUTexelCopyTextureInfo = { texture: handle, aspect: WGPUTextureAspect_All }
+    let layout: WGPUTexelCopyBufferLayout = {
+      bytesPerRow: (blocksAcross * blockBytes) as UInt32
+      rowsPerImage: blocksDown as UInt32
+    }
+    let extent: WGPUExtent3D = {
+      width: textureWidth(resources: resources, id: texture) as UInt32
+      height: textureHeight(resources: resources, id: texture) as UInt32
+      depthOrArrayLayers: 1
+    }
+    wgpuQueueWriteTexture(
+      queue: webgpuQueue()
+      destination: destination
+      data: data
+      dataSize: (blocksAcross * blocksDown * blockBytes) as UInt64
+      dataLayout: layout
+      writeSize: extent
+    )
+  }
+  ret true
+}
+
 # The same from a Rae byte list (procedural RGBA pixels); the list is only
 # borrowed for the call, the queue copies it.
 func writeTexture(

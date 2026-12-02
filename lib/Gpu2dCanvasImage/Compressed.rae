@@ -1,0 +1,194 @@
+# Gpu2dCanvasImage Compressed.rae — GPU-compressed images (docs/compressed-textures.md): an image
+# whose `.astc` file (written at build time by tools/compress-textures.sh, ARM's astcenc) sits
+# beside
+# its PNG is uploaded as an ASTC texture where the device takes ASTC (Apple A8 and later, Apple
+# Silicon Macs, most Android Vulkan GPUs; gpu/DeviceFeatures deviceHasAstc): 6x6 blocks are 16 bytes
+# for 36 pixels, 0.44 bytes a pixel, a ninth of RGBA8's 4. Elsewhere, and under the image size cap,
+# the PNG. A compressed texture is whole blocks, so a 350 px wide image has a 354 px texture; the
+# draws sample its top-left corner (uImg[11], the share).
+import String
+import Sys
+open webgpu/Webgpu
+open webgpu/WebgpuEnums
+open webgpu/Context
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuRenderTransfer
+open gpu/DeviceFeatures
+open Gpu2dCanvas
+
+# The .astc header's magic number (its first four bytes, little-endian)
+const astcMagic: Int = 1554098963
+
+# The texture format of ASTC blocks of `blockWidth` x `blockHeight`, 0 for a size WebGPU has not
+func astcFormat(blockWidth: view Int, blockHeight: view Int) ret Int32 {
+  let sizes: List(Int) = {
+    44
+    54
+    55
+    65
+    66
+    85
+    86
+    88
+    105
+    106
+    108
+    1010
+    1210
+    1212
+  }
+  let key: Int = blockWidth * 10 + blockHeight
+  var at: Int = -1
+  loop var i: Int = 0, i < sizes.length, ++i {
+    var size: Int = sizes.copyAtDefault(index: i)
+    if size >= 1000 {
+      # 1010: 10x10, 1210: 12x10, 1212: 12x12
+      size = (size / 100) * 10 + size % 100
+    }
+    if size is key {
+      at = i
+    }
+  }
+  if at < 0 {
+    ret 0
+  }
+  ret WGPUTextureFormat_ASTC4x4Unorm + (at * 2) as Int32
+}
+
+func littleEndian(bytes: view List(Int), at: view Int, count: view Int) ret Int {
+  var value: Int = 0
+  loop var i: Int = count - 1, i >= 0, --i {
+    value = value * 256 + bytes.copyAtFallback(index: at + i, fallback: 0)
+  }
+  ret value
+}
+
+# An .astc file (astcenc's: a 16-byte header, then the blocks row by row) as an image; its handle,
+# 0 when it is no 2D ASTC file of a block size WebGPU has, or the device does not take ASTC
+func canvasLoadCompressedImage(canvas: mod Gpu2dCanvas, path: copy String) ret Int {
+  if not deviceHasAstc() {
+    ret 0
+  }
+  let bytes: List(Int) = Sys.readFileBytes(path: path)
+  if bytes.length < 16 or littleEndian(bytes: bytes, at: 0, count: 4) is not astcMagic {
+    ret 0
+  }
+  let blockWidth: Int = bytes.copyAtFallback(index: 4, fallback: 0)
+  let blockHeight: Int = bytes.copyAtFallback(index: 5, fallback: 0)
+  let blockDepth: Int = bytes.copyAtFallback(index: 6, fallback: 0)
+  let width: Int = littleEndian(bytes: bytes, at: 7, count: 3)
+  let height: Int = littleEndian(bytes: bytes, at: 10, count: 3)
+  let depth: Int = littleEndian(bytes: bytes, at: 13, count: 3)
+  let format: Int32 = astcFormat(blockWidth: blockWidth, blockHeight: blockHeight)
+  if format is 0 or blockDepth is not 1 or depth is not 1 or width < 1 or height < 1 {
+    log("[gpu2d] {path}: not a 2D ASTC file of a block size WebGPU has")
+    ret 0
+  }
+  let blocksAcross: Int = (width + blockWidth - 1) / blockWidth
+  let blocksDown: Int = (height + blockHeight - 1) / blockHeight
+  let blockCount: Int = blocksAcross * blocksDown
+  if bytes.length < 16 + blockCount * 16 {
+    log("[gpu2d] {path}: the ASTC file is cut short")
+    ret 0
+  }
+  var blocks: List(UInt8) = List.create(UInt8, cap: blockCount * 16)
+  loop var i: Int = 16, i < 16 + blockCount * 16, ++i {
+    blocks.add(value: bytes.copyAtFallback(index: i, fallback: 0) as UInt8)
+  }
+  ensureBoxResources(canvas: canvas)
+  var handle: Int = 0
+  if let resources: mod GpuResources = canvas.gpuResources {
+    let textureWidth: Int = blocksAcross * blockWidth
+    let textureHeight: Int = blocksDown * blockHeight
+    if let texture: TextureId = createTexture(
+      resources: resources
+      width: textureWidth
+      height: textureHeight
+      format: format
+      usage: WGPUTextureUsage_TextureBinding + WGPUTextureUsage_CopyDst
+    ) {
+      var written: Bool = false
+      unsafe {
+        written = writeTextureBlocks(
+          resources: resources
+          texture: texture
+          data: blocks.data
+          blocksAcross: blocksAcross
+          blocksDown: blocksDown
+          blockBytes: 16
+        )
+      }
+      if not written {
+        retireTexture(resources: resources, id: texture)
+        ret 0
+      }
+      var paddedWidth: Int = 0
+      var paddedHeight: Int = 0
+      if textureWidth is not width or textureHeight is not height {
+        paddedWidth = textureWidth
+        paddedHeight = textureHeight
+      }
+      handle = registerImageTexture(
+        canvas: canvas
+        resources: resources
+        texture: texture
+        width: width
+        height: height
+        textureWidth: paddedWidth
+        textureHeight: paddedHeight
+        gpuBytes: blockCount * 16
+      )
+      noteImageUpload(canvas: canvas, bytes: blockCount * 16)
+    }
+  }
+  ret handle
+}
+
+# The compressed file beside an image's path (`art.png` -> `art.astc`) as the image, where there is
+# one, the device takes it and the image size cap would not make the image smaller; 0 otherwise
+func canvasLoadCompressedSibling(canvas: mod Gpu2dCanvas, path: view String) ret Int {
+  var dot: Int = 0
+  if let at: Int = path.lastIndexOf(sub: ".") {
+    dot = at
+  }
+  if dot <= 0 {
+    ret 0
+  }
+  let sibling: String = "{path.sub(start: 0, len: dot)}.astc"
+  if not Sys.exists(path: sibling) or not deviceHasAstc() {
+    ret 0
+  }
+  if canvas.imageCapThreshold > 0 and canvas.imageCapTarget > 0 {
+    # the header says the size; a capped image is made small from its PNG instead
+    let bytes: List(Int) = Sys.readFileBytes(path: sibling)
+    let width: Int = littleEndian(bytes: bytes, at: 7, count: 3)
+    let height: Int = littleEndian(bytes: bytes, at: 10, count: 3)
+    if canvasImageCapped(canvas: canvas, width: width, height: height) {
+      ret 0
+    }
+  }
+  ret canvasLoadCompressedImage(canvas: canvas, path: sibling)
+}
+
+# The bytes the canvas's images take on the GPU (each as uploaded: 4 a pixel for RGBA8, its blocks'
+# bytes compressed), the images let go of not counted
+func canvasImagesGpuBytes(canvas: view Gpu2dCanvas) ret Int {
+  var total: Int = 0
+  loop var i: Int = 0, i < canvas.images.length, ++i {
+    if canvasImageLive(canvas: canvas, handle: i + 1) {
+      total = total + canvas.images.copyAtDefault(index: i).gpuBytes
+    }
+  }
+  ret total
+}
+
+# The bytes the image under `key` takes on the GPU, 0 for none
+func canvasImageKeyGpuBytes(canvas: view Gpu2dCanvas, key: view String) ret Int {
+  let handle: Int = canvasImageHandleForKey(canvas: canvas, key: key)
+  if handle <= 0 {
+    ret 0
+  }
+  ret canvas.images.copyAtDefault(index: handle - 1).gpuBytes
+}

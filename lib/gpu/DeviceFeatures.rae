@@ -6,7 +6,9 @@
 # - timestamp-query: per-pass GPU timing (#528; else none);
 # - shader-f16: 16-bit floats in the renderer's shaders (render-perf-12; else
 #   the same shaders with `half` = f32). RAE_SHADER_F16=0 leaves it out, for
-#   comparisons.
+#   comparisons;
+# - texture-compression-astc / -etc2: GPU-compressed images (Gpu2dCanvasImage
+#   Compressed.rae; else the PNG). RAE_COMPRESSED_TEXTURES=0 leaves them out.
 # Gpu2d.initWindow calls chooseDeviceFeatures before the device exists.
 import Sys
 open webgpu/Webgpu
@@ -31,6 +33,10 @@ func chooseDeviceFeatures() {
     if Sys.getEnv(name: "RAE_SHADER_F16") is not "0" {
       wanted.add(value: WGPUFeatureName_ShaderF16)
     }
+    if Sys.getEnv(name: "RAE_COMPRESSED_TEXTURES") is not "0" {
+      wanted.add(value: WGPUFeatureName_TextureCompressionASTC)
+      wanted.add(value: WGPUFeatureName_TextureCompressionETC2)
+    }
     var features: List(Int32) = List.create(Int32, cap: 3)
     loop let feature: Int32 in wanted {
       if wgpuAdapterHasFeature(adapter: adapter, feature: feature) is not 0 {
@@ -50,5 +56,16 @@ func deviceHasShaderF16() ret Bool {
       ret false
     }
     ret wgpuDeviceHasFeature(device: device, feature: WGPUFeatureName_ShaderF16) is not 0
+  }
+}
+
+# The device takes ASTC-compressed textures (Gpu2dCanvasImage Compressed.rae)
+func deviceHasAstc() ret Bool {
+  unsafe {
+    let device: Ptr = webgpuDevice()
+    if device is webgpuNull() {
+      ret false
+    }
+    ret wgpuDeviceHasFeature(device: device, feature: WGPUFeatureName_TextureCompressionASTC) is not 0
   }
 }

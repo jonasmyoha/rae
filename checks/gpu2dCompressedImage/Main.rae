@@ -1,0 +1,231 @@
+# Hardware check of GPU-compressed images (Gpu2dCanvasImage Compressed.rae,
+# docs/compressed-textures.md): art.png (202 x 150, gradients, a hard-edged disc, an alpha ramp;
+# makeArt.py) and art.astc beside it (tools/compress-textures.sh: ASTC 6x6). Loaded as the PNG
+# (compressed: false) and as the .astc where the device takes ASTC, both drawn at their size into a
+# cached layer and read back: the compressed one within a small color error of the PNG (alpha too:
+# a mean under 3 a channel, under 1% of the values off by more than 32, the hard edge's blocks),
+# its texture whole blocks (204 x 150) with the image its corner, and it takes its blocks' bytes on
+# the GPU (34 x 25 blocks of 16: 13,600, the PNG's 121,200). Exit code 0 = passed; a device without
+# ASTC says so and passes with the PNG.
+import Gpu2d
+import Math
+import Sys
+open webgpu/Context
+open webgpu/WebgpuEnums
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuReadback
+open gpu/GpuRenderTransfer
+open gpu/DeviceFeatures
+open Gpu2dCanvas
+open Gpu2dCanvasCache
+open Gpu2dCanvasImage
+
+const slotSide: Int = 256
+
+const artWidth: Int = 202
+
+const artHeight: Int = 150
+
+const checkWaitTries: Int = 1000
+
+const glyphFloats: Int = 20
+
+func checkWaitForGpu() {
+  unsafe {
+    webgpuPoll(wait: 1)
+  }
+}
+
+# A pixel box: the first and last row and column whose alpha is at least half
+func byteAt(bytes: view List(UInt8), index: view Int) ret Int {
+  if let value: UInt8 = bytes.copyAt(index: index) {
+    ret value as Int
+  }
+  ret -1
+}
+
+func readTexture(
+  resources: mod GpuResources
+  texture: view TextureId
+  rowBytes: view Int
+  height: view Int
+) ret opt List(UInt8) {
+  let size: Int = rowBytes * height
+  if let buffer: BufferId = createBuffer(
+    resources: resources
+    size: size
+    usage: WGPUBufferUsage_MapRead + WGPUBufferUsage_CopyDst
+  ) {
+    if var recording: Recording = beginRecording(resources: resources) {
+      if not recordCopyTextureToBuffer(
+        recording: recording
+        resources: resources
+        texture: texture
+        buffer: buffer
+        bytesPerRow: rowBytes
+      ) {
+        log("FAIL: texture copy refused")
+        ret none
+      }
+      if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+        var status: Int = 0
+        loop var tries: Int = 0, status is 0 and tries < checkWaitTries, ++tries {
+          status = pollSubmission(resources: resources, id: submission)
+          if status is 0 {
+            checkWaitForGpu()
+          }
+        }
+        retireSubmission(resources: resources, id: submission)
+        if let read: ReadbackId = startReadback(resources: resources, buffer: buffer, size: size) {
+          var done: Int = 0
+          loop var tries: Int = 0, done is 0 and tries < checkWaitTries, ++tries {
+            done = pollReadback(resources: resources, id: read)
+            if done is 0 {
+              checkWaitForGpu()
+            }
+          }
+          var bytes: List(UInt8) = List.create(UInt8, cap: size)
+          loop var i: Int = 0, i < size, ++i {
+            bytes.add(value: 0)
+          }
+          let copied: Bool = copyReadback(resources: resources, id: read, destination: bytes)
+          retireReadback(resources: resources, id: read)
+          let retired: Bool = retireBuffer(resources: resources, id: buffer)
+          if copied {
+            ret bytes
+          }
+        }
+      }
+    }
+  }
+  log("FAIL: readback")
+  ret none
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 400, height: 300, title: "Compressed image check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let path: String = "checks/gpu2dCompressedImage/art.png"
+  let plain: Int = canvasLoadImageKey(
+    canvas: canvas
+    key: "plain"
+    path: path
+    compressed: false
+  )
+  let packed: Int = canvasLoadImageKey(canvas: canvas, key: "packed", path: path)
+  let astc: Bool = deviceHasAstc()
+  log("the device takes ASTC: {astc}")
+  log(
+    "GPU bytes: the PNG {canvasImageKeyGpuBytes(canvas: canvas, key: "plain")}, the loaded one {canvasImageKeyGpuBytes(
+      canvas: canvas
+      key: "packed"
+    )}"
+  )
+  var slots: List(Int) = { -1, -1 }
+  let keys: List(String) = { "plain", "packed" }
+  loop var frame: Int = 0, frame < 3 and not Gpu2d.pollClose(), ++frame {
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+    )
+    loop var i: Int = 0, i < 2, ++i {
+      let slot: Int = canvasCacheBegin(
+        canvas: canvas
+        key: 40 + i
+        width: slotSide
+        height: slotSide
+      )
+      slots.set(index: i, value: slot)
+      Gpu2d.drawImageKey(
+        canvas: canvas
+        key: keys.copyAtDefault(index: i)
+        x: 0.0
+        y: 0.0
+        w: artWidth.toFloat()
+        h: artHeight.toFloat()
+        radius: 0.0
+        tint: 0xFFFFFFFF
+      )
+      canvasCacheEnd(canvas: canvas)
+    }
+    Gpu2d.endFrame(canvas: canvas)
+  }
+  var passed: Bool = plain > 0 and packed > 0
+  if passed and astc {
+    let image: Gpu2dImage = canvas.images.copyAtDefault(index: packed - 1)
+    log(
+      "the compressed texture {image.textureWidth} x {image.textureHeight} for the {image.width} x {image.height} image"
+    )
+    passed = image.gpuBytes is 13600 and image.textureWidth is 204 and image.width is artWidth
+  }
+  if let resources: mod GpuResources = canvas.gpuResources {
+    var pictures: List(List(UInt8)) = {}
+    loop var i: Int = 0, i < 2 and passed, ++i {
+      if let bytes: List(UInt8) = readTexture(
+        resources: resources
+        texture: canvasCacheTexture(canvas: canvas, slot: slots.copyAtDefault(index: i))
+        rowBytes: slotSide * 4
+        height: slotSide
+      ) {
+        pictures.add(value: bytes)
+      } else {
+        passed = false
+      }
+    }
+    if passed {
+      var total: Int = 0
+      var largest: Int = 0
+      var big: Int = 0
+      var count: Int = 0
+      if let first: view List(UInt8) = pictures.viewAt(index: 0) {
+        if let second: view List(UInt8) = pictures.viewAt(index: 1) {
+          loop var y: Int = 0, y < artHeight, ++y {
+            loop var x: Int = 0, x < artWidth, ++x {
+              loop var channel: Int = 0, channel < 4, ++channel {
+                let at: Int = (y * slotSide + x) * 4 + channel
+                let error: Int = Math.abs(
+                  value: byteAt(bytes: first, index: at) - byteAt(bytes: second, index: at)
+                )
+                total = total + error
+                largest = Math.max(a: largest, b: error)
+                if error > 32 {
+                  big = big + 1
+                }
+                count = count + 1
+              }
+            }
+          }
+        }
+      }
+      let mean: Float = total.toFloat() / count.toFloat()
+      let bigShare: Float = big.toFloat() / count.toFloat()
+      log(
+        "the loaded image against the PNG: mean error {mean} a channel, {big} of {count} values off by more than 32 (largest {largest}: a 6x6 block across the disc's hard edge)"
+      )
+      passed = mean < 3.0 and bigShare < 0.01
+      # outside the image (the padding columns are not drawn): nothing
+      if let second: view List(UInt8) = pictures.viewAt(index: 1) {
+        let beyond: Int = byteAt(bytes: second, index: (10 * slotSide + artWidth + 1) * 4 + 3)
+        log("alpha just right of the image: {beyond}")
+        passed = passed and beyond is 0
+      }
+    }
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if not passed {
+    log("COMPRESSED IMAGE FAILED")
+    ret 1
+  }
+  if not astc {
+    log("COMPRESSED IMAGE OK (the device takes no ASTC: the PNG was loaded both times)")
+    ret 0
+  }
+  log(
+    "COMPRESSED IMAGE OK: ASTC 6x6 within a small error of the PNG, 13,600 bytes on the GPU for 121,200"
+  )
+  ret 0
+}

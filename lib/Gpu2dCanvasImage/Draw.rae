@@ -518,7 +518,7 @@ func imageUniformAt(
   }
   if let buffer: BufferId = createBuffer(
     resources: resources
-    size: imageUniformFloats * 4
+    size: imageUniformBufferFloats * 4
     usage: WGPUBufferUsage_Uniform + WGPUBufferUsage_CopyDst
   ) {
     canvas.imageUniforms.set(index: slot, value: buffer)
@@ -565,6 +565,25 @@ func imageFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
   clearImageQueue(canvas: canvas)
 }
 
+# The share of its texture image `handle` fills, as two floats into the draw's uniform (1, 1 for
+# none, or a texture of the image's own size)
+func addImageShare(canvas: mod Gpu2dCanvas, handle: view Int) {
+  var x: Float = 1.0
+  var y: Float = 1.0
+  if handle >= 1 {
+    if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
+      if image.textureWidth > 0 {
+        x = image.width.toFloat() / image.textureWidth.toFloat()
+      }
+      if image.textureHeight > 0 {
+        y = image.height.toFloat() / image.textureHeight.toFloat()
+      }
+    }
+  }
+  canvas.imageScratch.add(value: x)
+  canvas.imageScratch.add(value: y)
+}
+
 func imageDrawCommand(
   canvas: mod Gpu2dCanvas
   resources: mod GpuResources
@@ -604,19 +623,21 @@ func imageDrawCommand(
     }
     canvas.imageScratch.add(value: value)
   }
+  let mask: Int = canvas.imageCommandMasks.copyAtFallback(index: i, fallback: 0)
+  addImageShare(canvas: canvas, handle: handle)
+  addImageShare(canvas: canvas, handle: mask)
   unsafe {
     if not writeBufferFromPtr(
       resources: resources
       id: uniform
       data: canvas.imageScratch.data
-      size: imageUniformFloats * 4
+      size: imageUniformBufferFloats * 4
     ) {
       ret
     }
   }
   # the mask's texture is the bind group's second (the image's own when there is none: the shader
   # does not read it then); the cache key holds both handles
-  let mask: Int = canvas.imageCommandMasks.copyAtFallback(index: i, fallback: 0)
   let bindKey: Int = handle + mask * 1048576
   var cachedHandle: Int = 0
   if let known: Int = canvas.imageBindHandles.copyAt(index: slot) {
