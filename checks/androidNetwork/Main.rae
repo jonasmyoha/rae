@@ -1,0 +1,160 @@
+# Hardware check of the network connections under load, the Android case first (lib/net
+# NetworkConnection over tools/android/java's RaeNetwork, runtime_network_android.h): for a
+# minute, three `spawn thread` workers make HTTP GETs, a fourth makes POSTs, and the main loop
+# keeps a WebSocket open, sending a text message every 100 ms and reading the echoes, against the
+# local server beside this file (server.py). Every HTTP request opens and closes a connection of
+# its own, so Java ending a connection and Rae letting go of it meet thousands of times. Before
+# 0.4.213 the two could both free it on Android, and the second locked a destroyed mutex: bionic's
+# FORTIFY aborted the app (`pthread_mutex_lock called on a destroyed mutex`). Exit 0 when the
+# minute ends with no abort, most requests answered and the echoes back.
+#
+#   python3 checks/androidNetwork/server.py &
+#   compiler/bin/rae run checks/androidNetwork/Main.rae            # on the Mac
+#   adb reverse tcp:8765 tcp:8765; sh tools/android/gen-android.sh checks/androidNetwork
+#   sh tools/android/run-android.sh androidNetwork 90               # on a phone
+#
+# RAE_NET_CHECK_URL (default http://127.0.0.1:8765) and RAE_NET_CHECK_SECONDS (default 60).
+import Gpu2d
+import Sys
+open Gpu2dCanvas
+open net/HttpGet
+open net/NetworkConnection
+
+# The requests a worker made and how many were answered
+type WorkerCount {
+  made: Int
+  answered: Int
+}
+
+func checkSeconds() ret Int {
+  let text: String = Sys.getEnv(name: "RAE_NET_CHECK_SECONDS")
+  if text.length() is 0 {
+    ret 60
+  }
+  ret text.toInt()
+}
+
+func serverUrl() ret String {
+  let text: String = Sys.getEnv(name: "RAE_NET_CHECK_URL")
+  if text.length() is 0 {
+    ret "http://127.0.0.1:8765"
+  }
+  ret text
+}
+
+# GETs (or POSTs) one after another until `seconds` have gone
+func requestLoop(
+  url: copy String
+  post: copy Bool
+  worker: copy Int
+  seconds: copy Int
+) ret WorkerCount {
+  let noHeaders: List(String) = List.create(String, cap: 0)
+  let end: Int = nowMs() + seconds * 1000
+  var count: WorkerCount = { made: 0, answered: 0 }
+  loop nowMs() < end {
+    var result: HttpGetResult = httpGetFailed(error: "")
+    if post {
+      result = httpRequestString(
+        method: "POST"
+        url: "{url}/analytics"
+        headers: noHeaders
+        body: "\{\"worker\":{worker},\"request\":{count.made}\}"
+        timeoutMs: 5000
+      )
+    } else {
+      result = httpGet(url: "{url}/probe/{worker}/{count.made}", timeoutMs: 5000)
+    }
+    count.made = count.made + 1
+    if result.ok and result.status is 200 {
+      count.answered = count.answered + 1
+    }
+  }
+  ret count
+}
+
+func main() ret Int {
+  let url: String = serverUrl()
+  let seconds: Int = checkSeconds()
+  log("network check: {seconds} s against {url}")
+  Gpu2d.initWindow(width: 320, height: 240, title: "Network check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let first: Task(WorkerCount) = spawn thread requestLoop(
+    url: url
+    post: false
+    worker: 1
+    seconds: seconds
+  )
+  let second: Task(WorkerCount) = spawn thread requestLoop(
+    url: url
+    post: false
+    worker: 2
+    seconds: seconds
+  )
+  let third: Task(WorkerCount) = spawn thread requestLoop(
+    url: url
+    post: false
+    worker: 3
+    seconds: seconds
+  )
+  let posts: Task(WorkerCount) = spawn thread requestLoop(
+    url: url
+    post: true
+    worker: 4
+    seconds: seconds
+  )
+  # the WebSocket, on the main loop: a message every 100 ms, the echoes counted
+  let webSocketUrl: String = "{url.replace(old: "http://", new: "ws://")}/ws"
+  var socket: NetworkConnection = networkConnectWebSocket(url: webSocketUrl)
+  var ready: Bool = false
+  var sent: Int = 0
+  var echoes: Int = 0
+  var reconnects: Int = 0
+  var nextSend: Int = 0
+  let end: Int = nowMs() + seconds * 1000
+  loop nowMs() < end and not Gpu2d.pollClose() {
+    let event: NetworkEvent = networkNextEvent(connection: socket, timeoutMs: 10)
+    if event.kind is NetworkEventKind.ready {
+      ready = true
+    } else if event.kind is NetworkEventKind.message {
+      echoes = echoes + 1
+    } else if event.kind is NetworkEventKind.closed or event.kind is NetworkEventKind.failed {
+      # made again: one more connection let go of while Java ends it
+      networkClose(connection: socket)
+      socket = networkConnectWebSocket(url: webSocketUrl)
+      ready = false
+      reconnects = reconnects + 1
+    }
+    if ready and nowMs() >= nextSend {
+      let accepted: Bool = networkSendText(connection: socket, text: "message {sent}")
+      sent = sent + 1
+      nextSend = nowMs() + 100
+    }
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.05
+      g: 0.1
+      b: 0.15
+    )
+    Gpu2d.endFrame(canvas: canvas)
+  }
+  networkClose(connection: socket)
+  let counts: List(WorkerCount) = { first.get(), second.get(), third.get(), posts.get() }
+  var made: Int = 0
+  var answered: Int = 0
+  loop let count: view WorkerCount in counts {
+    made = made + count.made
+    answered = answered + count.answered
+  }
+  log(
+    "{made} requests, {answered} answered ({counts.copyAtDefault(index: 3).made} POSTs); WebSocket {sent} sent, {echoes} echoes, {reconnects} reconnects"
+  )
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if made is 0 or answered * 10 < made * 9 or sent is 0 or echoes * 10 < sent * 9 {
+    log("NETWORK CHECK FAILED: requests or echoes went unanswered")
+    ret 1
+  }
+  log("NETWORK CHECK OK")
+  ret 0
+}

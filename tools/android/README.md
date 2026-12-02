@@ -116,7 +116,17 @@ missing), `RAE_ANDROID_API` (the oldest Android, default 28 = Android 9) and
   going to the home screen and back.
 - In the emulator a frame takes about 80–120 ms. The emulator translates
   Vulkan to Metal, so this says nothing about a phone.
-- Not yet run on a real device.
+- On a phone: a Xiaomi Redmi Note 9 5G-class (M2007J22G, Android 10, Mali-G57) runs
+  `checks/androidNetwork` (HTTP GETs on three `spawn thread` workers, POSTs on a fourth and a
+  WebSocket on the main loop, a minute against `checks/androidNetwork/server.py` through
+  `adb reverse tcp:8765 tcp:8765`): 26,538 requests answered and 544 of 544 echoes (0.4.213).
+  Before 0.4.213 it aborted within seconds: Java ending a connection and Rae letting go of it
+  could both free it, and bionic's FORTIFY stops a lock of the destroyed mutex.
+- `run-android.sh` installs with `--no-incremental`: on that phone adb's incremental install
+  stalled at "Serving..." for good.
+- A crash names its thread (`[rae crash] on thread requestLoop`): Android has no
+  `backtrace()`, and a thread that calls into Java is renamed "Thread-N" there, so the runtime
+  keeps the name Rae gave it (a `spawn thread`'s function, "rae spawn", "rae worker N").
 
 ## Links that open the app
 

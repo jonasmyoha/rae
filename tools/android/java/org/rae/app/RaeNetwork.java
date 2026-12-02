@@ -203,12 +203,18 @@ public final class RaeNetwork {
         closeQuietly(current);
       }
       outgoing.add(new Outgoing(null, 0, 0, true));
-      if (writer != null) {
+      // The writer may still send an event, so nativeFinished waits for it to end, also when
+      // close() interrupts this thread (the C side frees the connection after nativeFinished)
+      boolean interrupted = false;
+      while (writer != null && writer.isAlive()) {
         try {
           writer.join();
         } catch (InterruptedException error) {
-          Thread.currentThread().interrupt();
+          interrupted = true;
         }
+      }
+      if (interrupted) {
+        Thread.currentThread().interrupt();
       }
       nativeFinished(handle);
     }

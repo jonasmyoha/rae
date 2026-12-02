@@ -103,12 +103,21 @@ static void rae_nw_free_event(RaeNwEvent* event) {
   free(event);
 }
 
-/* Free the connection once Java is finished with it and Rae has let go */
-static void rae_nw_maybe_free(RaeNwConnection* c) {
+/* One side lets go of the connection: Java (`javaSide`, no more events) or Rae (the handle,
+ * after its last use of it). Each side sets its own flag once, under the lock, so exactly one of
+ * them sees both set, and that one frees the connection. (Both used to read the two flags again
+ * after setting theirs: when Java finished while Rae released, both saw them set and both freed
+ * it, and the second locked a destroyed mutex: bionic's FORTIFY aborts on that.) */
+static void rae_nw_let_go(RaeNwConnection* c, int javaSide) {
   pthread_mutex_lock(&c->lock);
-  int done = c->finished && c->released;
+  if (javaSide) {
+    c->finished = 1;
+  } else {
+    c->released = 1;
+  }
+  int last = c->finished && c->released;
   pthread_mutex_unlock(&c->lock);
-  if (!done) return;
+  if (!last) return;
   rae_nw_free_event(c->current);
   while (c->head) {
     RaeNwEvent* next = c->head->next;
@@ -159,10 +168,7 @@ JNIEXPORT void JNICALL Java_org_rae_app_RaeNetwork_nativeFinished(
   (void)unused;
   RaeNwConnection* c = (RaeNwConnection*)(intptr_t)handle;
   if (!c) return;
-  pthread_mutex_lock(&c->lock);
-  c->finished = 1;
-  pthread_mutex_unlock(&c->lock);
-  rae_nw_maybe_free(c);
+  rae_nw_let_go(c, 1);
 }
 
 /* Open a connection: to `hostZ`:`port` (TCP or TLS), or to the ws:// / wss://
@@ -264,21 +270,20 @@ void rae_ext_Nw_eventCopy(int64_t handle, uint8_t* into) {
   }
 }
 
-/* Close now: the events stop, and the memory goes when Java's threads have ended */
+/* Close now: the events stop, and the memory goes when Java's threads have ended. Rae lets go
+ * after its last use of the connection (the Java close), so Java finishing meanwhile cannot free
+ * it under this call. */
 void rae_ext_Nw_release(int64_t handle) {
   RaeNwConnection* c = (RaeNwConnection*)(intptr_t)handle;
   JNIEnv* env = (JNIEnv*)SDL_GetAndroidJNIEnv();
   if (!c) return;
-  pthread_mutex_lock(&c->lock);
-  c->released = 1;
-  pthread_mutex_unlock(&c->lock);
   if (env && c->java) {
     (*env)->CallVoidMethod(env, c->java, rae_nw_close_method);
     rae_nw_failed_call(env);
     (*env)->DeleteGlobalRef(env, c->java);
     c->java = NULL;
   }
-  rae_nw_maybe_free(c);
+  rae_nw_let_go(c, 0);
 }
 
 #endif /* __ANDROID__ */

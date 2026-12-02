@@ -4,6 +4,21 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.213, 2026-12-02: Android network connections no longer abort, and a crash names its thread
+
+- On Android an app that talks to a server aborted with `FORTIFY: pthread_mutex_lock called on a destroyed
+  mutex` (a Redmi Note 9 5G, Android 10, about 13 s in). Java ending a connection and Rae letting go of it
+  each set their flag and then read both again, so when they met both freed the connection, and the second
+  locked its destroyed mutex (every HTTP request is a connection of its own, so they met often). Now the
+  side that lets go second frees it, decided once under the lock; Rae lets go after its last use (the Java
+  close), and Java's reader waits for its writer thread even when interrupted. On Apple the same code runs
+  on one serial queue and was not affected. checks/androidNetwork runs a minute of GETs, POSTs and a
+  WebSocket against a local server: on that phone 26,538 requests and 544 echoes, no abort.
+- `[rae crash] on thread <name>` names the crashing thread: a `spawn thread`'s function, "rae spawn",
+  "rae worker N", "main", or the platform's own name. Android has no backtrace, so this says where.
+- tools/android/run-android.sh installs with `--no-incremental` (adb's incremental install stalled on that
+  phone).
+
 ## 0.4.212, 2026-12-02: rae add, fetch, update and tree in a package's folder
 
 - `rae add`, `rae fetch`, `rae update` and `rae tree` read a package's own pack (format, version, meta,

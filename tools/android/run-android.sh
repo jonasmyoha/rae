@@ -33,7 +33,9 @@ package=$RAE_ANDROID_APP_PACKAGE
 echo "run-android: device $("$adb" shell getprop ro.product.model | tr -d '\r') (Android $("$adb" shell getprop ro.build.version.release | tr -d '\r'))"
 if [ "${RAE_ANDROID_INSTALL:-1}" != "0" ]; then
   echo "run-android: installing $RAE_ANDROID_APK..."
-  "$adb" install -r "$RAE_ANDROID_APK" >/dev/null
+  # --no-incremental: on a Redmi Note 9 5G (Android 10) adb's incremental install stalled at
+  # "Serving..." for good; a streamed install takes seconds
+  "$adb" install -r --no-incremental "$RAE_ANDROID_APK" >/dev/null
 fi
 "$adb" shell am force-stop "$package"
 "$adb" logcat -c

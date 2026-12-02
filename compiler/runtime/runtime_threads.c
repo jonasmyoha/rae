@@ -5,6 +5,11 @@
  * No behavior or ABI changes are intended here.
  */
 
+/* The thread's name as Rae gave it (a `spawn thread`'s function, "rae spawn", "rae worker N"),
+ * for a crash report: on Android a thread that calls into Java is renamed "Thread-N" there, so
+ * the system's name is not enough. NULL on a thread Rae did not start. */
+static _Thread_local const char* g_rae_thread_label = NULL;
+
 /* ----- Task(T) runtime (compiled backend) ----------------------------- */
 /* A spawned task gets one RaeTask + one OS thread. The per-spawned-function
  * thunk (emitted by the C backend) runs the function and stores its result
@@ -61,10 +66,26 @@ static _Atomic int64_t g_rae_live_task_threads = 0;
 static _Atomic int64_t g_rae_spawn_thread_cap = -2;  /* -2: not read yet; -1: none */
 static _Atomic int g_rae_spawn_fallback_reported = 0;
 
+/* The thread's name as the system knows it (a crash report names the crashing thread by it,
+ * [rae crash] on thread ...; Linux and Android keep 15 bytes) */
+static void rae_os_name_thread(const char* name) {
+  if (!name) return;
+  g_rae_thread_label = name;
+#if defined(__APPLE__)
+  pthread_setname_np(name);
+#elif defined(__linux__)
+  char shortName[16];
+  strncpy(shortName, name, sizeof shortName - 1);
+  shortName[sizeof shortName - 1] = 0;
+  pthread_setname_np(pthread_self(), shortName);
+#endif
+}
+
 static void* rae_task_trampoline(void* launch_pointer) {
   RaeTaskLaunch launch = *(RaeTaskLaunch*)launch_pointer;
   free(launch_pointer);
   if (launch.name) rae_perf_name_thread(launch.name);
+  rae_os_name_thread(launch.name ? launch.name : "rae spawn");
   void* answer = launch.thunk(launch.args);
   atomic_fetch_sub_explicit(&g_rae_live_task_threads, 1, memory_order_relaxed);
   return answer;
@@ -1023,6 +1044,9 @@ static void rae_sched_wait(RaeTask* t) {
 }
 
 static void* rae_pool_worker(void* arg) {
+  static _Thread_local char workerName[24];
+  snprintf(workerName, sizeof workerName, "rae worker %d", (int)(intptr_t)arg);
+  rae_os_name_thread(workerName);
   g_pool_worker_index = (int)(intptr_t)arg;
   g_sched_worker = (int64_t)(intptr_t)arg;
   rae_perf_set_worker_slot(g_sched_worker);

@@ -14,6 +14,10 @@
 #include <CoreFoundation/CoreFoundation.h>
 #endif
 
+#if defined(__linux__)
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#endif
 #if defined(__linux__) || defined(__GLIBC__) || defined(__EMSCRIPTEN__)
 #include <malloc.h>
 #endif
@@ -190,6 +194,30 @@ static void rae_crash_write_context(siginfo_t* info, void* uctx) {
 #endif
 }
 
+/* `[rae crash] on thread <name>`: the crashing thread's name as Rae gave it (a `spawn
+ * thread`'s function, "rae spawn", "rae worker N"), else as the system knows it (a platform's
+ * own, such as Java's "rae-network" on Android), or "main". With no backtrace on Android this
+ * says where. */
+static void rae_crash_write_thread(void) {
+  if (g_rae_thread_label) {
+    rae_crash_write("[rae crash] on thread ");
+    rae_crash_write(g_rae_thread_label);
+    rae_crash_write("\n");
+    return;
+  }
+  char name[64] = {0};
+#if defined(__APPLE__)
+  if (pthread_main_np()) strcpy(name, "main");
+  else pthread_getname_np(pthread_self(), name, sizeof name);
+#elif defined(__linux__)
+  if (getpid() == (pid_t)syscall(SYS_gettid)) strcpy(name, "main");
+  else prctl(PR_GET_NAME, (unsigned long)name, 0, 0, 0);
+#endif
+  rae_crash_write("[rae crash] on thread ");
+  rae_crash_write(name[0] ? name : "(no name)");
+  rae_crash_write("\n");
+}
+
 static void rae_crash_handler(int sig, siginfo_t* info, void* uctx) {
   /* A stack overflow gets ONE plain line and no backtrace: the frames are
    * ten thousand copies of the same function, and the handler is running
@@ -224,6 +252,7 @@ static void rae_crash_handler(int sig, siginfo_t* info, void* uctx) {
   write(STDERR_FILENO, prefix, strlen(prefix));
   write(STDERR_FILENO, name, strlen(name));
   rae_crash_write("\n");
+  rae_crash_write_thread();
   rae_crash_write_context(info, uctx);
   const char* suffix =
     "[rae crash] C-level backtrace (Rae source lines are not in here;\n"
