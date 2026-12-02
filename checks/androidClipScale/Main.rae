@@ -1,0 +1,95 @@
+# Hardware check of the canvas's clips at a render scale below the screen's, made for Android
+# (run.sh beside it sends the app to the background and back while it draws). Under
+# Gpu2d.setRenderScaleCap(1.5) the canvas draws into a target smaller than the window's pixels;
+# each frame draws through the full-window clip, a list's clip and one half off the window. Before
+# 0.4.217 a scissor in the window's pixels on the smaller target (around a surface remake) was a
+# wgpu validation error and a panic (`Scissor Rect ... is not contained in the render target`); now
+# every scissor is in the target's pixels (Gpu2dCanvasClip scissorInTarget; case 1739 has the
+# numbers: the mismatch comes when Android's lifecycle watcher remakes the surface from its own
+# thread in the middle of a frame, which this run did not bring about on demand). Exit 0 when the
+# run ends; run.sh reads the log for a wgpu error or a crash.
+import Gpu2d
+import Sys
+open Gpu2dCanvas
+
+func runSeconds() ret Float64 {
+  let text: String = Sys.getEnv(name: "RAE_CLIP_CHECK_SECONDS")
+  if text.length() is 0 {
+    ret 10.0
+  }
+  ret text.toInt() as Float64
+}
+
+func main() ret Int {
+  Gpu2d.setRenderScaleCap(cap: 1.5)
+  Gpu2d.initWindow(width: 393, height: 767, title: "Clip scale check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let seconds: Float64 = runSeconds()
+  let start: Float64 = Gpu2d.nowSeconds()
+  var frames: Int = 0
+  loop Gpu2d.nowSeconds() - start < seconds and not Gpu2d.pollClose() {
+    if Gpu2d.shouldRenderFrame(appNeedsRender: true) {
+      Gpu2d.beginFrame(
+        canvas: canvas
+        r: 0.1
+        g: 0.1
+        b: 0.15
+      )
+      let w: Float = Gpu2d.designWidth()
+      let h: Float = Gpu2d.designHeight()
+      # the full-window clip: what every draw outside a clip uses
+      Gpu2d.drawRect(
+        canvas: canvas
+        x: 0.0
+        y: 0.0
+        w: w
+        h: h * 0.2
+        color: 0xFF305080
+      )
+      # a list's clip
+      Gpu2d.pushClipRect(
+        canvas: canvas
+        x: 16.0
+        y: h * 0.25
+        w: w - 32.0
+        h: h * 0.4
+      )
+      loop var row: Int = 0, row < 30, ++row {
+        Gpu2d.drawRect(
+          canvas: canvas
+          x: 16.0
+          y: h * 0.25 + (row * 40 - frames % 40).toFloat()
+          w: w - 32.0
+          h: 36.0
+          color: 0xFF80A040
+        )
+      }
+      Gpu2d.popClipRect(canvas: canvas)
+      # a clip half off the window
+      Gpu2d.pushClipRect(
+        canvas: canvas
+        x: w * 0.5
+        y: h * 0.7
+        w: w
+        h: h
+      )
+      Gpu2d.drawRect(
+        canvas: canvas
+        x: 0.0
+        y: h * 0.7
+        w: w
+        h: h * 0.3
+        color: 0xFFC05030
+      )
+      Gpu2d.popClipRect(canvas: canvas)
+      Gpu2d.endFrame(canvas: canvas)
+      frames = frames + 1
+    } else {
+      let woke: Bool = Gpu2d.waitEvents(timeoutSeconds: 0.05)
+    }
+  }
+  log("[clip check] {frames} frames at render scale {Gpu2d.dpr()}")
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  ret 0
+}

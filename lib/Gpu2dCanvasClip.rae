@@ -267,8 +267,74 @@ func canvasPopClip(canvas: mod Gpu2dCanvas) {
   }
 }
 
-# Resolve a clip index to a framebuffer-pixel scissor (via the design->physical
-# transform of this flush) and set it on the open pass, clamped to the target.
+# A scissor in a render target's pixels
+type ScissorRect {
+  x: Int
+  y: Int
+  w: Int
+  h: Int
+}
+
+# A rectangle in the transform's pixels (x0, y0 to x1, y1; the frame's transform is the window's
+# pixels, `physW` x `physH`) as a scissor of a target `targetW` x `targetH` pixels: scaled to the
+# target and clamped to it. The two differ on Android under a render scale cap, where the window's
+# pixels and the surface's (the canvas's target) are not the same: a full-window clip in the
+# window's pixels, 1080 x 2111, on a 589 x 1151 target was a wgpu validation error and a panic.
+func scissorInTarget(
+  x0: copy Float
+  y0: copy Float
+  x1: copy Float
+  y1: copy Float
+  physW: view Float
+  physH: view Float
+  targetW: view Int
+  targetH: view Int
+) ret ScissorRect {
+  var scaleX: Float = 1.0
+  var scaleY: Float = 1.0
+  if physW > 0.0 and targetW > 0 {
+    scaleX = targetW.toFloat() / physW
+  }
+  if physH > 0.0 and targetH > 0 {
+    scaleY = targetH.toFloat() / physH
+  }
+  let tw: Float = targetW.toFloat()
+  let th: Float = targetH.toFloat()
+  let left: Float = Math.clamp(val: x0 * scaleX, low: 0.0, high: tw)
+  let top: Float = Math.clamp(val: y0 * scaleY, low: 0.0, high: th)
+  let right: Float = Math.clamp(val: x1 * scaleX, low: left, high: tw)
+  let bottom: Float = Math.clamp(val: y1 * scaleY, low: top, high: th)
+  var ix: Int = Math.min(a: (left + 0.5).toInt(), b: targetW)
+  var iy: Int = Math.min(a: (top + 0.5).toInt(), b: targetH)
+  var iw: Int = (right - left + 0.5).toInt()
+  var ih: Int = (bottom - top + 0.5).toInt()
+  if ix + iw > targetW {
+    iw = targetW - ix
+  }
+  if iy + ih > targetH {
+    ih = targetH - iy
+  }
+  ret ScissorRect { x: ix, y: iy, w: Math.max(a: 0, b: iw), h: Math.max(a: 0, b: ih) }
+}
+
+# The pixels of the target this flush draws into: a sized capture's (its transform is its size),
+# else the canvas's offscreen target (the frame's, and an unsized cache slot's, made at its size)
+func scissorTargetWidth(canvas: view Gpu2dCanvas) ret Int {
+  if canvas.caches.captureWidth > 0 or canvas.offscreenWidth <= 0 {
+    ret (xformAt(canvas: canvas, index: 0) + 0.5).toInt()
+  }
+  ret canvas.offscreenWidth
+}
+
+func scissorTargetHeight(canvas: view Gpu2dCanvas) ret Int {
+  if canvas.caches.captureWidth > 0 or canvas.offscreenHeight <= 0 {
+    ret (xformAt(canvas: canvas, index: 1) + 0.5).toInt()
+  }
+  ret canvas.offscreenHeight
+}
+
+# Resolve a clip index to a scissor (via the design->physical transform of this flush) in the
+# target's pixels, clamped to the target, and set it on the open pass
 func g2dScissor(canvas: view Gpu2dCanvas, clip: copy Int) {
   let physW: Float = xformAt(canvas: canvas, index: 0)
   let physH: Float = xformAt(canvas: canvas, index: 1)
@@ -290,41 +356,23 @@ func g2dScissor(canvas: view Gpu2dCanvas, clip: copy Int) {
     x1 = (clipX + clipW) * scaleX + offX
     y1 = (clipY + clipH) * scaleY + offY
   }
-  x0 = Math.max(a: 0.0, b: x0)
-  y0 = Math.max(a: 0.0, b: y0)
-  x1 = Math.min(a: physW, b: x1)
-  y1 = Math.min(a: physH, b: y1)
-  if x1 < x0 {
-    x1 = x0
-  }
-  if y1 < y0 {
-    y1 = y0
-  }
-  var ix: Int = (x0 + 0.5).toInt()
-  var iy: Int = (y0 + 0.5).toInt()
-  var iw: Int = (x1 - x0 + 0.5).toInt()
-  var ih: Int = (y1 - y0 + 0.5).toInt()
-  let pw: Int = (physW + 0.5).toInt()
-  let ph: Int = (physH + 0.5).toInt()
-  if ix > pw {
-    ix = pw
-  }
-  if iy > ph {
-    iy = ph
-  }
-  if ix + iw > pw {
-    iw = pw - ix
-  }
-  if iy + ih > ph {
-    ih = ph - iy
-  }
+  let scissor: ScissorRect = scissorInTarget(
+    x0: x0
+    y0: y0
+    x1: x1
+    y1: y1
+    physW: physW
+    physH: physH
+    targetW: scissorTargetWidth(canvas: canvas)
+    targetH: scissorTargetHeight(canvas: canvas)
+  )
   unsafe {
     setScissorInPass(
       pass: canvas.framePass
-      x: ix
-      y: iy
-      width: iw
-      height: ih
+      x: scissor.x
+      y: scissor.y
+      width: scissor.w
+      height: scissor.h
     )
   }
 }

@@ -1,0 +1,83 @@
+# A clip's scissor in the pixels of the target the canvas draws into (Gpu2dCanvasClip
+# scissorInTarget): on Android under a render scale cap the frame's transform is the window's
+# pixels (1080 x 2111 on a Redmi Note 9 5G) while the canvas's target is the surface's (589 x 1151
+# at render scale 1.5). A full-window clip in the window's pixels on that target was a wgpu
+# validation error ("Scissor Rect { x: 0, y: 0, w: 1080, h: 2111 } is not contained in the render
+# target (589, 1151, 1)") and a panic; now every scissor is scaled to the target and kept in it.
+open Gpu2dCanvasClip
+
+func show(label: view String, scissor: view ScissorRect) {
+  log("{label}: {scissor.x}, {scissor.y}, {scissor.w} x {scissor.h}")
+}
+
+func main() {
+  # the full window, in the window's pixels, on the smaller target
+  show(
+    label: "full window 1080 x 2111 on 589 x 1151"
+    scissor: scissorInTarget(
+      x0: 0.0
+      y0: 0.0
+      x1: 1080.0
+      y1: 2111.0
+      physW: 1080.0
+      physH: 2111.0
+      targetW: 589
+      targetH: 1151
+    )
+  )
+  # a list's clip, 16 points in and 300 points tall at 2.75 a point
+  show(
+    label: "a list's clip on the same target"
+    scissor: scissorInTarget(
+      x0: 44.0
+      y0: 550.0
+      x1: 1036.0
+      y1: 1375.0
+      physW: 1080.0
+      physH: 2111.0
+      targetW: 589
+      targetH: 1151
+    )
+  )
+  # the same sizes: as before
+  show(
+    label: "target the window's size"
+    scissor: scissorInTarget(
+      x0: 44.0
+      y0: 550.0
+      x1: 1036.0
+      y1: 1375.0
+      physW: 1080.0
+      physH: 2111.0
+      targetW: 1080
+      targetH: 2111
+    )
+  )
+  # a clip partly off the target, and one wholly off it
+  show(
+    label: "partly off"
+    scissor: scissorInTarget(
+      x0: -50.0
+      y0: 2000.0
+      x1: 2000.0
+      y1: 2500.0
+      physW: 1080.0
+      physH: 2111.0
+      targetW: 589
+      targetH: 1151
+    )
+  )
+  show(
+    label: "wholly off"
+    scissor: scissorInTarget(
+      x0: 3000.0
+      y0: 3000.0
+      x1: 4000.0
+      y1: 4000.0
+      physW: 1080.0
+      physH: 2111.0
+      targetW: 589
+      targetH: 1151
+    )
+  )
+}

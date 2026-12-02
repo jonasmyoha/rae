@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.217, 2026-12-02: the canvas's scissors in its target's pixels
+
+- A clip's scissor is computed in the pixels of the target the canvas draws into and kept inside it
+  (Gpu2dCanvasClip `scissorInTarget`). It was in the frame transform's pixels, the window's, which on Android
+  under a render scale cap can differ from the canvas's target for a frame when the surface is made again from
+  Android's lifecycle watcher: game proto4 aborted on a Redmi Note 9 5G with "Scissor Rect { x: 0, y: 0, w:
+  1080, h: 2111 } is not contained in the render target (589, 1151, 1)" and a wgpu panic. Case 1739 (the
+  arithmetic), checks/androidClipScale (clips at render scale 1.5 through background trips).
+
 ## 0.4.216, 2026-12-02: an Android update removes the files the new APK no longer has
 
 - tools/android/android_bootstrap.c unpacks the APK's files into the app's bundle once per stamp, and now
