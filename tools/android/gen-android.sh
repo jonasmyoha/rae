@@ -112,10 +112,18 @@ fi
 #    wgpu-native. Objects compile in parallel.
 cflags="-std=c11 -fPIC -O2 -w -ffp-contract=off -g -DRAE_HAS_SDL3 -DRAE_HAS_WEBGPU
   -I$runtime_dir -I$deps/sdl3/include -I$deps/wgpu/include"
-# The app fills the whole screen (0.4.218): the window is fullscreen, so SDL keeps the status and
-# navigation bars hidden (sticky immersive: a swipe shows them for a moment), and it draws into the
-# display cutout too; the safe area keeps the UI clear of the cutout. RAE_ANDROID_FULLSCREEN=0
-# keeps the bars (a window under them).
+# The app fills the whole screen (0.4.218) and draws into the display cutout; the safe area keeps
+# the UI clear of what covers it. RAE_ANDROID_SYSTEM_BARS says which system bars show over it:
+#   hidden  (the default) none: sticky immersive, a swipe from an edge shows them for a moment
+#   status  the status bar (the clock, the battery), the navigation bar hidden as above
+#   shown   both, as an iPhone shows its status bar and home indicator: the app draws under them
+# RAE_ANDROID_FULLSCREEN=0 keeps the older window, laid out between the bars.
+case "${RAE_ANDROID_SYSTEM_BARS:-hidden}" in
+  hidden) ;;
+  status) cflags="$cflags -DRAE_ANDROID_SYSTEM_BARS=1" ;;
+  shown) cflags="$cflags -DRAE_ANDROID_SYSTEM_BARS=2" ;;
+  *) echo "error: RAE_ANDROID_SYSTEM_BARS is hidden, status or shown, not '$RAE_ANDROID_SYSTEM_BARS'" >&2; exit 1 ;;
+esac
 if [ "${RAE_ANDROID_FULLSCREEN:-1}" = "0" ]; then
   cflags="$cflags -DRAE_ANDROID_WINDOWED"
 fi

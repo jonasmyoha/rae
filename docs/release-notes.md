@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.220, 2026-12-02: Android's system bars over the whole-screen app, by choice
+
+- `RAE_ANDROID_SYSTEM_BARS` (tools/android/gen-android.sh): `hidden` (the default, as 0.4.218), `status` (the
+  clock and the status icons shown, the navigation bar hidden) or `shown` (both, so Home and Back are always
+  there). The app still fills the screen and draws under the bars, which are see-through; the safe area covers
+  the ones shown (a Redmi Note 9 5G: top 99, and bottom 130 with `shown`). RaeActivity sets the bars after
+  SDL's window flags and again whenever the app comes to the front.
+
 ## 0.4.219, 2026-12-02: the Android safe area before Android 11 leaves out the hidden bars
 
 - On Android 9-10 the safe area counted the hidden navigation bar (the system window insets keep it in SDL's

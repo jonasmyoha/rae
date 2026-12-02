@@ -468,14 +468,32 @@ void rae_ext_Gpu2d_initWindow(int64_t width, int64_t height, rae_String title) {
      * drawable leak) — so SDL_WINDOW_HIDDEN costs nothing here and keeps the
      * window from ever taking OS focus or Space. */
     if (headless) flags |= SDL_WINDOW_HIDDEN;
-#if defined(__ANDROID__) && !defined(RAE_ANDROID_WINDOWED)
+#if defined(__ANDROID__) && !defined(RAE_ANDROID_WINDOWED) && !defined(RAE_ANDROID_SYSTEM_BARS)
     /* The whole screen, as on iOS: SDL hides the status and navigation bars (sticky immersive),
      * and RaeActivity lets the app draw into the display cutout; the safe area (safeTop ...)
-     * keeps the UI clear of it (tools/android/gen-android.sh, RAE_ANDROID_FULLSCREEN=0 not) */
+     * keeps the UI clear of it (tools/android/gen-android.sh, RAE_ANDROID_SYSTEM_BARS hidden) */
     flags |= SDL_WINDOW_FULLSCREEN;
 #endif
     g_sdl_win = SDL_CreateWindow(t, (int)width, (int)height, flags);
     if (!g_sdl_win) { fprintf(stderr, "[gpu2d] window failed: %s\n", SDL_GetError()); return; }
+#if defined(__ANDROID__) && !defined(RAE_ANDROID_WINDOWED) && defined(RAE_ANDROID_SYSTEM_BARS)
+    /* The whole screen with system bars shown over it (1 the status bar, 2 both): RaeActivity sets
+     * the window's flags after SDL's own for its window (one call; queued on the UI thread after
+     * SDL's) */
+    {
+        JNIEnv* env = (JNIEnv*)SDL_GetAndroidJNIEnv();
+        jobject activity = (jobject)SDL_GetAndroidActivity();
+        if (env && activity) {
+            jclass activityClass = (*env)->GetObjectClass(env, activity);
+            jmethodID show = (*env)->GetStaticMethodID(env, activityClass, "showSystemBars", "(I)V");
+            if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); show = NULL; }
+            if (show) (*env)->CallStaticVoidMethod(env, activityClass, show, (jint)RAE_ANDROID_SYSTEM_BARS);
+            if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+            (*env)->DeleteLocalRef(env, activityClass);
+            (*env)->DeleteLocalRef(env, activity);
+        }
+    }
+#endif
     if (!headless) {
         SDL_RaiseWindow(g_sdl_win);
     }

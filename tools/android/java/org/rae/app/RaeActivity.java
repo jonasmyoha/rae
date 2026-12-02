@@ -141,6 +141,60 @@ public class RaeActivity extends SDLActivity {
     }
   }
 
+  // Which system bars show over the whole-screen app (tools/android/gen-android.sh
+  // RAE_ANDROID_SYSTEM_BARS): 0 none (SDL's sticky immersive), 1 the status bar (the clock) with
+  // the navigation bar hidden, 2 both. Set from C once the window exists (showSystemBars).
+  static volatile int systemBarsMode = 0;
+
+  // From C after SDL made its window (which set SDL's own window flags on this thread's queue):
+  // the bars of `mode` shown over the app, the app laid out under them
+  public static void showSystemBars(final int mode) {
+    systemBarsMode = mode;
+    final android.app.Activity activity = (android.app.Activity) getContext();
+    if (activity == null) {
+      return;
+    }
+    activity.runOnUiThread(new Runnable() {
+      @Override
+      public void run() {
+        applySystemBars(activity);
+      }
+    });
+  }
+
+  static void applySystemBars(android.app.Activity activity) {
+    if (systemBarsMode == 0) {
+      return;
+    }
+    Window window = activity.getWindow();
+    if (window == null) {
+      return;
+    }
+    window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+    window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+    window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+    int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+    if (systemBarsMode == 1) {
+      flags |= View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+    }
+    window.getDecorView().setSystemUiVisibility(flags);
+    View content = window.getDecorView();
+    content.requestApplyInsets();
+  }
+
+  // Android brings the bars back as it likes (another app, the lock screen): set again whenever
+  // the app is in front
+  @Override
+  public void onWindowFocusChanged(boolean hasFocus) {
+    super.onWindowFocusChanged(hasFocus);
+    if (hasFocus) {
+      applySystemBars(this);
+    }
+  }
+
   // The safe area: the display cutout and the system bars while they show (none in immersive
   // mode), as an iPhone's. SDL's own (Android 11 and later) also counts the gesture areas (the
   // back swipe's edges, the home gesture's bottom), which cover nothing: 78 px off each side of a
@@ -177,11 +231,15 @@ public class RaeActivity extends SDLActivity {
         // Before Android 11 the system window insets keep the hidden bars' (SDL's immersive mode
         // lays out stable): on a Redmi Note 9 5G (Android 10) a bottom of 130 px with no
         // navigation bar shown. While the bars are hidden only the cutout counts.
-        boolean barsHidden = SDLActivity.mFullscreenModeActive;
-        left = barsHidden ? 0 : insets.getSystemWindowInsetLeft();
-        right = barsHidden ? 0 : insets.getSystemWindowInsetRight();
-        top = barsHidden ? 0 : insets.getSystemWindowInsetTop();
-        bottom = barsHidden ? 0 : insets.getSystemWindowInsetBottom();
+        // With the bars shown over the app (showSystemBars) the shown ones count: the status bar
+        // at the top, the navigation bar (bottom, or a side in landscape) with mode 2.
+        boolean barsHidden = SDLActivity.mFullscreenModeActive && systemBarsMode == 0;
+        boolean statusShown = !barsHidden;
+        boolean navigationShown = !barsHidden && systemBarsMode != 1;
+        left = navigationShown ? insets.getSystemWindowInsetLeft() : 0;
+        right = navigationShown ? insets.getSystemWindowInsetRight() : 0;
+        top = statusShown ? insets.getSystemWindowInsetTop() : 0;
+        bottom = navigationShown ? insets.getSystemWindowInsetBottom() : 0;
         DisplayCutout cutout = insets.getDisplayCutout();
         if (cutout != null) {
           left = Math.max(left, cutout.getSafeInsetLeft());

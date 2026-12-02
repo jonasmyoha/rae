@@ -147,8 +147,17 @@ on an emulated tall cutout (Android 15, 1080 x 2400) top 126 px and 0 elsewhere.
 area counted the gesture areas too (the back swipe's edges, 78 px a side there), which cover
 nothing, and before Android 11 it sent none; `RaeActivity`'s surface sends this one instead.
 
-`RAE_ANDROID_FULLSCREEN=0` (gen-android.sh) keeps the bars: the app then draws under them and the
-safe area covers them (top 136, bottom 63 there).
+`RAE_ANDROID_SYSTEM_BARS` (gen-android.sh, 0.4.220) says which system bars show over the
+whole-screen app; the app draws under them and the safe area keeps the UI clear of them:
+
+- `hidden` (the default): none. A swipe up from the bottom edge (or down from the top) shows the
+  bars for a few seconds; Home and Back are there then.
+- `status`: the status bar (the clock, the battery), the navigation bar hidden as above. On a
+  Redmi Note 9 5G: safe top 99 px, bottom 0.
+- `shown`: both, as an iPhone shows its status bar and home indicator, so Home and Back are always
+  there. On that Redmi: safe top 99, bottom 130 (its three-button bar).
+
+`RAE_ANDROID_FULLSCREEN=0` keeps the older window, laid out between the bars.
 
 A check run by adb can start the app with `--ez raeWake true` to turn the screen on and show it
 over the lock screen (an app opened by a person never does it). MIUI does not allow it unless the
