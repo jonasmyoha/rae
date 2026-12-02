@@ -858,7 +858,8 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
         break;
       case BUILD_TARGET_COMPILED:
       default:
-        opts->out_path = "build/out.c";
+        /* the C with --emit-c, else the program */
+        opts->out_path = opts->emit_c ? "build/out.c" : "build/app";
         break;
     }
   }
@@ -2659,6 +2660,10 @@ static void print_usage(const char* prog) {
           "                  Options: --entry <file>, --project <dir>, --out <file>\n");
   fprintf(stderr,
           "                           --target <compiled|wasm>, --profile <dev|release>\n");
+  fprintf(stderr,
+          "                  --target compiled: with --emit-c the C at --out, else the\n"
+          "                  program at --out (default build/app), compiled as `run` does\n"
+          "                  it and not run\n");
   fprintf(stderr,
           "                           --report-waits (print which functions may wait and\n"
           "                           would get a resumable twin; emits nothing;\n"
@@ -5419,8 +5424,25 @@ static int run_command(const char* cmd, int argc, char** argv) {
     switch (build_opts.target) {
       case BUILD_TARGET_COMPILED: {
         if (!build_opts.emit_c) {
-          fprintf(stderr, "error: --emit-c is required for compiled builds\n");
-          return 1;
+          /* Without --emit-c: the program itself at --out, its C compiled and linked exactly as
+           * `rae run` does (gcc_link_c_to_binary: the include paths, defines and libraries of what
+           * it imports), and not run. `rae toolchain update` builds a project this way to see that
+           * a new Rae still builds it. */
+          char temp_c[PATH_MAX];
+          snprintf(temp_c, sizeof(temp_c), "/tmp/rae_build_%d.c", getpid());
+          bool p_sdl3 = false, p_webgpu = false;
+          bool emitted = build_c_backend_output(build_opts.entry_path, final_root, temp_c, build_opts.no_implicit,
+                                                &p_sdl3, &p_webgpu, NULL, PROGRESS_CC);
+          if (!emitted || g_target_check_only || g_print_target || g_report_waits) {
+            progress_end(emitted);
+            unlink(temp_c);
+            return emitted ? 0 : 1;
+          }
+          bool linked = gcc_link_c_to_binary(build_opts.entry_path, temp_c, build_opts.out_path, p_sdl3, p_webgpu,
+                                             build_opts.profile);
+          progress_end(linked);
+          unlink(temp_c);
+          return linked ? 0 : 1;
         }
         bool b_sdl3 = false, b_webgpu = false;
         bool okc = build_c_backend_output(build_opts.entry_path,

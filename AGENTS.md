@@ -876,7 +876,7 @@ The compiler has one version, `compiler/VERSION` — a single semver line
   project pack in the repo and writes `./rae`; a project pack has a `rae` block and targets, and
   a library's `rae` stays. `update` moves to the newest version only if the pack's optional
   `rae: { check: "..." }` command passes (run in the repo root, with `RAE_BIN`), or else every
-  compiled target builds to a C object. `path` prints the pinned toolchain's folder. `deps [box3d sqlite wamr ios android]` builds those for
+  compiled target builds (`rae build --target compiled`, the flags `rae run` uses). `path` prints the pinned toolchain's folder. `deps [box3d sqlite wamr ios android]` builds those for
   the pinned Rae into `~/.rae/deps/<name>/<pin>`, the pin being a hash of the files that decide
   that build; alone, it says what is built. A toolchain's `.deps` file points `RAE_BOX3D`,
   `RAE_SQLITE`, `RAE_WAMR` and their `_CACHE` forms there, `./rae` reads it, and

@@ -228,10 +228,30 @@ rm -rf server lib
 git add -A; git "${git_id[@]}" commit --quiet -m "one pack again" >/dev/null
 
 # ---- update: moves only if the project still builds
+# The project is a gpu2d one here: its trial build needs wgpu-native's headers and library, which a
+# plain `cc -c` of the emitted C never had (game proto4, 0.4.225: 'webgpu/wgpu.h' file not found)
+cp Main.rae Main.rae.plain
+cat > Main.rae <<'RAEEOF'
+import Gpu2d
+import Sys
+
+func main() ret Int {
+  if Sys.argCount() > 99 {
+    Gpu2d.initWindow(width: 100, height: 100, title: "never opened")
+    Gpu2d.closeWindow()
+  }
+  log("store app runs")
+  ret 0
+}
+RAEEOF
 "$RAE" toolchain pin "$A" >/dev/null 2>&1
 out=$("$RAE" toolchain update 2>&1)
-check update-moves "$?" 0
+status=$?
+check update-moves "$status" 0
+[ "$status" = 0 ] || printf '%s\n' "$out" | tail -20
 has update-moved "$(cat App.raepack)" "version: \"$B\""
+check update-moved-says-pinned-once "$(printf '%s\n' "$out" | grep -c '^pinned ')" 1
+check update-moved-no-refusal "$(printf '%s\n' "$out" | grep -c 'does not build')" 0
 out=$("$RAE" toolchain update 2>&1)
 has update-already "$out" "already on the newest"
 # Every target is built: a broken one keeps the pin
@@ -244,6 +264,8 @@ out=$("$RAE" toolchain update 2>&1)
 check update-broken-fails "$?" 1
 check update-broken-keeps-pin "$(cat App.raepack)" "$before"
 check update-broken-keeps-wrapper "$(cat ./rae)" "$wrapper_before"
+check update-broken-never-says-pinned "$(printf '%s\n' "$out" | grep -c '^pinned ')" 0
+check update-broken-says-it-once "$(printf '%s\n' "$out" | grep -c 'The pin stays at')" 1
 mv Main.rae.saved Main.rae
 # The pack's check command decides when there is one, and pin keeps it
 python3 - <<'PYEOF'
@@ -264,6 +286,7 @@ check update-check-passes "$?" 0
 has update-check-moved "$(cat App.raepack)" "version: \"$B\""
 has pin-keeps-check "$(cat App.raepack)" "check: \"test -f checkPasses\""
 rm -f checkPasses
+mv Main.rae.plain Main.rae
 
 # ---- A repo whose packs are all in subfolders: `rae toolchain` run from its root
 SUBFOLDERS="$WORK/subfolders"

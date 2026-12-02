@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.226, 2026-12-03: `rae toolchain update` builds a gpu2d project
+
+- `rae build --target compiled` without `--emit-c` builds the program at `--out` (default `build/app`):
+  the C compiled and linked exactly as `rae run` does it, and not run. It was an error.
+- `rae toolchain update`'s trial build uses it, so it has the include paths, defines and libraries of what
+  the project imports. Its plain `cc -c` of the emitted C had none, so every gpu2d project was refused
+  ("'webgpu/wgpu.h' file not found"). It also printed "pinned ... to Rae <new>" before the trial, even
+  when the trial then kept the old pin; now it says the outcome once, after the trial.
+- The update runs the PROJECT's pinned compiler, so a project pinned before 0.4.226 still has the old
+  trial: move it once by hand (`./rae toolchain pin <newest>`), or `RAE_ROOT=<a newer checkout> ./rae
+  toolchain update`.
+
 ## 0.4.225, 2026-12-03: no offscreen target for frames drawn straight into the drawable
 
 - The 2D canvas made its offscreen target (a texture of the whole screen) on its first frame even

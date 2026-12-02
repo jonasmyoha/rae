@@ -355,13 +355,15 @@ static void warn_if_only_here(const RaeToolchainSelf* self, const char* version,
   }
 }
 
+/* `announce`: print a "pinned" line per pack (an update prints its outcome itself, after its trial
+ * build, so it never says "pinned" for a pin it then takes back) */
 static bool repo_apply_pin(const char* pack_path, const char* version, const char* commit, const char* tool,
-                           char* root, size_t root_len) {
+                           char* root, size_t root_len, bool announce) {
   char* packs[RAE_MAX_REPO_PACKS];
   int count = repo_project_packs(pack_path, packs, RAE_MAX_REPO_PACKS, root, root_len);
   bool ok = true;
   for (int i = 0; i < count && ok; ++i) ok = pack_set_pin(packs[i], version, commit);
-  if (ok) {
+  if (ok && announce) {
     for (int i = 0; i < count; ++i) printf("pinned %s to Rae %s%s%s\n", packs[i], version, commit[0] ? " at " : "", commit);
   }
   free_packs(packs, count);
@@ -410,7 +412,7 @@ int rae_toolchain_pin(const RaeToolchainSelf* self, const char* pack_path, const
   char tool[128];
   wrapper_tool(self, version, commit, tool, sizeof(tool));
   char root[PATH_MAX];
-  if (!repo_apply_pin(pack_path, version, commit, tool, root, sizeof(root))) return 1;
+  if (!repo_apply_pin(pack_path, version, commit, tool, root, sizeof(root), true)) return 1;
   warn_if_only_here(self, version, commit);
   printf("wrote %s/rae. Commit it with the pack, and build with ./rae\n", root);
   return 0;
@@ -517,7 +519,10 @@ static bool newest_tagged_version(const char* home, char* out, size_t out_len) {
 }
 
 /* Does this project still build with `bin`: the pack's `check` command, else every compiled
- * target as far as a C object, which needs none of the app's link libraries */
+ * target built to a program by `bin` itself (`rae build --target compiled`), so with exactly the
+ * flags `rae run` uses: the include paths and defines of what the program imports (wgpu-native,
+ * SDL3, a package's native code) and its link. A plain `cc -c` of the emitted C had none of them
+ * and refused every gpu2d project ('webgpu/wgpu.h' file not found). */
 static bool project_still_builds(const char* bin, char** packs, int count, const char* root) {
   setenv("RAE_FORMAT", "off", 1);
   unsetenv("RAE_ROOT");
@@ -565,13 +570,11 @@ static bool project_still_builds(const char* bin, char** packs, int count, const
       char* entry = str_to_cstr(target->entry);
       char command[4 * PATH_MAX];
       snprintf(command, sizeof(command),
-               "\"%s\" build --target compiled --emit-c --project \"%s\" --entry \"%s/%s\" --out \"%s/app.c\"",
+               "\"%s\" build --target compiled --project \"%s\" --entry \"%s/%s\" --out \"%s/app\"",
                bin, dir, dir, entry, temporary);
+      printf("building %s with the new Rae...\n", entry);
+      fflush(stdout);
       int status = system(command);
-      if (status == 0) {
-        snprintf(command, sizeof(command), "cd \"%s\" && cc -std=c11 -w -c app.c -I. -o app.o", temporary);
-        status = system(command);
-      }
       if (status != 0) {
         fprintf(stderr, "error: %s, target %s, does not build\n", packs[i], entry);
         ok = false;
@@ -622,7 +625,7 @@ int rae_toolchain_update(const RaeToolchainSelf* self, const char* pack_path) {
   char tool[128];
   wrapper_tool(self, newest, "", tool, sizeof(tool));
   char ignored_root[PATH_MAX];
-  bool ok = repo_apply_pin(pack_path, newest, "", tool, ignored_root, sizeof(ignored_root));
+  bool ok = repo_apply_pin(pack_path, newest, "", tool, ignored_root, sizeof(ignored_root), false);
   if (ok) {
     char bin[PATH_MAX + 64];
     snprintf(bin, sizeof(bin), "%s/toolchains/%s/compiler/bin/rae", home, newest);
@@ -641,6 +644,7 @@ int rae_toolchain_update(const RaeToolchainSelf* self, const char* pack_path) {
     fprintf(stderr, "error: this project does not build with Rae %s (above). The pin stays at %s%s%s\n",
             newest, old_version, old_commit[0] ? " at " : "", old_commit);
   } else {
+    for (int i = 0; i < count; ++i) printf("pinned %s to Rae %s\n", packs[i], newest);
     printf("updated to Rae %s. Commit the packs and ./rae\n", newest);
   }
   for (int i = 0; i < count; ++i) free(saved[i]);

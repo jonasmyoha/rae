@@ -303,7 +303,9 @@ with point 3 and was not rejected. Dropping it later is one field.
 - `rae add`, `fetch`, `update`, `tree`, and path and git dependencies stay. `rae toolchain use` is gone.
 - `~/.rae` holds `repo/` (one clone), `toolchains/<version>/` or `<version>-<commit>/` (sparse checkouts), `deps/<name>/<pin>/`
   and `projects` (who uses what). `RAE_HOME` moves it.
-- `./rae toolchain pin <version|commit>`, `update` (moves only if the project still builds: every target, or
+- `./rae toolchain pin <version|commit>`, `update` (moves only if the project still builds: every compiled
+  target built to a program by the new Rae, `rae build --target compiled --out <program>`, with the flags
+  `rae run` uses (since 0.4.226; before, a plain `cc -c` of the emitted C refused every gpu2d project), or
   the pack's optional command, `rae: { check: "..." }`) and `gc` (removes what no recorded project uses; it comes back
   on demand).
 - Shared builds are stored **per version**: iOS frameworks, Android, SQLite, Box3D and WAMR, in
