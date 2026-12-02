@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.214, 2026-12-02: the debug overlay's "mem" is the memory the OS charges
+
+- ui/DebugOverlay's "mem" (and its one-line form and the dialog's perf HUD) reads `Sys.processFootprintKb`,
+  as the heartbeat's memory does: Apple's phys_footprint, the GPU's memory among it. It read the resident
+  size, which on Apple leaves the GPU out: 53 MB on an iPhone 15 Pro whose footprint was 358 MB, while an
+  Android showed over 500 MB for the same game. On Android and Linux the footprint is still the resident size
+  (VmRSS): measured on a Redmi Note 9 5G, it is the one cheap count that holds the GPU's buffers (160 MB of
+  textures: VmRSS +123 MB, smaps Pss +0, Android's dumpsys total +142 MB), and it counts the libraries in
+  full (about 100 MB there). `DebugOverlay.lastRssKb` is `lastMemoryKb`, and PerfHudDraw's `rssKb`
+  parameter is `memoryKb` (case 595).
+
 ## 0.4.213, 2026-12-02: Android network connections no longer abort, and a crash names its thread
 
 - On Android an app that talks to a server aborted with `FORTIFY: pthread_mutex_lock called on a destroyed

@@ -560,8 +560,13 @@ func processRssKb() ret Int {
   }
 }
 
-# The memory the OS counts against this process, in KB: what iOS ends an app for, the GPU's
-# memory among it. The resident size where the platform has no such count.
+# The memory the OS counts against this process, in KB, the GPU's memory among it: on Apple
+# phys_footprint (what iOS ends an app for; the resident size leaves the GPU out); on Android
+# and Linux the resident size (VmRSS), as they have no cheaper count that holds the GPU: on a
+# Redmi Note 9 5G (Android 10) VmRSS grew 230 -> 353 MB with 160 MB of textures, its smaps Pss
+# stayed at 58 MB, and Android's own total (dumpsys meminfo) went 133 -> 275 MB, so VmRSS counts
+# the GPU's buffers and, in full, the libraries (about 100 MB there). What the debug overlay's
+# "mem" and the heartbeat's memory show.
 func processFootprintKb() ret Int {
   var footprint: Int = -1
   unsafe {

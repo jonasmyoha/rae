@@ -275,7 +275,7 @@ func drawPerfHudNumbers(
   font: view SdfFont
   x: view Float
   y: view Float
-  rssKb: view Int
+  memoryKb: view Int
 ) ret Float {
   let textSize: Float = 12.0
   let lineHeight: Float = 17.0
@@ -338,7 +338,7 @@ func drawPerfHudNumbers(
     )
   }
   lineY = lineY + lineHeight
-  var memory: String = "memory: {perfHudTenths(value: rssKb.toFloat() / 1024.0)} MB, {Sys.liveBufferCount()} buffers"
+  var memory: String = "memory: {perfHudTenths(value: memoryKb.toFloat() / 1024.0)} MB, {Sys.liveBufferCount()} buffers"
   let bufferBytes: Int = Sys.liveBufferBytes()
   if bufferBytes >= 0 {
     memory = "{memory} ({perfHudMegabytes(bytes: bufferBytes)} MB)"
@@ -401,7 +401,7 @@ func drawPerfHud(
   width: view Float
   now: view Float64
   headline: view String
-  rssKb: view Int
+  memoryKb: view Int
 ) {
   let pad: Float = 12.0
   let inner: Float = width - pad * 2.0
@@ -475,7 +475,7 @@ func drawPerfHud(
     font: font
     x: x + pad
     y: rowY
-    rssKb: rssKb
+    memoryKb: memoryKb
   )
   perfHud.saveW = 0.0
   if perfHud.fed {

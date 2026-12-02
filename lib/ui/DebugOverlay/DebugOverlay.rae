@@ -111,10 +111,15 @@ type DebugOverlay {
   frameTimes: List(Float64)
   fpsWindowSeconds: Float
   lastFps: Float
-  lastRssKb: Int
-  # Resident size is a syscall; sampling it every frame to move a label that
-  # changes by kilobytes is waste in a loop built to idle at ~0% CPU.
-  rssSampledAt: Float64
+  # "mem": the memory the OS charges the app (Sys.processFootprintKb): Apple's
+  # phys_footprint, the GPU's memory among it; on Android and Linux the resident
+  # size (VmRSS), which holds the GPU buffers Android's driver maps in and the
+  # libraries in full. Not the resident size on Apple: that leaves the GPU out
+  # and read 53 MB on an iPhone where the footprint was 358 MB.
+  lastMemoryKb: Int
+  # A system call; sampling it every frame to move a label that changes by
+  # kilobytes is waste in a loop built to idle at ~0% CPU.
+  memorySampledAt: Float64
   heartbeatX: Float
 
   # Opt-in custom readout: an app sets this each frame (setDebugOverlayLine) and it is
@@ -163,8 +168,8 @@ func createDebugOverlay(
     frameTimes: List.create(Float64, cap: 256)
     fpsWindowSeconds: 2.0
     lastFps: 0.0
-    lastRssKb: 0
-    rssSampledAt: 0.0
+    lastMemoryKb: 0
+    memorySampledAt: 0.0
     heartbeatX: 0.0
     perfHud: perfHudOpenedBy(open: Sys.getEnv(name: "RAE_PERF_HUD") is "1" and not hidden)
     wantLayers: Sys.getEnv(name: "RAE_DEBUG_LAYERS") is "1" and not hidden
@@ -293,9 +298,9 @@ func debugRecordFrame(debugOverlay: mod DebugOverlay, now: view Float64, didReal
     fps = 1.0 / interval
   }
   debugOverlay.lastFps = fps
-  if (now - debugOverlay.rssSampledAt) as Float >= 0.5 {
-    debugOverlay.lastRssKb = processRssKb()
-    debugOverlay.rssSampledAt = now
+  if (now - debugOverlay.memorySampledAt) as Float >= 0.5 {
+    debugOverlay.lastMemoryKb = processFootprintKb()
+    debugOverlay.memorySampledAt = now
   }
 }
 
@@ -304,7 +309,7 @@ func debugOverlayFps(debugOverlay: view DebugOverlay) ret Float {
 }
 
 func memKb(debugOverlay: view DebugOverlay) ret Int {
-  ret debugOverlay.lastRssKb
+  ret debugOverlay.lastMemoryKb
 }
 
 # Set the yellow custom readout drawn under fps/mem (empty String clears it). An app calls
@@ -425,7 +430,7 @@ func formatDebugBeside(debugOverlay: view DebugOverlay) ret String {
     line = "{displayFps(fps: debugOverlay.lastFps)} fps"
   }
   if debugOverlay.wantMemory {
-    let megabytes: Int = (debugOverlay.lastRssKb + 512) / 1024
+    let megabytes: Int = (debugOverlay.lastMemoryKb + 512) / 1024
     if line.length() > 0 {
       line = "{line} "
     }
@@ -836,7 +841,7 @@ func drawDebugReadouts(
     y = y + lineH
   }
   if debugOverlay.wantMemory {
-    let text: String = formatDebugMem(kb: debugOverlay.lastRssKb)
+    let text: String = formatDebugMem(kb: debugOverlay.lastMemoryKb)
     Gpu2dText.drawText(
       canvas: canvas
       font: font
@@ -902,9 +907,9 @@ func drawDebugPerfHud(debugOverlay: mod DebugOverlay, canvas: mod Gpu2dCanvas, f
     width: width
     now: frameClock()
     headline: "{displayFps(fps: debugOverlay.lastFps)} fps  {formatDebugMem(
-      kb: debugOverlay.lastRssKb
+      kb: debugOverlay.lastMemoryKb
     )}"
-    rssKb: debugOverlay.lastRssKb
+    memoryKb: debugOverlay.lastMemoryKb
   )
   perfHudDrawn(perfHud: perfHud)
 }

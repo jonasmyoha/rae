@@ -1,6 +1,7 @@
 # The shared debug overlay (lib/ui/DebugOverlay.rae): the readout maths and the
 # formatting. The drawing and hit testing need a window, so they are covered by
 # the examples rather than here.
+import Sys
 open ui/DebugOverlay
 
 func check(label: view String, ok: view Bool) {
@@ -59,6 +60,16 @@ func main() ret Int {
   let before: Float = debugOverlayFps(debugOverlay: d)
   debugRecordFrame(debugOverlay: d, now: t + 5.0, didRealWork: false)
   check(label: "idle frames do not count as work", ok: debugOverlayFps(debugOverlay: d) is before)
+
+  # "mem" is the memory the OS charges the app, the same source on every platform as the
+  # heartbeat's: Sys.processFootprintKb (Apple's phys_footprint; on Apple the resident size left
+  # the GPU out and read a fraction of it). The first frame sampled it.
+  let footprint: Int = Sys.processFootprintKb()
+  let shown: Int = memKb(debugOverlay: d)
+  check(
+    label: "mem reads the memory the OS charges (processFootprintKb)"
+    ok: shown > 0 and shown - footprint < 1024 and footprint - shown < 1024
+  )
 
   # The steady rate a frame loop runs at: a display-locked 60 Hz with a hitch
   # twice a second reads 60, not 59 (a mean over the window says 59.0)
