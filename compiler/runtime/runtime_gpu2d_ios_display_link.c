@@ -32,6 +32,10 @@
  *   Gaps over 100 ms (an idle app, which pauses the link instead) do not
  *   count. (Counting the drawables the link hands out did not work: under
  *   load its updates come only as fast as drawables free up.)
+ * - Not on iOS 27 and later: on an iPhone 15 Pro with iOS 27.2.1 a game's every
+ *   other frame showed black with the link, and after some minutes the GPU hung
+ *   ("Caused GPU Hang Error", the device lost); without it neither, over 25 minutes
+ *   of play. RAE_METAL_DISPLAY_LINK=1 turns it on there, to try again.
  * - RAE_METAL_DISPLAY_LINK=0 turns it off, for comparisons; =keep never stops
  *   it for a slow app. */
 #if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
@@ -174,10 +178,28 @@ static void rae_g2d_display_link_set_cap(long fps) {
     if (g_g2d_display_link) rae_g2d_display_link_apply_rate(g_g2d_display_link);
 }
 
+/* iOS 27 and later, where the link blacks out every other frame and hangs the GPU (above);
+ * said once */
+static int rae_g2d_display_link_broken_os(void) {
+    static int known = -1;
+    if (known < 0) {
+        typedef struct { long major, minor, patch; } RaeOsVersion;
+        RaeOsVersion version = { 27, 0, 0 };
+        void* info = rae_g2d_send((void*)objc_getClass("NSProcessInfo"), "processInfo");
+        known = ((signed char (*)(void*, SEL, RaeOsVersion))objc_msgSend)(
+            info, sel_registerName("isOperatingSystemAtLeastVersion:"), version) ? 1 : 0;
+        if (known) fprintf(stderr, "[display link] none on iOS 27 and later: drawables from the layer\n");
+    }
+    return known;
+}
+
 /* After wgpuSurfaceConfigure: give the layer its subclass once, and a new link */
 static void rae_g2d_display_link_start(void* layer) {
     const char* setting = getenv("RAE_METAL_DISPLAY_LINK");
     if (!layer || (setting && strcmp(setting, "0") == 0) || g_g2d_display_link_given_up) return;
+    if (rae_g2d_display_link_broken_os() && !(setting && (strcmp(setting, "1") == 0 || strcmp(setting, "keep") == 0))) {
+        return;
+    }
     Class linkClass = objc_getClass("CAMetalDisplayLink");
     if (!linkClass) return;
     static Class delegateClass = NULL;
