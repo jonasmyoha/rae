@@ -815,9 +815,6 @@ own `nextDrawable`.
   `nextDrawable` starts it again. So an app that is not drawing is not woken 120 times a second: in a self-test run the
   link paused in the settle between the two zooms and stayed paused once the test was idle.
 - `RAE_METAL_DISPLAY_LINK=0` turns it off, for comparisons. Before iOS 17 (no `CAMetalDisplayLink`) nothing changes.
-- Not on iOS 27 and later: on an iPhone 15 Pro with iOS 27.2.1 every other frame of a game showed
-  black with the link, and after some minutes the GPU hung; without it neither.
-  `RAE_METAL_DISPLAY_LINK=1` turns it on there, to try again.
 
 Measured on the iPhone 15 Pro, SUMU's motion self-test, the zoom out's 40 frames:
 
