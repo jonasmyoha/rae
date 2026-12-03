@@ -13,6 +13,24 @@ type BroadcastFn = (event: ServerEvent) => void;
 const RUN_START = /^@@RAE_RUN_START (.+)@@$/;
 const RUN_END = /^@@RAE_RUN_END exit=(-?\d+)@@$/;
 // compiler/tools/compiler-speed.sh: the emit speed of the standard program.
+// A marked run whose log has not grown for this long and whose watch-tests.sh is gone has ended
+// without its RUN_END: a timeout's alarm or a kill stops the script before it writes one (it has no
+// signal trap on purpose, so a timeout can stop `make test`), and the run looked live for ever.
+export const DEAD_RUN_QUIET_MS = 30000;
+
+// Is the producer of a marked run still alive? Its id is "<epoch seconds>-<pid>" (watch-tests.sh).
+// True when the id has no pid or the process cannot be asked (another user's: EPERM).
+export function runProducerAlive(runId: string): boolean {
+  const pid = Number(/^\d+-(\d+)$/.exec(runId)?.[1] ?? NaN);
+  if (!Number.isFinite(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: any) {
+    return error?.code === "EPERM";
+  }
+}
+
 const COMPILER_SPEED = /^@@RAE_COMPILER_SPEED@@ example=(\S+) lines=(\d+) emit_ms=(\d+) lines_per_s=(\d+)$/;
 
 // Bridges an EXTERNAL test run (e.g. an agent running `make test >
@@ -52,7 +70,13 @@ export class TestLogTailer {
   private readonly idleMs = 6000;
   private readonly pollMs = 500;
 
-  constructor(private logPath: string, private broadcast: BroadcastFn, private stats?: StatsStore) {}
+  // deadQuietMs: how long a marked run's log is quiet before a dead producer ends it (checks pass less)
+  constructor(
+    private logPath: string,
+    private broadcast: BroadcastFn,
+    private stats?: StatsStore,
+    private deadQuietMs = DEAD_RUN_QUIET_MS
+  ) {}
 
   start() {
     if (this.timer) return;
@@ -93,6 +117,9 @@ export class TestLogTailer {
       // Fallback only for un-instrumented producers: a sentinel-driven run
       // waits for its explicit RUN_END and is never ended by idle.
       this.finishRun();
+    } else if (this.runId && this.markerRun && Date.now() - this.lastGrowth > this.deadQuietMs && !runProducerAlive(this.runId)) {
+      // ...unless its watch-tests.sh is gone: killed before it wrote RUN_END
+      this.finishRun(-1, true);
     }
   }
 
@@ -167,7 +194,8 @@ export class TestLogTailer {
 
   // exitCode from a RUN_END sentinel is authoritative; without one (idle/
   // truncation fallback) success is inferred from the failed-case count.
-  private finishRun(exitCode?: number) {
+  // `killed`: the producer died without RUN_END; its partial time is not a run's, so not recorded.
+  private finishRun(exitCode?: number, killed = false) {
     if (!this.runId) return;
     const rid = this.runId; this.runId = null; this.markerRun = false;
     const success = exitCode === undefined ? this.failed === 0 : exitCode === 0;
@@ -178,7 +206,7 @@ export class TestLogTailer {
     // a run came from the button OR from an agent/CLI `watch-tests.sh` (#846).
     // Only meaningful runs count — a truncation/idle blip with no verdicts is
     // skipped so it can't overwrite today's real figure with a 0/0 entry.
-    if (this.stats && this.passed + this.failed > 0) {
+    if (this.stats && !killed && this.passed + this.failed > 0) {
       this.stats.recordTestRun({ runId: rid, durationMs, success, passed: this.passed, failed: this.failed, targetId: "external", targetLabel: "Agent run (live log)" });
     }
   }

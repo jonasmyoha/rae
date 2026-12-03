@@ -16,7 +16,7 @@ import {
 import type { RaeDevtoolsConfig } from "./config";
 import type { ClientEvent, ExampleRunMode, ServerEvent } from "../shared/types";
 import { TestRunner } from "./tests";
-import { TestLogTailer } from "./testLogTailer";
+import { TestLogTailer, runProducerAlive, DEAD_RUN_QUIET_MS } from "./testLogTailer";
 import { BuildRunner } from "./build";
 import { StatsStore } from "./stats";
 import { readTestTree, readTestFile } from "./testFiles";
@@ -368,7 +368,12 @@ const server = Bun.serve<SocketData>({
       // RUN_END means the run has finished even if it crashed before printing
       // a "Results:" summary. Strip the run-boundary sentinels from the tail
       // the user sees — they are a wire detail, not test output.
-      const done = /^@@RAE_RUN_END\b/m.test(raw) || /\bResults:\s+\d+ passed/.test(raw);
+      // A marked run whose watch-tests.sh died without RUN_END (a timeout's kill) and whose log
+      // has been quiet a while has ended too (testLogTailer.ts runProducerAlive)
+      const runIdMatch = raw.match(/@@RAE_RUN_START (\d+-\d+)@@/);
+      const killed = !!runIdMatch && !/^@@RAE_RUN_END\b/m.test(raw) &&
+        Date.now() - f.lastModified > DEAD_RUN_QUIET_MS && !runProducerAlive(runIdMatch[1]!);
+      const done = /^@@RAE_RUN_END\b/m.test(raw) || /\bResults:\s+\d+ passed/.test(raw) || killed;
       const content = raw.replace(/^@@RAE_RUN_(START|END)\b[^\n]*@@\n?/gm, "");
       // Elapsed-timer support (#846): the sentinels are stripped from `content`,
       // so surface the run's start (the epoch in RAE_RUN_START) and — once it is

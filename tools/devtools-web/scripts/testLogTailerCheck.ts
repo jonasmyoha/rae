@@ -6,7 +6,9 @@
 //     before the tailer's next poll (no truncation is seen) — its start
 //     marker must still be read, so its silent stretches do not end it;
 //  2. the tailer starts while a run is already going — it attaches to it,
-//     with the run's own start time.
+//     with the run's own start time;
+//  3. a run killed before its end marker ends once its log is quiet and its
+//     watch-tests.sh is gone; while that process lives it keeps running.
 import { writeFileSync, appendFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -68,7 +70,31 @@ async function caseAttachMidRun() {
   expect("its time runs from its own start", duration >= 115000 && duration < 130000, `${duration} ms`);
 }
 
+// 3. a run whose watch-tests.sh was killed (a timeout) before it wrote RUN_END ends once its log is
+//    quiet and its process is gone, as a failure; one whose process lives stays running
+async function caseKilledRunEnds() {
+  const finished = Bun.spawnSync(["true"]);
+  const deadPid = finished.pid;
+  for (const [label, pid, wantEnded] of [["dead", deadPid, true], ["alive", process.pid, false]] as const) {
+    const log = join(mkdtempSync(join(tmpdir(), "rae-tailer-")), "live.log");
+    writeFileSync(log, `@@RAE_RUN_START ${Math.floor(Date.now() / 1000)}-${pid}@@\nRunning Rae tests...\nPASS: a\n`);
+    const events: Event[] = [];
+    const tailer = new TestLogTailer(log, (event) => events.push(event as Event), undefined, 1000);
+    tailer.start();
+    await sleep(2500);
+    tailer.stop();
+    const completed = events.filter((event) => event.type === "test-run-completed");
+    if (wantEnded) {
+      expect("a run whose producer is gone ends", completed.length === 1 && completed[0]?.success === false,
+        `${completed.length} completed, success ${String(completed[0]?.success)}`);
+    } else {
+      expect(`a quiet run whose producer is ${label} keeps running`, completed.length === 0, `${completed.length} completed`);
+    }
+  }
+}
+
 await caseShortRunReplaced();
 await caseAttachMidRun();
+await caseKilledRunEnds();
 console.log(failures === 0 ? "tailer check: all held" : `tailer check: ${failures} failed`);
 process.exit(failures === 0 ? 0 : 1);
