@@ -1,10 +1,34 @@
 # Ownership transfer semantics for auto-drop
 
-Status: **design — to be implemented by Codex**.
-Tracking: Stage 3 of `docs/scope-exit-dealloc.md`.
-Tests blocking Stage 2 auto-drop re-enablement:
-`411_json_parser`, `412_ui_ecs`, `413_scene_loader`,
-`414_ui_layout`, `416_memory_leak_check`.
+Status: **implemented**. The rules in force are the summary right below and "Parameter-mode rules
+(current, normative)" at the end. The sections between them are the original design (Stage 3 of
+`docs/scope-exit-dealloc.md`), kept as history: where they say a plain `T` parameter is `val T`,
+that was the plan then; today a parameter with no mode is a compile error and `val` is `copy`.
+
+## Today, in short (checked against the compiler, 2026-12-04)
+
+Every parameter of a Rae function names its mode; there is no default. `func f(count: Int)` is the
+error "parameter 'count' must specify view/copy/mod/own; bare parameter types are not allowed", for
+scalars as much as for structs (an `extern` describes C and is exempt).
+
+| mode | meaning | a struct in the C | an `Int` in the C |
+|---|---|---|---|
+| `view T` | read-only borrow | `const T*` (no copy) | the value |
+| `mod T` | mutable borrow: the callee changes the caller's value | `T*` | a pointer (in a wrapper, `rae_Mod_Int64`) |
+| `copy T` | the callee gets its own copy | `T` by value, deep-copied at the call (its `List`s and `String`s too) | the value |
+| `own T` | ownership moves in: the caller's binding is consumed | `T` by value, no copy | the value |
+
+- The mode is the author's choice, not the type's size: there is no separate small and big kind. A
+  `view` of a struct is a pointer even for a small one (`Vec2`); a `view` of a scalar is its value.
+  The usual choice: `view` for what the function only reads, `mod` for what it changes, `copy` when
+  it needs a copy of its own to change, `own` when it keeps the value (a container's `add`/`set`).
+- At the call, arguments are named in the declared order (`copying(big: big)`). `mod` is not
+  written at the call; `own x` may be, and a local passed to an `own` parameter is moved.
+- Bindings follow the same words: `let b: T = a` is a deep copy, `let b: view T = a` /
+  `let b: mod T = a` are aliases, `own a` on the right moves. A `let` is frozen after its line,
+  only a `var` changes, and every binding writes its type (docs/binding-modes-design.md,
+  docs/let-is-frozen.md).
+- In a struct literal, `{ ids: list }` copies and `{ ids: own list }` moves.
 
 ## The problem
 
@@ -15,7 +39,8 @@ for auto-drop, **without breaking Rae's core rule**:
   (value semantics); with `view T` / `mod T` it binds an alias. The mode
   keyword marks aliasing everywhere, and nowhere else
   (docs/binding-modes-design.md §1; the `=>` binder was removed 2026-10-20).
-- Plain `T` parameters are `val T`, meaning copied by value.
+- Plain `T` parameters are `val T`, meaning copied by value. (The plan then; today a parameter with
+  no mode is an error, and the copying mode is `copy T`.)
 - Ownership transfer must be explicit in syntax, **except** when
   calling a function whose parameter explicitly says `own T`.
 
@@ -101,7 +126,8 @@ Meaning:
   Because the callee parameter says `own T`, `ch` is consumed /
   moved.
 - `ch` must not be auto-dropped at the caller scope exit.
-- Plain `data: T` remains `data: val T`, copied by value.
+- Plain `data: T` remains `data: val T`, copied by value (today: `data: copy T`; no mode is an
+  error).
 
 ## Keyword model
 
@@ -109,10 +135,10 @@ Meaning:
 |---|---|
 | `view T` | borrowed read-only |
 | `mod T`  | borrowed mutable |
-| `val T`  | copied value |
+| `val T`  | copied value (today `copy T`; `val` is an error) |
 | `own T`  | ownership transfer / consuming parameter |
 
-Plain `T` is sugar for `val T`.
+Plain `T` is sugar for `val T`. (Not any more: a parameter with no mode is an error.)
 
 ## Function-call rule
 
@@ -120,7 +146,7 @@ Plain `T` is sugar for `val T`.
 |---|---|
 | `view T` | borrow, no move, no copy / ownership transfer |
 | `mod T`  | mutable borrow, no move, no copy / ownership transfer |
-| `val T` / plain `T` | **copy**. For heap-owning types this requires real copy semantics or should eventually error if no copy implementation exists. Do NOT shallow-copy owning values. |
+| `val T` / plain `T` (today `copy T`) | **copy**. For heap-owning types this requires real copy semantics or should eventually error if no copy implementation exists. Do NOT shallow-copy owning values. |
 | `own T`  | **move / consume** from caller into callee. Mark caller local moved. |
 
 ## Struct-constructor field rule
@@ -232,7 +258,7 @@ Only mark moved in **ownership-consuming contexts**:
 - Resolve the callee parameter mode.
 - If parameter is `own T` and argument is a local owned value,
   mark that local moved.
-- If parameter is `val T`, do not mark moved. It is a copy.
+- If parameter is `val T` (today `copy T`), do not mark moved. It is a copy.
 - If parameter is `view` or `mod`, do not mark moved.
 
 ### 8. For return statements
@@ -303,7 +329,7 @@ move `ch` automatically.
 - Call it with a local list.
 - Verify caller does not auto-drop the moved list.
 
-**D. Plain `T` parameter still copies:**
+**D. Plain `T` parameter still copies** (today the parameter is written `copy T`):
 
 - Function `takesVal(xs: List(Int))` or generic `data: T`.
 - Passing an owning local must not mark it moved.
@@ -328,7 +354,7 @@ move `ch` automatically.
 
 ## Examples to add
 
-- A small ownership example showing `val`, `view`, `mod`, and
+- A small ownership example showing `copy` (then `val`), `view`, `mod`, and
   `own`.
 - A `componentSet` example showing why it uses `own T`.
 - A struct field example showing:
