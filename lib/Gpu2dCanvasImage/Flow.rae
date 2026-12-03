@@ -235,6 +235,9 @@ func canvasDrawFlowFrame(
   if maskKey.length() > 0 {
     mask = canvasImageHandleForKey(canvas: canvas, key: maskKey)
   }
+  # Flush first if a text (or anything above an image) was queued last: queueImage would flush
+  # it, emptying the image commands, so the index read here would miss the new command
+  canvasKeepOrder(canvas: canvas, level: 1, atlas: -1)
   let before: Int = canvas.imageCommandHandles.length
   queueImage(
     canvas: canvas

@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.227, 2026-12-04: a flow frame, a nine-slice or a cached layer drawn right after a text
+
+- Three draws change their queued image command after `queueImage` (a flow frame its blend and
+  flow, a nine-slice its borders, a cached layer its premultiplied flag) and found it by the
+  command count read before the call. When a text was queued last, `queueImage` flushed it first,
+  which emptied the image commands, so the count pointed past the new command: the flow frame went
+  out as plain frame A (game proto4's first round-result crown stepped while the others blended),
+  the nine-slice stretched, a cached layer drawn as not premultiplied. Each now flushes first
+  (`canvasKeepOrder`) and reads the count after.
+- Checks: `checks/gpu2dFlowFrames` and `checks/gpu2dNineSlice` draw an image, a glyph and then the
+  draw in an open frame and read the queued command (both fail before the fix).
+
 ## 0.4.226, 2026-12-03: `rae toolchain update` builds a gpu2d project
 
 - `rae build --target compiled` without `--emit-c` builds the program at `--out` (default `build/app`):

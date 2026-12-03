@@ -6,11 +6,16 @@
 # cached layer of the frame's size and is read back: at blend 0 the layer is frame A exactly, at 1
 # frame B exactly, at 0.5 the square's middle is at x 100 (+20 px), and a crossfade pair at 0.5 has
 # both squares at about half alpha; the same flows read from 16-bit PNGs (forward.png, backward.png,
-# written by makeFlows.py beside this file in Rae's flow encoding) put it at 100 too. Exit code 0 =
-# passed.
+# written by makeFlows.py beside this file in Rae's flow encoding) put it at 100 too. And in the
+# open frame (not a cached layer, whose flushes wait), a text then two flow draws: both queued
+# commands carry their flow (a flow draw right after a text lost it: its queueImage flushed the
+# text,
+# emptying the image commands, and the flow's values went to an index that was gone). Exit code 0
+# = passed.
 import Gpu2d
 import Math
 import Sys
+import SdfText
 open webgpu/Context
 open webgpu/WebgpuEnums
 open gpu/GpuResources
@@ -276,7 +281,82 @@ func main() ret Int {
     }
     Gpu2d.endFrame(canvas: canvas)
   }
+  # In the open frame: an image, a glyph (Roboto's atlas from lib/assets/walker: the batch at the
+  # text's level), then two flow draws at 0.5. Each queued command must carry its flow and its
+  # blend (the image queued first is what made the first flow's index wrong after the flush).
+  let textAtlas: Int = SdfText.loadAtlas(
+    path: "lib/assets/walker/Roboto-Regular.mtsdf.raw"
+    w: 1024
+    h: 512
+  )
+  Gpu2d.beginFrame(
+    canvas: canvas
+    r: 0.0
+    g: 0.0
+    b: 0.0
+  )
+  Gpu2d.drawImageKey(
+    canvas: canvas
+    key: "frameB"
+    x: 0.0
+    y: 0.0
+    w: 64.0
+    h: 32.0
+    radius: 0.0
+    tint: 0xFFFFFFFF
+  )
+  Gpu2d.drawGlyph(
+    canvas: canvas
+    sx0: 0.0
+    sy0: 0.0
+    sx1: 10.0
+    sy1: 10.0
+    u0: 0.0
+    v0: 0.0
+    u1: 1.0
+    v1: 1.0
+    atlas: textAtlas
+    pxRange: 4.0
+    color: 0xFFFFFFFF
+  )
+  var afterText: Int = 0
+  loop var i: Int = 0, i < 2, ++i {
+    canvasDrawFlowFrame(
+      canvas: canvas
+      frameKey: "frameA"
+      nextKey: "frameB"
+      forwardFlowKey: "forward"
+      backwardFlowKey: "backward"
+      maskKey: ""
+      x: 10.0 + i.toFloat() * 130.0
+      y: 150.0
+      w: 120.0
+      h: 60.0
+      blend: 0.5
+      mode: flowPairWarp
+    )
+    let last: Int = canvas.imageCommandHandles.length - 1
+    let flow: Int = canvas.imageCommandFlows.copyAtFallback(index: last, fallback: -1)
+    let blend: Float = canvas.imageCommands.copyAtFallback(
+      index: last * imageUniformFloats + 36
+      fallback: -1.0
+    )
+    log(
+      "in the frame after a text, flow draw {i + 1}: command {last}, its flow {flow}, its blend {blend}"
+    )
+    if flow >= 0 and Math.abs(value: blend - 0.5) < 0.001 {
+      afterText = afterText + 1
+    }
+  }
+  Gpu2d.endFrame(canvas: canvas)
   var passed: Bool = loaded
+  if textAtlas <= 0 {
+    log("FAIL: the text atlas did not load")
+    passed = false
+  } else if afterText is not 2 {
+    log("FAIL: of the two flow draws after a text, {afterText} kept their flow")
+    passed = false
+  }
   if not loaded {
     log("FAIL: the frames or the flows did not load")
   }

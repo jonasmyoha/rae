@@ -8,6 +8,7 @@
 # thin line (green about 190 of 255 there). Exit code 0 = passed.
 import Gpu2d
 import Math
+import SdfText
 open webgpu/Context
 open webgpu/WebgpuEnums
 open gpu/GpuResources
@@ -320,6 +321,70 @@ func main() ret Int {
     frames = frames + 1
   }
   var passed: Bool = handle > 0
+  # In the open frame: an image, a glyph (the batch at the text's level), then a nine-slice. Its
+  # queued command must carry its borders (uImg[9]): the nine-slice read the command count before
+  # queueImage flushed the text and emptied the image commands, so it wrote no borders and drew
+  # stretched.
+  let textAtlas: Int = SdfText.loadAtlas(
+    path: "lib/assets/walker/Roboto-Regular.mtsdf.raw"
+    w: 1024
+    h: 512
+  )
+  Gpu2d.beginFrame(
+    canvas: canvas
+    r: 0.0
+    g: 0.0
+    b: 0.0
+  )
+  Gpu2d.drawImageKey(
+    canvas: canvas
+    key: "slice"
+    x: 0.0
+    y: 0.0
+    w: 20.0
+    h: 20.0
+    radius: 0.0
+    tint: 0xFFFFFFFF
+  )
+  Gpu2d.drawGlyph(
+    canvas: canvas
+    sx0: 0.0
+    sy0: 0.0
+    sx1: 10.0
+    sy1: 10.0
+    u0: 0.0
+    v0: 0.0
+    u1: 1.0
+    v1: 1.0
+    atlas: textAtlas
+    pxRange: 4.0
+    color: 0xFFFFFFFF
+  )
+  canvasDrawImageKeyNineSlice(
+    canvas: canvas
+    key: "slice"
+    x: 40.0
+    y: 40.0
+    w: 120.0
+    h: 80.0
+    left: imageBorder
+    top: imageBorder
+    right: imageBorder
+    bottom: imageBorder
+    borderScale: 1.0
+    tint: 0xFFFFFFFF
+  )
+  let sliceCommand: Int = canvas.imageCommandHandles.length - 1
+  let drawnBorder: Float = canvas.imageCommands.copyAtFallback(
+    index: sliceCommand * imageUniformFloats + 36
+    fallback: -1.0
+  )
+  Gpu2d.endFrame(canvas: canvas)
+  log("a nine-slice after a text: command {sliceCommand}, its drawn left border {drawnBorder}")
+  if textAtlas <= 0 or drawnBorder <= 0.0 {
+    log("FAIL: a nine-slice drawn after a text lost its borders")
+    passed = false
+  }
   loop var i: Int = 0, i < all.length, ++i {
     if not checkPose(
       canvas: canvas
@@ -333,7 +398,7 @@ func main() ret Int {
   canvasShutdown(canvas: canvas)
   Gpu2d.closeWindow()
   if not passed {
-    log("FAIL: a nine-slice let the red under it show inside its box")
+    log("NINE-SLICE FAILED (the lines above say which part)")
     ret 1
   }
   log(

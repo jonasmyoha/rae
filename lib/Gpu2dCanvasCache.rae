@@ -467,6 +467,9 @@ func canvasDrawCache(
   let offsetY: Float = xformAt(canvas: canvas, index: 5)
   let frameWidth: Float = Math.max(a: 1.0, b: held.width as Float)
   let frameHeight: Float = Math.max(a: 1.0, b: held.height as Float)
+  # Flush first if a text (or anything above an image) was queued last: queueImage would flush
+  # it, emptying the image commands, so the index read here would miss the new command
+  canvasKeepOrder(canvas: canvas, level: 1, atlas: -1)
   let before: Int = canvas.imageCommands.length
   queueImage(
     canvas: canvas

@@ -279,6 +279,9 @@ func canvasDrawImageKeyNineSlice(
   # One quad whose shader maps its uv through the borders (gpu2d_image.wgsl sliceAxis): nine
   # quads each smoothed their own edges, so where two met both were partly covered and what was
   # under the image showed through as a thin line
+  # Flush first if a text (or anything above an image) was queued last: queueImage would flush
+  # it, emptying the image commands, so the index read here would miss the new command
+  canvasKeepOrder(canvas: canvas, level: 1, atlas: -1)
   let before: Int = canvas.imageCommands.length
   queueImage(
     canvas: canvas
