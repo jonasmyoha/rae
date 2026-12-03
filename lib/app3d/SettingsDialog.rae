@@ -170,6 +170,9 @@ type SettingsState {
   quality: SettingsQuality = SettingsQuality.high
   # How much grass an app draws, % of its blades (app3d/SettingsRendering)
   grassDensity: Int = 100
+  # The frames a second the app is capped to: 30, 60, or 0 for the screen's most
+  # (app3d/SettingsRendering settingsFrameRateCap)
+  frameRate: Int = 60
   # The sun's illuminance at its highest, in lux (SettingsSky
   # settingsSunNoonLux; RAE_SUN_LUX=<lux> tries another, for screenshots)
   sunNoonLux: Float = settingsSunNoonLuxFromEnv()
@@ -241,6 +244,7 @@ func createSettingsState(
     skyModel: skyModel
     quality: settingsQualityFromEnv()
     grassDensity: settingsGrassDensityFromEnv()
+    frameRate: settingsFrameRateFromEnv()
     timeOfDay: createTimeOfDay(hour: hour)
     timeDragging: false
     animateTime: true

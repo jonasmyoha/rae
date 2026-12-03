@@ -1,7 +1,9 @@
 # app3d/SettingsRendering — the settings panel's rendering choices: the renderer's quality
-# step, and how much grass an app draws (a share of its grass blades, in steps). Their
-# actions and their buttons' look. An app reads settingsGrassShare and scales its grass
-# fields' densityScale by it; 0 draws no blades.
+# step, how much grass an app draws (a share of its grass blades, in steps) and the frame
+# rate it is capped to. Their actions and their buttons' look. An app reads
+# settingsGrassShare and scales its grass fields' densityScale by it; 0 draws no blades. It
+# gives settingsFrameRateCap to Gpu2d.setMaxFrameRate (docs/gpu2d-quality.md "The frame
+# rate"), with a lower cap of its own where it wants one (a menu over a still world).
 import Sys
 open ui/Ecs
 open app3d/SettingsDialog
@@ -19,6 +21,38 @@ func settingsGrassDensityFromEnv() ret Int {
     ret text.toInt()
   }
   ret 100
+}
+
+# The frame rate steps: 30, 60, or 0 for the screen's most (120 on a ProMotion iPhone, the
+# display's refresh on a desktop)
+func settingsFrameRateStep(fps: view Int) ret Bool {
+  ret fps is 30 or fps is 60 or fps is 0
+}
+
+# RAE_FRAME_RATE=<30|60|0> starts on another step, else 60 on a phone (cooler, longer on a
+# battery; a ProMotion screen's 120 is the player's choice) and the screen's most on a desktop
+func settingsFrameRateFromEnv() ret Int {
+  let text: String = Sys.getEnv(name: "RAE_FRAME_RATE").trim()
+  if text.length() > 0 and settingsFrameRateStep(fps: text.toInt()) {
+    ret text.toInt()
+  }
+  if Target.isMobileOs {
+    ret 60
+  }
+  ret 0
+}
+
+# The cap to give Gpu2d.setMaxFrameRate: the chosen step, or `below` when that is lower (an
+# app's own cap, 0: none). 0 is the screen's most
+func settingsFrameRateCap(settingsState: view SettingsState, below: view Int = 0) ret Int {
+  let chosen: Int = settingsState.frameRate
+  if below <= 0 {
+    ret chosen
+  }
+  if chosen <= 0 or below < chosen {
+    ret below
+  }
+  ret chosen
 }
 
 # The share of an app's grass blades to draw, 0 to 1
@@ -44,6 +78,13 @@ func settingsRenderingAction(settingsState: mod SettingsState, actionId: view St
     settingsState.quality = SettingsQuality.ultra
     ret true
   }
+  if actionId.startsWith(prefix: "settings.frameRate.") {
+    let fps: Int = actionId.sub(start: 19, len: actionId.length() - 19).toInt()
+    if settingsFrameRateStep(fps: fps) {
+      settingsState.frameRate = fps
+      ret true
+    }
+  }
   if actionId.startsWith(prefix: "settings.grass.") {
     let percent: Int = actionId.sub(start: 15, len: actionId.length() - 15).toInt()
     if settingsGrassStep(percent: percent) {
@@ -56,6 +97,21 @@ func settingsRenderingAction(settingsState: mod SettingsState, actionId: view St
 
 # The rendering buttons: the chosen quality step and grass density lit
 func settingsRenderingApplyToWorld(settingsState: view SettingsState, world: mod UiWorld) {
+  setNodeFillSlot(
+    world: world
+    nodeId: "SettingsFrameRate30"
+    slot: settingsSlotFor(on: settingsState.frameRate is 30)
+  )
+  setNodeFillSlot(
+    world: world
+    nodeId: "SettingsFrameRate60"
+    slot: settingsSlotFor(on: settingsState.frameRate is 60)
+  )
+  setNodeFillSlot(
+    world: world
+    nodeId: "SettingsFrameRateMax"
+    slot: settingsSlotFor(on: settingsState.frameRate is 0)
+  )
   setNodeFillSlot(
     world: world
     nodeId: "SettingsQualityLow"

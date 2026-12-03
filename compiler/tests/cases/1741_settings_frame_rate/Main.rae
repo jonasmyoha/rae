@@ -1,0 +1,65 @@
+# app3d/SettingsRendering's frame rate: its steps (30, 60, the screen's most), its actions, and
+# the cap an app gives Gpu2d.setMaxFrameRate with a lower cap of its own (a menu over a still
+# world)
+open app3d/SettingsDialog
+open app3d/SettingsRendering
+
+func check(label: view String, ok: view Bool) {
+  if ok {
+    log("ok   {label}")
+  } else {
+    log("FAIL {label}")
+  }
+}
+
+func main() ret Int {
+  var settingsState: SettingsState = createSettingsState(
+    scene: 1
+    sceneCount: 1
+    speed: 1.0
+    toon: false
+    hour: 12.0
+    skyModel: SettingsSkyModel.hosek
+  )
+  check(
+    label: "the steps"
+    ok: settingsFrameRateStep(fps: 30) and settingsFrameRateStep(fps: 60) and settingsFrameRateStep(
+      fps: 0
+    ) and not settingsFrameRateStep(fps: 45)
+  )
+  check(
+    label: "a step chosen"
+    ok: settingsRenderingAction(settingsState: settingsState, actionId: "settings.frameRate.30") and settingsState.frameRate is 30
+  )
+  check(
+    label: "not a step: kept"
+    ok: not settingsRenderingAction(settingsState: settingsState, actionId: "settings.frameRate.45") and settingsState.frameRate is 30
+  )
+  check(
+    label: "the chosen cap, alone"
+    ok: settingsFrameRateCap(settingsState: settingsState) is 30
+  )
+  let unusedMost: Bool = settingsRenderingAction(
+    settingsState: settingsState
+    actionId: "settings.frameRate.0"
+  )
+  check(
+    label: "the screen's most, under an app's 30"
+    ok: settingsFrameRateCap(settingsState: settingsState) is 0 and settingsFrameRateCap(
+      settingsState: settingsState
+      below: 30
+    ) is 30
+  )
+  let unusedSixty: Bool = settingsRenderingAction(
+    settingsState: settingsState
+    actionId: "settings.frameRate.60"
+  )
+  check(
+    label: "60 under an app's 30, and an app's 120 above it"
+    ok: settingsFrameRateCap(settingsState: settingsState, below: 30) is 30 and settingsFrameRateCap(
+      settingsState: settingsState
+      below: 120
+    ) is 60
+  )
+  ret 0
+}

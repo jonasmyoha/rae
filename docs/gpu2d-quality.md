@@ -76,6 +76,11 @@ if Gpu2d.maxDisplayFrameRate() > 60 and settings.highFrameRate {
 ```
 
 `setMaxFrameRate(fps:)` caps the frames a second; `0` is the screen's fastest.
+The settings panel offers the player the cap (app3d/SettingsRendering: "Frame rate" 30, 60 or
+Max, kept with the other settings; `RAE_FRAME_RATE=30|60|0` starts on one; by default 60 on a
+phone, the screen's most on a desktop): an app gives `settingsFrameRateCap(settingsState:,
+below:)` to `setMaxFrameRate`, `below` a lower cap of its own where it wants one, such as a
+menu over a still world.
 `maxDisplayFrameRate()` is that fastest: 120 on a ProMotion iPhone or iPad, the display's refresh
 rate on a desktop, 60 where it is not known. Either may be called at any time, before or after the
 window; a change holds from the next frame.

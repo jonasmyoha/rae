@@ -77,7 +77,7 @@ func serializeSettingsState(settingsState: view SettingsState, editor: view Bool
     options: settingsState.clouds
   )} cloudSteps={settingsState.clouds.steps} cloudShadows={settingsFlag(
     value: settingsState.clouds.shadows
-  )} shadows={settingsFlag(value: settingsState.shadows)} antialias={settingsState.antialias.toString()} quality={settingsState.quality.toString()} grassDensity={settingsState.grassDensity}"
+  )} shadows={settingsFlag(value: settingsState.shadows)} antialias={settingsState.antialias.toString()} quality={settingsState.quality.toString()} grassDensity={settingsState.grassDensity} frameRate={settingsState.frameRate}"
   let light: String = "sky={settingsState.skyModel.toString()} sunLux={settingsState.sunNoonLux} exposure={settingsState.exposureCompensation} autoExposure={settingsFlag(
     value: settingsState.autoExposure
   )} moon={settingsFlag(value: settingsState.moon)} moons={settingsState.moonCount} eclipse={settingsState.eclipse}"
@@ -192,6 +192,10 @@ func restoreSettingsState(
     } else if name is "grassDensity" and not settingsEnvSets(name: "RAE_GRASS_DENSITY") {
       if settingsGrassStep(percent: value.toInt()) {
         settingsState.grassDensity = value.toInt()
+      }
+    } else if name is "frameRate" and not settingsEnvSets(name: "RAE_FRAME_RATE") {
+      if settingsFrameRateStep(fps: value.toInt()) {
+        settingsState.frameRate = value.toInt()
       }
     } else if name is "sky" and not settingsEnvSets(name: "RAE_SKY") {
       settingsState.skyModel = settingsSkyNamed(name: value, fallback: settingsState.skyModel)
