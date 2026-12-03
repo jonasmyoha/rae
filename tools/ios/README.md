@@ -88,6 +88,12 @@ the player asked for more, from a setting shown where
 rate"). `run-ios.sh` and `upload-ios.sh` generate the project again, so set it
 for them too.
 
+**No display link: `RAE_IOS_DISPLAY_LINK=0`.** By default a `CAMetalDisplayLink`
+hands the app its drawables at the screen's refresh (steadier 120 Hz). This
+option writes `RaeMetalDisplayLink` false into the Info.plist, so the app has
+none however it is launched (from its icon too), for an app that misbehaves
+with it; `RAE_METAL_DISPLAY_LINK=1` at launch turns it on again to try it.
+
 ## Upload to App Store Connect (TestFlight)
 
 ```sh

@@ -33,7 +33,10 @@
  *   count. (Counting the drawables the link hands out did not work: under
  *   load its updates come only as fast as drawables free up.)
  * - RAE_METAL_DISPLAY_LINK=0 turns it off, for comparisons; =keep never stops
- *   it for a slow app. */
+ *   it for a slow app.
+ * - An app built with RAE_IOS_DISPLAY_LINK=0 (tools/ios/gen-ios.sh: its
+ *   Info.plist's RaeMetalDisplayLink false) has none, however it is launched;
+ *   RAE_METAL_DISPLAY_LINK=1 or =keep turns it on there, to try it. */
 #if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <objc/message.h>
@@ -174,10 +177,25 @@ static void rae_g2d_display_link_set_cap(long fps) {
     if (g_g2d_display_link) rae_g2d_display_link_apply_rate(g_g2d_display_link);
 }
 
+/* Was the app built without the link (RAE_IOS_DISPLAY_LINK=0: Info.plist's
+ * RaeMetalDisplayLink false)? Said once */
+static int rae_g2d_display_link_app_off(void) {
+    static int known = -1;
+    if (known < 0) {
+        CFBundleRef bundle = CFBundleGetMainBundle();
+        CFTypeRef value = bundle ? CFBundleGetValueForInfoDictionaryKey(bundle, CFSTR("RaeMetalDisplayLink")) : NULL;
+        known = value && CFGetTypeID(value) == CFBooleanGetTypeID() && !CFBooleanGetValue((CFBooleanRef)value) ? 1 : 0;
+        if (known) fprintf(stderr, "[display link] none: the app is built without it (RAE_IOS_DISPLAY_LINK=0)\n");
+    }
+    return known;
+}
+
 /* After wgpuSurfaceConfigure: give the layer its subclass once, and a new link */
 static void rae_g2d_display_link_start(void* layer) {
     const char* setting = getenv("RAE_METAL_DISPLAY_LINK");
     if (!layer || (setting && strcmp(setting, "0") == 0) || g_g2d_display_link_given_up) return;
+    int asked_on = setting && (strcmp(setting, "1") == 0 || strcmp(setting, "keep") == 0);
+    if (!asked_on && rae_g2d_display_link_app_off()) return;
     Class linkClass = objc_getClass("CAMetalDisplayLink");
     if (!linkClass) return;
     static Class delegateClass = NULL;

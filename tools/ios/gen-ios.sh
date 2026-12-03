@@ -88,6 +88,13 @@ extra_plist="$extra_plist<key>RaeAppCommit</key><string>$app_commit</string>"
 if [ "${RAE_IOS_HIGH_REFRESH:-0}" = "1" ]; then
   extra_plist="$extra_plist<key>CADisableMinimumFrameDurationOnPhone</key><true/>"
 fi
+# RAE_IOS_DISPLAY_LINK=0 builds the app without the CAMetalDisplayLink that
+# paces its frames (runtime_gpu2d_ios_display_link.c), however it is launched:
+# for an app that misbehaves with it (black frames every other frame and a GPU
+# hang on one app on iOS 27, while another held 120 with it). On by default.
+if [ "${RAE_IOS_DISPLAY_LINK:-1}" = "0" ]; then
+  extra_plist="$extra_plist<key>RaeMetalDisplayLink</key><false/>"
+fi
 # Purpose strings. SDL3 links the camera (AVCaptureDevice), Bluetooth
 # (CBCentralManager, for controllers) and microphone recording, and App Store
 # Connect refuses a build whose binary references those without a purpose
