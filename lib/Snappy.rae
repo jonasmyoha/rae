@@ -1,0 +1,103 @@
+# Snappy — Google's Snappy format, decompressed (the raw block form LevelDB's tables use, not the
+# framed stream): a varint of the uncompressed length, then elements, each a literal run or a copy
+# of earlier output (an offset back and a length). In Rae, from the format's description
+# (github.com/google/snappy, format_description.txt). Compressing is not here: nothing needs it.
+
+# One decompression's answer: the bytes, or why there are none
+type SnappyResult {
+  bytes: List(UInt8)
+  ok: Bool
+  error: String
+}
+
+func snappyFailed(error: view String) ret SnappyResult {
+  ret SnappyResult { bytes: List.create(UInt8, cap: 0), ok: false, error: "{error}" }
+}
+
+func snappyByte(input: view List(UInt8), at: view Int) ret Int {
+  ret input.copyAtFallback(index: at, fallback: 0) as Int
+}
+
+# `count` little-endian bytes from `at`
+func snappyLittleEndian(input: view List(UInt8), at: view Int, count: view Int) ret Int {
+  var value: Int = 0
+  loop var i: Int = count - 1, i >= 0, --i {
+    value = value * 256 + snappyByte(input: input, at: at + i)
+  }
+  ret value
+}
+
+# The `count` bytes of `input` from `start` (a Snappy block inside a larger buffer), decompressed
+func snappyDecompress(input: view List(UInt8), start: view Int, count: view Int) ret SnappyResult {
+  let end: Int = start + count
+  if start < 0 or count < 1 or end > input.length {
+    ret snappyFailed(error: "snappy: the block is outside its buffer")
+  }
+  # the uncompressed length, a varint
+  var at: Int = start
+  var length: Int = 0
+  var shift: Int = 0
+  loop at < end {
+    let byte: Int = snappyByte(input: input, at: at)
+    at = at + 1
+    length = length + ((byte bitand 127) shl shift)
+    shift = shift + 7
+    if byte < 128 {
+      break
+    }
+    if shift > 35 {
+      ret snappyFailed(error: "snappy: the length is too long")
+    }
+  }
+  var output: List(UInt8) = List.create(UInt8, cap: length)
+  loop at < end {
+    let tag: Int = snappyByte(input: input, at: at)
+    at = at + 1
+    let kind: Int = tag bitand 3
+    if kind is 0 {
+      # a literal: its length - 1 in the tag's top six bits, or in 1-4 bytes after it (60-63)
+      var literal: Int = (tag shr 2) + 1
+      if literal > 60 {
+        let extra: Int = literal - 60
+        literal = snappyLittleEndian(input: input, at: at, count: extra) + 1
+        at = at + extra
+      }
+      if at + literal > end {
+        ret snappyFailed(error: "snappy: a literal runs past the block")
+      }
+      loop var i: Int = 0, i < literal, ++i {
+        output.add(value: input.copyAtFallback(index: at + i, fallback: 0))
+      }
+      at = at + literal
+    } else {
+      var copyLength: Int = 0
+      var offset: Int = 0
+      if kind is 1 {
+        # 4-11 bytes, an offset of 11 bits
+        copyLength = ((tag shr 2) bitand 7) + 4
+        offset = ((tag shr 5) shl 8) + snappyByte(input: input, at: at)
+        at = at + 1
+      } else if kind is 2 {
+        copyLength = (tag shr 2) + 1
+        offset = snappyLittleEndian(input: input, at: at, count: 2)
+        at = at + 2
+      } else {
+        copyLength = (tag shr 2) + 1
+        offset = snappyLittleEndian(input: input, at: at, count: 4)
+        at = at + 4
+      }
+      if offset < 1 or offset > output.length {
+        ret snappyFailed(error: "snappy: a copy reaches before the start")
+      }
+      # byte by byte: a copy may overlap what it writes (a run)
+      let from: Int = output.length - offset
+      loop var i: Int = 0, i < copyLength, ++i {
+        output.add(value: output.copyAtFallback(index: from + i, fallback: 0))
+      }
+    }
+  }
+  if output.length is not length {
+    ret snappyFailed(error: "snappy: {output.length} bytes, the header said {length}")
+  }
+  ret SnappyResult { bytes: own output, ok: true, error: "" }
+}

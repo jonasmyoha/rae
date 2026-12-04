@@ -1,0 +1,218 @@
+# LevelDb Read.rae — a LevelDB folder read whole, read-only (docs/leveldb.md): CURRENT names the
+# MANIFEST, whose version edits say which tables are live and from which `.log` on the changes are
+# not in a table yet; every change in those tables and logs is gathered, the newest (the highest
+# sequence number) wins for each key, and a key whose newest change is a deletion is gone. Nothing
+# is
+# written: no lock, no compaction, no recovery.
+import String
+import Files
+open collections/StringMap
+
+# One key and its value
+type LevelDbRecord {
+  key: List(UInt8)
+  value: List(UInt8)
+}
+
+# A folder's live records, in key order (bytes compared as unsigned), or why there are none
+type LevelDbContents {
+  records: List(LevelDbRecord)
+  ok: Bool
+  error: String
+  tables: Int
+  logs: Int
+}
+
+func levelDbFailed(error: view String) ret LevelDbContents {
+  ret LevelDbContents {
+    records: {}
+    ok: false
+    error: "{error}"
+    tables: 0
+    logs: 0
+  }
+}
+
+# What the MANIFEST says: the live table files and the oldest log still to read
+type LevelDbManifest {
+  tables: List(Int)
+  logNumber: Int
+  previousLogNumber: Int
+  ok: Bool
+}
+
+# The MANIFEST's version edits applied in order (tag 2 the log number, 9 the previous log, 6 a table
+# deleted, 7 a table added; the others are read past)
+func levelDbManifest(file: view List(UInt8)) ret LevelDbManifest {
+  var manifest: LevelDbManifest = { tables: {}, logNumber: 0, previousLogNumber: 0, ok: true }
+  let records: List(List(UInt8)) = levelDbLogRecords(file: file)
+  loop let edit: List(UInt8) in records {
+    var cursor: LevelDbCursor = levelDbCursor(start: 0, end: edit.length)
+    loop cursor.ok and cursor.at < cursor.end {
+      let tag: Int = levelDbVarint(bytes: edit, cursor: cursor)
+      if tag is 1 {
+        let comparator: List(UInt8) = levelDbLengthPrefixed(bytes: edit, cursor: cursor)
+      } else if tag is 2 {
+        manifest.logNumber = levelDbVarint(bytes: edit, cursor: cursor)
+      } else if tag is 9 {
+        manifest.previousLogNumber = levelDbVarint(bytes: edit, cursor: cursor)
+      } else if tag is 3 or tag is 4 {
+        let number: Int = levelDbVarint(bytes: edit, cursor: cursor)
+      } else if tag is 5 {
+        let level: Int = levelDbVarint(bytes: edit, cursor: cursor)
+        let key: List(UInt8) = levelDbLengthPrefixed(bytes: edit, cursor: cursor)
+      } else if tag is 6 {
+        let level: Int = levelDbVarint(bytes: edit, cursor: cursor)
+        let number: Int = levelDbVarint(bytes: edit, cursor: cursor)
+        var kept: List(Int) = {}
+        loop let table: Int in manifest.tables {
+          if table is not number {
+            kept.add(value: table)
+          }
+        }
+        manifest.tables = kept
+      } else if tag is 7 {
+        let level: Int = levelDbVarint(bytes: edit, cursor: cursor)
+        let number: Int = levelDbVarint(bytes: edit, cursor: cursor)
+        let size: Int = levelDbVarint(bytes: edit, cursor: cursor)
+        let smallest: List(UInt8) = levelDbLengthPrefixed(bytes: edit, cursor: cursor)
+        let largest: List(UInt8) = levelDbLengthPrefixed(bytes: edit, cursor: cursor)
+        manifest.tables.add(value: number)
+      } else {
+        # a tag this reader does not know: the rest of this edit cannot be read
+        manifest.ok = false
+        break
+      }
+    }
+  }
+  ret manifest
+}
+
+# A file name's number ("000004.log" -> 4), -1 when it has none
+func levelDbFileNumber(name: view String) ret Int {
+  var number: Int = 0
+  var digits: Int = 0
+  loop var i: Int = 0, i < name.length(), ++i {
+    let byte: Int = name.byteAt(index: i)
+    if byte < 48 or byte > 57 {
+      break
+    }
+    number = number * 10 + byte - 48
+    digits = digits + 1
+  }
+  if digits is 0 {
+    ret -1
+  }
+  ret number
+}
+
+# The key as text a map can hold (two hex digits a byte: a key may hold zeros)
+func levelDbKeyText(key: view List(UInt8)) ret String {
+  let digits: String = "0123456789abcdef"
+  var text: List(UInt8) = List.create(UInt8, cap: key.length * 2)
+  loop let byte: UInt8 in key {
+    text.add(value: digits.byteAt(index: (byte as Int) shr 4) as UInt8)
+    text.add(value: digits.byteAt(index: (byte as Int) bitand 15) as UInt8)
+  }
+  ret String.fromBytes(bytes: text, count: text.length)
+}
+
+# Unsigned byte order, as LevelDB's default comparator: <0, 0, >0
+func levelDbCompare(a: view List(UInt8), b: view List(UInt8)) ret Int {
+  loop var i: Int = 0, i < a.length and i < b.length, ++i {
+    let difference: Int = a.copyAtFallback(index: i, fallback: 0) as Int - b.copyAtFallback(
+      index: i
+      fallback: 0
+    ) as Int
+    if difference is not 0 {
+      ret difference
+    }
+  }
+  ret a.length - b.length
+}
+
+# The folder `folder` (CURRENT, its MANIFEST, the live `.ldb`/`.sst` tables, the `.log` files from
+# the MANIFEST's log number on) read whole
+func levelDbRead(folder: view String) ret LevelDbContents {
+  let current: List(UInt8) = levelDbFileBytes(path: "{folder}/CURRENT")
+  if current.length is 0 {
+    ret levelDbFailed(error: "leveldb: {folder} has no CURRENT")
+  }
+  var name: String = String.fromBytes(bytes: current, count: current.length)
+  name = name.trim()
+  let manifest: LevelDbManifest = levelDbManifest(file: levelDbFileBytes(path: "{folder}/{name}"))
+  if not manifest.ok {
+    ret levelDbFailed(error: "leveldb: {folder}/{name} holds an edit this reader does not know")
+  }
+  var changes: List(LevelDbChange) = {}
+  var tables: Int = 0
+  var logs: Int = 0
+  let files: List(File) = Files.listDir(folder: folder)
+  loop let file: File in files {
+    let number: Int = levelDbFileNumber(name: file.name)
+    if number < 0 {
+      continue
+    }
+    let path: String = "{folder}/{file.name}"
+    if file.name.endsWith(suffix: ".ldb") or file.name.endsWith(suffix: ".sst") {
+      var live: Bool = false
+      loop let table: Int in manifest.tables {
+        if table is number {
+          live = true
+        }
+      }
+      if live {
+        if not levelDbTableChanges(file: levelDbFileBytes(path: path), into: changes) {
+          ret levelDbFailed(error: "leveldb: {path} is not a table")
+        }
+        tables = tables + 1
+      }
+    } else if file.name.endsWith(suffix: ".log") {
+      if number >= manifest.logNumber or (manifest.previousLogNumber > 0 and number is manifest.previousLogNumber) {
+        let records: List(List(UInt8)) = levelDbLogRecords(file: levelDbFileBytes(path: path))
+        loop let record: List(UInt8) in records {
+          levelDbBatchChanges(record: record, into: changes)
+        }
+        logs = logs + 1
+      }
+    }
+  }
+  if tables < manifest.tables.length {
+    ret levelDbFailed(error: "leveldb: {folder} lacks a table its MANIFEST names")
+  }
+  # the newest change of each key
+  var newest: StringMap(Int) = StringMap.create(Int, cap: 64)
+  loop var i: Int = 0, i < changes.length, ++i {
+    let change: LevelDbChange = changes.copyAtDefault(index: i)
+    let text: String = levelDbKeyText(key: change.key)
+    if let known: Int = newest.get(k: text) {
+      if changes.copyAtDefault(index: known).sequence < change.sequence {
+        newest.set(k: text, value: i)
+      }
+    } else {
+      newest.set(k: text, value: i)
+    }
+  }
+  var records: List(LevelDbRecord) = {}
+  loop let at: Int in newest.values() {
+    let change: LevelDbChange = changes.copyAtDefault(index: at)
+    if not change.deleted {
+      # in key order: insert where it belongs
+      var place: Int = records.length
+      loop place > 0 and levelDbCompare(
+        a: records.copyAtDefault(index: place - 1).key
+        b: change.key
+      ) > 0 {
+        place = place - 1
+      }
+      records.insert(index: place, value: LevelDbRecord { key: change.key, value: change.value })
+    }
+  }
+  ret LevelDbContents {
+    records: own records
+    ok: true
+    error: ""
+    tables: tables
+    logs: logs
+  }
+}

@@ -147,6 +147,19 @@ func addUtf8(into: mod List(UInt8), scalar: view Int) {
   }
 }
 
+# Text kept as Latin-1 (ISO 8859-1: each byte is the code point of the same number) as a String. A
+# 0 byte ends the text, as in every String.
+func fromLatin1(bytes: view List(UInt8)) ret String {
+  var utf8: List(UInt8) = List.create(UInt8, cap: bytes.length + bytes.length / 4)
+  loop let byte: UInt8 in bytes {
+    if byte is 0 {
+      ret fromBytes(bytes: utf8, count: utf8.length)
+    }
+    addUtf8(into: utf8, scalar: byte as Int)
+  }
+  ret fromBytes(bytes: utf8, count: utf8.length)
+}
+
 # Text kept as UTF-16, little-endian (two bytes a code unit, the low byte first: a browser's
 # localStorage values, Windows text) as a String. A pair of surrogates is one code point; a lone
 # surrogate becomes U+FFFD, and so does an odd last byte. U+0000 ends the text, as in every String.

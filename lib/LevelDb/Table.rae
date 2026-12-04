@@ -1,0 +1,126 @@
+# LevelDb Table.rae — LevelDB's sorted tables, `.ldb` (or `.sst`) (doc/table_format.md): data blocks
+# found through an index block, each block's entries prefix-compressed against the one before, and
+# a block raw or Snappy-compressed (its trailer's type byte). A data entry's key is the internal
+# key:
+# the user's key, then 8 bytes of (sequence << 8 | type), type 1 a value and 0 a deletion. The
+# filter and meta blocks are not read: a full read needs none of them.
+open Snappy
+
+const levelDbFooter: Int = 48
+
+# The block at a handle (offset, size) of `file`, decompressed; empty when it is not there
+func levelDbBlock(file: view List(UInt8), offset: view Int, size: view Int) ret List(UInt8) {
+  if offset < 0 or size < 0 or offset + size + 5 > file.length {
+    ret List.create(UInt8, cap: 0)
+  }
+  let compression: Int = levelDbByte(bytes: file, at: offset + size)
+  if compression is 1 {
+    let decompressed: SnappyResult = snappyDecompress(input: file, start: offset, count: size)
+    if not decompressed.ok {
+      ret List.create(UInt8, cap: 0)
+    }
+    ret decompressed.bytes
+  }
+  ret levelDbSlice(bytes: file, start: offset, count: size)
+}
+
+# A block's entries as (key, value) pairs, in order
+type LevelDbBlockEntry {
+  key: List(UInt8)
+  value: List(UInt8)
+}
+
+func levelDbBlockEntries(block: view List(UInt8)) ret List(LevelDbBlockEntry) {
+  var entries: List(LevelDbBlockEntry) = {}
+  if block.length < 4 {
+    ret entries
+  }
+  let restarts: Int = levelDbFixed(bytes: block, at: block.length - 4, count: 4)
+  let end: Int = block.length - 4 - restarts * 4
+  var cursor: LevelDbCursor = levelDbCursor(start: 0, end: end)
+  var previous: List(UInt8) = {}
+  loop cursor.ok and cursor.at < end {
+    let shared: Int = levelDbVarint(bytes: block, cursor: cursor)
+    let unshared: Int = levelDbVarint(bytes: block, cursor: cursor)
+    let valueLength: Int = levelDbVarint(bytes: block, cursor: cursor)
+    if not cursor.ok or shared > previous.length or cursor.at + unshared + valueLength > end {
+      ret entries
+    }
+    var key: List(UInt8) = levelDbSlice(bytes: previous, start: 0, count: shared)
+    loop var i: Int = 0, i < unshared, ++i {
+      key.add(value: block.copyAtFallback(index: cursor.at + i, fallback: 0))
+    }
+    cursor.at = cursor.at + unshared
+    let value: List(UInt8) = levelDbSlice(bytes: block, start: cursor.at, count: valueLength)
+    cursor.at = cursor.at + valueLength
+    previous = key
+    entries.add(value: LevelDbBlockEntry { key: key, value: value })
+  }
+  ret entries
+}
+
+# Every change a table holds; false when the file is not a LevelDB table
+func levelDbTableChanges(file: view List(UInt8), into: mod List(LevelDbChange)) ret Bool {
+  if file.length < levelDbFooter {
+    ret false
+  }
+  let footer: Int = file.length - levelDbFooter
+  # the magic number 0xdb4775248b80fb57, its 8 bytes little-endian
+  let magic: List(UInt8) = {
+    0x57
+    0xfb
+    0x80
+    0x8b
+    0x24
+    0x75
+    0x47
+    0xdb
+  }
+  loop var i: Int = 0, i < 8, ++i {
+    if file.copyAtFallback(index: file.length - 8 + i, fallback: 0) is not magic.copyAtFallback(
+      index: i
+      fallback: 0
+    ) {
+      ret false
+    }
+  }
+  var cursor: LevelDbCursor = levelDbCursor(start: footer, end: file.length - 8)
+  let metaOffset: Int = levelDbVarint(bytes: file, cursor: cursor)
+  let metaSize: Int = levelDbVarint(bytes: file, cursor: cursor)
+  let indexOffset: Int = levelDbVarint(bytes: file, cursor: cursor)
+  let indexSize: Int = levelDbVarint(bytes: file, cursor: cursor)
+  if not cursor.ok {
+    ret false
+  }
+  let index: List(LevelDbBlockEntry) = levelDbBlockEntries(
+    block: levelDbBlock(file: file, offset: indexOffset, size: indexSize)
+  )
+  loop let handle: LevelDbBlockEntry in index {
+    var at: LevelDbCursor = levelDbCursor(start: 0, end: handle.value.length)
+    let offset: Int = levelDbVarint(bytes: handle.value, cursor: at)
+    let size: Int = levelDbVarint(bytes: handle.value, cursor: at)
+    if not at.ok {
+      continue
+    }
+    let entries: List(LevelDbBlockEntry) = levelDbBlockEntries(
+      block: levelDbBlock(file: file, offset: offset, size: size)
+    )
+    loop let entry: LevelDbBlockEntry in entries {
+      if entry.key.length < 8 {
+        continue
+      }
+      let userLength: Int = entry.key.length - 8
+      let kind: Int = levelDbByte(bytes: entry.key, at: userLength)
+      let sequence: Int = levelDbFixed(bytes: entry.key, at: userLength + 1, count: 7)
+      into.add(
+        value: LevelDbChange {
+          key: levelDbSlice(bytes: entry.key, start: 0, count: userLength)
+          value: entry.value
+          sequence: sequence
+          deleted: kind is 0
+        }
+      )
+    }
+  }
+  ret true
+}

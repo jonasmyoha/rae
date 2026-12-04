@@ -1,0 +1,56 @@
+# LevelDb LocalStorage.rae — Chromium's localStorage in its LevelDB folder (Chrome's
+# `<profile>/Local Storage/leveldb`, an Android WebView's `app_webview/Default/Local
+# Storage/leveldb`):
+# an item's key is "_", the origin, a 0 byte, then the key's text; its value is the text. Each text
+# begins with a byte saying how it is kept: 0 UTF-16 little-endian, 1 Latin-1. Other keys
+# ("VERSION", "META:<origin>", "METAACCESS:<origin>") are Chromium's bookkeeping and are skipped.
+import String
+
+# One localStorage item
+type LocalStorageItem {
+  origin: String
+  key: String
+  value: String
+}
+
+# Chromium's stored text (its first byte the encoding) from `start` on
+func chromiumStorageText(bytes: view List(UInt8), start: view Int) ret String {
+  let rest: List(UInt8) = levelDbSlice(
+    bytes: bytes
+    start: start + 1
+    count: bytes.length - start - 1
+  )
+  if levelDbByte(bytes: bytes, at: start) is 0 {
+    ret String.fromUtf16Le(bytes: rest)
+  }
+  ret String.fromLatin1(bytes: rest)
+}
+
+# The localStorage items of a Chromium LevelDB folder's records, in the folder's order
+func chromiumLocalStorage(contents: view LevelDbContents) ret List(LocalStorageItem) {
+  var items: List(LocalStorageItem) = {}
+  loop let record: LevelDbRecord in contents.records {
+    if record.key.length < 3 or levelDbByte(bytes: record.key, at: 0) is not 95 or record.value.length < 1 {
+      continue
+    }
+    # "_", the origin, a 0, the key's text
+    var zero: Int = -1
+    loop var i: Int = 1, i < record.key.length and zero < 0, ++i {
+      if levelDbByte(bytes: record.key, at: i) is 0 {
+        zero = i
+      }
+    }
+    if zero < 0 or zero + 1 >= record.key.length {
+      continue
+    }
+    let originBytes: List(UInt8) = levelDbSlice(bytes: record.key, start: 1, count: zero - 1)
+    items.add(
+      value: LocalStorageItem {
+        origin: String.fromBytes(bytes: originBytes, count: originBytes.length)
+        key: chromiumStorageText(bytes: record.key, start: zero + 1)
+        value: chromiumStorageText(bytes: record.value, start: 0)
+      }
+    )
+  }
+  ret items
+}

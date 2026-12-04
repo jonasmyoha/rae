@@ -1,0 +1,44 @@
+# lib/LevelDb on a LevelDB folder that Chromium's localStorage wrote (chromeFolder/: Chrome 158 on
+# macOS,
+# headless, a fresh profile, http://127.0.0.1:8765; the same storage code as an Android WebView's
+# app_webview/Default/Local Storage/leveldb). A first visit set ten items, four of them large and
+# repetitive; reopening turned that log into a Snappy-compressed table (000003.ldb); a second visit
+# deleted three of the large ones and "toDelete", changed "toChange" and added "late", in
+# 000004.log. Read back: the table and the log merged by sequence number, the deletions applied, and
+# the items decoded (UTF-16 or Latin-1).
+open LevelDb
+import String
+import Sys
+
+# The fixture, wherever the case is started from: its own folder, compiler/ (the test runner), or
+# the repository's root (`rae run`)
+func fixtureFolder() ret String {
+  let candidates: List(String) = {
+    "chromeFolder"
+    "tests/cases/1743_leveldb_chromium_localstorage/chromeFolder"
+    "compiler/tests/cases/1743_leveldb_chromium_localstorage/chromeFolder"
+  }
+  loop let folder: String in candidates {
+    if Sys.exists(path: "{folder}/CURRENT") {
+      ret folder
+    }
+  }
+  ret "chromeFolder"
+}
+
+func main() {
+  let contents: LevelDbContents = levelDbRead(folder: fixtureFolder())
+  log(
+    "read: {contents.ok} {contents.error}, {contents.tables} table, {contents.logs} log, {contents.records.length} records"
+  )
+  let items: List(LocalStorageItem) = chromiumLocalStorage(contents: contents)
+  loop let item: LocalStorageItem in items {
+    var value: String = item.value
+    if value.length() > 60 {
+      value = "{value.sub(start: 0, len: 30)}... ({value.length()} bytes)"
+    }
+    log("{item.origin} {item.key} = {value}")
+  }
+  let missing: LevelDbContents = levelDbRead(folder: "no/such/folder")
+  log("a folder with no CURRENT: {missing.ok}, {missing.error}")
+}

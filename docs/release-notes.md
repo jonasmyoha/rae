@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.230, 2026-12-04: reading a LevelDB folder (Chromium's localStorage)
+
+- `lib/LevelDb`: a LevelDB folder read whole, read-only, in Rae (`levelDbRead(folder:)`): CURRENT,
+  the MANIFEST's live tables and log number, the `.log` write batches and the `.ldb` tables, newest
+  sequence per key, deletions applied. `chromiumLocalStorage(contents:)` decodes Chromium's
+  localStorage (an Android WebView's `app_webview/Default/Local Storage/leveldb`) into origin, key
+  and value (docs/leveldb.md).
+- `lib/Snappy`: Snappy's raw block format decompressed, in Rae.
+- `String.fromLatin1(bytes:)`.
+- Case 1743 reads a folder Chrome wrote: a Snappy table and a log, deletions and an overwrite.
+
 ## 0.4.229, 2026-12-04: reading a browser's localStorage
 
 - `String.fromUtf16Le(bytes:)`: text kept as UTF-16, little-endian (a browser's localStorage values),

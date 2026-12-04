@@ -1,0 +1,79 @@
+# LevelDb Format.rae — the byte-level pieces of LevelDB's files (github.com/google/leveldb, doc/
+# table_format.md, doc/log_format.md): little-endian fixed integers, varints and length-prefixed
+# byte strings, read through a cursor that remembers where it is and whether it ran off the end.
+import Math
+import Sys
+
+# Where a read is in a byte list; `ok` turns false when a read runs past `end`
+type LevelDbCursor {
+  at: Int
+  end: Int
+  ok: Bool
+}
+
+func levelDbCursor(start: view Int, end: view Int) ret LevelDbCursor {
+  ret LevelDbCursor { at: start, end: end, ok: true }
+}
+
+func levelDbByte(bytes: view List(UInt8), at: view Int) ret Int {
+  ret bytes.copyAtFallback(index: at, fallback: 0) as Int
+}
+
+# `count` little-endian bytes from `at` (count 8 holds up to 2^63: LevelDB's numbers fit)
+func levelDbFixed(bytes: view List(UInt8), at: view Int, count: view Int) ret Int {
+  var value: Int = 0
+  loop var i: Int = count - 1, i >= 0, --i {
+    value = (value shl 8) bitor levelDbByte(bytes: bytes, at: at + i)
+  }
+  ret value
+}
+
+# The bytes from `start`, `count` of them (fewer at the list's end)
+func levelDbSlice(bytes: view List(UInt8), start: view Int, count: view Int) ret List(UInt8) {
+  var slice: List(UInt8) = List.create(UInt8, cap: Math.max(a: count, b: 0))
+  loop var i: Int = start, i < start + count and i < bytes.length, ++i {
+    slice.add(value: bytes.copyAtFallback(index: i, fallback: 0))
+  }
+  ret slice
+}
+
+# A varint (seven bits a byte, the low ones first) at the cursor
+func levelDbVarint(bytes: view List(UInt8), cursor: mod LevelDbCursor) ret Int {
+  var value: Int = 0
+  var shift: Int = 0
+  loop {
+    if cursor.at >= cursor.end or shift > 63 {
+      cursor.ok = false
+      ret 0
+    }
+    let byte: Int = levelDbByte(bytes: bytes, at: cursor.at)
+    cursor.at = cursor.at + 1
+    value = value bitor ((byte bitand 127) shl shift)
+    shift = shift + 7
+    if byte < 128 {
+      ret value
+    }
+  }
+}
+
+# A varint length and that many bytes at the cursor
+func levelDbLengthPrefixed(bytes: view List(UInt8), cursor: mod LevelDbCursor) ret List(UInt8) {
+  let count: Int = levelDbVarint(bytes: bytes, cursor: cursor)
+  if not cursor.ok or count < 0 or cursor.at + count > cursor.end {
+    cursor.ok = false
+    ret List.create(UInt8, cap: 0)
+  }
+  let slice: List(UInt8) = levelDbSlice(bytes: bytes, start: cursor.at, count: count)
+  cursor.at = cursor.at + count
+  ret slice
+}
+
+# A file's bytes (none when it is missing)
+func levelDbFileBytes(path: view String) ret List(UInt8) {
+  let read: List(Int) = Sys.readFileBytes(path: path)
+  var bytes: List(UInt8) = List.create(UInt8, cap: read.length)
+  loop let value: Int in read {
+    bytes.add(value: value as UInt8)
+  }
+  ret bytes
+}

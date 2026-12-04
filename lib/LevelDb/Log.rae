@@ -1,0 +1,85 @@
+# LevelDb Log.rae — LevelDB's log files (doc/log_format.md): the write-ahead `.log` and the MANIFEST
+# share one format, 32 KB blocks of records, each a 7-byte header (a CRC32C, the length, a type)
+# and its data; a record larger than what is left of a block is split FIRST, MIDDLE..., LAST. The
+# CRCs are not checked: a torn last record (a crash while writing) is cut off by its length.
+const levelDbLogBlock: Int = 32768
+
+const levelDbLogHeader: Int = 7
+
+# The whole records of a log file, in order
+func levelDbLogRecords(file: view List(UInt8)) ret List(List(UInt8)) {
+  var records: List(List(UInt8)) = {}
+  var pending: List(UInt8) = {}
+  var at: Int = 0
+  loop at + levelDbLogHeader <= file.length {
+    let leftInBlock: Int = levelDbLogBlock - at % levelDbLogBlock
+    if leftInBlock < levelDbLogHeader {
+      # a block's tail too short for a header is zeros
+      at = at + leftInBlock
+      continue
+    }
+    let length: Int = levelDbFixed(bytes: file, at: at + 4, count: 2)
+    let kind: Int = levelDbByte(bytes: file, at: at + 6)
+    if kind is 0 {
+      # zeros: what a writer preallocated and never filled; the block's rest is empty
+      at = at + leftInBlock
+      continue
+    }
+    if at + levelDbLogHeader + length > file.length {
+      break
+    }
+    let data: List(UInt8) = levelDbSlice(bytes: file, start: at + levelDbLogHeader, count: length)
+    if kind is 1 {
+      records.add(value: data)
+    } else if kind is 2 {
+      pending = data
+    } else if kind is 3 or kind is 4 {
+      loop let byte: UInt8 in data {
+        pending.add(value: byte)
+      }
+      if kind is 4 {
+        records.add(value: pending)
+        pending = {}
+      }
+    }
+    at = at + levelDbLogHeader + length
+  }
+  ret records
+}
+
+# One key's change: its value, or a deletion (`deleted`), at its sequence number
+type LevelDbChange {
+  key: List(UInt8)
+  value: List(UInt8)
+  sequence: Int
+  deleted: Bool
+}
+
+# A `.log` record (a write batch: an 8-byte sequence, a 4-byte count, then each change: a type byte,
+# 1 a value with its key and value length-prefixed, 0 a deletion with its key) as its changes, the
+# sequence counting up from the batch's
+func levelDbBatchChanges(record: view List(UInt8), into: mod List(LevelDbChange)) {
+  if record.length < 12 {
+    ret
+  }
+  var sequence: Int = levelDbFixed(bytes: record, at: 0, count: 8)
+  let count: Int = levelDbFixed(bytes: record, at: 8, count: 4)
+  var cursor: LevelDbCursor = levelDbCursor(start: 12, end: record.length)
+  loop var i: Int = 0, i < count and cursor.ok and cursor.at < cursor.end, ++i {
+    let kind: Int = levelDbByte(bytes: record, at: cursor.at)
+    cursor.at = cursor.at + 1
+    let key: List(UInt8) = levelDbLengthPrefixed(bytes: record, cursor: cursor)
+    var value: List(UInt8) = {}
+    if kind is 1 {
+      value = levelDbLengthPrefixed(bytes: record, cursor: cursor)
+    } else if kind is not 0 {
+      ret
+    }
+    if cursor.ok {
+      into.add(
+        value: LevelDbChange { key: key, value: value, sequence: sequence, deleted: kind is 0 }
+      )
+    }
+    sequence = sequence + 1
+  }
+}
