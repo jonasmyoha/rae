@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.232, 2026-12-04: lib/Keychain on Android, through the Android Keystore
+
+- `keychainStore` / `keychainRead` / `keychainDelete` work on Android: a secret is encrypted with
+  AES-GCM under a key in the Android Keystore (one a service, never exportable) and kept in the
+  app's no-backup folder, so it is never in a backup and stays on the phone (tools/android/java
+  RaeKeychain, compiler/runtime/runtime_keychain_android.h). `requireUserPresence` answers
+  `unsupported` there. `checks/keychainRestart` (store, read, restart, read, delete) passes on the
+  API 35 emulator and the Mac. docs/keychain.md "Android: the Android Keystore".
+
 ## 0.4.231, 2026-12-04: an Android App Bundle for Google Play, signed with an upload key
 
 - `RAE_ANDROID_BUNDLE=1 sh tools/android/gen-android.sh <app>` also writes `<app>.aab`, the

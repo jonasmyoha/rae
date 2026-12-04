@@ -26,7 +26,29 @@ let deleted: KeychainError = keychainDelete(service: "org.example.sync", account
   On macOS such a secret lives in the data-protection keychain, which only a
   signed app with a keychain-access-groups entitlement may use: a command-line
   program gets `missingEntitlement`. (On iOS every app has it.)
-- Off Apple every call answers `unsupported`.
+- On Android the Android Keystore keeps it (below). Elsewhere every call answers `unsupported`.
+
+### Android: the Android Keystore
+
+On Android the same calls keep a secret encrypted with AES-GCM under a key that lives in the
+Android Keystore: one 256-bit key a service (`rae.keychain.<service>`), made on the first store,
+never exportable. The encrypted secret (a format byte, the 12-byte IV, the ciphertext and its tag;
+the account name authenticated with it) is a file in the app's no-backup folder
+(`Context.getNoBackupFilesDir()/raeKeychain/<service>/<account>`, both names in hex), written to a
+new file and renamed over the old one. The Java is `tools/android/java/org/rae/app/RaeKeychain.java`,
+reached through `compiler/runtime/runtime_keychain_android.h` (one JNI call a function).
+
+- Back up nothing: Android's auto-backup and device-to-device transfer never copy the no-backup
+  folder. That is deliberate. A Keystore key never leaves the phone, so a secret restored onto a new
+  phone could not be decrypted there; an app that must keep a player's account across phones keeps
+  it on its server (or signs in again), not in the Keychain. On a phone whose key is gone
+  (the app's data cleared, restored elsewhere) a read answers `other` (errSecDecode, -26275).
+- `accessibility` and `accountAsBytes` change nothing on Android (one account form; the item is
+  this phone's only, as a ThisDeviceOnly one is), and `requireUserPresence` answers `unsupported`
+  (asking for a fingerprint or the screen lock would need BiometricPrompt).
+- `checks/keychainRestart`, run twice on the API 35 emulator (2026-12-04): the first run stores a
+  secret (UTF-8 with an emoji) and reads it back; the second, a new process, finds it, deletes it
+  and finds it gone. The same check passes on the Mac.
 
 ### Accessibility
 

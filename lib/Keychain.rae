@@ -16,14 +16,22 @@
 #
 # macOS keeps a protected secret in the data-protection keychain, which only
 # a signed app with a keychain-access-groups entitlement may use; a command
-# line program gets `missingEntitlement` there. Off Apple there is no
-# Keychain: every call answers `unsupported`.
+# line program gets `missingEntitlement` there.
 #
-# The C side (runtime_keychain_apple.h) is one SecItem call per function.
+# On Android a secret is encrypted with an AES-GCM key that lives in the
+# Android Keystore (one a service, never exportable) and kept in the app's
+# no-backup folder: it stays on this phone, as a ThisDeviceOnly item does, and
+# `accessibility` and `accountAsBytes` change nothing there;
+# `requireUserPresence` answers `unsupported`. Elsewhere there is no Keychain:
+# every call answers `unsupported`.
+#
+# The C side is one SecItem call per function (runtime_keychain_apple.h), or
+# one call into tools/android/java's RaeKeychain (runtime_keychain_android.h).
 import String
 cheader "runtime_keychain_apple.h"
+cheader "runtime_keychain_android.h"
 
-const hasKeychain: Bool = Target.isApple
+const hasKeychain: Bool = Target.isApple or Target.os is Os.android
 
 when hasKeychain {
   func rae_ext_Keychain_add(
@@ -157,6 +165,9 @@ func keychainError(status: view Int) ret KeychainError {
     kind = KeychainErrorKind.missingEntitlement
   } else if status is -25291 or status is -25307 {
     kind = KeychainErrorKind.locked
+  } else if status is -4 {
+    # errSecUnimplemented: Android's answer to `requireUserPresence`
+    kind = KeychainErrorKind.unsupported
   }
   var message: String = ""
   when hasKeychain {

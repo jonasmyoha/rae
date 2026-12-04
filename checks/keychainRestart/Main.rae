@@ -1,0 +1,75 @@
+# Check of lib/Keychain across an app restart (docs/keychain.md): run it twice. The first run finds
+# no secret, stores one and reads it back; the second, a new process, finds that secret, checks it,
+# deletes it and finds it gone. Each run says which it was. On Android
+# (tools/android/gen-android.sh,
+# run-android.sh, the line in logcat) the secret is encrypted with an Android Keystore key and kept
+# in the app's no-backup folder; on Apple it is a Keychain item. Exit code 0 = this run passed.
+open Keychain
+import String
+import Sys
+
+const service: String = "rae.check.keychainRestart"
+
+const account: String = "installId"
+
+const secret: String = "install-0123456789 Åsa 👑"
+
+func bytesOf(text: view String) ret List(UInt8) {
+  var bytes: List(UInt8) = {}
+  loop var i: Int = 0, i < text.length(), ++i {
+    bytes.add(value: text.byteAt(index: i) as UInt8)
+  }
+  ret bytes
+}
+
+func textOf(bytes: view List(UInt8)) ret String {
+  ret String.fromBytes(bytes: bytes, count: bytes.length)
+}
+
+func main() ret Int {
+  let options: KeychainReadOptions = keychainDefaultReadOptions()
+  let before: KeychainRead = keychainRead(service: service, account: account, options: options)
+  if before.error.kind is KeychainErrorKind.unsupported {
+    log("KEYCHAIN RESTART OK (no Keychain here: unsupported)")
+    ret 0
+  }
+  if before.error.kind is KeychainErrorKind.notFound {
+    # the first run
+    let stored: KeychainError = keychainStore(
+      service: service
+      account: account
+      secret: bytesOf(text: secret)
+      requireUserPresence: false
+    )
+    let read: KeychainRead = keychainRead(service: service, account: account, options: options)
+    let asked: KeychainError = keychainStore(
+      service: service
+      account: "presence"
+      secret: bytesOf(text: "x")
+      requireUserPresence: true
+    )
+    log(
+      "first run: stored {stored.kind}, read {read.error.kind} \"{textOf(bytes: read.bytes)}\"; with requireUserPresence: {asked.kind}"
+    )
+    if keychainFailed(error: stored) or textOf(bytes: read.bytes) is not secret {
+      log("KEYCHAIN RESTART FAILED (first run)")
+      ret 1
+    }
+    log("KEYCHAIN RESTART FIRST RUN OK: stored and read back; run it again")
+    ret 0
+  }
+  # the second run: the secret the first one stored
+  let found: String = textOf(bytes: before.bytes)
+  let deleted: KeychainError = keychainDelete(service: service, account: account)
+  let after: KeychainRead = keychainRead(service: service, account: account, options: options)
+  let deletedAgain: KeychainError = keychainDelete(service: service, account: account)
+  log(
+    "second run: found {before.error.kind} \"{found}\", deleted {deleted.kind}, read after {after.error.kind}, deleted again {deletedAgain.kind}"
+  )
+  if keychainFailed(error: before.error) or found is not secret or keychainFailed(error: deleted) or after.error.kind is not KeychainErrorKind.notFound or deletedAgain.kind is not KeychainErrorKind.notFound {
+    log("KEYCHAIN RESTART FAILED (second run)")
+    ret 1
+  }
+  log("KEYCHAIN RESTART OK: the secret survived the restart and is deleted")
+  ret 0
+}
