@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.228, 2026-12-04: Keychain accessibility, and accounts kept as bytes
+
+- `keychainStore` takes `accessibility: KeychainAccessibility` (`afterFirstUnlockThisDeviceOnly`, the
+  default as before, `afterFirstUnlock`, `whenUnlockedThisDeviceOnly`, `whenUnlocked`): the forms
+  without ThisDeviceOnly survive an encrypted backup restored onto another phone.
+- An account can be kept as the name's UTF-8 bytes, as SwiftKeychainWrapper (Capacitor) keeps it:
+  `keychainStore(..., accountAsBytes: true)`; `keychainRead` and `keychainDelete` look for both forms,
+  `keychainReadForm` for one. On iOS a query in either form finds the item anyway; in macOS's login
+  keychain only the same form does (docs/keychain.md, `checks/keychainBytesAccount`).
+
 ## 0.4.227, 2026-12-04: a flow frame, a nine-slice or a cached layer drawn right after a text
 
 - Three draws change their queued image command after `queueImage` (a flow frame its blend and

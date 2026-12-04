@@ -14,10 +14,11 @@ if keychainFailed(error: read.error) { ... } else { use(read.bytes) }
 let deleted: KeychainError = keychainDelete(service: "org.example.sync", account: "device-key")
 ```
 
-- `keychainStore` replaces what was there. Without `requireUserPresence` the
-  secret is readable after the first unlock since boot (background sync can
-  use it), on this device only: never synced to iCloud, not in a backup that
-  restores to another device.
+- `keychainStore` replaces what was there (in either account form). Without
+  `requireUserPresence` the secret is readable after the first unlock since
+  boot (background sync can use it), by default on this device only: never
+  synced to iCloud, not in a backup that restores to another device
+  (`accessibility` below chooses otherwise).
 - With `requireUserPresence`, each read asks for Face ID, Touch ID or the
   device passcode (`KeychainReadOptions.prompt` says why); the secret is
   readable while the device is unlocked, on this device only. A read with
@@ -26,6 +27,37 @@ let deleted: KeychainError = keychainDelete(service: "org.example.sync", account
   signed app with a keychain-access-groups entitlement may use: a command-line
   program gets `missingEntitlement`. (On iOS every app has it.)
 - Off Apple every call answers `unsupported`.
+
+### Accessibility
+
+`keychainStore(..., accessibility: KeychainAccessibility.afterFirstUnlock)` chooses when a secret
+stored without `requireUserPresence` can be read (kSecAttrAccessible): `afterFirstUnlockThisDeviceOnly`
+(the default), `afterFirstUnlock`, `whenUnlockedThisDeviceOnly`, `whenUnlocked`. The `ThisDeviceOnly`
+forms are not in an encrypted backup restored onto another phone; the others are, so an app that
+must keep its install id or session across a new phone stores with `afterFirstUnlock` (as a
+Capacitor app's SwiftKeychainWrapper does).
+
+### The account as a string or as bytes
+
+A generic password's account (kSecAttrAccount) is usually a string. SwiftKeychainWrapper, the
+Keychain plugin of common Capacitor apps, stores it as the key's UTF-8 bytes (CFData), with the same
+bytes in kSecAttrGeneric, under the service `cap_sec` (older versions: the bundle id).
+`keychainStore(..., accountAsBytes: true)` stores that way; `keychainRead` and `keychainDelete` look
+for the account in both forms (the string first), and `keychainReadForm(..., accountAsBytes:)` reads
+one form only.
+
+Which form a query finds (checks/keychainBytesAccount, 2026-12-04):
+
+| keychain | a query with a CFString account finds an item whose account is CFData |
+|---|---|
+| iOS (the iOS 18 Simulator: the data-protection keychain) | yes, and the other way round: the account matches by its bytes |
+| macOS login keychain (`rae run`) | no: only the same form |
+
+So on iOS the account form does not decide whether an app finds another app's items. When a new
+app of the same bundle id does not find an older app's items, look at what does decide it: the
+service (`cap_sec`, or the bundle id for older items), the keychain access group (the items belong to
+the older app's application identifier, `<team id>.<bundle id>`: a new team id, or a plugin that used
+its own `kSecAttrAccessGroup`, puts them out of reach), and the class (a generic password).
 
 The C side, `compiler/runtime/runtime_keychain_apple.h` (platform reason:
 Security.framework's SecItem calls take CoreFoundation dictionaries), is one

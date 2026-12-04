@@ -5,8 +5,14 @@
 # A secret stored with `requireUserPresence` can be read only after Face ID,
 # Touch ID or the device passcode, each time; it stays on this device and
 # is readable while the device is unlocked. Without it, the secret is
-# readable after the first unlock since boot (so background work can use
-# it), on this device only (never synced to iCloud).
+# readable as its `accessibility` says: by default after the first unlock
+# since boot (so background work can use it), on this device only (never
+# synced to iCloud, not restored onto another phone from a backup).
+#
+# An account is a name; the Keychain item keeps it as a string, or as the
+# name's UTF-8 bytes (`accountAsBytes`: how SwiftKeychainWrapper, and so a
+# Capacitor app, stores it). A query for one form does not find the other,
+# so a read and a delete look for both.
 #
 # macOS keeps a protected secret in the data-protection keychain, which only
 # a signed app with a keychain-access-groups entitlement may use; a command
@@ -27,12 +33,15 @@ when hasKeychain {
     offset: Int
     count: Int
     userPresence: Int
+    accessibility: Int
+    accountBytes: Int
   ) unsafe extern("rae_ext_Keychain_add") ret Int
 
   func rae_ext_Keychain_delete(
     serviceZ: Buffer(UInt8)
     accountZ: Buffer(UInt8)
     protectedItem: Int
+    accountBytes: Int
   ) unsafe extern("rae_ext_Keychain_delete") ret Int
 
   # Reading a protected secret waits for Face ID / the passcode: blocking
@@ -44,6 +53,7 @@ when hasKeychain {
     interactive: Int
     into: Buffer(UInt8)
     capacity: Int
+    accountBytes: Int
   ) blocking unsafe extern("rae_ext_Keychain_read") ret Int
 
   func rae_ext_Keychain_errorMessage(
@@ -51,6 +61,16 @@ when hasKeychain {
     into: Buffer(UInt8)
     capacity: Int
   ) unsafe extern("rae_ext_Keychain_errorMessage") ret Int
+}
+
+# When a secret stored without `requireUserPresence` can be read (kSecAttrAccessible). The
+# `ThisDeviceOnly` forms stay on this phone: an encrypted backup restored onto another phone does
+# not bring them. In the C's order (runtime_keychain_apple.h rae_keychain_accessible).
+enum KeychainAccessibility {
+  afterFirstUnlockThisDeviceOnly
+  afterFirstUnlock
+  whenUnlockedThisDeviceOnly
+  whenUnlocked
 }
 
 enum KeychainErrorKind {
@@ -163,25 +183,25 @@ func keychainUnsupported() ret KeychainError {
   }
 }
 
-# Store `secret` under `service` and `account`, replacing what was there
+# Store `secret` under `service` and `account`, replacing what was there (in either account form).
+# `accessibility`: when it can be read (not with `requireUserPresence`, which is always while
+# unlocked, on this device). `accountAsBytes`: keep the account as the name's bytes, as
+# SwiftKeychainWrapper does (also in kSecAttrGeneric), for items another app of the same id reads.
 func keychainStore(
   service: view String
   account: view String
   secret: view List(UInt8)
   requireUserPresence: view Bool
+  accessibility: copy KeychainAccessibility = KeychainAccessibility.afterFirstUnlockThisDeviceOnly
+  accountAsBytes: copy Bool = false
 ) ret KeychainError {
   when hasKeychain {
-    # replace: remove the one before from both keychains, then add
-    let removedPlain: KeychainError = keychainDeleteFrom(
-      service: service
-      account: account
-      protectedItem: false
-    )
-    let removedProtected: KeychainError = keychainDeleteFrom(
-      service: service
-      account: account
-      protectedItem: true
-    )
+    # replace: remove the one before from both keychains, in both account forms, then add
+    let removed: KeychainError = keychainDelete(service: service, account: account)
+    var bytesFlag: Int = 0
+    if accountAsBytes {
+      bytesFlag = 1
+    }
     var serviceZ: List(UInt8) = keychainTextZ(text: service)
     var accountZ: List(UInt8) = keychainTextZ(text: account)
     var presence: Int = 0
@@ -197,6 +217,8 @@ func keychainStore(
         offset: 0
         count: secret.length
         userPresence: presence
+        accessibility: accessibility as Int
+        accountBytes: bytesFlag
       )
     }
     ret keychainError(status: status)
@@ -208,6 +230,7 @@ func keychainDeleteFrom(
   service: view String
   account: view String
   protectedItem: view Bool
+  accountAsBytes: copy Bool = false
 ) ret KeychainError {
   when hasKeychain {
     var serviceZ: List(UInt8) = keychainTextZ(text: service)
@@ -216,12 +239,17 @@ func keychainDeleteFrom(
     if protectedItem {
       protectedFlag = 1
     }
+    var bytesFlag: Int = 0
+    if accountAsBytes {
+      bytesFlag = 1
+    }
     var status: Int = 0
     unsafe {
       status = rae_ext_Keychain_delete(
         serviceZ: serviceZ.data
         accountZ: accountZ.data
         protectedItem: protectedFlag
+        accountBytes: bytesFlag
       )
     }
     ret keychainError(status: status)
@@ -229,17 +257,23 @@ func keychainDeleteFrom(
   ret keychainUnsupported()
 }
 
-# Delete the secret (`notFound` when there was none)
-func keychainDelete(service: view String, account: view String) ret KeychainError {
+# Delete the secret in one account form, from both keychains (`notFound` when there was none)
+func keychainDeleteForm(
+  service: view String
+  account: view String
+  accountAsBytes: view Bool
+) ret KeychainError {
   let plain: KeychainError = keychainDeleteFrom(
     service: service
     account: account
     protectedItem: false
+    accountAsBytes: accountAsBytes
   )
   let protected: KeychainError = keychainDeleteFrom(
     service: service
     account: account
     protectedItem: true
+    accountAsBytes: accountAsBytes
   )
   if plain.kind is KeychainErrorKind.none or protected.kind is KeychainErrorKind.none {
     ret keychainOk()
@@ -253,6 +287,27 @@ func keychainDelete(service: view String, account: view String) ret KeychainErro
   ret protected
 }
 
+# Delete the secret, its account in either form (`notFound` when there was none)
+func keychainDelete(service: view String, account: view String) ret KeychainError {
+  let named: KeychainError = keychainDeleteForm(
+    service: service
+    account: account
+    accountAsBytes: false
+  )
+  let asBytes: KeychainError = keychainDeleteForm(
+    service: service
+    account: account
+    accountAsBytes: true
+  )
+  if named.kind is KeychainErrorKind.none or asBytes.kind is KeychainErrorKind.none {
+    ret keychainOk()
+  }
+  if named.kind is not KeychainErrorKind.notFound {
+    ret named
+  }
+  ret asBytes
+}
+
 # The most a secret is expected to be; a longer one is read again whole
 const keychainReadCapacity: Int = 4096
 
@@ -261,8 +316,13 @@ func keychainReadFrom(
   account: view String
   protectedItem: view Bool
   options: view KeychainReadOptions
+  accountAsBytes: copy Bool = false
 ) ret KeychainRead {
   when hasKeychain {
+    var bytesFlag: Int = 0
+    if accountAsBytes {
+      bytesFlag = 1
+    }
     var serviceZ: List(UInt8) = keychainTextZ(text: service)
     var accountZ: List(UInt8) = keychainTextZ(text: account)
     var promptZ: List(UInt8) = keychainTextZ(text: options.prompt)
@@ -290,6 +350,7 @@ func keychainReadFrom(
           interactive: interactiveFlag
           into: bytes.data
           capacity: capacity
+          accountBytes: bytesFlag
         )
       }
       if answer < 0 {
@@ -307,18 +368,19 @@ func keychainReadFrom(
   ret KeychainRead { bytes: List.create(UInt8, cap: 0), error: keychainUnsupported() }
 }
 
-# Read the secret; a protected one asks for Face ID / the passcode first
-# (`options.prompt` says why). `notFound` when there is none.
-func keychainRead(
+# Read the secret in one account form: the plain keychain, then the protected one
+func keychainReadForm(
   service: view String
   account: view String
   options: view KeychainReadOptions
+  accountAsBytes: view Bool
 ) ret KeychainRead {
   let plain: KeychainRead = keychainReadFrom(
     service: service
     account: account
     protectedItem: false
     options: options
+    accountAsBytes: accountAsBytes
   )
   if plain.error.kind is not KeychainErrorKind.notFound {
     ret plain
@@ -328,9 +390,35 @@ func keychainRead(
     account: account
     protectedItem: true
     options: options
+    accountAsBytes: accountAsBytes
   )
   if protected.error.kind is KeychainErrorKind.missingEntitlement {
     ret plain
   }
   ret protected
+}
+
+# Read the secret; a protected one asks for Face ID / the passcode first
+# (`options.prompt` says why). Its account as a string first, then as bytes (an item another app
+# stored the SwiftKeychainWrapper way). `notFound` when there is none.
+func keychainRead(
+  service: view String
+  account: view String
+  options: view KeychainReadOptions
+) ret KeychainRead {
+  let named: KeychainRead = keychainReadForm(
+    service: service
+    account: account
+    options: options
+    accountAsBytes: false
+  )
+  if named.error.kind is not KeychainErrorKind.notFound {
+    ret named
+  }
+  ret keychainReadForm(
+    service: service
+    account: account
+    options: options
+    accountAsBytes: true
+  )
 }
