@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.231, 2026-12-04: an Android App Bundle for Google Play, signed with an upload key
+
+- `RAE_ANDROID_BUNDLE=1 sh tools/android/gen-android.sh <app>` also writes `<app>.aab`, the
+  App Bundle Google Play takes (the protobuf resource link, the base module, `bundletool
+  build-bundle`, signed with `jarsigner`).
+- Signing takes `RAE_ANDROID_KEYSTORE`, `RAE_ANDROID_KEY_ALIAS` and the passwords
+  `RAE_ANDROID_STORE_PASSWORD` / `RAE_ANDROID_KEY_PASSWORD`, which the signers read from the
+  environment (never on a command line); the APK and the bundle are signed alike. Without them, the
+  debug key as before. A keystore named but missing stops the build.
+- tools/android/README.md "A release for Google Play".
+
 ## 0.4.230, 2026-12-04: reading a LevelDB folder (Chromium's localStorage)
 
 - `lib/LevelDb`: a LevelDB folder read whole, read-only, in Rae (`levelDbRead(folder:)`): CURRENT,

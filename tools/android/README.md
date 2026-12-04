@@ -136,6 +136,45 @@ missing), `RAE_ANDROID_API` (the oldest Android, default 28 = Android 9) and
   `backtrace()`, and a thread that calls into Java is renamed "Thread-N" there, so the runtime
   keeps the name Rae gave it (a `spawn thread`'s function, "rae spawn", "rae worker N").
 
+## A release for Google Play: the App Bundle and the upload key
+
+Google Play takes an Android App Bundle (`.aab`), signed with the app's upload key, and a new
+build of an app already in Play must have a higher `versionCode`.
+
+```sh
+export RAE_ANDROID_KEYSTORE=$HOME/keys/upload.jks   # outside the repository
+export RAE_ANDROID_KEY_ALIAS=upload
+export RAE_ANDROID_STORE_PASSWORD=...               # the key's defaults to it
+RAE_ANDROID_BUNDLE=1 RAE_ANDROID_BUILD=121 RAE_ANDROID_VERSION=1.21 sh tools/android/gen-android.sh <app>
+```
+
+- The APK and the bundle are both signed with that key: `apksigner` and `jarsigner` read the
+  passwords from the environment by the variable's name (`env:RAE_ANDROID_STORE_PASSWORD`), so a
+  password is never on a command line (`ps` shows every argument). A keystore named by
+  `RAE_ANDROID_KEYSTORE` that is missing stops the build (only the default debug keystore is made
+  when missing).
+- `RAE_ANDROID_BUNDLE=1` also writes `build/android/<app>/<app>.aab`: `aapt2 link --proto-format`
+  links the manifest, resources and assets again in the form bundletool takes; the base module
+  (`manifest/`, `dex/`, `res/`, `resources.pb`, `assets/`, `lib/arm64-v8a/`) becomes the bundle
+  with `bundletool build-bundle` (`brew install bundletool`, or `RAE_BUNDLETOOL`), and `jarsigner`
+  signs it (SHA256withRSA). `meta.env` names it (`RAE_ANDROID_AAB`).
+- `RAE_ANDROID_BUILD` is the `versionCode` (Play's number; it must grow) and
+  `RAE_ANDROID_VERSION` the `versionName` people see.
+- To try the bundle as Play would install it, on an emulator or a phone:
+
+  ```sh
+  bundletool validate --bundle=<app>.aab
+  bundletool build-apks --bundle=<app>.aab --output=app.apks --local-testing \
+    --ks=$RAE_ANDROID_KEYSTORE --ks-key-alias=upload --ks-pass=file:<a file with the password>
+  bundletool install-apks --apks=app.apks
+  ```
+
+  Checked (0.4.231) with `examples/102_gpu2d_animated` and a fresh upload key: `bundletool
+  validate` passes, the bundle and the APK carry the upload key's certificate, the bundle's
+  manifest has the versionCode and versionName given, and `build-apks --local-testing` plus
+  `install-apks` put a base APK and its arm64 split on the API 35 emulator, where the app starts
+  (`am start -n <package>/org.rae.app.RaeActivity`) and draws.
+
 ## The whole screen, and the safe area
 
 An app fills the whole screen, as on an iPhone (0.4.218). The window is fullscreen, so SDL keeps

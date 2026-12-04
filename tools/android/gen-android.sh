@@ -7,7 +7,8 @@
 #   sh tools/android/gen-android.sh <project-dir>
 #   e.g. sh tools/android/gen-android.sh examples/143_walker_forest
 #
-# Writes build/android/<name>/<name>.apk and meta.env (for run-android.sh).
+# Writes build/android/<name>/<name>.apk and meta.env (for run-android.sh); with
+# RAE_ANDROID_BUNDLE=1 also <name>.aab, the App Bundle Google Play takes.
 # Needs tools/android/build-sdl3-android.sh and build-wgpu-android.sh run once.
 #
 # Settings, as environment variables:
@@ -35,7 +36,18 @@
 #                         without Firebase, and registering answers false
 #   RAE_ANDROID_KEYSTORE  the signing keystore (default ~/.android/debug.keystore,
 #                         made when missing; password "android", alias
-#                         androiddebugkey, as Android Studio's)
+#                         androiddebugkey, as Android Studio's). For Google Play:
+#                         the upload keystore, with
+#   RAE_ANDROID_KEY_ALIAS its key's alias (default androiddebugkey)
+#   RAE_ANDROID_STORE_PASSWORD / RAE_ANDROID_KEY_PASSWORD  the keystore's and the
+#                         key's passwords (default "android"; the key's defaults to
+#                         the keystore's). Read from the environment by apksigner
+#                         and jarsigner themselves (env:NAME), so they are never on
+#                         a command line a process listing shows
+#   RAE_ANDROID_BUNDLE=1  also an Android App Bundle for Google Play,
+#                         build/android/<name>/<name>.aab, signed with the same key
+#                         (bundletool: $RAE_BUNDLETOOL, else `bundletool` on the
+#                         PATH, `brew install bundletool`)
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -65,6 +77,17 @@ if [ -z "$entry" ]; then
   if [ -f "$ex_dir/src/Main.rae" ]; then entry="$ex_dir/src/Main.rae"; else entry="$ex_dir/Main.rae"; fi
 fi
 keystore=${RAE_ANDROID_KEYSTORE:-$HOME/.android/debug.keystore}
+key_alias=${RAE_ANDROID_KEY_ALIAS:-androiddebugkey}
+# the signers read the passwords from these variables by name (env:NAME)
+export RAE_ANDROID_STORE_PASSWORD="${RAE_ANDROID_STORE_PASSWORD:-android}"
+export RAE_ANDROID_KEY_PASSWORD="${RAE_ANDROID_KEY_PASSWORD:-$RAE_ANDROID_STORE_PASSWORD}"
+bundle=${RAE_ANDROID_BUNDLE:-0}
+bundletool=${RAE_BUNDLETOOL:-}
+if [ "$bundle" = 1 ]; then
+  [ -n "$bundletool" ] || bundletool=$(command -v bundletool || true)
+  [ -n "$bundletool" ] || { echo "error: RAE_ANDROID_BUNDLE=1 needs bundletool (brew install bundletool, or RAE_BUNDLETOOL)" >&2; exit 1; }
+  [ -f "$keystore" ] || [ -z "${RAE_ANDROID_KEYSTORE:-}" ] || { echo "error: no keystore $keystore" >&2; exit 1; }
+fi
 
 rae="$root/compiler/bin/rae"
 runtime_dir="$root/compiler/runtime"
@@ -338,6 +361,11 @@ if [ -n "$firebase" ]; then
   for firebase_zip in $firebase_resources; do set -- "$@" -R "$firebase_zip"; done
 fi
 "$build_tools/aapt2" link "$@"
+# The bundle's resources: the same link in the protobuf form bundletool takes
+if [ "$bundle" = 1 ]; then
+  shift 2
+  "$build_tools/aapt2" link --proto-format -o "$gen/proto.zip" "$@"
+fi
 # 5. SDL's Java half (org.libsdl.app) and RaeActivity (the link that opened
 #    the app, lib/AppLinks), compiled against the platform and turned into
 #    classes.dex; with Firebase, its jars, the R classes of its libraries
@@ -359,19 +387,50 @@ javac -nowarn -Xlint:none --release 11 -cp "$classpath" -d "$gen/classes" @"$gen
 
 # 6. Aligned (16 KB pages, Android 15) and signed
 "$build_tools/zipalign" -f -P 16 4 "$gen/unsigned.apk" "$gen/aligned.apk"
+if [ ! -f "$keystore" ] && [ -n "${RAE_ANDROID_KEYSTORE:-}" ]; then
+  # a keystore named but missing is never replaced by a new debug key
+  echo "error: no keystore $keystore (RAE_ANDROID_KEYSTORE)" >&2; exit 1
+fi
 if [ ! -f "$keystore" ]; then
   mkdir -p "$(dirname "$keystore")"
   keytool -genkeypair -keystore "$keystore" -storepass android -keypass android -alias androiddebugkey \
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
-"$build_tools/apksigner" sign --ks "$keystore" --ks-pass pass:android --key-pass pass:android \
-  --ks-key-alias androiddebugkey --out "$gen/$name.apk" "$gen/aligned.apk"
+"$build_tools/apksigner" sign --ks "$keystore" --ks-pass env:RAE_ANDROID_STORE_PASSWORD \
+  --key-pass env:RAE_ANDROID_KEY_PASSWORD --ks-key-alias "$key_alias" --out "$gen/$name.apk" "$gen/aligned.apk"
 rm -f "$gen/unsigned.apk" "$gen/aligned.apk"
+
+# 7. The App Bundle (RAE_ANDROID_BUNDLE=1): the base module laid out as bundletool wants it
+#    (manifest/, dex/, res/ and resources.pb from the protobuf link, assets/, lib/), built into
+#    an .aab and signed with jarsigner (a bundle is a signed jar, not an APK)
+aab=""
+if [ "$bundle" = 1 ]; then
+  echo "gen-android: building the App Bundle..."
+  module="$gen/bundleModule"
+  rm -rf "$module" "$gen/protoOut" "$gen/base.zip"
+  mkdir -p "$module/manifest" "$module/dex" "$gen/protoOut"
+  (cd "$gen/protoOut" && unzip -q "$gen/proto.zip")
+  mv "$gen/protoOut/AndroidManifest.xml" "$module/manifest/"
+  mv "$gen/protoOut/resources.pb" "$module/"
+  [ ! -d "$gen/protoOut/res" ] || mv "$gen/protoOut/res" "$module/"
+  [ ! -d "$gen/protoOut/assets" ] || mv "$gen/protoOut/assets" "$module/"
+  cp "$gen"/apk/classes*.dex "$module/dex/"
+  cp -R "$gen/apk/lib" "$module/lib"
+  (cd "$module" && zip -q -r "$gen/base.zip" .)
+  aab="$gen/$name.aab"
+  "$bundletool" build-bundle --modules="$gen/base.zip" --output="$aab" --overwrite
+  jarsigner -keystore "$keystore" -storepass:env RAE_ANDROID_STORE_PASSWORD \
+    -keypass:env RAE_ANDROID_KEY_PASSWORD -sigalg SHA256withRSA -digestalg SHA-256 \
+    "$aab" "$key_alias" >/dev/null
+  rm -rf "$module" "$gen/protoOut" "$gen/proto.zip" "$gen/base.zip"
+fi
 
 cat > "$gen/meta.env" <<EOF
 RAE_ANDROID_APP_NAME="$name"
 RAE_ANDROID_APP_PACKAGE="$package"
 RAE_ANDROID_APK="$gen/$name.apk"
+RAE_ANDROID_AAB="$aab"
 EOF
 echo "gen-android: wrote $gen/$name.apk ($(du -h "$gen/$name.apk" | cut -f1 | tr -d ' '))"
+[ -z "$aab" ] || echo "gen-android: wrote $aab ($(du -h "$aab" | cut -f1 | tr -d ' '))"
 echo "  run it: sh tools/android/run-android.sh $name"
