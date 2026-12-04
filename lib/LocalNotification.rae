@@ -14,10 +14,12 @@
 # and before its answer is held until the answer comes, and still rings at its moment.
 #
 # On iOS this is UNUserNotificationCenter (runtime_local_notification_apple.h): each call
-# answers true when the system was asked. On Android only the ask and its answer work (the
-# POST_NOTIFICATIONS question of Android 13, runtime_local_notification_android.h), for
-# lib/PushNotification; the rest does nothing yet. Elsewhere (the Mac, the web) every call
-# does nothing and answers false. In a headless run (RAE_UI_HEADLESS, RAE_SDL_HEADLESS_MS or
+# answers true when the system was asked. On Android (runtime_local_notification_android.h)
+# the ask is the POST_NOTIFICATIONS question of Android 13, and each one is an AlarmManager
+# alarm (exact where the app may: RAE_ANDROID_PERMISSIONS=SCHEDULE_EXACT_ALARM; else inexact)
+# whose receiver posts it on the app's channel, re-armed after a reboot; Android shows it also
+# with the app in the foreground. Elsewhere (the Mac, the web) every call does nothing and
+# answers false. In a headless run (RAE_UI_HEADLESS, RAE_SDL_HEADLESS_MS or
 # RAE_HEADLESS_FRAMES set, as for the window) it answers false and logs `[local-notification]
 # <what>`, so a test sees each call.
 import Sys
@@ -26,9 +28,11 @@ cheader "runtime_local_notification_android.h"
 
 const hasLocalNotifications: Bool = Target.os is Os.ios
 
-# Android has the permission (POST_NOTIFICATIONS on Android 13), for push notifications; it
-# schedules nothing yet
+# Android has the permission (POST_NOTIFICATIONS on Android 13), for push notifications too
 const hasAndroidNotificationPermission: Bool = Target.os is Os.android
+
+# Where a notification can be scheduled: iOS and Android
+const schedulesNotifications: Bool = hasLocalNotifications or hasAndroidNotificationPermission
 
 func rae_ext_LocalNotification_realNowMs() unsafe extern("rae_ext_LocalNotification_realNowMs") ret
   Int
@@ -60,6 +64,23 @@ when hasLocalNotifications {
     Int
 
   func rae_ext_LocalNotification_androidAnswer() unsafe extern("rae_ext_LocalNotification_androidAnswer") ret
+    Int
+
+  func rae_ext_LocalNotification_schedule(
+    id: String
+    seconds: Float64
+    title: String
+    body: String
+  ) unsafe extern("rae_ext_LocalNotification_schedule") ret Int
+
+  func rae_ext_LocalNotification_cancel(
+    id: String
+  ) unsafe extern("rae_ext_LocalNotification_cancel") ret Int
+
+  func rae_ext_LocalNotification_cancelAll() unsafe extern("rae_ext_LocalNotification_cancelAll") ret
+    Int
+
+  func rae_ext_LocalNotification_clearDelivered() unsafe extern("rae_ext_LocalNotification_clearDelivered") ret
     Int
 
 }
@@ -148,7 +169,7 @@ func localNotificationSchedule(
       log("[local-notification] schedule {id} at {atEpochMs}")
       ret false
     }
-    when hasLocalNotifications {
+    when schedulesNotifications {
       unsafe {
         ret rae_ext_LocalNotification_schedule(
           id: id
@@ -173,7 +194,7 @@ func localNotificationCancel(id: view String) ret Bool {
     log("[local-notification] cancel {id}")
     ret false
   }
-  when hasLocalNotifications {
+  when schedulesNotifications {
     unsafe {
       ret rae_ext_LocalNotification_cancel(id: id) is 1
     }
@@ -188,7 +209,7 @@ func localNotificationCancelAll() ret Bool {
     log("[local-notification] cancelAll")
     ret false
   }
-  when hasLocalNotifications {
+  when schedulesNotifications {
     unsafe {
       ret rae_ext_LocalNotification_cancelAll() is 1
     }
@@ -203,7 +224,7 @@ func localNotificationClearDelivered() ret Bool {
     log("[local-notification] clearDelivered")
     ret false
   }
-  when hasLocalNotifications {
+  when schedulesNotifications {
     unsafe {
       ret rae_ext_LocalNotification_clearDelivered() is 1
     }

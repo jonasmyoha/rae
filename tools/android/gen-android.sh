@@ -282,10 +282,21 @@ if [ -n "${RAE_APP_SCHEME:-}" ]; then
       </intent-filter>"
 fi
 extra_permissions=""
-# The notification question of Android 13 (lib/LocalNotification's ask)
+notification_receiver=""
+# The notification question of Android 13 (lib/LocalNotification's ask), and the receiver that
+# posts a scheduled one and arms them again after a reboot (RaeNotificationReceiver). Exact alarms
+# are the app's choice: RAE_ANDROID_PERMISSIONS=SCHEDULE_EXACT_ALARM (Google Play asks why)
 if grep -q 'runtime_local_notification_android.h' "$gen/app.c"; then
   extra_permissions="$extra_permissions
-  <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />"
+  <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />
+  <uses-permission android:name=\"android.permission.RECEIVE_BOOT_COMPLETED\" />"
+  notification_receiver='
+    <receiver android:name="org.rae.app.RaeNotificationReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>'
 fi
 for permission in ${RAE_ANDROID_PERMISSIONS:-}; do
   case "$permission" in
@@ -324,7 +335,7 @@ cat > "$gen/AndroidManifest.xml" <<EOF
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>$link_filters
-    </activity>$part_manifest
+    </activity>$notification_receiver$part_manifest
   </application>
 </manifest>
 EOF

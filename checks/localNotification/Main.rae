@@ -1,22 +1,40 @@
-# lib/LocalNotification on a real iPhone: nothing else can show one ringing. Off iOS it has
-# nothing to test, says so and passes. On a phone it asks and at once, with the question still
-# open on a fresh install, schedules (held until the answer, docs/local-notifications.md):
-#   closed      in 45 s: must ring with the app closed (end it after the answer)
+# lib/LocalNotification on an iPhone or on Android (a phone or the emulator): nothing else can show
+# one ringing. Elsewhere it has nothing to test, says so and passes. It asks and at once, with the
+# question still open on a fresh install, schedules (held until the answer on iOS,
+# docs/local-notifications.md), 45 s ahead on iOS and 10 s ahead on Android:
+#   closed      must ring with the app closed (end it after the answer; on Android put it in the
+#               background: a force stop also removes its alarms)
 #   replaced    in 45 s, then the same id again: only "replaced, the new one" rings
 #   cancelled   in 45 s, then cancelled: must not ring
 #   past        a moment ago: answers false
 # Run: delete the app from the phone, RAE_IOS_TEAM=<team> sh tools/ios/run-ios.sh
 # checks/localNotification, tap Allow within 45 s, end the app, and look at the Lock Screen or
-# Notification Center 45 s after it started. The screen is gray until the answer, then green for
-# yes and red for no.
+# Notification Center 45 s after it started. On Android: sh tools/android/gen-android.sh
+# checks/localNotification, install, allow notifications (or `pm grant <package>
+# android.permission.POST_NOTIFICATIONS`), start it, go to the home screen, and after 10 s look at
+# the shade (`adb shell dumpsys notification`). The screen is gray until the answer, then green
+# for yes and red for no.
 import Gpu2d
+import String
+open Sys
 open Gpu2dCanvas
 open LocalNotification
 
-const delayMs: Int = 45000
+# 45 s on iOS (time to tap Allow and end the app), 10 s on Android; RAE_CHECK_DELAY_SECONDS
+# another (90 on Android to reboot it before they ring: they are armed again after the boot)
+func delayMs() ret Int {
+  let asked: String = getEnv(name: "RAE_CHECK_DELAY_SECONDS")
+  if asked.length() > 0 {
+    ret asked.toInt() * 1000
+  }
+  when Target.os is Os.android {
+    ret 10000
+  }
+  ret 45000
+}
 
 func scheduleAll() ret Bool {
-  let at: Int = nowMs() + delayMs
+  let at: Int = nowMs() + delayMs()
   let closed: Bool = localNotificationSchedule(
     id: "closed"
     atEpochMs: at
@@ -55,7 +73,7 @@ func scheduleAll() ret Bool {
 }
 
 func main() ret Int {
-  when Target.os is Os.ios {
+  when Target.os is Os.ios or Target.os is Os.android {
     let startedMs: Int = nowMs()
     log("asked: {localNotificationAsk()}")
     log("all as expected: {scheduleAll()}")
@@ -91,7 +109,9 @@ func main() ret Int {
     }
     ret 0
   } else {
-    log("LOCAL NOTIFICATION OK: nothing to test off iOS; run it on a phone (see this file)")
+    log(
+      "LOCAL NOTIFICATION OK: nothing to test off iOS and Android; run it on a phone (see this file)"
+    )
     ret 0
   }
 }

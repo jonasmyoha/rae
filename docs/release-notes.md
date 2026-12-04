@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.233, 2026-12-04: local notifications scheduled on Android
+
+- `localNotificationSchedule` / `Cancel` / `CancelAll` / `ClearDelivered` work on Android: an
+  AlarmManager alarm (exact with `SCHEDULE_EXACT_ALARM`, else inexact) whose receiver posts the
+  notification on the app's channel, the same id replacing the one before, re-armed after a reboot
+  (tools/android/java RaeLocalNotifications and RaeNotificationReceiver; gen-android.sh declares the
+  receiver and RECEIVE_BOOT_COMPLETED). `checks/localNotification` runs on Android too: on the API 35
+  emulator it rang in the background, after a reboot, and not when cancelled.
+
 ## 0.4.232, 2026-12-04: lib/Keychain on Android, through the Android Keystore
 
 - `keychainStore` / `keychainRead` / `keychainDelete` work on Android: a secret is encrypted with
