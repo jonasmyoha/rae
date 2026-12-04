@@ -128,6 +128,61 @@ func fromCodepoint(code: view Int) ret String {
   }
 }
 
+# A code point's UTF-8 bytes appended to `into` (the caller keeps it a scalar value)
+func addUtf8(into: mod List(UInt8), scalar: view Int) {
+  if scalar < 128 {
+    into.add(value: scalar as UInt8)
+  } else if scalar < 2048 {
+    into.add(value: (192 bitor (scalar shr 6)) as UInt8)
+    into.add(value: (128 bitor (scalar bitand 63)) as UInt8)
+  } else if scalar < 65536 {
+    into.add(value: (224 bitor (scalar shr 12)) as UInt8)
+    into.add(value: (128 bitor ((scalar shr 6) bitand 63)) as UInt8)
+    into.add(value: (128 bitor (scalar bitand 63)) as UInt8)
+  } else {
+    into.add(value: (240 bitor (scalar shr 18)) as UInt8)
+    into.add(value: (128 bitor ((scalar shr 12) bitand 63)) as UInt8)
+    into.add(value: (128 bitor ((scalar shr 6) bitand 63)) as UInt8)
+    into.add(value: (128 bitor (scalar bitand 63)) as UInt8)
+  }
+}
+
+# Text kept as UTF-16, little-endian (two bytes a code unit, the low byte first: a browser's
+# localStorage values, Windows text) as a String. A pair of surrogates is one code point; a lone
+# surrogate becomes U+FFFD, and so does an odd last byte. U+0000 ends the text, as in every String.
+func fromUtf16Le(bytes: view List(UInt8)) ret String {
+  var utf8: List(UInt8) = List.create(UInt8, cap: bytes.length + bytes.length / 2)
+  var i: Int = 0
+  loop i + 1 < bytes.length {
+    let unit: Int = bytes.copyAtDefault(index: i) as Int bitor ((bytes.copyAtDefault(index: i + 1) as Int) shl 8)
+    i = i + 2
+    var scalar: Int = unit
+    if unit >= 55296 and unit <= 56319 {
+      # a high surrogate: a low one must follow
+      var low: Int = -1
+      if i + 1 < bytes.length {
+        low = bytes.copyAtDefault(index: i) as Int bitor ((bytes.copyAtDefault(index: i + 1) as Int) shl 8)
+      }
+      if low >= 56320 and low <= 57343 {
+        scalar = 65536 + ((unit - 55296) shl 10) + (low - 56320)
+        i = i + 2
+      } else {
+        scalar = 65533
+      }
+    } else if unit >= 56320 and unit <= 57343 {
+      scalar = 65533
+    }
+    if scalar is 0 {
+      ret fromBytes(bytes: utf8, count: utf8.length)
+    }
+    addUtf8(into: utf8, scalar: scalar)
+  }
+  if i < bytes.length {
+    addUtf8(into: utf8, scalar: 65533)
+  }
+  ret fromBytes(bytes: utf8, count: utf8.length)
+}
+
 # Hands out a raw pointer aliasing this String's storage; the caller must not
 # let it outlive the String. Delegates that obligation, so it is unsafe.
 func toCStr(this: view String) unsafe ret Buffer(Any) {

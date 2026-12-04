@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.229, 2026-12-04: reading a browser's localStorage
+
+- `String.fromUtf16Le(bytes:)`: text kept as UTF-16, little-endian (a browser's localStorage values),
+  as a String; surrogate pairs joined, a lone surrogate or an odd byte as U+FFFD.
+- docs/sql.md "Reading a browser's localStorage": WKWebView's `localstorage.sqlite3` (ItemTable,
+  UTF-16 values, WAL mode with the items in the `-wal`) read with the sql package; case 1742 reads a
+  file WebKit wrote.
+
 ## 0.4.228, 2026-12-04: Keychain accessibility, and accounts kept as bytes
 
 - `keychainStore` takes `accessibility: KeychainAccessibility` (`afterFirstUnlockThisDeviceOnly`, the

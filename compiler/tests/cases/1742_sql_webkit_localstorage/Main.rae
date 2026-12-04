@@ -1,0 +1,93 @@
+# A browser's localStorage read with the sql package: webkit/ holds a localstorage.sqlite3 that
+# WebKit itself wrote (a WKWebView on macOS 27 at https://example.org set four items; the file is
+# as WebKit left it, in WAL mode, every item still in the -wal). Copied to a temporary folder
+# (opening can fold the WAL into the file), opened read-only, its ItemTable (key TEXT, value BLOB:
+# the value as UTF-16, little-endian) listed by key, each value decoded with String.fromUtf16Le.
+# Then fromUtf16Le's edges: a surrogate pair, a lone surrogate, an odd last byte, a U+0000.
+open Sys
+open sql/Sql
+open sql/SqlStatement
+
+func temporaryFolder() ret String {
+  var directory: String = getEnv(name: "TMPDIR")
+  if directory.length() is 0 {
+    directory = "/tmp"
+  }
+  if directory.endsWith(suffix: "/") is false {
+    directory = "{directory}/"
+  }
+  ret directory
+}
+
+# WebKit's files, wherever the case is started from: its own folder, compiler/ (the test runner), or
+# the repository's root (`rae run`)
+func fixtureFolder() ret String {
+  let candidates: List(String) = {
+    "webkit"
+    "tests/cases/1742_sql_webkit_localstorage/webkit"
+    "compiler/tests/cases/1742_sql_webkit_localstorage/webkit"
+  }
+  loop let folder: String in candidates {
+    if exists(path: "{folder}/localstorage.sqlite3") {
+      ret folder
+    }
+  }
+  ret "webkit"
+}
+
+func copyFile(from: view String, to: view String) ret Bool {
+  if not exists(path: from) {
+    ret false
+  }
+  let read: List(Int) = readFileBytes(path: from)
+  var bytes: List(UInt8) = List.create(UInt8, cap: read.length)
+  loop let value: Int in read {
+    bytes.add(value: value as UInt8)
+  }
+  ret writeFileBytes(path: to, bytes: bytes)
+}
+
+func unitsLe(units: view List(Int)) ret List(UInt8) {
+  var bytes: List(UInt8) = {}
+  loop let unit: Int in units {
+    bytes.add(value: (unit bitand 255) as UInt8)
+    bytes.add(value: (unit shr 8) as UInt8)
+  }
+  ret bytes
+}
+
+func main() {
+  let path: String = "{temporaryFolder()}rae_case_1742_localstorage.sqlite3"
+  let fixture: String = fixtureFolder()
+  var copied: Bool = true
+  loop let suffix: String in List(String) { "", "-wal", "-shm" } {
+    copied = copyFile(from: "{fixture}/localstorage.sqlite3{suffix}", to: "{path}{suffix}") and copied
+  }
+  log("copied WebKit's three files: {copied}")
+  var database: SqlDatabase = sqlOpen(path: path, mode: SqlOpenMode.readOnly, wal: false)
+  log("opened read-only: {database.open}")
+  let query: String = "SELECT key, value FROM ItemTable ORDER BY key"
+  var rows: SqlStatement = sqlPrepare(database: database, sql: query)
+  if sqlFailed(error: rows.error) {
+    log("prepare: error {rows.error.code} {rows.error.message}")
+  }
+  loop sqlStep(statement: rows) is SqlStep.row {
+    let key: String = sqlColumnText(statement: rows, column: 0)
+    let value: List(UInt8) = sqlColumnBytes(statement: rows, column: 1)
+    log("{key} ({value.length} bytes): {String.fromUtf16Le(bytes: value)}")
+  }
+  sqlFinalize(statement: rows)
+  let closed: SqlError = sqlClose(database: database)
+  log("closed: {not sqlFailed(error: closed)}")
+  loop let suffix: String in List(String) { "", "-wal", "-shm" } {
+    let removed: Bool = delete(path: "{path}{suffix}")
+  }
+  # 👑 is U+1F451: the pair D83D DC51
+  log("a pair: {String.fromUtf16Le(bytes: unitsLe(units: List(Int) { 65, 55357, 56401, 66 }))}")
+  let lone: String = String.fromUtf16Le(bytes: unitsLe(units: List(Int) { 65, 55357, 66, 56401 }))
+  log("lone surrogates: {lone.length()} bytes (A, U+FFFD, B, U+FFFD)")
+  var odd: List(UInt8) = unitsLe(units: List(Int) { 65 })
+  odd.add(value: 66)
+  log("an odd last byte: {String.fromUtf16Le(bytes: odd).length()} bytes (A, U+FFFD)")
+  log("a U+0000 ends it: {String.fromUtf16Le(bytes: unitsLe(units: List(Int) { 65, 0, 66 }))}")
+}

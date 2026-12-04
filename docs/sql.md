@@ -75,3 +75,36 @@ connection (`sqlOpen` inside the worker) and keeps it; several connections
 may use one file at once (case 1288: two workers insert 200 rows each in
 their own transactions). Do not pass an `SqlDatabase` or `SqlStatement` to
 another thread.
+
+## Reading a browser's localStorage (WKWebView)
+
+A web-view app keeps its `localStorage` in a SQLite file: WebKit's is `localstorage.sqlite3`, one per
+origin, in the app's own container (on iOS and macOS under `Library/WebKit/<app>/WebsiteData/` or,
+with a data store of its own, `.../WebsiteDataStore/<id>/Origins/<origin>/<origin>/LocalStorage/`).
+Its one table:
+
+```sql
+CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB NOT NULL ON CONFLICT FAIL);
+```
+
+The key is text; the value is the string as UTF-16, little-endian, which `String.fromUtf16Le`
+(lib/String.rae) turns into a String (a surrogate pair is one code point; a lone surrogate or an odd
+last byte becomes U+FFFD).
+
+```rae
+var database: SqlDatabase = sqlOpen(path: path, mode: SqlOpenMode.readOnly, wal: false)
+var rows: SqlStatement = sqlPrepare(database: database, sql: "SELECT key, value FROM ItemTable")
+loop sqlStep(statement: rows) is SqlStep.row {
+  let key: String = sqlColumnText(statement: rows, column: 0)
+  let value: String = String.fromUtf16Le(bytes: sqlColumnBytes(statement: rows, column: 1))
+}
+```
+
+WebKit keeps the file in WAL mode, and fresh items are only in `localstorage.sqlite3-wal` (the main
+file can be its 4 KB header alone): read the database through SQLite, which reads the WAL, and keep
+the `-wal` and `-shm` files beside it. A read-write open, or a read-only one where the folder is
+writable, may fold the WAL into the file when the last connection closes; copy the three files
+elsewhere first to leave WebKit's untouched. Case 1742 reads a file WebKit wrote (a WKWebView on
+macOS, four items, all in the WAL) this way. The package builds SQLite into an iOS or Android app from
+its amalgamation (`sourcesDevice`), so the same code reads it on a phone.
+

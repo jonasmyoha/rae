@@ -1,0 +1,25 @@
+pack App {
+  format: "raepack"
+  version: 1
+  defaultTarget: compiled
+  dependencies: {
+    dep sql: {
+      git: "../../../.."
+      subdir: "packages/sql"
+      version: "1.1.0"
+      hash: "git-tree:7f0973e5572d17f8f6295bbdb00af42f1a34d5f4"
+    }
+  }
+  targets: {
+    target compiled: {
+      label: "Compiled"
+      entry: "Main.rae"
+      sources: {
+        source: {
+          path: "."
+          emit: compiled
+        }
+      }
+    }
+  }
+}
