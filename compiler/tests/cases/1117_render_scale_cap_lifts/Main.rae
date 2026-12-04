@@ -10,6 +10,10 @@
 # never engaged on it. 6 misses in the last 60 frames step the scale down; a
 # steady 16.7 ms, or a slow frame one time in 20, must not.
 #
+# On an iPhone a capped frame's work time counts the present's wait for its drawable, so every
+# capped frame looks slow (34 ms): the 30 rung is tried again after 3 s (raiseFrames) all the same;
+# a try that does not hold drops back and the next waits twice as long.
+#
 # A scene that misses only at full scale (114 on a warm iPhone) must not climb
 # back to it every 3 s: a raise that a drop follows within 10 s makes the next
 # raise wait twice as long.
@@ -77,14 +81,12 @@ func show(label: view String, drs: view RenderScaleController) {
   log("{label}: scale {percent}% cap {drs.capFps.toInt()} fps")
 }
 
-# Slow frames (40 ms) until the scale bottoms out and the cap drops to 30
+# Slow frames (40 ms) until the scale bottoms out and the cap drops to 30 (and no further: a cap
+# held long is tried again)
 func driveToCap(drs: mod RenderScaleController) {
-  frames(
-    drs: drs
-    count: 400
-    workSeconds: 0.040
-    therm: nominal
-  )
+  loop var i: Int = 0, i < 400 and drs.capFps >= 60.0, ++i {
+    frame(drs: drs, workSeconds: 0.040, therm: nominal)
+  }
 }
 
 func main() {
@@ -115,16 +117,54 @@ func main() {
   )
   show(label: "3 s later", drs: recovering)
 
-  # Genuinely slow work (30 ms) keeps the cap
+  # Genuinely slow work (30 ms): tried again after 6 s, it falls back to the cap (and the next try
+  # waits 12 s)
   var slow: RenderScaleController = createRenderScaleController()
   driveToCap(drs: slow)
   frames(
     drs: slow
-    count: 600
+    count: 240
     workSeconds: 0.030
     therm: nominal
   )
-  show(label: "slow work, 10 s later", drs: slow)
+  show(label: "slow work, 8 s later", drs: slow)
+
+  # Every capped frame measured 34 ms (a phone's): 60 is tried again after 180 frames; work that
+  # really takes 30 ms falls back, and the next try waits 360
+  var phone: RenderScaleController = createRenderScaleController()
+  driveToCap(drs: phone)
+  frames(
+    drs: phone
+    count: 179
+    workSeconds: 0.034
+    therm: nominal
+  )
+  show(label: "phone, 179 capped frames", drs: phone)
+  frames(
+    drs: phone
+    count: 1
+    workSeconds: 0.034
+    therm: nominal
+  )
+  show(label: "phone, 180 capped frames: tried", drs: phone)
+  frames(
+    drs: phone
+    count: 40
+    workSeconds: 0.030
+    therm: nominal
+  )
+  show(label: "phone, the try did not hold", drs: phone)
+  # a minute more of it: tried again after 12 s and then 24 s (the waits double), back at 30 between
+  var tries: Int = 0
+  loop var i: Int = 0, i < 1800, ++i {
+    let before: Float = phone.capFps
+    frame(drs: phone, workSeconds: 0.034, therm: nominal)
+    if before < 60.0 and phone.capFps >= 60.0 {
+      tries = tries + 1
+    }
+  }
+  log("phone, 60 s more of 34 ms frames: {tries} tries")
+  show(label: "phone, 60 s more", drs: phone)
 
   # A cap the heat forced lifts when the heat falls, not on frame times
   var hot: RenderScaleController = createRenderScaleController()

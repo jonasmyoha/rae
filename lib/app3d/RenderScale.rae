@@ -103,6 +103,7 @@ type RenderScaleController {
   workSeconds: Float  # the last capped frame's work time, before the cap's padding
   workMeasured: Bool  # capFrameSleep measured workSeconds and no update used it yet
   thermalCap: Bool  # the 30 fps cap was forced by a critical thermal state
+  cappedFrames: Int  # frames at the 30 fps rung since it was taken or last tried (stepRenderScale)
   # RAE_DRS=off: the ladder never moves (the scale stays at its maximum, 60
   # fps), so two runs compare at the same resolution whatever their frames do
   fixed: Bool
@@ -135,6 +136,7 @@ func createRenderScaleController(targetFps: copy Float = 60.0) ret RenderScaleCo
     workSeconds: 0.0
     workMeasured: false
     thermalCap: false
+    cappedFrames: 0
     fixed: Sys.getEnv(name: "RAE_DRS") is "off"
     lastThermal: -1
   }
@@ -220,6 +222,12 @@ func stepRenderScale(drs: mod RenderScaleController, deltaTime: view Float, ther
     drs.overFrames = 0
   }
   noteWindowFrame(drs: drs, missed: missed)
+  # (counted from the frame the cap came, the cooldown too: stepRenderScale's try below)
+  if drs.capFps < 60.0 and not drs.thermalCap {
+    drs.cappedFrames = drs.cappedFrames + 1
+  } else {
+    drs.cappedFrames = 0
+  }
   if drs.sinceRaise < raiseHoldFrames {
     drs.sinceRaise = drs.sinceRaise + 1
     if drs.sinceRaise is raiseHoldFrames {
@@ -240,6 +248,21 @@ func stepRenderScale(drs: mod RenderScaleController, deltaTime: view Float, ther
     drs.overFrames = 0
     ret
   }
+  # The 30 fps rung is tried again after raiseFrames frames whatever the work time says: on an
+  # iPhone a capped frame's work time counts the present's wait for its drawable (26 of its 34 ms
+  # in a game that drew in 4), so no capped frame was ever good and an app stayed at 30 for good.
+  # A try that does not hold drops back, and the next waits twice as long (noteDrop), up to
+  # maxRaiseFrames
+  if drs.capFps < 60.0 and not drs.thermalCap {
+    if drs.cappedFrames >= drs.raiseFrames and therm < 3 {
+      drs.capFps = 60.0
+      drs.overFrames = 0
+      clearWindow(drs: drs)
+      noteRaise(drs: drs)
+      ret
+    }
+  } else {
+  }
   if drs.overFrames < 4 and windowMissesTooMany(drs: drs) and drs.scale > drs.minScale {
     drs.scale = drs.scale - drs.step
     if drs.scale < drs.minScale {
@@ -257,6 +280,7 @@ func stepRenderScale(drs: mod RenderScaleController, deltaTime: view Float, ther
       noteDrop(drs: drs)
     } else if drs.capFps > 30.0 {
       drs.capFps = 30.0  # bottom rung: cap to 30
+      drs.cappedFrames = 0
       noteDrop(drs: drs)
     }
   } else if drs.goodFrames >= drs.raiseFrames {
