@@ -32,6 +32,8 @@
  *   Gaps over 100 ms (an idle app, which pauses the link instead) do not
  *   count. (Counting the drawables the link hands out did not work: under
  *   load its updates come only as fast as drawables free up.)
+ * - Every 5 s the log counts the updates, the drawables drawn and let go, and
+ *   the waits that ended with none.
  * - RAE_METAL_DISPLAY_LINK=0 turns it off, for comparisons; =keep never stops
  *   it for a slow app.
  * - An app built with RAE_IOS_DISPLAY_LINK=0 (tools/ios/gen-ios.sh: its
@@ -62,6 +64,10 @@ static int g_g2d_display_link_given_up = 0;
 static IMP g_g2d_layer_next_drawable = NULL;
 /* The app's frame rate cap (Gpu2d.setMaxFrameRate; 0: the screen's fastest) */
 static long g_g2d_display_link_cap = 0;
+/* Counted for the log, every 5 s while the link runs: its updates, the drawables the app took,
+ * those let go unused, and the app's waits that ended with none */
+static int g_g2d_link_updates = 0, g_g2d_link_taken = 0, g_g2d_link_dropped = 0, g_g2d_link_timeouts = 0;
+static double g_g2d_link_counted_at = 0.0;
 
 static void* rae_g2d_send(void* target, const char* selector) {
     return ((void* (*)(void*, SEL))objc_msgSend)(target, sel_registerName(selector));
@@ -75,7 +81,9 @@ static void rae_g2d_display_link_drop_drawable(void) {
 /* -[RaeDisplayLinkDelegate metalDisplayLink:needsUpdate:] */
 static void rae_g2d_display_link_update(void* self, SEL cmd, void* link, void* update) {
     (void)self; (void)cmd;
+    g_g2d_link_updates++;
     if (g_g2d_display_link_drawable) {
+        g_g2d_link_dropped++;
         rae_g2d_display_link_drop_drawable();
         g_g2d_display_link_unused++;
         if (g_g2d_display_link_unused >= 6) {
@@ -113,6 +121,19 @@ static int rae_g2d_display_link_app_is_slow(void) {
     return slow;
 }
 
+/* One request of the app's counted, and every 5 s the counts said and begun again */
+static void rae_g2d_display_link_count(int took) {
+    if (took) g_g2d_link_taken++; else g_g2d_link_timeouts++;
+    double now = CFAbsoluteTimeGetCurrent();
+    if (g_g2d_link_counted_at == 0.0) g_g2d_link_counted_at = now;
+    if (now - g_g2d_link_counted_at < 5.0) return;
+    fprintf(stderr, "[display link] %.1f s at %.0f Hz: %d updates, %d drawables drawn, %d let go unused, %d waits with none\n",
+            now - g_g2d_link_counted_at, 1.0 / g_g2d_display_link_interval,
+            g_g2d_link_updates, g_g2d_link_taken, g_g2d_link_dropped, g_g2d_link_timeouts);
+    g_g2d_link_updates = g_g2d_link_taken = g_g2d_link_dropped = g_g2d_link_timeouts = 0;
+    g_g2d_link_counted_at = now;
+}
+
 /* -[RaeLinkedMetalLayer nextDrawable] */
 static void* rae_g2d_linked_next_drawable(void* self, SEL cmd) {
     if (g_g2d_display_link && rae_g2d_display_link_app_is_slow()) {
@@ -130,6 +151,7 @@ static void* rae_g2d_linked_next_drawable(void* self, SEL cmd) {
         }
         void* drawable = g_g2d_display_link_drawable;
         g_g2d_display_link_drawable = NULL;
+        rae_g2d_display_link_count(drawable != NULL);
         if (drawable) {
             /* host time (CLOCK_UPTIME_RAW) to nowNs's clock, the two read together */
             int64_t offset = rae_ext_nowNs() - (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
