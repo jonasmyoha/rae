@@ -86,10 +86,10 @@ rate on a desktop, 60 where it is not known. Either may be called at any time, b
 window; a change holds from the next frame.
 
 - **iOS:** the display link's rate range is set again at once (`setPreferredFrameRateRange:`) and kept
-  when the link is made again around a surface configure. The slow-app count starts over, so a
-  switch from 60 to 120 does not read as an app slower than the screen. Without the link
-  (`RAE_METAL_DISPLAY_LINK=0`, iOS before 17, or after a slow app gave it up) the frame pacer holds
-  the cap. iOS presents above 60 only for an app built with `RAE_IOS_HIGH_REFRESH=1`
+  when the link is made again around a surface configure. A slow app keeps the link (giving it up
+  for the layer's own drawables showed every other frame black on iOS 27.2.1;
+  `RAE_METAL_DISPLAY_LINK=giveup` still does, for comparisons). Without the link
+  (`RAE_METAL_DISPLAY_LINK=0`, or iOS before 17) the frame pacer holds the cap. iOS presents above 60 only for an app built with `RAE_IOS_HIGH_REFRESH=1`
   (tools/ios/README.md), which should cap itself to 60 unless the player asked for more.
 - **Desktop and Android:** a cap below the display's rate is held by the frame pacer
   (lib/gpu/FramePacer.rae), which waits out the rest of each frame (`Time.waitUntil`) on a fixed

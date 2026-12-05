@@ -23,19 +23,19 @@
  *   never asks the layer itself while the link is attached: that raised an
  *   Objective-C exception inside wgpu's acquire whenever a slow frame missed
  *   the wait, which wgpu cannot unwind through, and the app aborted.
- * - An app slower than the screen (a 3D game at 60 fps on a 120 Hz screen)
- *   only loses by the link: it hands out a fresh drawable every update and
- *   keeps the newest, so with the app's frames in flight the layer's 3
- *   drawables run out and the rate halves. When, over 120 drawables, the app
- *   asked for one on average more than 1.6 screen intervals apart, the link is
- *   stopped for good and the layer's own nextDrawable answers from then on.
- *   Gaps over 100 ms (an idle app, which pauses the link instead) do not
- *   count. (Counting the drawables the link hands out did not work: under
- *   load its updates come only as fast as drawables free up.)
+ * - An app slower than the screen (a 3D game at 30 fps on a 60 Hz link) keeps
+ *   the link: its updates come only as fast as the app takes drawables
+ *   (measured on an iPhone 15 Pro, iOS 27.2.1: none let go unused at 30 or
+ *   60). It once stopped the link for good when the app asked for drawables
+ *   on average more than 1.6 screen intervals apart, and took the layer's own
+ *   nextDrawable from then on; on iOS 27.2.1 the screen then showed every
+ *   other frame black, at the app's rate, until the app went to the
+ *   background and back (a game falling to 30 fps for a moment, 2026-12-05).
+ *   RAE_METAL_DISPLAY_LINK=giveup still does so, for comparisons.
  * - Every 5 s the log counts the updates, the drawables drawn and let go, and
  *   the waits that ended with none.
- * - RAE_METAL_DISPLAY_LINK=0 turns it off, for comparisons; =keep never stops
- *   it for a slow app.
+ * - RAE_METAL_DISPLAY_LINK=0 turns it off, for comparisons (=keep, the old
+ *   word for never stopping it for a slow app, is the default now).
  * - An app built with RAE_IOS_DISPLAY_LINK=0 (tools/ios/gen-ios.sh: its
  *   Info.plist's RaeMetalDisplayLink false) has none, however it is launched;
  *   RAE_METAL_DISPLAY_LINK=1 or =keep turns it on there, to try it. */
@@ -107,7 +107,7 @@ static void rae_g2d_display_link_stop(void);
  * link's drawables to gain by it? */
 static int rae_g2d_display_link_app_is_slow(void) {
     const char* setting = getenv("RAE_METAL_DISPLAY_LINK");
-    if (setting && strcmp(setting, "keep") == 0) return 0;
+    if (!setting || strcmp(setting, "giveup") != 0) return 0;
     double now = CFAbsoluteTimeGetCurrent();
     double gap = now - g_g2d_display_link_last_request;
     g_g2d_display_link_last_request = now;
