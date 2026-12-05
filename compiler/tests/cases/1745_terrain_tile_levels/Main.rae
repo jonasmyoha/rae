@@ -1,0 +1,75 @@
+# A far terrain tile's cheaper level (app3d/TerrainTileLevels): every step-th lattice point
+# inside, every point along its border. The triangles must cover the tile once (their areas add
+# up to the tile's, none turned over: all wound as makePlane's), and every border point must be
+# used, so a neighbor at any level meets it on the same points. No GPU: the index lists only.
+open app3d/TerrainTileLevels
+
+# Twice a triangle's signed area in lattice units (column, row): positive when wound as makePlane's
+func doubleArea(indices: view List(Int), triangle: view Int, stride: view Int) ret Int {
+  let a: Int = indices.copyAtDefault(index: triangle * 3)
+  let b: Int = indices.copyAtDefault(index: triangle * 3 + 1)
+  let c: Int = indices.copyAtDefault(index: triangle * 3 + 2)
+  let ax: Int = a % stride
+  let ay: Int = a / stride
+  let bx: Int = b % stride
+  let by: Int = b / stride
+  let cx: Int = c % stride
+  let cy: Int = c / stride
+  ret (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+}
+
+func check(segments: view Int, step: view Int) {
+  var indices: List(Int) = {}
+  terrainTileLevelIndices(segments: segments, step: step, indices: indices)
+  let stride: Int = segments + 1
+  let triangles: Int = indices.length / 3
+  var total: Int = 0
+  var turned: Int = 0
+  loop var t: Int = 0, t < triangles, ++t {
+    let area: Int = doubleArea(indices: indices, triangle: t, stride: stride)
+    if area <= 0 {
+      turned = turned + 1
+    }
+    total = total + area
+  }
+  var used: List(Bool) = {}
+  loop var point: Int = 0, point < stride * stride, ++point {
+    used.add(value: false)
+  }
+  loop let index: view Int in indices {
+    if let mark: mod Bool = used.modAt(index: index) {
+      mark = true
+    }
+  }
+  var borderMissing: Int = 0
+  loop var row: Int = 0, row < stride, ++row {
+    loop var column: Int = 0, column < stride, ++column {
+      let onBorder: Bool = row is 0 or column is 0 or row is segments or column is segments
+      if onBorder and not used.copyAtDefault(index: row * stride + column) {
+        borderMissing = borderMissing + 1
+      }
+    }
+  }
+  log(
+    "{segments} x {segments} at step {step}: {triangles} triangles, the tile covered once: {total is segments * segments * 2 and turned is 0}, border points left out: {borderMissing}"
+  )
+}
+
+func main() ret Int {
+  check(segments: 24, step: 1)
+  check(segments: 24, step: 4)
+  check(segments: 24, step: 2)
+  check(segments: 24, step: 6)
+  check(segments: 24, step: 8)
+  # A step that does not divide the tile, or an odd one: every point
+  check(segments: 24, step: 5)
+  check(segments: 24, step: 3)
+  log(
+    "ring 2 with coarse from ring 3: step {terrainTileStepFor(ring: 2, fromRing: 3, step: 4)}; ring 3: step {terrainTileStepFor(
+      ring: 3
+      fromRing: 3
+      step: 4
+    )}; none: step {terrainTileStepFor(ring: 9, fromRing: 0, step: 4)}"
+  )
+  ret 0
+}

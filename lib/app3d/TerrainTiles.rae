@@ -31,6 +31,13 @@
 # texture array, uploaded by uploadTerrainKinds once a frame) that
 # terrain_kinds.wgsl paints per pixel.
 #
+# A CHEAPER LEVEL FAR OUT (setTerrainTilesCoarse; app3d/TerrainTileLevels):
+# the tiles from a ring of cells round the center out use only every `step`-th
+# lattice point inside, their border in full, so they meet any neighbor without
+# a crack; their vertices stay as they are (normals from the whole lattice).
+# Only the tiles' index lists change, when a tile changes ring or the app
+# changes the ring. A tile a hole touches keeps every point.
+#
 # A HOLE where a finer ground covers it (setTerrainTilesHole): a coarse far
 # ground drawn under a near one leaves out every quad wholly inside the
 # near one's area, so it is not drawn twice there (seen from below the near
@@ -47,6 +54,7 @@ open GbufferTerrain
 open Gbuffer
 open gpu/GpuResources
 open app3d/TerrainPatch
+open app3d/TerrainTileLevels
 
 # One tile: its mesh and the cell it covers now
 type TerrainTile {
@@ -55,6 +63,8 @@ type TerrainTile {
   cellY: Int
   # An app terrain's tile is drawn once its patch is committed
   ready: Bool = true
+  # The step its index list is at (TerrainTileLevels; 1: every point)
+  step: Int = 1
 }
 
 type TerrainTiles {
@@ -81,6 +91,10 @@ type TerrainTiles {
   holeMaxY: Float = 0.0
   # Reused staging list for one tile's indices
   scratchIndices: List(Int) = List.create(Int, cap: 0)
+  # The cheaper level far out (setTerrainTilesCoarse): from this ring of cells
+  # round the center out (0: none), every `coarseStep`-th point
+  coarseFromRing: Int = 0
+  coarseStep: Int = 4
   # An app's own terrain (createAppTerrainTiles): the cells it must answer with a patch, and
   # the kind map's two layers (kinds 0 - 3 and 4 - 7, a texel a lattice point) and whether they
   # changed since the last upload
@@ -245,12 +259,81 @@ func updateTerrainTiles(
         if let tile: mod TerrainTile = tiles.tiles.modAt(index: slot) {
           tile.cellX = wantX
           tile.cellY = wantY
+          # a cut hole wrote every point's indices
+          if terrainTilesHasHole(tiles: tiles) {
+            tile.step = 1
+          }
         }
         moved = true
       }
     }
   }
+  levelTerrainTiles(tiles: tiles, renderer: renderer)
   ret moved
+}
+
+# The cheaper level for the tiles `fromRing` cells or more from the center (0:
+# none): every `step`-th lattice point inside them (an even step that divides
+# the tiles' segments; else every point). The tiles whose level changes get
+# their index lists rewritten now.
+func setTerrainTilesCoarse(
+  tiles: mod TerrainTiles
+  renderer: mod DeferredRenderer
+  fromRing: view Int
+  step: view Int
+) {
+  if fromRing is tiles.coarseFromRing and step is tiles.coarseStep {
+    ret
+  }
+  tiles.coarseFromRing = fromRing
+  tiles.coarseStep = step
+  levelTerrainTiles(tiles: tiles, renderer: renderer)
+}
+
+# Every placed tile at the level its ring wants (a tile a hole touches keeps
+# every point): its index list rewritten when that changed
+func levelTerrainTiles(tiles: mod TerrainTiles, renderer: mod DeferredRenderer) {
+  let hole: Bool = terrainTilesHasHole(tiles: tiles)
+  loop var i: Int = 0, i < tiles.tiles.length, ++i {
+    let tile: TerrainTile = tiles.tiles.copyAtDefault(index: i)
+    if tile.meshId < 1 or tile.cellX is 1000000000 {
+      continue
+    }
+    var step: Int = terrainTileStepFor(
+      ring: Math.max(
+        a: Math.abs(value: tile.cellX - tiles.centerCellX)
+        b: Math.abs(value: tile.cellY - tiles.centerCellY)
+      )
+      fromRing: tiles.coarseFromRing
+      step: tiles.coarseStep
+    )
+    if hole and terrainTileTouches(
+      tiles: tiles
+      cellX: tile.cellX
+      cellY: tile.cellY
+      minX: tiles.holeMinX
+      minY: tiles.holeMinY
+      maxX: tiles.holeMaxX
+      maxY: tiles.holeMaxY
+    ) {
+      step = 1
+    }
+    if step is tile.step {
+      continue
+    }
+    terrainTileLevelIndices(segments: tiles.segments, step: step, indices: tiles.scratchIndices)
+    if let resources: view GpuResources = renderer.gpuResources {
+      let wrote: Bool = meshStoreUpdateIndices(
+        store: renderer.passes.gbuffer.meshes
+        resources: resources
+        mesh: meshHandle(id: tile.meshId, generation: 0)
+        indices: tiles.scratchIndices
+      )
+    }
+    if let kept: mod TerrainTile = tiles.tiles.modAt(index: i) {
+      kept.step = step
+    }
+  }
 }
 
 # Rewrite one tile's mesh for cell (`cellX`, `cellY`): heights from the biome
@@ -409,6 +492,9 @@ func setTerrainTilesHole(
         cellX: tile.cellX
         cellY: tile.cellY
       )
+      if let cut: mod TerrainTile = tiles.tiles.modAt(index: i) {
+        cut.step = 1
+      }
     }
   }
 }

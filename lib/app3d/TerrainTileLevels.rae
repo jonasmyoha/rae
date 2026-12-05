@@ -1,0 +1,100 @@
+# app3d/TerrainTileLevels — a far terrain tile's cheaper level (TerrainTiles
+# setTerrainTilesCoarse): the same vertices, fewer triangles. Inside the tile
+# only every `step`-th lattice point is used; along the tile's own border every
+# point is, so a tile meets its neighbors on the same points whatever their
+# levels and no crack opens between them. A cell of `step` x `step` quads on
+# the border is a fan from its middle point round its edge (its border edge in
+# full, its inner edges by their corners); an inner cell is two triangles, as
+# a quad of makePlane. 24 x 24 quads at step 4: 184 triangles, not 1152.
+# Pure: the index list only, in makePlane's winding.
+
+# A tile of `segments` x `segments` quads at `step` (1: every point): its
+# triangles' indices into its (segments + 1)^2 points, row by row. A step that
+# does not divide `segments` evenly or is odd is taken as 1.
+func terrainTileLevelIndices(segments: view Int, step: view Int, indices: mod List(Int)) {
+  indices.clear()
+  let stride: Int = segments + 1
+  if step <= 1 or segments % step is not 0 or step % 2 is not 0 {
+    loop var row: Int = 0, row < segments, ++row {
+      loop var column: Int = 0, column < segments, ++column {
+        let a: Int = row * stride + column
+        let b: Int = a + stride
+        indices.add(value: a)
+        indices.add(value: a + 1)
+        indices.add(value: b)
+        indices.add(value: b)
+        indices.add(value: a + 1)
+        indices.add(value: b + 1)
+      }
+    }
+    ret
+  }
+  let cells: Int = segments / step
+  var edge: List(Int) = List.create(Int, cap: step * 4)
+  loop var cellY: Int = 0, cellY < cells, ++cellY {
+    loop var cellX: Int = 0, cellX < cells, ++cellX {
+      let left: Int = cellX * step
+      let right: Int = left + step
+      let bottom: Int = cellY * step
+      let top: Int = bottom + step
+      if cellX > 0 and cellY > 0 and cellX < cells - 1 and cellY < cells - 1 {
+        let a: Int = bottom * stride + left
+        let b: Int = top * stride + left
+        indices.add(value: a)
+        indices.add(value: a + step)
+        indices.add(value: b)
+        indices.add(value: b)
+        indices.add(value: a + step)
+        indices.add(value: b + step)
+        continue
+      }
+      # Round the cell counterclockwise (as makePlane's triangles turn): its
+      # bottom, right, top and left edges, every point of an edge on the tile's
+      # border, the corners only of an inner one
+      edge.clear()
+      var by: Int = step
+      if cellY is 0 {
+        by = 1
+      }
+      loop var column: Int = left, column < right, column += by {
+        edge.add(value: bottom * stride + column)
+      }
+      by = step
+      if cellX is cells - 1 {
+        by = 1
+      }
+      loop var row: Int = bottom, row < top, row += by {
+        edge.add(value: row * stride + right)
+      }
+      by = step
+      if cellY is cells - 1 {
+        by = 1
+      }
+      loop var column: Int = right, column > left, column -= by {
+        edge.add(value: top * stride + column)
+      }
+      by = step
+      if cellX is 0 {
+        by = 1
+      }
+      loop var row: Int = top, row > bottom, row -= by {
+        edge.add(value: row * stride + left)
+      }
+      let middle: Int = (bottom + step / 2) * stride + left + step / 2
+      loop var k: Int = 0, k < edge.length, ++k {
+        indices.add(value: middle)
+        indices.add(value: edge.copyAtDefault(index: k))
+        indices.add(value: edge.copyAtDefault(index: (k + 1) % edge.length))
+      }
+    }
+  }
+}
+
+# The step a tile `ring` cells from the grid's center is drawn at: `step` from
+# ring `fromRing` out (0: never), else 1
+func terrainTileStepFor(ring: view Int, fromRing: view Int, step: view Int) ret Int {
+  if fromRing > 0 and ring >= fromRing {
+    ret step
+  }
+  ret 1
+}
