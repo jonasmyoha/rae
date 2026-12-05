@@ -74,6 +74,24 @@ func rendererQueueSurfaceImagePixels(
   ret images.paths.length - 1
 }
 
+# Queue a small picture made in memory (`side` x `side` linear RGBA floats, alpha 0..1; side
+# 256 or 128) for a tile of a layer it shares with others (SurfaceImages queueSurfaceImageTile);
+# a material shows it with colorTextureLayer and colorTextureTile set to the place given
+func rendererQueueSurfaceImageTile(
+  renderer: mod DeferredRenderer
+  name: view String
+  pixels: view List(Float)
+  side: view Int
+) ret SurfaceImageTile {
+  ensureRendererResources(renderer: renderer)
+  ret queueSurfaceImageTile(
+    images: renderer.passes.gbuffer.surfaceImages
+    name: name
+    pixels: pixels
+    side: side
+  )
+}
+
 # Build the material image array with every queued image, once
 func rendererFlushSurfaceImages(renderer: mod DeferredRenderer) {
   if let resources: mod GpuResources = renderer.gpuResources {

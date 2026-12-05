@@ -100,8 +100,9 @@ fn fs(in: VsOut) -> FsOut {
   let uvDy = dpdy(in.uv);
   var albedo = in.albedo;
   if (in.imageCode < -0.5) {
-    let texel = textureSampleGrad(surfaceImages, surfaceSampler, in.uv,
-      i32(-in.imageCode - 1.0), uvDx, uvDy);
+    let image = surfaceImageRef(in.imageCode, in.uv);
+    let texel = textureSampleGrad(surfaceImages, surfaceSampler, image.uv,
+      image.layer, uvDx * image.scale, uvDy * image.scale);
     if (texel.a < 0.5) { discard; }
     albedo *= texel.rgb;
   }

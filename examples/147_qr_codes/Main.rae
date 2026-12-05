@@ -4,13 +4,16 @@
 # (qr/qrCodeSystem, painted as whole-pixel rectangles). A phone camera
 # scans both. Beside the box stands a machine (mesh/RoundedBox: rounded vertical edges, a flat
 # top) with a code of its own on its front and right sides only: each side is a mesh of its own
-# with its own material, and its UVs are a 0..1 square. The machine's code is made after the
-# box's, so the material pictures' array grows and the box's layer is copied on the GPU (lib
-# SurfaceImages: a made picture's pixels are not kept once it is in the array); the box's code
-# still reads. Drag to turn the view, the wheel zooms.
+# with its own material, and its UVs are a 0..1 square. The box's code is a small picture
+# (256 x 256) in a tile of a layer (rendererQueueSurfaceImageTile: a quarter of a 512 x 512
+# layer, Material3d colorTextureTile), written into the array first; the machine's is a whole
+# layer made after it, so the array grows and the box's layer, with its tile, is copied on the
+# GPU (lib SurfaceImages: a made picture's pixels are not kept once it is in the array). The
+# box's code still reads. Drag to turn the view, the wheel zooms.
 #
 #   RAE_QR_TEST_FRAME=1 holds the box still at a fixed angle (screenshots);
-#   RAE_QR_YAW / RAE_QR_DISTANCE look at a face straight on;
+#   RAE_QR_YAW / RAE_QR_DISTANCE look at a face straight on; RAE_QR_LOOK=machine at the
+#   machine rather than the box;
 #   RAE_QR_SCAN=1 reads the middle of the rendered frame every 10 frames
 #   (qr/qrScanSystem) and logs what it reads; RAE_QR_SCAN_LAYER=world reads
 #   it at the world layer's end instead (the 3D frame, none of the UI over it);
@@ -26,6 +29,7 @@ open Math3d
 open Mesh3d
 open RendererDeferred
 open RendererImages
+open SurfaceImages
 open Rendergraph
 open Scene3d
 open ui/Ecs
@@ -137,8 +141,20 @@ func main() ret Int {
     color: Vec3.create(x: 1.0, y: 1.0, z: 1.0)
     roughness: 0.6
   )
-  boxMaterial.colorTextureLayer = codeLayer(renderer: renderer, name: "qr-box", text: boxText)
+  if let symbol: QrSymbol = qrEncodeText(text: boxText, level: QrErrorCorrection.medium) {
+    let place: SurfaceImageTile = rendererQueueSurfaceImageTile(
+      renderer: renderer
+      name: "qr-box"
+      pixels: qrImagePixels(symbol: symbol, side: 256, quietZone: 4)
+      side: 256
+    )
+    boxMaterial.colorTextureLayer = place.layer
+    boxMaterial.colorTextureTile = place.tile
+  }
+  # The array built with the box's tile written into it, before the machine's code is made
+  rendererFlushSurfaceImages(renderer: renderer)
   var machineMaterial: Material3d = boxMaterial
+  machineMaterial.colorTextureTile = 0
   machineMaterial.colorTextureLayer = codeLayer(
     renderer: renderer
     name: "qr-machine"
@@ -171,6 +187,9 @@ func main() ret Int {
   )
   var camera: Camera3d = defaultCamera3d()
   camera.target = Vec3.create(x: 0.0, y: 0.0, z: 1.2)
+  if Sys.getEnv(name: "RAE_QR_LOOK") is "machine" {
+    camera.target = Vec3.create(x: -2.3, y: -0.4, z: 0.95)
+  }
   let light: Light3d = defaultLight3d()
 
   let uiResources: Gpu2dUi = loadUiAssets(

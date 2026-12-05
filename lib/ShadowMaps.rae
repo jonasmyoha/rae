@@ -278,7 +278,12 @@ func ensureShadowObjects(shadow: mod ShadowCache, resources: mod GpuResources) {
   }
   shadow.objectsMade = true
   let staticShader: Shader = shader(
-    files: ["lib/fade_dither.wgsl", "lib/wind.wgsl", "lib/shadow_static.wgsl"]
+    files: [
+      "lib/fade_dither.wgsl"
+      "lib/wind.wgsl"
+      "lib/surface_image_code.wgsl"
+      "lib/shadow_static.wgsl"
+    ]
   )
   makeFoliageShadow(shadow: shadow, resources: resources, shader: staticShader)
   let skinnedShader: Shader = shader(files: ["lib/shadow_skinned.wgsl"])
@@ -919,7 +924,11 @@ func renderSceneShadowWorld(
       )
       if shadow.drawCount > previousCount {
         let material: view Material3d = componentView(this: world.materials, entityId: entityId)
-        setShadowSurface(shadow: shadow, layer: material.colorTextureLayer)
+        setShadowSurface(
+          shadow: shadow
+          layer: material.colorTextureLayer
+          tile: material.colorTextureTile
+        )
       }
     }
   }

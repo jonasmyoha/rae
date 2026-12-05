@@ -717,6 +717,7 @@ func draw(
   emissive: copy Float
   toon: copy Int
   colorTextureLayer: copy Int
+  colorTextureTile: copy Int = 0
 ) pub {
   unsafe {
     if gbMeshReady(cache: cache, resources: resources, mesh: mesh) is 0 {
@@ -739,7 +740,11 @@ func draw(
       roughness: roughness
       emissive: emissive
       toon: toon
-      paletteBase: -(colorTextureLayer + 1)
+      paletteBase: surfaceImageCode(
+        layer: colorTextureLayer
+        tile: colorTextureTile
+        paintsGrass: false
+      )
     )
     if meshStoreHasFoliage(store: cache.meshes, mesh: mesh) {
       setInstanceSway(records: cache.drawScratch, slot: 0, sway: 1.0)
@@ -797,6 +802,7 @@ func drawInstance(
     emissive: emissive
     toon: toonFlag(material: material)
     colorTextureLayer: material.colorTextureLayer
+    colorTextureTile: material.colorTextureTile
   )
 }
 

@@ -1,0 +1,109 @@
+# Small pictures made in memory share a layer (SurfaceImages queueSurfaceImageTile): four of
+# 256 x 256 or sixteen of 128 x 128 to a 512 x 512 layer, each a tile, and a material's image
+# code carries the tile (Scene3d surfaceImageCode) beside its layer and its grass flag, for
+# surface_image_code.wgsl to map the mesh's coordinates into the tile's part. No GPU: the places
+# given out, the layers named and the codes, decoded here as the shader decodes them.
+open Scene3d
+open SurfaceImages
+
+func picture(side: view Int) ret List(Float) {
+  var pixels: List(Float) = List.create(Float, cap: side * side * 4)
+  loop var value: Int = 0, value < side * side * 4, ++value {
+    pixels.add(value: 1.0)
+  }
+  ret own pixels
+}
+
+# The shader's reading of a code (surface_image_code.wgsl): its layer, grass flag and tile
+func decodedLayer(code: view Int) ret Int {
+  let rest: Int = (0 - code - 1) % 2000
+  if rest >= 1000 {
+    ret rest - 1000
+  }
+  ret rest
+}
+
+func decodedTile(code: view Int) ret Int {
+  ret (0 - code - 1) / 2000
+}
+
+func decodedGrass(code: view Int) ret Bool {
+  ret (0 - code - 1) % 2000 >= 1000
+}
+
+func main() ret Int {
+  var images: SurfaceImages = {}
+  images.paths.add(value: "lib/assets/bark.png")
+  var places: List(SurfaceImageTile) = {}
+  loop var k: Int = 0, k < 5, ++k {
+    places.add(value: queueSurfaceImageTile(
+      images: images
+      name: "code-{k}"
+      pixels: picture(side: 256)
+      side: 256
+    ))
+  }
+  let first: SurfaceImageTile = places.copyAtDefault(index: 0)
+  let fourth: SurfaceImageTile = places.copyAtDefault(index: 3)
+  let fifth: SurfaceImageTile = places.copyAtDefault(index: 4)
+  log(
+    "four of 256 share layer 1, tiles 1 to 4: {first.layer is 1 and fourth.layer is 1 and first.tile is 1 and fourth.tile is 4}"
+  )
+  log("the fifth on a new layer, tile 1: {fifth.layer is 2 and fifth.tile is 1}")
+  log(
+    "layers named: {images.paths.copyAtDefault(index: 1)}, {images.paths.copyAtDefault(index: 2)}"
+  )
+  let again: SurfaceImageTile = queueSurfaceImageTile(
+    images: images
+    name: "code-2"
+    pixels: picture(side: 256)
+    side: 256
+  )
+  log("the same name, the same place: {again.layer is 1 and again.tile is 3}")
+  let small: SurfaceImageTile = queueSurfaceImageTile(
+    images: images
+    name: "small"
+    pixels: picture(side: 128)
+    side: 128
+  )
+  log(
+    "a 128 x 128 picture on a layer of its own size, tile 5: {small.layer is 3 and small.tile is 5}"
+  )
+  let wrong: SurfaceImageTile = queueSurfaceImageTile(
+    images: images
+    name: "wrong"
+    pixels: picture(side: 64)
+    side: 64
+  )
+  log("64 x 64 refused: {wrong.layer is -1}")
+  log("waiting to be written: {images.pendingTiles.length}, the array to build: {images.stale}")
+  # The parts: tile 4 the bottom right quarter, tile 20 the last sixteenth
+  let quarter: SurfaceTileCell = surfaceTileCell(tile: 4)
+  let sixteenth: SurfaceTileCell = surfaceTileCell(tile: 20)
+  log(
+    "tile 4: column {quarter.x}, row {quarter.y} of {quarter.grid}; tile 20: column {sixteenth.x}, row {sixteenth.y} of {sixteenth.grid}"
+  )
+  # The codes keep the layer, the grass flag and the tile apart, up to the last layer and tile
+  var apart: Bool = true
+  loop var layer: Int = 0, layer < 256, ++layer {
+    loop var tile: Int = 0, tile <= 20, ++tile {
+      loop var grass: Int = 0, grass < 2, ++grass {
+        let code: Int = surfaceImageCode(layer: layer, tile: tile, paintsGrass: grass is 1)
+        if decodedLayer(code: code) is not layer or decodedTile(code: code) is not tile or decodedGrass(
+          code: code
+        ) is not (grass is 1) {
+          apart = false
+        }
+      }
+    }
+  }
+  log("every layer, tile and grass flag read back from its code: {apart}")
+  log(
+    "no picture: code {surfaceImageCode(layer: -1, tile: 3, paintsGrass: false)}; layer 0 alone: {surfaceImageCode(
+      layer: 0
+      tile: 0
+      paintsGrass: false
+    )}"
+  )
+  ret 0
+}

@@ -81,8 +81,9 @@ fn fsFoliage(in: FoliageOut) {
   let uvDx = dpdx(in.uv);
   let uvDy = dpdy(in.uv);
   if (in.imageCode < -0.5) {
-    let layer = i32(-in.imageCode - 1.0);
-    if (textureSampleGrad(surfaceImages, surfaceSampler, in.uv, layer, uvDx, uvDy).a < 0.5) {
+    let image = surfaceImageRef(in.imageCode, in.uv);
+    if (textureSampleGrad(surfaceImages, surfaceSampler, image.uv, image.layer, uvDx * image.scale,
+        uvDy * image.scale).a < 0.5) {
       discard;
     }
   }

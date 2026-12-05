@@ -111,14 +111,14 @@ func instanceEmissive(material: view Material3d) ret Float {
 # Append one instance from ready-made model matrices. `prevModel` feeds TAA
 # motion vectors; pass the same matrix as `model` for a static instance. Silently
 # drops instances past `capacity` (a fixed-size field must not overrun its buffer).
-# A material's image code for the static shader (its params.w): -(layer + 1), and 1000 lower
-# when it paints grass (Material3d paintsGrass; gbuffer_static_surface.wgsl decodes it)
+# A material's image code for the static shader (its params.w): Scene3d surfaceImageCode
+# (its layer, whether it paints grass, its tile; surface_image_code.wgsl decodes it)
 func materialImageCode(material: view Material3d) ret Int {
-  var code: Int = 0 - (material.colorTextureLayer + 1)
-  if material.paintsGrass and material.colorTextureLayer >= 0 {
-    code = code - 1000
-  }
-  ret code
+  ret surfaceImageCode(
+    layer: material.colorTextureLayer
+    tile: material.colorTextureTile
+    paintsGrass: material.paintsGrass
+  )
 }
 
 func addInstance(

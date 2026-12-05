@@ -190,12 +190,13 @@ fn staticSurface(in: VsOut, d: DrawU) -> BrickOut {
   o.albedo = d.albedoMetallic.rgb;
   o.nrm = n;
   if (d.params.w < -0.5) {
-    // the image code: -(layer + 1), 1000 lower for a material that paints grass
-    // (Material3d paintsGrass, GbufferInstanced materialImageCode)
-    let code = -d.params.w - 1.0;
-    let paintsGrass = code > 999.5;
-    let layer = clamp(i32(round(select(code, code - 1000.0, paintsGrass))), 0, i32(textureNumLayers(surfaceImages)) - 1);
-    let texel = textureSampleGrad(surfaceImages, surfaceSampler, in.uv, layer, dpdx(in.uv), dpdy(in.uv));
+    // the image code: its layer, whether it paints grass and its tile
+    // (surface_image_code.wgsl; Scene3d surfaceImageCode)
+    let image = surfaceImageRef(d.params.w, in.uv);
+    let paintsGrass = image.paintsGrass;
+    let layer = clamp(image.layer, 0, i32(textureNumLayers(surfaceImages)) - 1);
+    let texel = textureSampleGrad(surfaceImages, surfaceSampler, image.uv, layer,
+      dpdx(in.uv) * image.scale, dpdy(in.uv) * image.scale);
     if (texel.a < 0.5) { discard; }
     // On a material that paints grass, the material's color tints only the
     // texels painted as grass (a ground's season: its grass turns, its sand

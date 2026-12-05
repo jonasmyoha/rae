@@ -504,7 +504,12 @@ func recordImpostorViews(
     if let created: RenderPipelineId = createRenderPipeline(
       resources: resources
       shader: shader(
-        files: ["lib/wind.wgsl", "lib/impostor_octahedral.wgsl", "lib/impostor_bake.wgsl"]
+        files: [
+          "lib/wind.wgsl"
+          "lib/impostor_octahedral.wgsl"
+          "lib/surface_image_code.wgsl"
+          "lib/impostor_bake.wgsl"
+        ]
       )
       vertexEntry: entry
       fragmentEntry: "fs"

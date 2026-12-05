@@ -79,6 +79,10 @@ type Transform3d {
 type Material3d {
   # Image layer in this renderer's SurfaceImages; alpha < 0.5 cuts out. -1 uses baseColor.
   colorTextureLayer: Int = -1
+  # The part of that layer its picture has, for a small picture that shares a layer
+  # (SurfaceImages rendererQueueSurfaceImageTile): 0 the whole layer, 1 to 4 a quarter, 5 to
+  # 20 a sixteenth. The mesh's 0..1 coordinates are mapped into it.
+  colorTextureTile: Int = 0
   # Its image's texels of alpha about 0.75 are painted as grass, with the painted grass's own
   # field and palette (a ground's: gbuffer_static_surface.wgsl). Off, alpha only cuts out.
   paintsGrass: Bool = false
@@ -101,6 +105,20 @@ type Material3d {
   # false for a surface whose edges should stay its own color (the
   # reference tree's bark: the rim read as a blue outline). Deferred only.
   rimLight: Bool = true
+}
+
+# A material's image code for the shaders (surface_image_code.wgsl takes it apart):
+# -(layer + 1), 1000 lower when it paints grass and 2000 lower per tile step; 0 for
+# no image. Every layer index is under 256, so the three never meet.
+func surfaceImageCode(layer: view Int, tile: view Int, paintsGrass: view Bool) ret Int {
+  if layer < 0 {
+    ret 0
+  }
+  var code: Int = 0 - (layer + 1) - 2000 * tile
+  if paintsGrass {
+    code = code - 1000
+  }
+  ret code
 }
 
 type Camera3d {

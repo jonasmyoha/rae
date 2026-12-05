@@ -34,6 +34,45 @@ const surfaceImageMaxLayers: Int = 256
 # picture back: it is refused, and the old array stays.
 const surfaceMadePrefix: String = "made:"
 
+# Small pictures made in memory share a layer (rendererQueueSurfaceImageTile): four of 256 x 256
+# or sixteen of 128 x 128 to a 512 x 512 layer, each in a part of it (a tile: Material3d
+# colorTextureTile; surface_image_code.wgsl maps a mesh's coordinates into it). A QR code needs
+# no more (a whole number of texels a module), and a layer is about 1.4 MB of GPU memory with
+# its mip levels: a game with a code on each of 104 vehicles had 104 layers. A tile is written
+# into its layer's part with its own mip levels (the parts are aligned, so a tile's levels are
+# the layer's there; below a tile's single texel its color stands for its part) and its bytes are
+# let go. A layer of tiles is named `made:tiles:<side>:<n>` in `paths`.
+const surfaceTilePrefix: String = "made:tiles:"
+
+# A small picture's place: its layer and its tile (-1: none)
+type SurfaceImageTile {
+  layer: Int = -1
+  tile: Int = 0
+}
+
+# A layer of tiles: their side, how many are given out and how many written
+type SurfaceTileLayer {
+  path: String
+  side: Int
+  used: Int
+  written: Int
+}
+
+# A tile given out and not yet written into the array: its pixels as bytes (surfaceBytesOf)
+type SurfacePendingTile {
+  path: String
+  tile: Int
+  side: Int
+  bytes: List(UInt8)
+}
+
+# A tile's part of its layer: its column and row and how many a side
+type SurfaceTileCell {
+  x: Int
+  y: Int
+  grid: Int
+}
+
 type SurfaceImages {
   paths: List(String) = List.create(String, cap: 0)
   madeNames: List(String) = List.create(String, cap: 0)
@@ -51,6 +90,42 @@ type SurfaceImages {
   builtPaths: List(String) = List.create(String, cap: 0)
   builtSize: Int = 0
   builtLevels: Int = 0
+  # The small pictures that share layers (rendererQueueSurfaceImageTile): the layers of tiles,
+  # the tiles not yet written, and every tile given out by its name
+  tileLayers: List(SurfaceTileLayer) = List.create(SurfaceTileLayer, cap: 0)
+  pendingTiles: List(SurfacePendingTile) = List.create(SurfacePendingTile, cap: 0)
+  tileNames: List(String) = List.create(String, cap: 0)
+  tiles: List(SurfaceImageTile) = List.create(SurfaceImageTile, cap: 0)
+}
+
+# How many tiles of side `side` go along a side of a `layerSide` layer: 2 or 4; 0 for any other
+func surfaceTileGrid(side: view Int, layerSide: view Int) ret Int {
+  if side * 2 is layerSide {
+    ret 2
+  }
+  if side * 4 is layerSide {
+    ret 4
+  }
+  ret 0
+}
+
+# The tile number of part `slot` (row by row from the top left) of a `grid` x `grid` layer
+func surfaceTileOf(grid: view Int, slot: view Int) ret Int {
+  if grid is 2 {
+    ret 1 + slot
+  }
+  ret 5 + slot
+}
+
+# Tile `tile`'s part (surface_image_code.wgsl's reading of it)
+func surfaceTileCell(tile: view Int) ret SurfaceTileCell {
+  if tile >= 1 and tile <= 4 {
+    ret SurfaceTileCell { x: (tile - 1) % 2, y: (tile - 1) / 2, grid: 2 }
+  }
+  if tile >= 5 and tile <= 20 {
+    ret SurfaceTileCell { x: (tile - 5) % 4, y: (tile - 5) / 4, grid: 4 }
+  }
+  ret SurfaceTileCell { x: 0, y: 0, grid: 1 }
 }
 
 func retireSurfaceImages(images: mod SurfaceImages, resources: mod GpuResources) {
@@ -85,6 +160,8 @@ func uploadSurfaceLevel(
   size: view Int
   layer: view Int
   level: view Int
+  originX: copy Int = 0
+  originY: copy Int = 0
 ) {
   var bytes: List(UInt8) = List.create(UInt8, cap: size * size * 4)
   loop var pixel: Int = 0, pixel < size * size, ++pixel {
@@ -99,7 +176,7 @@ func uploadSurfaceLevel(
     let destination: WGPUTexelCopyTextureInfo = {
       texture: textureHandle(resources: resources, id: images.texture)
       mipLevel: level as UInt32
-      origin: { x: 0, y: 0, z: layer as UInt32 }
+      origin: { x: originX as UInt32, y: originY as UInt32, z: layer as UInt32 }
       aspect: WGPUTextureAspect_All
     }
     let layout: WGPUTexelCopyBufferLayout = {
@@ -204,6 +281,9 @@ func surfaceLayerPixels(
     ret List.create(Float, cap: 0)
   }
   let path: String = paths.copyAtDefault(index: layer)
+  if path.startsWith(prefix: surfaceTilePrefix) {
+    ret surfaceTileLayerPixels(images: images, path: path, size: size)
+  }
   if not path.startsWith(prefix: surfaceMadePrefix) {
     ret surfacePngPixels(path: path, size: size)
   }
@@ -500,11 +580,155 @@ func flushSurfaceImages(images: mod SurfaceImages, resources: mod GpuResources) 
   if not images.stale {
     ret
   }
+  # Only new tiles in layers the array has: no rebuild, the tiles are written into it
   let paths: List(String) = images.paths
-  if not setSurfaceImages(images: images, resources: resources, paths: paths) {
-    log("could not build the queued material images ({paths.length} layers)")
+  if not surfaceArrayHolds(images: images, resources: resources, paths: paths) {
+    if not setSurfaceImages(images: images, resources: resources, paths: paths) {
+      log("could not build the queued material images ({paths.length} layers)")
+    }
   }
+  surfaceWriteTiles(images: images, resources: resources)
   images.stale = false
+}
+
+# The array on the GPU holds exactly these layers
+func surfaceArrayHolds(
+  images: view SurfaceImages
+  resources: view GpuResources
+  paths: view List(String)
+) ret Bool {
+  if not isValidTexture(resources: resources, id: images.texture) or images.builtPaths.length is not paths.length {
+    ret false
+  }
+  loop var layer: Int = 0, layer < paths.length, ++layer {
+    if images.builtPaths.copyAtDefault(index: layer) is not paths.copyAtDefault(index: layer) {
+      ret false
+    }
+  }
+  ret true
+}
+
+# Give a small picture made in memory (`side` x `side` linear RGBA floats, alpha 0..1; side 256
+# or 128) a tile of a shared layer, written into the array at its next build (flushSurfaceImages);
+# the same name twice gives the same tile. Its layer -1 when it cannot be had.
+func queueSurfaceImageTile(
+  images: mod SurfaceImages
+  name: view String
+  pixels: view List(Float)
+  side: view Int
+) ret SurfaceImageTile {
+  let known: Int = surfacePathIndex(paths: images.tileNames, path: name)
+  if known >= 0 {
+    ret images.tiles.copyAtDefault(index: known)
+  }
+  let grid: Int = surfaceTileGrid(side: side, layerSide: 512)
+  if grid is 0 or pixels.length is not side * side * 4 {
+    log("a tiled material image must have 256 x 256 or 128 x 128 RGBA pixels: {name}")
+    ret SurfaceImageTile {}
+  }
+  var at: Int = -1
+  loop var k: Int = 0, k < images.tileLayers.length, ++k {
+    let tileLayer: SurfaceTileLayer = images.tileLayers.copyAtDefault(index: k)
+    if at < 0 and tileLayer.side is side and tileLayer.used < grid * grid {
+      at = k
+    }
+  }
+  if at < 0 {
+    if images.paths.length >= surfaceImageMaxLayers {
+      log("surface images support at most {surfaceImageMaxLayers} layers per renderer: {name}")
+      ret SurfaceImageTile {}
+    }
+    let path: String = "{surfaceTilePrefix}{side}:{images.tileLayers.length}"
+    images.tileLayers.add(value: SurfaceTileLayer { path: path, side: side, used: 0, written: 0 })
+    images.paths.add(value: path)
+    at = images.tileLayers.length - 1
+  }
+  var path: String = ""
+  var slot: Int = 0
+  if let tileLayer: mod SurfaceTileLayer = images.tileLayers.modAt(index: at) {
+    path = tileLayer.path
+    slot = tileLayer.used
+    tileLayer.used = tileLayer.used + 1
+  }
+  let place: SurfaceImageTile = {
+    layer: surfacePathIndex(paths: images.paths, path: path)
+    tile: surfaceTileOf(grid: grid, slot: slot)
+  }
+  images.pendingTiles.add(
+    value: SurfacePendingTile {
+      path: path
+      tile: place.tile
+      side: side
+      bytes: surfaceBytesOf(pixels: pixels)
+    }
+  )
+  images.tileNames.add(value: name)
+  images.tiles.add(value: place)
+  images.stale = true
+  ret place
+}
+
+# A layer of tiles as first built: white (its tiles are written into it after). One that has
+# tiles written already cannot be built again: they are only on the GPU (a rebuild copies them)
+func surfaceTileLayerPixels(
+  images: view SurfaceImages
+  path: view String
+  size: view Int
+) ret List(Float) {
+  loop let tileLayer: view SurfaceTileLayer in images.tileLayers {
+    if tileLayer.path is path and tileLayer.written > 0 {
+      log("surface image {path} has tiles written only on the GPU: it cannot be built again")
+      ret List.create(Float, cap: 0)
+    }
+  }
+  var pixels: List(Float) = List.create(Float, cap: size * size * 4)
+  loop var value: Int = 0, value < size * size * 4, ++value {
+    pixels.add(value: 1.0)
+  }
+  ret own pixels
+}
+
+# Write the tiles given out since the last build into the array's layers, each with its own mip
+# levels, and let their bytes go
+func surfaceWriteTiles(images: mod SurfaceImages, resources: mod GpuResources) {
+  if images.pendingTiles.length is 0 or not isValidTexture(resources: resources, id: images.texture) {
+    ret
+  }
+  var waiting: List(SurfacePendingTile) = List.create(SurfacePendingTile, cap: 0)
+  loop let pending: view SurfacePendingTile in images.pendingTiles {
+    let layer: Int = surfacePathIndex(paths: images.builtPaths, path: pending.path)
+    if layer < 0 {
+      waiting.add(value: pending)
+      continue
+    }
+    let cell: SurfaceTileCell = surfaceTileCell(tile: pending.tile)
+    var pixels: List(Float) = surfacePixelsOf(bytes: pending.bytes)
+    var side: Int = pending.side
+    var step: Int = 1
+    loop var level: Int = 0, level < images.builtLevels, ++level {
+      uploadSurfaceLevel(
+        images: images
+        resources: resources
+        pixels: pixels
+        size: side
+        layer: layer
+        level: level
+        originX: cell.x * pending.side / step
+        originY: cell.y * pending.side / step
+      )
+      if side > 1 {
+        pixels = surfaceDownsample(pixels: pixels, side: side)
+        side = side / 2
+      }
+      step = step * 2
+    }
+    loop let tileLayer: mod SurfaceTileLayer in images.tileLayers {
+      if tileLayer.path is pending.path {
+        tileLayer.written = tileLayer.written + 1
+      }
+    }
+  }
+  images.pendingTiles = waiting
 }
 
 func surfaceImageEntries(
