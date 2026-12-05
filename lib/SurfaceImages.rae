@@ -26,7 +26,12 @@ const surfaceImageMaxLayers: Int = 256
 # (rendererAddSurfaceImagePixels): its pixels are kept in madePixels as the
 # texture's own bytes (sRGB RGBA8, straight alpha: surfaceBytesOf), 1 MB a
 # layer rather than its 4 MB of floats, at the same index as its name in
-# madeNames, so the array can be rebuilt with it when another image is added.
+# madeNames, until the array holds it. Then they are let go: an array rebuilt
+# with more images copies the layers it had on the GPU (surfaceCopyLayers), all
+# their mip levels, and decodes only the new ones. (A game with a code picture
+# on each of 104 vehicles and pads kept 104 MB of them.) An array rebuilt in
+# another order, whose old layers are not its first ones, cannot have a made
+# picture back: it is refused, and the old array stays.
 const surfaceMadePrefix: String = "made:"
 
 type SurfaceImages {
@@ -41,6 +46,11 @@ type SurfaceImages {
   # (RendererImages.rendererQueueSurfaceImage); the array is rebuilt once
   # before it is next used
   stale: Bool = false
+  # What the array on the GPU holds, for a rebuild to copy: its layers' paths
+  # (none for a white texel or an array of pixels), side and mip levels
+  builtPaths: List(String) = List.create(String, cap: 0)
+  builtSize: Int = 0
+  builtLevels: Int = 0
 }
 
 func retireSurfaceImages(images: mod SurfaceImages, resources: mod GpuResources) {
@@ -208,6 +218,106 @@ func surfaceLayerPixels(
   ret List.create(Float, cap: 0)
 }
 
+# How many of the first layers of the array being built (`paths`, `size` a
+# side, `levels` mip levels) are copied on the GPU from the array `images`
+# holds now: all of its layers when they are the new array's first ones, of the
+# same side and levels; 0 when there is none to copy from
+func surfaceCopyLayers(
+  images: view SurfaceImages
+  resources: mod GpuResources
+  paths: view List(String)
+  into: view TextureId
+  size: view Int
+  levels: view Int
+) ret Int {
+  let had: Int = images.builtPaths.length
+  if had is 0 or had > paths.length or images.builtSize is not size or images.builtLevels is not levels {
+    ret 0
+  }
+  if not isValidTexture(resources: resources, id: images.texture) {
+    ret 0
+  }
+  loop var layer: Int = 0, layer < had, ++layer {
+    if images.builtPaths.copyAtDefault(index: layer) is not paths.copyAtDefault(index: layer) {
+      ret 0
+    }
+  }
+  unsafe {
+    let from: Ptr = textureHandle(resources: resources, id: images.texture)
+    let to: Ptr = textureHandle(resources: resources, id: into)
+    if from is webgpuNull() or to is webgpuNull() {
+      ret 0
+    }
+    let encoderDescriptor: WGPUCommandEncoderDescriptor = { nextInChain: webgpuNull() }
+    let encoder: Ptr = wgpuDeviceCreateCommandEncoder(
+      device: webgpuDevice()
+      descriptor: encoderDescriptor
+    )
+    var side: Int = size
+    loop var level: Int = 0, level < levels, ++level {
+      let source: WGPUTexelCopyTextureInfo = {
+        texture: from
+        mipLevel: level as UInt32
+        aspect: WGPUTextureAspect_All
+      }
+      let destination: WGPUTexelCopyTextureInfo = {
+        texture: to
+        mipLevel: level as UInt32
+        aspect: WGPUTextureAspect_All
+      }
+      let extent: WGPUExtent3D = {
+        width: side as UInt32
+        height: side as UInt32
+        depthOrArrayLayers: had as UInt32
+      }
+      wgpuCommandEncoderCopyTextureToTexture(
+        commandEncoder: encoder
+        source: source
+        destination: destination
+        copySize: extent
+      )
+      if side > 1 {
+        side = side / 2
+      }
+    }
+    let bufferDescriptor: WGPUCommandBufferDescriptor = { nextInChain: webgpuNull() }
+    let commandBuffer: Ptr = wgpuCommandEncoderFinish(
+      commandEncoder: encoder
+      descriptor: bufferDescriptor
+    )
+    var commands: List(Ptr) = List.create(Ptr, cap: 1)
+    commands.add(value: commandBuffer)
+    wgpuQueueSubmit(queue: webgpuQueue(), commandCount: 1, commands: commands.data)
+    wgpuCommandBufferRelease(commandBuffer: commandBuffer)
+    wgpuCommandEncoderRelease(commandEncoder: encoder)
+  }
+  ret had
+}
+
+# Where `path` is in `paths`; -1 when it is not
+func surfacePathIndex(paths: view List(String), path: view String) ret Int {
+  loop var index: Int = 0, index < paths.length, ++index {
+    if paths.copyAtDefault(index: index) is path {
+      ret index
+    }
+  }
+  ret -1
+}
+
+# Let go of the kept bytes of every made picture the array now holds
+# (madePixels): a rebuild copies them from it (surfaceCopyLayers)
+func surfaceReleaseMadePixels(images: mod SurfaceImages) {
+  loop var made: Int = 0, made < images.madeNames.length, ++made {
+    if surfacePathIndex(paths: images.builtPaths, path: images.madeNames.copyAtDefault(index: made)) >= 0 {
+      if let bytes: mod List(UInt8) = images.madePixels.modAt(index: made) {
+        if bytes.length > 0 {
+          bytes = List.create(UInt8, cap: 0)
+        }
+      }
+    }
+  }
+}
+
 # Load bounded square RGBA PNG layers (and made pictures), generate box-filtered
 # mips in linear light, and use hardware sRGB decoding. Each layer is decoded,
 # uploaded and let go before the next, so a rebuild holds one layer's floats
@@ -288,14 +398,29 @@ func uploadSurfaceImages(
     height: imageSize
     layers: count
     format: WGPUTextureFormat_RGBA8UnormSrgb
-    usage: WGPUTextureUsage_CopyDst + WGPUTextureUsage_TextureBinding
+    usage: WGPUTextureUsage_CopyDst + WGPUTextureUsage_CopySrc + WGPUTextureUsage_TextureBinding
     mipLevels: levels
   ) {
     candidate.texture = texture
   } else {
     ret false
   }
-  loop var layer: Int = 0, layer < count, ++layer {
+  # The layers the array has now are copied on the GPU; only the new ones are decoded
+  var copied: Int = 0
+  if not white and paths.length > 0 {
+    copied = surfaceCopyLayers(
+      images: images
+      resources: resources
+      paths: paths
+      into: candidate.texture
+      size: imageSize
+      levels: levels
+    )
+  }
+  if copied > 0 {
+    log("[images] the material pictures' array grows to {count}: {copied} layers copied on the GPU")
+  }
+  loop var layer: Int = copied, layer < count, ++layer {
     var pixels: List(Float) = { 1.0, 1.0, 1.0, 1.0 }
     if not white {
       pixels = surfaceLayerPixels(
@@ -360,6 +485,13 @@ func uploadSurfaceImages(
   images.sampler = candidate.sampler
   images.generation = candidate.generation
   images.paths = paths
+  images.builtPaths = List.create(String, cap: 0)
+  if not white and paths.length > 0 {
+    images.builtPaths = paths
+  }
+  images.builtSize = imageSize
+  images.builtLevels = levels
+  surfaceReleaseMadePixels(images: images)
   ret true
 }
 

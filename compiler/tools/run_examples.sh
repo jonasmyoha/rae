@@ -192,6 +192,11 @@ for EXAMPLE_FILE in $EXAMPLE_FILES; do
               grep '\[qr\]' "$TMP_OUT/render.log" | sort | uniq -c | head -5 | sed 's/^/    /'
             fi
           done
+          # The machine's code was made after the box's: the box's layer was copied on the GPU
+          if ! grep -q "\[images\] the material pictures' array grows to 2: 1 layers copied on the GPU" "$TMP_OUT/render.log"; then
+            QR_OK=0
+            echo "  the box's code layer was not copied on the GPU when the machine's was added"
+          fi
           if [ "$QR_OK" = 1 ]; then
             echo "PASS: $EXAMPLE_NAME (the HUD code read only from the whole frame; the world's under a dialog at the world layer's end)"
             ((PASSED++))

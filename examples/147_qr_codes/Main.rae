@@ -3,8 +3,11 @@
 # module a whole number of texels), and a QrCode node in the .raescene UI
 # (qr/qrCodeSystem, painted as whole-pixel rectangles). A phone camera
 # scans both. Beside the box stands a machine (mesh/RoundedBox: rounded vertical edges, a flat
-# top) with the code on its front and right sides only: each side is a mesh of its own with its own
-# material, and its UVs are a 0..1 square. Drag to turn the view, the wheel zooms.
+# top) with a code of its own on its front and right sides only: each side is a mesh of its own
+# with its own material, and its UVs are a 0..1 square. The machine's code is made after the
+# box's, so the material pictures' array grows and the box's layer is copied on the GPU (lib
+# SurfaceImages: a made picture's pixels are not kept once it is in the array); the box's code
+# still reads. Drag to turn the view, the wheel zooms.
 #
 #   RAE_QR_TEST_FRAME=1 holds the box still at a fixed angle (screenshots);
 #   RAE_QR_YAW / RAE_QR_DISTANCE look at a face straight on;
@@ -43,12 +46,14 @@ open mesh/RoundedBox
 
 const boxText: String = "https://example.com/rae/qr/box"
 
-# The box's code as a material picture layer (-1 when it cannot be made)
-func boxCodeLayer(renderer: mod DeferredRenderer) ret Int {
-  if let symbol: QrSymbol = qrEncodeText(text: boxText, level: QrErrorCorrection.medium) {
+const machineText: String = "https://example.com/rae/qr/machine"
+
+# A code as a material picture layer named `name` (-1 when it cannot be made)
+func codeLayer(renderer: mod DeferredRenderer, name: view String, text: view String) ret Int {
+  if let symbol: QrSymbol = qrEncodeText(text: text, level: QrErrorCorrection.medium) {
     ret rendererAddSurfaceImagePixels(
       renderer: renderer
-      name: "qr-box"
+      name: name
       pixels: qrImagePixels(symbol: symbol, side: 512, quietZone: 4)
     )
   }
@@ -132,7 +137,13 @@ func main() ret Int {
     color: Vec3.create(x: 1.0, y: 1.0, z: 1.0)
     roughness: 0.6
   )
-  boxMaterial.colorTextureLayer = boxCodeLayer(renderer: renderer)
+  boxMaterial.colorTextureLayer = codeLayer(renderer: renderer, name: "qr-box", text: boxText)
+  var machineMaterial: Material3d = boxMaterial
+  machineMaterial.colorTextureLayer = codeLayer(
+    renderer: renderer
+    name: "qr-machine"
+    text: machineText
+  )
   var scene: World3d = create()
   let boxEntityId: EntityId = world3dAddMeshInstance(
     world: scene
@@ -156,7 +167,7 @@ func main() ret Int {
     x: -2.3
     y: -0.4
     color: plainMaterial(color: Vec3.create(x: 0.75, y: 0.18, z: 0.16), roughness: 0.45)
-    coded: boxMaterial
+    coded: machineMaterial
   )
   var camera: Camera3d = defaultCamera3d()
   camera.target = Vec3.create(x: 0.0, y: 0.0, z: 1.2)
