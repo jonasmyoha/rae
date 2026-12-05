@@ -1,0 +1,25 @@
+pack App {
+  format: "raepack"
+  version: 1
+  defaultTarget: compiled
+  dependencies: {
+    dep playBilling: {
+      git: "../.."
+      subdir: "packages/playBilling"
+      version: "1.0.0"
+      hash: "git-tree:48a772dcdc94f0fff681c51bff23aa619b29465a"
+    }
+  }
+  targets: {
+    target compiled: {
+      label: "Compiled"
+      entry: "Main.rae"
+      sources: {
+        source: {
+          path: "."
+          emit: compiled
+        }
+      }
+    }
+  }
+}

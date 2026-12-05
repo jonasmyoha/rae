@@ -1,0 +1,140 @@
+# Check of packages/playBilling (docs/play-billing.md). On Android it connects to Google Play and
+# says what Play answered; with Play there (a Play Store image or a phone, the app on a Play Console
+# test track, a licence tester signed in) it also loads the products named by RAE_PLAY_PRODUCTS
+# ("gems_100 gems_500"), lists the purchases Play holds, and with RAE_PLAY_BUY=<product id> opens
+# Play's purchase sheet for it and waits for the update. Where Play cannot sell (a google_apis
+# emulator image: its stub Play Store 1.8 lets the first connection say OK, then the service drops
+# and Play's reconnection answers 3) a request answers disconnected or unavailable; the check then
+# connects again and asks again, and passes when Play says billing is unavailable (3) or drops
+# that connection too. Off Android it says so and passes.
+open playBilling/PlayBilling
+import String
+import Sys
+
+func describe(result: view PlayResult) ret String {
+  ret "{result.responseCode} \"{result.debugMessage}\""
+}
+
+# Connect (again); Play's answer
+func connectOnce() ret PlayResult {
+  let connect: PlayRequest = requestPlayConnect()
+  let connected: PlayRequestStatus = waitForPlayRequest(request: connect, timeoutMs: 20000)
+  let connection: PlayResult = playResult(request: connect)
+  releasePlayRequest(request: connect)
+  log("connect: {connected}, Play answered {describe(result: connection)}")
+  ret connection
+}
+
+# A request answered that Play is gone or cannot sell: true when a new connection says billing is
+# unavailable here (the check then passes: there is nothing more to ask without a Play Store)
+func billingUnavailableHere(result: view PlayResult) ret Bool {
+  if result.responseCode is not playServiceDisconnected and result.responseCode is not playBillingUnavailable and result.responseCode is not playServiceUnavailable {
+    ret false
+  }
+  let again: PlayResult = connectOnce()
+  if again.responseCode is playBillingUnavailable {
+    ret true
+  }
+  if again.responseCode is not playOk {
+    ret false
+  }
+  # the stub's way: every connection says OK and is dropped before the next request
+  let held: PlayRequest = requestPlayPurchases()
+  let done: PlayRequestStatus = waitForPlayRequest(request: held, timeoutMs: 20000)
+  let retry: PlayResult = playResult(request: held)
+  releasePlayRequest(request: held)
+  log("asked again: {done}, {describe(result: retry)}")
+  ret retry.responseCode is playServiceDisconnected or retry.responseCode is playBillingUnavailable
+}
+
+func main() ret Int {
+  if not playBillingAvailable() {
+    log("PLAY BILLING OK: nothing to test off Android")
+    ret 0
+  }
+  let connection: PlayResult = connectOnce()
+  if connection.responseCode is playBillingUnavailable {
+    log(
+      "PLAY BILLING OK: connected to the Billing service, which says billing is unavailable here (no Play Store)"
+    )
+    ret 0
+  }
+  if connection.responseCode is not playOk {
+    log("PLAY BILLING FAILED: the connection answered {describe(result: connection)}")
+    ret 1
+  }
+  var passed: Bool = true
+  let named: String = getEnv(name: "RAE_PLAY_PRODUCTS")
+  if named.length() > 0 {
+    let ids: List(String) = named.split(sep: " ")
+    let products: PlayRequest = requestPlayProducts(ids: ids)
+    let loaded: PlayRequestStatus = waitForPlayRequest(request: products, timeoutMs: 20000)
+    let answer: List(PlayProduct) = products,
+      let unfetched: List(String) = unfetched,
+      let result: PlayResult = result = playProductsResult(request: products)
+    releasePlayRequest(request: products)
+    log(
+      "products: {loaded}, {describe(result: result)}, {answer.length} found, {unfetched.length} unknown"
+    )
+    loop let product: PlayProduct in answer {
+      log(
+        "  {product.id} ({product.productType}): {product.title}, {product.price} ({product.priceMicros} {product.currency})"
+      )
+    }
+    passed = passed and result.responseCode is playOk
+  }
+  let held: PlayRequest = requestPlayPurchases()
+  let heldDone: PlayRequestStatus = waitForPlayRequest(request: held, timeoutMs: 20000)
+  let purchases: List(PlayPurchase) = purchases,
+    let heldResult: PlayResult = result = playPurchasesResult(request: held)
+  releasePlayRequest(request: held)
+  log("purchases held: {heldDone}, {describe(result: heldResult)}, {purchases.length}")
+  loop let purchase: PlayPurchase in purchases {
+    log(
+      "  {purchase.products}: state {purchase.purchaseState}, acknowledged {purchase.acknowledged}, token {purchase.purchaseToken.length()} bytes"
+    )
+  }
+  if heldResult.responseCode is not playOk and billingUnavailableHere(result: heldResult) {
+    log(
+      "PLAY BILLING OK: connected; Play's service then dropped or refused every request: billing is unavailable here (no real Play Store)"
+    )
+    ret 0
+  }
+  passed = passed and heldResult.responseCode is playOk
+  let buy: String = getEnv(name: "RAE_PLAY_BUY")
+  if buy.length() > 0 {
+    let sheet: PlayRequest = requestPlayPurchase(productId: buy)
+    let opened: PlayRequestStatus = waitForPlayRequest(request: sheet, timeoutMs: 20000)
+    log("purchase sheet for {buy}: {opened}, {describe(result: playResult(request: sheet))}")
+    releasePlayRequest(request: sheet)
+    # the person buys (or cancels) on Play's sheet; the update comes then
+    var waited: Int = 0
+    loop waited < 120000 {
+      if let update: PlayPurchasesUpdate = nextPlayUpdate() {
+        log(
+          "update: {update.responseCode} \"{update.debugMessage}\", {update.purchases.length} purchases"
+        )
+        loop let purchase: PlayPurchase in update.purchases {
+          log(
+            "  {purchase.products}: state {purchase.purchaseState}, token {purchase.purchaseToken.length()} bytes"
+          )
+          if purchase.purchaseState is playStatePurchased {
+            let consume: PlayRequest = requestPlayConsume(purchaseToken: purchase.purchaseToken)
+            let consumed: PlayRequestStatus = waitForPlayRequest(request: consume, timeoutMs: 20000)
+            log("  consumed: {consumed}, {describe(result: playResult(request: consume))}")
+            releasePlayRequest(request: consume)
+          }
+        }
+        break
+      }
+      sleep(ms: 100)
+      waited = waited + 100
+    }
+  }
+  if not passed {
+    log("PLAY BILLING FAILED")
+    ret 1
+  }
+  log("PLAY BILLING OK: connected, and Play answered each request")
+  ret 0
+}
