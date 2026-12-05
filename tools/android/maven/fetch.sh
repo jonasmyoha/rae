@@ -1,20 +1,19 @@
 #!/bin/sh
-# Download the Firebase Messaging artifacts that artifacts.lock pins, check each
-# against its sha256, and unpack them for gen-android.sh (docs/push-notifications.md).
+# Download the Android libraries a lock file pins (resolve.py, combine.py), check each
+# against its sha256, and unpack them for gen-android.sh (docs/android-maven.md).
 #
-#   sh tools/android/firebase/fetch.sh     # prints the unpacked folder
+#   sh tools/android/maven/fetch.sh <lock>     # prints the unpacked folder
 #
-# Into ~/.cache/rae/android-firebase/<hash of the lock>/ (RAE_ANDROID_FIREBASE_CACHE):
+# Into ~/.cache/rae/android-maven/<hash of the lock>/ (RAE_ANDROID_MAVEN_CACHE):
 #   jars/<n>.jar       every class jar (an AAR's classes.jar and libs/*.jar, a plain jar)
 #   res/<n>/           an AAR's resources, when it has any
 #   manifests/<n>.xml  an AAR's manifest
 #   packages.txt       the AARs' packages, for their R classes
 # A folder with a .ready marker is reused. Needs curl and unzip.
 set -eu
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-lock="$here/artifacts.lock"
+lock=${1:?usage: fetch.sh <lock>}
 stamp=$(shasum -a 256 "$lock" | cut -c1-16)
-base=${RAE_ANDROID_FIREBASE_CACHE:-$HOME/.cache/rae/android-firebase}
+base=${RAE_ANDROID_MAVEN_CACHE:-$HOME/.cache/rae/android-maven}
 out="$base/$stamp"
 if [ -f "$out/.ready" ]; then echo "$out"; exit 0; fi
 rm -rf "$out.partial"

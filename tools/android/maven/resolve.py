@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Resolve Firebase Messaging and what it depends on into artifacts.lock.
+"""Resolve an Android library from Maven and what it depends on into a lock file.
 
-Run by hand when the pinned version changes (docs/push-notifications.md):
+Run by hand when a pinned version changes (docs/android-maven.md):
 
-    python3 -I tools/android/firebase/resolve.py com.google.firebase:firebase-messaging:24.1.2
+    python3 -I tools/android/maven/resolve.py com.google.firebase:firebase-messaging:24.1.2 tools/android/firebase/artifacts.lock
+    python3 -I tools/android/maven/resolve.py com.android.billingclient:billing:8.0.0 packages/playBilling/native/android/maven.lock
 
 It reads the POMs from Google's Maven repository and Maven Central, follows the
 compile and runtime dependencies (not optional, test or provided ones), keeps the
@@ -106,6 +107,8 @@ def extension(group, artifact, version):
 
 
 def main():
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: resolve.py <group:artifact:version> <lock file>")
     root = sys.argv[1].split(":")
     chosen = {}
     waiting = [tuple(root)]
@@ -127,7 +130,7 @@ def main():
         if data is None:
             raise SystemExit(f"error: no {kind} for {group}:{artifact}:{version}")
         lines.append(f"{group}:{artifact}:{version}:{kind} {hashlib.sha256(data).hexdigest()}")
-    lock = Path(__file__).with_name("artifacts.lock")
+    lock = Path(sys.argv[2])
     lock.write_text(f"# {sys.argv[1]}, resolved by resolve.py\n" + "\n".join(lines) + "\n")
     print(f"resolve: {len(lines)} artifacts into {lock}")
 

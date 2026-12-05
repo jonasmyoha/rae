@@ -120,11 +120,14 @@ echo "gen-android: $(($(wc -l < "$gen/apk/assets/raeAssets.txt") - 1)) files to 
 # its google-services.json: the pinned libraries (tools/android/firebase/artifacts.lock),
 # their resources and manifests, and the app's Firebase values as string resources.
 firebase=""
+# The Maven libraries the app needs: Firebase's lock, and each used package's android/maven.lock
+# (packages/playBilling's Play Billing Library), combined into one set below (docs/android-maven.md)
+maven_locks=""
 if grep -q 'runtime_push_notification.h' "$gen/app.c"; then
   if [ -n "${RAE_ANDROID_GOOGLE_SERVICES:-}" ]; then
     [ -f "$RAE_ANDROID_GOOGLE_SERVICES" ] || { echo "error: no file $RAE_ANDROID_GOOGLE_SERVICES (RAE_ANDROID_GOOGLE_SERVICES)" >&2; exit 1; }
     echo "gen-android: push notifications through Firebase (tools/android/firebase/artifacts.lock)"
-    firebase=$(sh "$here/firebase/fetch.sh")
+    firebase=1
   else
     echo "gen-android: note: this app uses lib/PushNotification; without RAE_ANDROID_GOOGLE_SERVICES it builds without Firebase"
   fi
@@ -192,9 +195,21 @@ if [ -n "$package_lines" ]; then
     if [ -n "$package_defines" ]; then
       cflags="$cflags $(cat "$package_install/$package_defines")"
     fi
+    if [ -f "$package_install/android/maven.lock" ]; then
+      maven_locks="$maven_locks $package_install/android/maven.lock"
+    fi
   done <<EOF
 $package_lines
 EOF
+fi
+# One set of Maven libraries for the whole app: the locks combined (each library once, at the
+# highest version any of them pins), downloaded, checked and unpacked once (tools/android/maven)
+[ -z "$firebase" ] || maven_locks="$here/firebase/artifacts.lock $maven_locks"
+maven=""
+if [ -n "$(echo $maven_locks)" ]; then
+  python3 -I "$here/maven/combine.py" $maven_locks > "$gen/maven.lock"
+  maven=$(sh "$here/maven/fetch.sh" "$gen/maven.lock")
+  echo "gen-android: $(grep -vc '^#' "$gen/maven.lock") Maven libraries ($maven)"
 fi
 echo "gen-android: compiling $(echo $sources | wc -w | tr -d ' ') C files (NDK $(basename "$ndk"), API $api)..."
 jobs=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
@@ -339,19 +354,19 @@ cat > "$gen/AndroidManifest.xml" <<EOF
   </application>
 </manifest>
 EOF
-# Firebase: the libraries' resources (overlays, so two may share a name) and the app's
-# Firebase values; the R classes of the libraries' packages; their manifests merged in,
-# with RaePushService taking the messages
+# The Maven libraries: their resources (overlays, so two may share a name), the R classes of their
+# packages, their manifests merged in; with Firebase also the app's Firebase values and
+# RaePushService taking the messages
+maven_resources=""
+if [ -n "$maven" ]; then
+  mkdir -p "$gen/rjava"
+fi
 if [ -n "$firebase" ]; then
-  mkdir -p "$gen/firebaseValues/values" "$gen/rjava"
+  mkdir -p "$gen/firebaseValues/values"
   python3 -I "$here/firebase/google-services-values.py" "$RAE_ANDROID_GOOGLE_SERVICES" "$package" \
     "$gen/firebaseValues/values/values.xml"
   "$build_tools/aapt2" compile -o "$gen/firebaseValues.zip" --dir "$gen/firebaseValues"
-  firebase_resources="$gen/firebaseValues.zip"
-  for library_res in "$firebase"/res/*; do
-    "$build_tools/aapt2" compile -o "$gen/firebase-$(basename "$library_res").zip" --dir "$library_res"
-    firebase_resources="$firebase_resources $gen/firebase-$(basename "$library_res").zip"
-  done
+  maven_resources="$gen/firebaseValues.zip"
   push_service='    <service android:name="org.rae.app.push.RaePushService" android:exported="false">
       <intent-filter>
         <action android:name="com.google.firebase.MESSAGING_EVENT" />
@@ -360,16 +375,23 @@ if [ -n "$firebase" ]; then
   </application>'
   python3 -I -c 'import sys; path = sys.argv[1]; text = open(path).read(); open(path, "w").write(text.replace("  </application>", sys.argv[2], 1))' \
     "$gen/AndroidManifest.xml" "$push_service"
-  python3 -I "$here/firebase/merge-manifest.py" "$gen/AndroidManifest.xml" "$package" "$firebase"/manifests/*.xml
+fi
+if [ -n "$maven" ]; then
+  for library_res in "$maven"/res/*; do
+    [ -d "$library_res" ] || continue
+    "$build_tools/aapt2" compile -o "$gen/maven-$(basename "$library_res").zip" --dir "$library_res"
+    maven_resources="$maven_resources $gen/maven-$(basename "$library_res").zip"
+  done
+  python3 -I "$here/maven/merge-manifest.py" "$gen/AndroidManifest.xml" "$package" "$maven"/manifests/*.xml
 fi
 target_sdk=$(basename "$platform" | sed 's/android-//')
 set -- -o "$gen/unsigned.apk" --manifest "$gen/AndroidManifest.xml" -I "$platform/android.jar" \
   --min-sdk-version "$api" --target-sdk-version "$target_sdk" -A "$gen/apk/assets"
 [ -f "$gen/resources.zip" ] && set -- "$@" "$gen/resources.zip"
 for part_zip in $part_resources; do set -- "$@" "$part_zip"; done
-if [ -n "$firebase" ]; then
-  set -- "$@" --auto-add-overlay --java "$gen/rjava" --extra-packages "$(grep -v '^$' "$firebase/packages.txt" | sort -u | paste -sd: -)"
-  for firebase_zip in $firebase_resources; do set -- "$@" -R "$firebase_zip"; done
+if [ -n "$maven" ]; then
+  set -- "$@" --auto-add-overlay --java "$gen/rjava" --extra-packages "$(grep -v '^$' "$maven/packages.txt" | sort -u | paste -sd: -)"
+  for maven_zip in $maven_resources; do set -- "$@" -R "$maven_zip"; done
 fi
 "$build_tools/aapt2" link "$@"
 # The bundle's resources: the same link in the protobuf form bundletool takes
@@ -383,12 +405,13 @@ fi
 #    (written by the link above) and RaePushService too, into classes*.dex
 echo "gen-android: compiling SDL's Java half..."
 { find "$deps/sdl3/java" -name '*.java'; find "$here/java" -name '*.java'; printf '%s\n' $package_java
-  if [ -n "$firebase" ]; then find "$here/firebase/java" "$gen/rjava" -name '*.java'; fi; } \
+  if [ -n "$firebase" ]; then find "$here/firebase/java" -name '*.java'; fi
+  if [ -n "$maven" ]; then find "$gen/rjava" -name '*.java'; fi; } \
   | grep -v '^$' > "$gen/javaSources.txt"
 classpath="$platform/android.jar"
 dex_inputs=""
-if [ -n "$firebase" ]; then
-  for jar in "$firebase"/jars/*.jar; do classpath="$classpath:$jar"; dex_inputs="$dex_inputs $jar"; done
+if [ -n "$maven" ]; then
+  for jar in "$maven"/jars/*.jar; do classpath="$classpath:$jar"; dex_inputs="$dex_inputs $jar"; done
 fi
 javac -nowarn -Xlint:none --release 11 -cp "$classpath" -d "$gen/classes" @"$gen/javaSources.txt" 2>&1 \
   | grep -v '^Note:' || true

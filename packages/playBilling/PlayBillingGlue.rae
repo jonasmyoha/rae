@@ -1,0 +1,52 @@
+cheader "rae_play_billing.h"
+
+# The bindings to native/rae_play_billing_android.c over RaePlayBilling.java (docs/play-billing.md):
+# each starts one Play Billing call as a request, or reads a request's state or result. Bytes are a
+# List's `.data`. Off Android the package's stub answers (nothing starts).
+func rae_play_billing_available() unsafe extern("rae_play_billing_available") ret Int
+
+func rae_play_billing_connect() unsafe extern("rae_play_billing_connect") ret Int
+
+func rae_play_billing_products(
+  ids: Buffer(UInt8)
+  length: Int
+  subscriptions: Int
+) unsafe extern("rae_play_billing_products") ret Int
+
+func rae_play_billing_purchase(
+  productId: Buffer(UInt8)
+  length: Int
+  offerToken: Buffer(UInt8)
+  tokenLength: Int
+) unsafe extern("rae_play_billing_purchase") ret Int
+
+func rae_play_billing_purchases(
+  subscriptions: Int
+) unsafe extern("rae_play_billing_purchases") ret Int
+
+func rae_play_billing_acknowledge(
+  token: Buffer(UInt8)
+  length: Int
+) unsafe extern("rae_play_billing_acknowledge") ret Int
+
+func rae_play_billing_consume(
+  token: Buffer(UInt8)
+  length: Int
+) unsafe extern("rae_play_billing_consume") ret Int
+
+func rae_play_billing_poll(request: Int) unsafe extern("rae_play_billing_poll") ret Int
+
+func rae_play_billing_result_length(
+  request: Int
+) unsafe extern("rae_play_billing_result_length") ret Int
+
+func rae_play_billing_result_copy(
+  request: Int
+  into: Buffer(UInt8)
+) unsafe extern("rae_play_billing_result_copy")
+
+func rae_play_billing_release(request: Int) unsafe extern("rae_play_billing_release")
+
+func rae_play_billing_update_length() unsafe extern("rae_play_billing_update_length") ret Int
+
+func rae_play_billing_update_take(into: Buffer(UInt8)) unsafe extern("rae_play_billing_update_take")

@@ -4,6 +4,22 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.234, 2026-12-05: Google Play Billing (packages/playBilling), and Maven libraries for any package
+
+- `packages/playBilling` 1.0.0: Google Play Billing Library 8.0.0 for a Rae app on Android:
+  connecting, product details (one-time products and subscriptions with their offers), launching a
+  purchase, the purchases-updated queue with each purchase's token and state, the purchases Play
+  holds, acknowledging and consuming (docs/play-billing.md). The same request shape as
+  packages/storeKit.
+- `tools/android/maven/` (was Firebase's alone): `resolve.py` pins a library and its dependencies in
+  a lock, `combine.py` merges several, `fetch.sh` downloads and checks them, `merge-manifest.py`
+  merges their manifests. A package with Android Maven libraries ships `android/maven.lock`, and
+  gen-android.sh builds them into an app that uses it, with Firebase's, without Gradle
+  (docs/android-maven.md).
+- `checks/playBilling`: builds with the library and, on an emulator with no Play Store, reports
+  billing unavailable; the purchase check needs a Play Console test track and a licence tester
+  (docs/play-billing.md "Checks").
+
 ## 0.4.233, 2026-12-04: local notifications scheduled on Android
 
 - `localNotificationSchedule` / `Cancel` / `CancelAll` / `ClearDelivered` work on Android: an

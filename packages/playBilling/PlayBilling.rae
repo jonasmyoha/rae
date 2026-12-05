@@ -1,0 +1,373 @@
+# PlayBilling — selling in Google Play through the Play Billing Library 8 (docs/play-billing.md):
+# connecting to Play, product details for one-time products and subscriptions with their prices
+# and offers, launching a purchase, the purchases Play reports (each with its token, products and
+# state), the purchases Play holds (what an earlier run did not finish), and acknowledging or
+# consuming a purchase. Android only; elsewhere playBillingAvailable is false and no request starts.
+#
+# Billing's calls are asynchronous, so each is a PlayRequest: start it, poll it (each frame, or
+# waitForPlayRequest), read its result, release it. What a product unlocks, the subscription rules,
+# the server's check of the purchase token and when to acknowledge or consume are the app's: a
+# consumable (gems) is consumed after the server credited it; a subscription or a kept one-time
+# product is acknowledged (Play refunds one not acknowledged within three days).
+import String
+open playBilling/PlayBillingGlue
+
+const isAndroid: Bool = Target.os is Os.android
+
+# Play's response codes (BillingClient.BillingResponseCode)
+const playOk: Int = 0
+
+const playUserCanceled: Int = 1
+
+const playServiceUnavailable: Int = 2
+
+const playBillingUnavailable: Int = 3
+
+const playItemUnavailable: Int = 4
+
+const playDeveloperError: Int = 5
+
+const playError: Int = 6
+
+const playItemAlreadyOwned: Int = 7
+
+const playItemNotOwned: Int = 8
+
+const playNetworkError: Int = 12
+
+const playServiceDisconnected: Int = -1
+
+# A purchase's state (Purchase.PurchaseState): pending is paid later (cash at a shop); deliver only
+# a purchased one
+const playStateUnspecified: Int = 0
+
+const playStatePurchased: Int = 1
+
+const playStatePending: Int = 2
+
+# What every request answers: Play's code (playOk) and its words
+type PlayResult {
+  responseCode: Int
+  debugMessage: String
+}
+
+# A subscription's offer: its token (to buy it), base plan, and the price of its last pricing phase
+# (the recurring one)
+type PlayOffer {
+  offerToken: String
+  basePlanId: String
+  offerId: String
+  price: String
+  priceMicros: Int
+  currency: String
+  billingPeriod: String
+}
+
+# A product as Play shows it: `productType` "inapp" or "subs"; a one-time product's `price`
+# (localized
+# text, "4,99 €"), `priceMicros` (4990000) and `currency` ("EUR"); a subscription's are its offers'
+type PlayProduct {
+  id: String
+  productType: String
+  name: String
+  title: String
+  description: String
+  price: String
+  priceMicros: Int
+  currency: String
+  offers: List(PlayOffer)
+}
+
+# A purchase: `purchaseToken` is what the app's server checks with Google; `purchaseState` one of
+# playState*
+type PlayPurchase {
+  orderId: String
+  products: List(String)
+  purchaseToken: String
+  purchaseState: Int
+  acknowledged: Bool
+  autoRenewing: Bool
+  purchaseTimeMs: Int
+  quantity: Int
+}
+
+type PlayProductsAnswer {
+  responseCode: Int
+  debugMessage: String
+  products: List(PlayProduct)
+  unfetched: List(String)
+}
+
+type PlayPurchasesAnswer {
+  responseCode: Int
+  debugMessage: String
+  purchases: List(PlayPurchase)
+}
+
+# What Play reported after a purchase sheet (or on its own: a pending purchase paid, a purchase
+# made outside the app): its code (playOk, playUserCanceled...) and the purchases
+type PlayPurchasesUpdate {
+  responseCode: Int
+  debugMessage: String
+  purchases: List(PlayPurchase)
+}
+
+# A started Play Billing call (id 0: it did not start)
+type PlayRequest {
+  id: Int
+}
+
+enum PlayRequestStatus { running, done, unknown }
+
+# Whether Play Billing can be asked here (Android); whether Play is there is the connect
+# request's answer
+func playBillingAvailable() ret Bool {
+  when isAndroid {
+    unsafe {
+      ret rae_play_billing_available() is 1
+    }
+  } else {
+    ret false
+  }
+}
+
+func playTextBytes(text: view String) ret List(UInt8) {
+  var bytes: List(UInt8) = List.create(UInt8, cap: text.length() + 1)
+  loop var i: Int = 0, i < text.length(), ++i {
+    bytes.add(value: text.byteAt(index: i) as UInt8)
+  }
+  # never an empty buffer: the glue reads `length` bytes only
+  bytes.add(value: 0)
+  ret bytes
+}
+
+# Connect to Play (first, once at start): playResult's code is playOk when connected,
+# playBillingUnavailable where the device has no Play Store or an account cannot buy
+func requestPlayConnect() ret PlayRequest {
+  when isAndroid {
+    unsafe {
+      ret PlayRequest { id: rae_play_billing_connect() }
+    }
+  } else {
+    ret PlayRequest { id: 0 }
+  }
+}
+
+# Product details by id: one-time products, or with `subscriptions` subscriptions (an id Play does
+# not know is in the answer's `unfetched`)
+func requestPlayProducts(ids: view List(String), subscriptions: copy Bool = false) ret PlayRequest {
+  var joined: String = ""
+  loop let id: view String in ids {
+    if joined.length() > 0 {
+      joined = "{joined}\n"
+    }
+    joined = "{joined}{id}"
+  }
+  when isAndroid {
+    let bytes: List(UInt8) = playTextBytes(text: joined)
+    var kind: Int = 0
+    if subscriptions {
+      kind = 1
+    }
+    unsafe {
+      ret PlayRequest {
+        id: rae_play_billing_products(ids: bytes.data, length: joined.length(), subscriptions: kind)
+      }
+    }
+  } else {
+    ret PlayRequest { id: 0 }
+  }
+}
+
+# Play's purchase sheet for a product a products request found (`offerToken`: the subscription
+# offer to buy; "" for a one-time product). Its result says whether the sheet opened; the purchase
+# comes later through nextPlayUpdate.
+func requestPlayPurchase(productId: view String, offerToken: copy String = "") ret PlayRequest {
+  when isAndroid {
+    let product: List(UInt8) = playTextBytes(text: productId)
+    let token: List(UInt8) = playTextBytes(text: offerToken)
+    unsafe {
+      ret PlayRequest { id: rae_play_billing_purchase(
+        productId: product.data
+        length: productId.length()
+        offerToken: token.data
+        tokenLength: offerToken.length()
+      ) }
+    }
+  } else {
+    ret PlayRequest { id: 0 }
+  }
+}
+
+# The purchases Play holds for this user: owned subscriptions, or one-time products not consumed
+# (check them at start: a purchase an earlier run did not finish is still there)
+func requestPlayPurchases(subscriptions: copy Bool = false) ret PlayRequest {
+  when isAndroid {
+    var kind: Int = 0
+    if subscriptions {
+      kind = 1
+    }
+    unsafe {
+      ret PlayRequest { id: rae_play_billing_purchases(subscriptions: kind) }
+    }
+  } else {
+    ret PlayRequest { id: 0 }
+  }
+}
+
+# Acknowledge a purchase (a subscription or a one-time product the user keeps)
+func requestPlayAcknowledge(purchaseToken: view String) ret PlayRequest {
+  when isAndroid {
+    let bytes: List(UInt8) = playTextBytes(text: purchaseToken)
+    unsafe {
+      ret PlayRequest {
+        id: rae_play_billing_acknowledge(token: bytes.data, length: purchaseToken.length())
+      }
+    }
+  } else {
+    ret PlayRequest { id: 0 }
+  }
+}
+
+# Consume a one-time product (a consumable), which also acknowledges it and lets it be bought again
+func requestPlayConsume(purchaseToken: view String) ret PlayRequest {
+  when isAndroid {
+    let bytes: List(UInt8) = playTextBytes(text: purchaseToken)
+    unsafe {
+      ret PlayRequest {
+        id: rae_play_billing_consume(token: bytes.data, length: purchaseToken.length())
+      }
+    }
+  } else {
+    ret PlayRequest { id: 0 }
+  }
+}
+
+func playRequestStatus(request: view PlayRequest) ret PlayRequestStatus {
+  if request.id <= 0 {
+    ret PlayRequestStatus.unknown
+  }
+  when isAndroid {
+    var state: Int = -1
+    unsafe {
+      state = rae_play_billing_poll(request: request.id)
+    }
+    if state is 0 {
+      ret PlayRequestStatus.running
+    }
+    if state is 1 {
+      ret PlayRequestStatus.done
+    }
+  }
+  ret PlayRequestStatus.unknown
+}
+
+# Poll every 10 ms until the request is done or `timeoutMs` passed; its status then
+func waitForPlayRequest(request: view PlayRequest, timeoutMs: view Int) ret PlayRequestStatus {
+  var waited: Int = 0
+  var status: PlayRequestStatus = playRequestStatus(request: request)
+  loop status is PlayRequestStatus.running and waited < timeoutMs {
+    sleep(ms: 10)
+    waited = waited + 10
+    status = playRequestStatus(request: request)
+  }
+  ret status
+}
+
+# A done request's result as JSON text ("" when it is not done)
+func playRequestJson(request: view PlayRequest) ret String {
+  if playRequestStatus(request: request) is not PlayRequestStatus.done {
+    ret ""
+  }
+  when isAndroid {
+    var length: Int = 0
+    unsafe {
+      length = rae_play_billing_result_length(request: request.id)
+    }
+    var bytes: List(UInt8) = List.create(UInt8, cap: length + 1)
+    loop var i: Int = 0, i <= length, ++i {
+      bytes.add(value: 0)
+    }
+    unsafe {
+      rae_play_billing_result_copy(request: request.id, into: bytes.data)
+    }
+    ret String.fromBytes(bytes: bytes, count: length)
+  }
+  ret ""
+}
+
+# Forget a request and its result
+func releasePlayRequest(request: view PlayRequest) {
+  if request.id <= 0 {
+    ret
+  }
+  when isAndroid {
+    unsafe {
+      rae_play_billing_release(request: request.id)
+    }
+  }
+}
+
+# Any done request's code and words (a request not done, or none: playServiceDisconnected)
+func playResult(request: view PlayRequest) ret PlayResult {
+  let json: String = playRequestJson(request: request)
+  if json.length() is 0 {
+    ret PlayResult {
+      responseCode: playServiceDisconnected
+      debugMessage: "the request is not done"
+    }
+  }
+  ret PlayResult.fromJson(json: json)
+}
+
+# A products request's products (empty unless its code is playOk), and Play's answer
+func playProductsResult(
+  request: view PlayRequest
+) ret products: List(PlayProduct), unfetched: List(String), result: PlayResult {
+  let result: PlayResult = playResult(request: request)
+  if result.responseCode is not playOk {
+    ret products: {}, unfetched: {}, result: result
+  }
+  let answer: PlayProductsAnswer = PlayProductsAnswer.fromJson(
+    json: playRequestJson(request: request)
+  )
+  ret products: answer.products, unfetched: answer.unfetched, result: result
+}
+
+# A purchases request's purchases (empty unless its code is playOk), and Play's answer
+func playPurchasesResult(
+  request: view PlayRequest
+) ret purchases: List(PlayPurchase), result: PlayResult {
+  let result: PlayResult = playResult(request: request)
+  if result.responseCode is not playOk {
+    ret purchases: {}, result: result
+  }
+  let answer: PlayPurchasesAnswer = PlayPurchasesAnswer.fromJson(
+    json: playRequestJson(request: request)
+  )
+  ret purchases: answer.purchases, result: result
+}
+
+# The oldest purchases update Play sent and the app has not taken, if any (poll each frame after a
+# purchase sheet opened, and at start)
+func nextPlayUpdate() ret opt PlayPurchasesUpdate {
+  when isAndroid {
+    var length: Int = 0
+    unsafe {
+      length = rae_play_billing_update_length()
+    }
+    if length <= 0 {
+      ret none
+    }
+    var bytes: List(UInt8) = List.create(UInt8, cap: length + 1)
+    loop var i: Int = 0, i <= length, ++i {
+      bytes.add(value: 0)
+    }
+    unsafe {
+      rae_play_billing_update_take(into: bytes.data)
+    }
+    ret PlayPurchasesUpdate.fromJson(json: String.fromBytes(bytes: bytes, count: length))
+  } else {
+    ret none
+  }
+}

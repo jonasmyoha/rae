@@ -1,0 +1,18 @@
+pack PlayBilling {
+  format: "raepack"
+  version: 1
+  meta: {
+    version: "1.0.0"
+  }
+  rae: {
+    version: "0.4.233"
+  }
+  native: {
+    build: "native/build.sh"
+    header: "rae_play_billing.h"
+    include: "include"
+    link: "lib/libraeplaybilling.a"
+    sourcesDevice: "src/rae_play_billing_stub.c"
+    sourcesAndroid: "src/rae_play_billing_android.c src/java/org/rae/playbilling/RaePlayBilling.java"
+  }
+}

@@ -213,6 +213,6 @@ lib/AppLinks. docs/app-links.md lists the file the website must serve.
 
 An app that imports lib/PushNotification gets Firebase Cloud Messaging when it is built with
 `RAE_ANDROID_GOOGLE_SERVICES=<its google-services.json>` (kept outside the repository). The
-build downloads the pinned Firebase libraries once (`firebase/artifacts.lock`, `firebase/fetch.sh`)
+build downloads the pinned Firebase libraries once (`firebase/artifacts.lock`, through `maven/fetch.sh`: docs/android-maven.md)
 and adds their classes, resources and manifests without Gradle. docs/push-notifications.md has the
 rest.
