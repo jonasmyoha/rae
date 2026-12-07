@@ -1,0 +1,195 @@
+# List.sort and List.sortDesc (introsort: lib/core/List.rae) against a plain reference sort, for
+# every size from 0 to 70 (across the insertion-sort cutoff of 16) and some large ones: random
+# values with many duplicates, all equal, already sorted, reversed, Floats with negatives; and the
+# heap-sort fallback forced (depth 0) on its own. Then collections/MergeSort's sortedOrder,
+# sortedOrderByText and applyOrder: structs sorted by a number key and by a text key (ties keep
+# their order), and applyOrder of a rotation and of a random order against a copy made by order.
+open collections/MergeSort
+
+type Pickup {
+  name: String
+  distance: Int
+}
+
+func lcg(state: view Int) ret Int {
+  ret (state * 1103515245 + 12345) % 2147483648
+}
+
+# Insertion sort: the reference
+func referenceSorted(values: view List(Int), descending: view Bool) ret List(Int) {
+  var sorted: List(Int) = values
+  loop var i: Int = 1, i < sorted.length, ++i {
+    var j: Int = i
+    loop j > 0 {
+      let before: Int = sorted.copyAtDefault(index: j - 1)
+      let here: Int = sorted.copyAtDefault(index: j)
+      var outOfOrder: Bool = before > here
+      if descending {
+        outOfOrder = before < here
+      }
+      if not outOfOrder {
+        break
+      }
+      sorted.set(index: j - 1, value: here)
+      sorted.set(index: j, value: before)
+      j = j - 1
+    }
+  }
+  ret sorted
+}
+
+func same(first: view List(Int), second: view List(Int)) ret Bool {
+  if first.length is not second.length {
+    ret false
+  }
+  loop var i: Int = 0, i < first.length, ++i {
+    if first.copyAtDefault(index: i) is not second.copyAtDefault(index: i) {
+      ret false
+    }
+  }
+  ret true
+}
+
+# The kinds of input: 0 random with duplicates (values 0..9), 1 random wide, 2 all equal,
+# 3 sorted, 4 reversed
+func input(kind: view Int, count: view Int, seed: view Int) ret List(Int) {
+  var values: List(Int) = List.create(Int, cap: count)
+  var state: Int = seed
+  loop var i: Int = 0, i < count, ++i {
+    state = lcg(state: state)
+    if kind is 0 {
+      values.add(value: state % 10)
+    } else if kind is 1 {
+      values.add(value: state % 100000 - 50000)
+    } else if kind is 2 {
+      values.add(value: 7)
+    } else if kind is 3 {
+      values.add(value: i)
+    } else {
+      values.add(value: count - i)
+    }
+  }
+  ret values
+}
+
+func main() {
+  var checked: Int = 0
+  var wrong: Int = 0
+  var sizes: List(Int) = {}
+  loop var size: Int = 0, size <= 70, ++size {
+    sizes.add(value: size)
+  }
+  sizes.add(value: 1000)
+  sizes.add(value: 5000)
+  loop let size: Int in sizes {
+    loop var kind: Int = 0, kind < 5, ++kind {
+      let values: List(Int) = input(kind: kind, count: size, seed: size * 31 + kind)
+      var ascending: List(Int) = values
+      ascending.sort()
+      var descending: List(Int) = values
+      descending.sortDesc()
+      if not same(first: ascending, second: referenceSorted(values: values, descending: false)) {
+        wrong = wrong + 1
+        log("WRONG: sort, size {size}, kind {kind}")
+      }
+      if not same(first: descending, second: referenceSorted(values: values, descending: true)) {
+        wrong = wrong + 1
+        log("WRONG: sortDesc, size {size}, kind {kind}")
+      }
+      checked = checked + 2
+    }
+  }
+  log("sorts checked against the reference: {checked}, wrong: {wrong}")
+  # the heap-sort fallback alone (depth 0 from the start)
+  let random: List(Int) = input(kind: 1, count: 3000, seed: 5)
+  var heaped: List(Int) = random
+  sortRange(
+    heaped
+    low: 0
+    high: heaped.length
+    depth: 0
+    descending: false
+  )
+  var heapedDown: List(Int) = random
+  sortRange(
+    heapedDown
+    low: 0
+    high: heapedDown.length
+    depth: 0
+    descending: true
+  )
+  log(
+    "heap sort: ascending {same(
+      first: heaped
+      second: referenceSorted(values: random, descending: false)
+    )}, descending {same(
+      first: heapedDown
+      second: referenceSorted(values: random, descending: true)
+    )}"
+  )
+  var floats: List(Float) = {
+    2.5
+    -1.0
+    0.0
+    3.25
+    -7.5
+    2.5
+    1.0
+  }
+  floats.sort()
+  log("floats: {floats}")
+  floats.sortDesc()
+  log("floats, descending: {floats}")
+  var empty: List(Int) = {}
+  empty.sort()
+  var one: List(Int) = { 4 }
+  one.sortDesc()
+  log("empty {empty.length}, one {one}")
+  # structs by a key, stable
+  let pickups: List(Pickup) = {
+    { name: "rifle", distance: 40 }
+    { name: "medkit", distance: 12 }
+    { name: "ammo", distance: 40 }
+    { name: "drone", distance: 3 }
+    { name: "binoculars", distance: 12 }
+  }
+  var distances: List(Int) = {}
+  var names: List(String) = {}
+  loop let pickup: Pickup in pickups {
+    distances.add(value: pickup.distance)
+    names.add(value: pickup.name)
+  }
+  var nearest: List(Pickup) = pickups
+  applyOrder(items: nearest, order: sortedOrder(keys: distances, descending: false))
+  var byName: List(Pickup) = pickups
+  applyOrder(items: byName, order: sortedOrderByText(keys: names, descending: false))
+  var line: String = ""
+  loop let pickup: Pickup in nearest {
+    line = "{line} {pickup.name}:{pickup.distance}"
+  }
+  log("nearest first:{line}")
+  line = ""
+  loop let pickup: Pickup in byName {
+    line = "{line} {pickup.name}"
+  }
+  log("by name:{line}")
+  # applyOrder against a copy made by the order
+  var orders: List(List(Int)) = {}
+  var rotation: List(Int) = { 999 }
+  loop var i: Int = 1, i < 1000, ++i {
+    rotation.add(value: i - 1)
+  }
+  orders.add(value: rotation)
+  let keysForOrder: List(Int) = input(kind: 1, count: 1000, seed: 11)
+  orders.add(value: sortedOrder(keys: keysForOrder, descending: true))
+  loop let order: List(Int) in orders {
+    let values: List(Int) = input(kind: 1, count: 1000, seed: 3)
+    var expected: List(Int) = {}
+    loop let at: Int in order {
+      expected.add(value: values.copyAtDefault(index: at))
+    }
+    var moved: List(Int) = values
+    applyOrder(items: moved, order: order)
+    log("applyOrder matches the copy: {same(first: moved, second: expected)}")
+  }
+}

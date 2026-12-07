@@ -1,5 +1,5 @@
-# collections/MergeSort.rae — a stable sort of any number of things, O(n log n). (List.sort, in the
-# prelude, is an insertion sort of numbers: right for a few dozen.)
+# collections/MergeSort.rae — a stable sort of any number of things, O(n log n). (List.sort and
+# List.sortDesc, in the prelude, sort a list of numbers in place: an introsort, also O(n log n).)
 #
 # It sorts an ORDER (a list of indexes) by a list of keys, not the things themselves, as Rae has no
 # function values to compare them with. Being stable, it sorts by several keys one after the other,
@@ -128,16 +128,46 @@ func compareAt(keys: view List(String), a: view Int, b: view Int) ret Int {
 }
 
 # Put `items` in `order` (item order[i] goes to place i), in place: nothing is copied. `order` holds
-# each index once.
+# each index once. Each cycle of the order is walked once, every swap putting one item in its final
+# place, so it is O(n) for any order (following each place's chain back was O(n squared) for a
+# rotation: 2.3 s for 60,000 items)
 func applyOrder(T: type, items: mod List(T), order: view List(Int)) {
-  loop var place: Int = 0, place < items.length, ++place {
-    var at: Int = order.copyAtDefault(index: place)
-    # an item already passed was swapped onwards; follow where it went
-    loop at < place {
-      at = order.copyAtDefault(index: at)
+  var placed: List(Bool) = List.create(Bool, cap: items.length)
+  loop var i: Int = 0, i < items.length, ++i {
+    placed.add(value: false)
+  }
+  loop var start: Int = 0, start < items.length, ++start {
+    if placed.copyAtFallback(index: start, fallback: true) {
+      continue
     }
-    if at is not place {
-      items.swap(i: place, j: at)
+    # place `current` takes the item at order[current]; that place then waits for its own
+    var current: Int = start
+    loop {
+      placed.set(index: current, value: true)
+      let next: Int = order.copyAtFallback(index: current, fallback: start)
+      if next is start or next < 0 or next >= items.length {
+        break
+      }
+      items.swap(i: current, j: next)
+      current = next
     }
   }
+}
+
+# The order that sorts `keys` (numbers: anything `<` compares), stable: indexOrder and sortOrder
+# in one call. Then `applyOrder(items: things, order: order)` sorts the things the keys came from:
+#
+#     let order: List(Int) = sortedOrder(keys: distances, descending: false)
+#     applyOrder(items: pickups, order: order)
+func sortedOrder(T: type, keys: view List(T), descending: view Bool) ret List(Int) {
+  var order: List(Int) = indexOrder(count: keys.length)
+  sortOrder(order: order, keys: keys, descending: descending)
+  ret order
+}
+
+# The order that sorts `keys` by their text (String.compare), stable
+func sortedOrderByText(keys: view List(String), descending: view Bool) ret List(Int) {
+  var order: List(Int) = indexOrder(count: keys.length)
+  sortOrderByText(order: order, keys: keys, descending: descending)
+  ret order
 }

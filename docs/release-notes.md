@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.235, 2026-12-07: fast sorting
+
+- `List.sort` / `List.sortDesc` are an introsort (median-of-three quicksort, insertion sort for small
+  ranges, heap sort when the quicksort goes too deep): O(n log n) for every input, in place. 20,000
+  random Floats sort in 2 ms (169 ms before, an insertion sort), 2,000,000 in 156 ms.
+- `collections/MergeSort`: `applyOrder` is O(n) for every order (a rotation of 60,000 items took
+  2.3 s, now under 1 ms); new `sortedOrder(keys:, descending:)` and `sortedOrderByText` return the
+  sorting order in one call.
+- docs/collections.md "Sorting": how to sort numbers, structs, text and several keys with no
+  function values. Case 1746.
+
 ## 0.4.234, 2026-12-05: Google Play Billing (packages/playBilling), and Maven libraries for any package
 
 - `packages/playBilling` 1.0.0: Google Play Billing Library 8.0.0 for a Rae app on Android:

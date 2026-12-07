@@ -23,6 +23,7 @@ That difference is the whole rule of thumb:
 |---|---|---|
 | `collections/StringMap` | `StringMap(V)` | open-addressing, `String` keys |
 | `collections/IntMap`    | `IntMap(V)`    | open-addressing, `Int` keys |
+| `collections/MergeSort` | (functions) | a stable O(n log n) sort of an order of indexes by keys: structs, text, several keys (see Sorting below) |
 | `collections/SpscRing`  | `SpscRing(T)`  | fixed-size, lock-free, one producer thread to one consumer thread; `T` owns no heap (docs/realtime-language-design.md §4.1) |
 
 More will land here as they are written — `Set`, `Queue`, `RingBuffer`,
@@ -87,6 +88,54 @@ generated drop/`Any` glue, which is true of any user struct), only a handful of
 files use them, and they are the first of a family of containers that will grow.
 Keeping them in the prelude would auto-load a map into every compile unit that
 never asked for one. `List` earns its prelude seat; a hash map does not.
+
+## Sorting
+
+Rae has no function values, so there is no `sort(by: comparator)`. There are two ways instead:
+
+**A list of numbers: `list.sort()` / `list.sortDesc()`** (the prelude, `lib/core/List.rae`), in place:
+
+```rae
+var distances: List(Float) = ...
+distances.sort()          # smallest first
+scores.sortDesc()         # largest first
+```
+
+It is an introsort, the algorithm of C++'s `std::sort`: a quicksort with a median-of-three pivot,
+insertion sort for ranges of 16 or fewer, and heap sort when the quicksort goes too deep, so every
+input is O(n log n), in place, with no allocation. It works for any type `<` orders (Int, Float and
+the other number types). It is not stable, which does not matter for plain numbers. Measured
+(release build, Apple M-series): 20,000 random Floats in 2 ms, 2,000,000 in 156 ms; sorted or
+reversed input about ten times faster. (Until 0.4.235 it was an insertion sort: 169 ms for 20,000,
+and four times as long for each doubling.)
+
+**Anything else (structs, text, several keys): `collections/MergeSort`.** It sorts an ORDER, a list
+of indexes, by a list of keys you build from the things, then puts the things in that order. It is
+a stable merge sort, O(n log n), so equal keys keep their order and you can sort by several keys
+one after another, the least important first:
+
+```rae
+open collections/MergeSort
+
+# one key
+var distances: List(Float) = {}
+loop let pickup: view Pickup in pickups {
+  distances.add(value: pickup.distance)
+}
+applyOrder(items: pickups, order: sortedOrder(keys: distances, descending: false))
+
+# several keys: by size, the same size by name
+var order: List(Int) = indexOrder(count: files.length)
+sortOrderByText(order: order, keys: names, descending: false)
+sortOrder(order: order, keys: sizes, descending: true)
+applyOrder(items: files, order: order)
+```
+
+`sortedOrder(keys:, descending:)` and `sortedOrderByText(keys:, descending:)` return the order in one
+call; `sortOrder` / `sortOrderByText` sort an order you already have (the several-keys case).
+`applyOrder` moves the items in place with no copies, in O(n) (it walks each cycle of the order
+once). An order is also useful on its own: `order.copyAtDefault(index: 0)` is the index of the
+smallest, and the things themselves need not move at all. Case 1746 checks all of these.
 
 ## Searching: `indexOf` answers `opt Int`
 

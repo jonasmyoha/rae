@@ -397,50 +397,283 @@ func swap(
   }
 }
 
-# In-place insertion sort, ascending. Works for any numeric T (Int / Float)
-# where `<` is defined. For String / struct types, write a custom sort or
-# use `sortByDesc` once a comparator API lands.
-func sort(T: type, this: mod List(T)) {
+# Sorting: introsort, the algorithm of C++'s std::sort, in place and with no allocation. A
+# quicksort whose pivot is the median of the range's first, middle and last values (so sorted and
+# reversed input stay fast) and whose Hoare partition splits equal values evenly; ranges of 16 or
+# fewer are insertion sorted; and when the quicksort goes deeper than 2 log2(n) (an input made to
+# defeat it) the range is heap sorted instead, so every input is O(n log n). Not stable: equal
+# values are not told apart, which is right for numbers. For text, structs or sorting by several
+# keys use collections/MergeSort (sortByKeys, sortOrder), which sorts by a list of keys.
+const sortSmallRange: Int = 16
+
+# Whether `first` goes before `second`
+func sortBefore(
+  T: type
+  first: view T
+  second: view T
+  descending: view Bool
+) ret Bool {
+  if descending {
+    ret second < first
+  }
+  ret first < second
+}
+
+func sortAt(T: type, this: view List(T), index: view Int) ret T {
   unsafe {
-    var i: Int = 1
-    loop i < this.length {
+    ret rae_ext_rae_buf_get(buf: this.data, index: index)
+  }
+}
+
+func sortSwap(
+  T: type
+  this: mod List(T)
+  first: view Int
+  second: view Int
+) {
+  unsafe {
+    let held: T = rae_ext_rae_buf_get(buf: this.data, index: first)
+    rae_ext_rae_buf_set(
+      buf: this.data
+      index: first
+      value: rae_ext_rae_buf_get(buf: this.data, index: second)
+    )
+    rae_ext_rae_buf_set(buf: this.data, index: second, value: held)
+  }
+}
+
+# Insertion sort of [low, high): each value moves left past the ones it goes before
+func sortInsertion(
+  T: type
+  this: mod List(T)
+  low: view Int
+  high: view Int
+  descending: view Bool
+) {
+  unsafe {
+    loop var i: Int = low + 1, i < high, ++i {
+      let value: T = rae_ext_rae_buf_get(buf: this.data, index: i)
       var j: Int = i
-      loop j > 0 {
-        let a: T = rae_ext_rae_buf_get(buf: this.data, index: j - 1)
-        let b: T = rae_ext_rae_buf_get(buf: this.data, index: j)
-        if a < b {
-          # already in order
-          j = 0
-        } else {
-          swap(this, i: j - 1, j: j)
-          j = j - 1
-        }
+      loop j > low and sortBefore(
+        first: value
+        second: sortAt(this, index: j - 1)
+        descending: descending
+      ) {
+        rae_ext_rae_buf_set(
+          buf: this.data
+          index: j
+          value: rae_ext_rae_buf_get(buf: this.data, index: j - 1)
+        )
+        j = j - 1
       }
-      i = i + 1
+      rae_ext_rae_buf_set(buf: this.data, index: j, value: value)
     }
   }
 }
 
-# In-place insertion sort, descending. Useful for highscore tables and
-# anything that wants the largest values first.
-func sortDesc(T: type, this: mod List(T)) {
-  unsafe {
-    var i: Int = 1
-    loop i < this.length {
-      var j: Int = i
-      loop j > 0 {
-        let a: T = rae_ext_rae_buf_get(buf: this.data, index: j - 1)
-        let b: T = rae_ext_rae_buf_get(buf: this.data, index: j)
-        if a > b {
-          j = 0
-        } else {
-          swap(this, i: j - 1, j: j)
-          j = j - 1
-        }
-      }
-      i = i + 1
+# The heap below `root` in [low, end) made a heap again
+func sortSiftDown(
+  T: type
+  this: mod List(T)
+  low: view Int
+  root: view Int
+  end: view Int
+  descending: view Bool
+) {
+  var parent: Int = root
+  loop {
+    var child: Int = low + 2 * (parent - low) + 1
+    if child >= end {
+      ret
+    }
+    if child + 1 < end and sortBefore(
+      first: sortAt(this, index: child)
+      second: sortAt(this, index: child + 1)
+      descending: descending
+    ) {
+      child = child + 1
+    }
+    if not sortBefore(
+      first: sortAt(this, index: parent)
+      second: sortAt(this, index: child)
+      descending: descending
+    ) {
+      ret
+    }
+    sortSwap(this, first: parent, second: child)
+    parent = child
+  }
+}
+
+# Heap sort of [low, high): the fallback that keeps every input O(n log n)
+func sortHeap(
+  T: type
+  this: mod List(T)
+  low: view Int
+  high: view Int
+  descending: view Bool
+) {
+  let count: Int = high - low
+  loop var start: Int = low + count / 2 - 1, start >= low, --start {
+    sortSiftDown(
+      this
+      low: low
+      root: start
+      end: high
+      descending: descending
+    )
+  }
+  loop var end: Int = high - 1, end > low, --end {
+    sortSwap(this, first: low, second: end)
+    sortSiftDown(
+      this
+      low: low
+      root: low
+      end: end
+      descending: descending
+    )
+  }
+}
+
+# Hoare's partition of [low, high) (more than sortSmallRange values) around the median of its
+# first, middle and last values: the split, with every value before it not after the pivot and
+# every value from it on not before it; both sides are never empty
+func sortPartition(
+  T: type
+  this: mod List(T)
+  low: view Int
+  high: view Int
+  descending: view Bool
+) ret Int {
+  let middle: Int = low + (high - low) / 2
+  let last: Int = high - 1
+  if sortBefore(
+    first: sortAt(this, index: middle)
+    second: sortAt(this, index: low)
+    descending: descending
+  ) {
+    sortSwap(this, first: middle, second: low)
+  }
+  if sortBefore(
+    first: sortAt(this, index: last)
+    second: sortAt(this, index: middle)
+    descending: descending
+  ) {
+    sortSwap(this, first: last, second: middle)
+    if sortBefore(
+      first: sortAt(this, index: middle)
+      second: sortAt(this, index: low)
+      descending: descending
+    ) {
+      sortSwap(this, first: middle, second: low)
     }
   }
+  let pivot: T = sortAt(this, index: middle)
+  var i: Int = low - 1
+  var j: Int = high
+  loop {
+    i = i + 1
+    loop sortBefore(first: sortAt(this, index: i), second: pivot, descending: descending) {
+      i = i + 1
+    }
+    j = j - 1
+    loop sortBefore(first: pivot, second: sortAt(this, index: j), descending: descending) {
+      j = j - 1
+    }
+    if i >= j {
+      ret j + 1
+    }
+    sortSwap(this, first: i, second: j)
+  }
+}
+
+# Introsort of [low, high): the smaller side recursively, the larger in this loop (so the stack
+# stays log2(n) deep), until a range is small enough for insertion or too deep for quicksort
+func sortRange(
+  T: type
+  this: mod List(T)
+  low: view Int
+  high: view Int
+  depth: view Int
+  descending: view Bool
+) {
+  var from: Int = low
+  var to: Int = high
+  var depthLeft: Int = depth
+  loop to - from > sortSmallRange {
+    if depthLeft <= 0 {
+      sortHeap(
+        this
+        low: from
+        high: to
+        descending: descending
+      )
+      ret
+    }
+    depthLeft = depthLeft - 1
+    let split: Int = sortPartition(
+      this
+      low: from
+      high: to
+      descending: descending
+    )
+    if split - from < to - split {
+      sortRange(
+        this
+        low: from
+        high: split
+        depth: depthLeft
+        descending: descending
+      )
+      from = split
+    } else {
+      sortRange(
+        this
+        low: split
+        high: to
+        depth: depthLeft
+        descending: descending
+      )
+      to = split
+    }
+  }
+  sortInsertion(
+    this
+    low: from
+    high: to
+    descending: descending
+  )
+}
+
+func sortList(T: type, this: mod List(T), descending: view Bool) {
+  if this.length < 2 {
+    ret
+  }
+  # 2 log2(n): deeper than this the quicksort is losing, and heap sort takes over
+  var depth: Int = 0
+  var left: Int = this.length
+  loop left > 1 {
+    depth = depth + 2
+    left = left / 2
+  }
+  sortRange(
+    this
+    low: 0
+    high: this.length
+    depth: depth
+    descending: descending
+  )
+}
+
+# Sort in place, ascending (introsort, O(n log n), above). Any T that `<` orders (Int, Float and
+# the other number types); for text, structs or several keys use collections/MergeSort.
+func sort(T: type, this: mod List(T)) {
+  sortList(this, descending: false)
+}
+
+# Sort in place, descending: the largest first (highscore tables)
+func sortDesc(T: type, this: mod List(T)) {
+  sortList(this, descending: true)
 }
 
 # In-place reverse. Works for any T.
