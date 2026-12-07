@@ -258,6 +258,17 @@ func drawCloudBake(
     ret
   }
   let row: Int = bake.side / cloudBakeTile
+  # A line as a bake begins and as its last tiles are drawn: a GPU fault or hang on a device
+  # ("[gpu] a command buffer failed") is matched to a bake by these times
+  let count: Int = cloudBakeTileCount(side: bake.side)
+  if bake.work.begins {
+    log(
+      "[cloud bake] begins: half {bake.work.target}, {count} tiles of {cloudBakeTile} px, {bake.work.tiles} a frame, {cloudBakeSteps} steps a ray"
+    )
+  }
+  if bake.work.firstTile + bake.work.tiles >= count {
+    log("[cloud bake] ends: half {bake.work.target}, its last {bake.work.tiles} tiles drawn")
+  }
   if bake.work.begins {
     var writer: ArgWriter = createArgs(uniform: true)
     loop var column: Int = 0, column < 4, ++column {
