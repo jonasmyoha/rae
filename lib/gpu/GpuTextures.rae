@@ -91,6 +91,7 @@ func createTextureViewMip(
         ret none
       }
       storeHandle(table: resources.textureViews, slot: slot, handle: handle)
+      keepViewDescriptor(resources: resources, slot: slot, descriptor: descriptor)
     }
     resources.textureViews.parentSlot.set(index: slot, value: texture.slot)
     resources.textureViews.parentGeneration.set(index: slot, value: texture.generation)
@@ -135,6 +136,7 @@ func createTextureViewMips(
         ret none
       }
       storeHandle(table: resources.textureViews, slot: slot, handle: handle)
+      keepViewDescriptor(resources: resources, slot: slot, descriptor: descriptor)
     }
     resources.textureViews.parentSlot.set(index: slot, value: texture.slot)
     resources.textureViews.parentGeneration.set(index: slot, value: texture.generation)
@@ -175,6 +177,7 @@ func createSamplerMipped(resources: mod GpuResources, addressMode: view Int32) r
         ret none
       }
       storeHandle(table: resources.samplers, slot: slot, handle: handle)
+      keepSamplerDescriptor(resources: resources, slot: slot, descriptor: descriptor)
     }
     ret SamplerId {
       managerTag: resources.managerTag
@@ -330,6 +333,7 @@ func createTextureViewRange(
         ret none
       }
       storeHandle(table: resources.textureViews, slot: slot, handle: handle)
+      keepViewDescriptor(resources: resources, slot: slot, descriptor: descriptor)
     }
     resources.textureViews.parentSlot.set(index: slot, value: texture.slot)
     resources.textureViews.parentGeneration.set(index: slot, value: texture.generation)
@@ -399,6 +403,7 @@ func createComparisonSampler(resources: mod GpuResources) ret opt SamplerId {
         ret none
       }
       storeHandle(table: resources.samplers, slot: slot, handle: handle)
+      keepSamplerDescriptor(resources: resources, slot: slot, descriptor: descriptor)
     }
     ret SamplerId {
       managerTag: resources.managerTag

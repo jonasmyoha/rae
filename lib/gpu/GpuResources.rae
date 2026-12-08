@@ -36,6 +36,7 @@ open webgpu/WebgpuTypes
 open webgpu/ReadRequest
 open webgpu/Readback
 open gpu/SlotTable
+open gpu/GpuFault
 
 # ----- identities ------------------------------------------------------
 type IdIssuer {
@@ -297,6 +298,13 @@ type GpuResources {
   # Arena length right after the last compaction; pollSubmissions compacts
   # again once the arena has more than doubled (GpuIds).
   depCompactedLength: Int
+  # What a view and a sampler were made with, per slot (no native getter tells): the device made
+  # again after a loss makes them again from these (gpu/GpuRemake). Buffers and textures are
+  # asked their own sizes, formats and uses
+  viewKept: List(WGPUTextureViewDescriptor) = {}
+  samplerKept: List(WGPUSamplerDescriptor) = {}
+  # The device they were made on (gpu/GpuFault gpuDeviceGeneration)
+  deviceGeneration: Int = 1
 }
 
 # Fails (none) for a nonsensical capacity or when no device is available (the
@@ -338,8 +346,44 @@ func create(issuer: mod IdIssuer, capacity: view Int) ret opt GpuResources {
       depSlots: List.create(Int, cap: 16)
       depGenerations: List.create(Int, cap: 16)
       depCompactedLength: 0
+      viewKept: keptViewsFor(capacity: capacity)
+      samplerKept: keptSamplersFor(capacity: capacity)
+      deviceGeneration: gpuDeviceGeneration()
     }
   }
+}
+
+func keptViewsFor(capacity: view Int) ret List(WGPUTextureViewDescriptor) {
+  var kept: List(WGPUTextureViewDescriptor) = List.create(WGPUTextureViewDescriptor, cap: capacity)
+  loop var i: Int = 0, i < capacity, ++i {
+    kept.add(value: {})
+  }
+  ret kept
+}
+
+func keptSamplersFor(capacity: view Int) ret List(WGPUSamplerDescriptor) {
+  var kept: List(WGPUSamplerDescriptor) = List.create(WGPUSamplerDescriptor, cap: capacity)
+  loop var i: Int = 0, i < capacity, ++i {
+    kept.add(value: {})
+  }
+  ret kept
+}
+
+# What slot `slot`'s view or sampler was made with, kept to make it again (gpu/GpuRemake)
+func keepViewDescriptor(
+  resources: mod GpuResources
+  slot: view Int
+  descriptor: view WGPUTextureViewDescriptor
+) {
+  resources.viewKept.set(index: slot, value: descriptor)
+}
+
+func keepSamplerDescriptor(
+  resources: mod GpuResources
+  slot: view Int
+  descriptor: view WGPUSamplerDescriptor
+) {
+  resources.samplerKept.set(index: slot, value: descriptor)
 }
 
 # Releases every native reference exactly once, dependents before what they
@@ -795,6 +839,7 @@ func createTextureView(resources: mod GpuResources, texture: view TextureId) ret
         ret none
       }
       storeHandle(table: resources.textureViews, slot: slot, handle: handle)
+      keepViewDescriptor(resources: resources, slot: slot, descriptor: descriptor)
     }
     resources.textureViews.parentSlot.set(index: slot, value: texture.slot)
     resources.textureViews.parentGeneration.set(index: slot, value: texture.generation)
@@ -853,6 +898,7 @@ func createSamplerWith(resources: mod GpuResources, addressMode: view Int32) ret
         ret none
       }
       storeHandle(table: resources.samplers, slot: slot, handle: handle)
+      keepSamplerDescriptor(resources: resources, slot: slot, descriptor: descriptor)
     }
     ret SamplerId {
       managerTag: resources.managerTag

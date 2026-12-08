@@ -180,10 +180,15 @@ for, and `pollClose` shows the OS's message and ends the app.
 its shader file. To try it: `RAE_GPU_TEST_HANG=<frame>`,
 `RAE_GPU_TEST_FAULT=<frame>,<Metal's code>`, `RAE_GPU_TEST_NO_NEW_DEVICE=1` (a
 new device counts as taking no work); checks `gpuHang` and
-`gpuNewDeviceSurface`. Not built yet: the resources made on the old device
-(textures, buffers, pipelines, the 2D canvas's, baked maps) made again by their
-owners on a new generation; until then only an app that makes what it draws
-with each frame draws on after a loss.
+`gpuNewDeviceSurface`. A `gpu/GpuResources` manager is made again on the new
+device by `remakeResources` (`gpu/GpuRemake`, when `remakeNeeded`): its buffers
+and textures from the size, format and use asked of the old objects, its views
+and samplers from the descriptors kept when they were made, with every ID still
+valid; the owners write the contents again (check `gpuRemake`). Not built yet:
+pipelines and bind groups, the 2D canvas's atlas and images, the renderer's
+targets and Scene3d's meshes and textures, and baked maps made again on a new
+generation; until then only an app that makes what it draws with each frame
+draws on after a loss.
 
 ---
 

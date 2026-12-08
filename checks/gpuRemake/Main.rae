@@ -1,0 +1,178 @@
+# Hardware check for gpu/GpuRemake: a manager's buffer, texture, view and sampler made again on a
+# new device after a loss. The device is lost (marked, as a wait that gave up does), a new device
+# that takes work becomes the device (generation 2), remakeResources makes the four again: every
+# ID stays valid, the texture keeps its size, and bytes written to the buffer on the new device
+# read back. No window is created; exit code 0 means every check passed.
+import Sys
+open webgpu/Context
+open webgpu/WebgpuEnums
+open webgpu/ReadRequest
+open gpu/GpuResources
+open gpu/GpuFault
+open gpu/GpuRemake
+open gpu/DeviceFeatures
+
+const checkWaitTries: Int = 1000
+
+func fail(message: view String) ret Int {
+  log("FAIL: {message}")
+  ret 1
+}
+
+# Bytes written to `buffer` read back the same, on the device there is now
+func readsBack(resources: view GpuResources, buffer: view BufferId) ret Bool {
+  var bytes: List(UInt8) = List.create(UInt8, cap: 16)
+  loop var i: Int = 0, i < 16, ++i {
+    bytes.add(value: (i * 7) as UInt8)
+  }
+  if not writeBuffer(
+    resources: resources
+    id: buffer
+    offset: 0
+    bytes: bytes
+  ) {
+    log("write refused")
+    ret false
+  }
+  if let request: ReadRequest = readBuffer(
+    resources: resources
+    id: buffer
+    offset: 0
+    size: 16
+  ) {
+    var status: Int = 0
+    loop var tries: Int = 0, status is 0 and tries < checkWaitTries, ++tries {
+      status = poll(this: request)
+      if status is 0 {
+        unsafe {
+          webgpuPoll(wait: 1)
+        }
+      }
+    }
+    if status is not 1 {
+      log("read did not end: status {status}")
+      ret false
+    }
+    var out: List(UInt8) = List.create(UInt8, cap: 16)
+    loop var i: Int = 0, i < 16, ++i {
+      out.add(value: 0)
+    }
+    if not copyToBytes(this: request, destination: out) {
+      log("copy refused")
+      ret false
+    }
+    loop var i: Int = 0, i < 16, ++i {
+      if let value: UInt8 = out.copyAt(index: i) {
+        if value is not ((i * 7) as UInt8) {
+          log("byte {i} read back {value as Int}")
+          ret false
+        }
+      }
+    }
+    ret true
+  }
+  log("readBuffer refused")
+  ret false
+}
+
+func main() ret Int {
+  Sys.setEnv(name: "RAE_GPU_WAIT_SECONDS", value: "1")
+  gpuAllowNewDevice()
+  chooseDeviceFeatures()
+  var booted: Int = 0
+  unsafe {
+    booted = webgpuBootstrap()
+  }
+  if booted is not 1 {
+    log("no GPU")
+    ret 1
+  }
+  var issuer: IdIssuer = IdIssuer.create()
+  if var resources: GpuResources = GpuResources.create(issuer: issuer, capacity: 8) {
+    if let buffer: BufferId = createBuffer(
+      resources: resources
+      size: 64
+      usage: WGPUBufferUsage_CopyDst + WGPUBufferUsage_MapRead
+    ) {
+      if let texture: TextureId = createTexture(
+        resources: resources
+        width: 48
+        height: 32
+        format: WGPUTextureFormat_RGBA8Unorm
+        usage: WGPUTextureUsage_TextureBinding + WGPUTextureUsage_CopyDst
+      ) {
+        if let textureView: TextureViewId = createTextureView(
+          resources: resources
+          texture: texture
+        ) {
+          if let sampler: SamplerId = createSampler(resources: resources) {
+            if not readsBack(resources: resources, buffer: buffer) {
+              ret fail(message: "the buffer did not read back on the first device")
+            }
+            if remakeNeeded(resources: resources) {
+              ret fail(message: "a remake was asked for before any loss")
+            }
+            var oldBuffer: Ptr = {}
+            var oldView: Ptr = {}
+            unsafe {
+              oldBuffer = slotHandle(table: resources.buffers, slot: buffer.slot)
+              oldView = slotHandle(table: resources.textureViews, slot: textureView.slot)
+            }
+            var fault: GpuFault = {}
+            gpuLose(fault: fault, why: "the check marks it lost")
+            if gpuDeviceGeneration() is not 2 or gpuIsLost() {
+              ret fail(message: "no new device became the device")
+            }
+            if not remakeNeeded(resources: resources) {
+              ret fail(message: "no remake was asked for on the new device")
+            }
+            let count: GpuRemakeCount = remakeResources(resources: resources)
+            if count.buffers is not 1 or count.textures is not 1 or count.views is not 1 or count.samplers is not 1 or count.failed is not 0 {
+              ret fail(
+                message: "made again {count.buffers} {count.textures} {count.views} {count.samplers}, {count.failed} failed"
+              )
+            }
+            if remakeNeeded(resources: resources) {
+              ret fail(message: "a remake was still asked for after it")
+            }
+            if not isValidBuffer(resources: resources, id: buffer) or not isValidTexture(
+              resources: resources
+              id: texture
+            ) or not isValidTextureView(resources: resources, id: textureView) or not isValidSampler(
+              resources: resources
+              id: sampler
+            ) {
+              ret fail(message: "an ID went stale")
+            }
+            if textureWidth(resources: resources, id: texture) is not 48 or textureHeight(
+              resources: resources
+              id: texture
+            ) is not 32 {
+              ret fail(message: "the texture's size changed")
+            }
+            if bufferSize(resources: resources, id: buffer) is not 64 {
+              ret fail(message: "the buffer's size changed")
+            }
+            unsafe {
+              if slotHandle(table: resources.buffers, slot: buffer.slot) is oldBuffer or slotHandle(
+                table: resources.textureViews
+                slot: textureView.slot
+              ) is oldView {
+                ret fail(message: "a native object was not made again")
+              }
+            }
+            if not readsBack(resources: resources, buffer: buffer) {
+              ret fail(message: "the buffer did not read back on the new device")
+            }
+            log(
+              "made again on device 2: a buffer, a texture, a view and a sampler; the buffer reads back"
+            )
+            ret 0
+          }
+        }
+      }
+    }
+    ret fail(message: "a resource was not made")
+  }
+  ret fail(message: "no manager")
+}

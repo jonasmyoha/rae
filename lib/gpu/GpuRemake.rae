@@ -1,0 +1,208 @@
+# gpu/GpuRemake — a manager's resources made again on a new device (gpu/GpuFault: after a loss a
+# new device may become the device, gpuDeviceGeneration one more). Each live buffer and texture is
+# made again with the size, format and use asked of its old native object; each live view from its
+# texture's new object and the descriptor kept when it was made; each live sampler from its kept
+# descriptor. Every ID stays valid (same slot, same generation): an owner keeps its IDs and only
+# writes the contents again (a buffer's bytes, a texture's pixels), which the old device took with
+# it. Work in flight on the old device counts as done (as at shutdown). Pipelines, bind groups and
+# readbacks are not made here: their owners make them again (remakeLeft counts them).
+open webgpu/Context
+open webgpu/Webgpu
+open webgpu/WebgpuEnums
+open webgpu/WebgpuTypes
+open gpu/SlotTable
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuFault
+
+# What one remake did
+type GpuRemakeCount {
+  buffers: Int = 0
+  textures: Int = 0
+  views: Int = 0
+  samplers: Int = 0
+  # Live slots that could not be made again (a view of no texture of this manager, a native create
+  # that failed): their IDs point at nothing usable
+  failed: Int = 0
+  # Live pipelines, bind groups and readbacks, for their owners to make again
+  left: Int = 0
+}
+
+# True when the resources were made on an earlier device than the one there is now
+func remakeNeeded(resources: view GpuResources) ret Bool {
+  ret resources.deviceGeneration is not gpuDeviceGeneration()
+}
+
+func liveAt(table: view SlotTable, slot: view Int) ret Bool {
+  ret intAt(list: table.live, index: slot) is 1
+}
+
+# Makes every live resource again on the device there is now; once per new generation
+func remakeResources(resources: mod GpuResources) ret GpuRemakeCount {
+  var count: GpuRemakeCount = {}
+  # The old device's work will never be seen to end: it counts as done, and what it pinned is
+  # unpinned (a retired resource it held is released)
+  shutdown(resources: resources)
+  loop var slot: Int = 0, slot < resources.capacity, ++slot {
+    if liveAt(table: resources.buffers, slot: slot) {
+      if remakeBuffer(resources: resources, slot: slot) {
+        count.buffers = count.buffers + 1
+      } else {
+        count.failed = count.failed + 1
+      }
+    }
+    if liveAt(table: resources.textures, slot: slot) {
+      if remakeTexture(resources: resources, slot: slot) {
+        count.textures = count.textures + 1
+      } else {
+        count.failed = count.failed + 1
+      }
+    }
+    if liveAt(table: resources.samplers, slot: slot) {
+      if remakeSampler(resources: resources, slot: slot) {
+        count.samplers = count.samplers + 1
+      } else {
+        count.failed = count.failed + 1
+      }
+    }
+    if liveAt(table: resources.pipelines, slot: slot) {
+      count.left = count.left + 1
+    }
+    if liveAt(table: resources.renderPipelines, slot: slot) {
+      count.left = count.left + 1
+    }
+    if liveAt(table: resources.bindGroups, slot: slot) {
+      count.left = count.left + 1
+    }
+    if liveAt(table: resources.readbacks, slot: slot) {
+      count.left = count.left + 1
+    }
+  }
+  # Views after every texture is new
+  loop var slot: Int = 0, slot < resources.capacity, ++slot {
+    if liveAt(table: resources.textureViews, slot: slot) {
+      if remakeView(resources: resources, slot: slot) {
+        count.views = count.views + 1
+      } else {
+        count.failed = count.failed + 1
+      }
+    }
+  }
+  resources.deviceGeneration = gpuDeviceGeneration()
+  log(
+    "[gpu] made again on device {resources.deviceGeneration}: {count.buffers} buffers, {count.textures} textures, {count.views} views, {count.samplers} samplers; {count.failed} failed, {count.left} left to their owners"
+  )
+  ret count
+}
+
+# The slot's handle swapped for `handle`, the old one released; the slot's lifetime fields kept
+func swapHandle(
+  table: mod SlotTable
+  slot: view Int
+  kind: view Int
+  handle: copy Ptr
+) {
+  unsafe {
+    let old: Ptr = slotHandle(table: table, slot: slot)
+    rae_ext_rae_buf_set(
+      V: Ptr
+      buf: table.handles.data
+      index: slot
+      value: handle
+    )
+    releaseHandle(kind: kind, handle: old)
+  }
+}
+
+func remakeBuffer(resources: mod GpuResources, slot: view Int) ret Bool {
+  unsafe {
+    let old: Ptr = slotHandle(table: resources.buffers, slot: slot)
+    let descriptor: WGPUBufferDescriptor = {
+      size: wgpuBufferGetSize(buffer: old)
+      usage: wgpuBufferGetUsage(buffer: old)
+    }
+    let handle: Ptr = wgpuDeviceCreateBuffer(device: webgpuDevice(), descriptor: descriptor)
+    if handle is webgpuNull() {
+      ret false
+    }
+    swapHandle(
+      table: resources.buffers
+      slot: slot
+      kind: kindBuffer
+      handle: handle
+    )
+  }
+  ret true
+}
+
+func remakeTexture(resources: mod GpuResources, slot: view Int) ret Bool {
+  unsafe {
+    let old: Ptr = slotHandle(table: resources.textures, slot: slot)
+    let descriptor: WGPUTextureDescriptor = {
+      usage: wgpuTextureGetUsage(texture: old)
+      dimension: wgpuTextureGetDimension(texture: old)
+      size: {
+        width: wgpuTextureGetWidth(texture: old)
+        height: wgpuTextureGetHeight(texture: old)
+        depthOrArrayLayers: wgpuTextureGetDepthOrArrayLayers(texture: old)
+      }
+      format: wgpuTextureGetFormat(texture: old)
+      mipLevelCount: wgpuTextureGetMipLevelCount(texture: old)
+      sampleCount: wgpuTextureGetSampleCount(texture: old)
+    }
+    let handle: Ptr = wgpuDeviceCreateTexture(device: webgpuDevice(), descriptor: descriptor)
+    if handle is webgpuNull() {
+      ret false
+    }
+    swapHandle(
+      table: resources.textures
+      slot: slot
+      kind: kindTexture
+      handle: handle
+    )
+  }
+  ret true
+}
+
+func remakeView(resources: mod GpuResources, slot: view Int) ret Bool {
+  let parent: Int = intAt(list: resources.textureViews.parentSlot, index: slot)
+  if parent < 0 or not liveAt(table: resources.textures, slot: parent) {
+    ret false
+  }
+  if let descriptor: WGPUTextureViewDescriptor = resources.viewKept.copyAt(index: slot) {
+    unsafe {
+      let texture: Ptr = slotHandle(table: resources.textures, slot: parent)
+      let handle: Ptr = wgpuTextureCreateView(texture: texture, descriptor: descriptor)
+      if handle is webgpuNull() {
+        ret false
+      }
+      swapHandle(
+        table: resources.textureViews
+        slot: slot
+        kind: kindTextureView
+        handle: handle
+      )
+    }
+    ret true
+  }
+  ret false
+}
+
+func remakeSampler(resources: mod GpuResources, slot: view Int) ret Bool {
+  if let descriptor: WGPUSamplerDescriptor = resources.samplerKept.copyAt(index: slot) {
+    unsafe {
+      let handle: Ptr = wgpuDeviceCreateSampler(device: webgpuDevice(), descriptor: descriptor)
+      if handle is webgpuNull() {
+        ret false
+      }
+      swapHandle(
+        table: resources.samplers
+        slot: slot
+        kind: kindSampler
+        handle: handle
+      )
+    }
+    ret true
+  }
+  ret false
+}
