@@ -1,13 +1,13 @@
 # Hardware check: the deferred renderer draws the same frame on a new device after a loss. A scene
-# of lit spheres on a plane, textured with a material image from a PNG file, one made in memory and
-# a tile of a shared layer (SurfaceImages), with a UI overlay of a box, an image made in memory and
-# a line of
-# text, is drawn every frame; the presented frame is saved at frame 12 (before.bmp) and at the last
-# frame (after.bmp). At frame 20 the GPU's work never ends (RAE_GPU_TEST_HANG): the device is lost,
-# a new one becomes the device (the app allows it), and the renderer and its canvas make their
-# resources again and write their contents again. The two saved frames are the same (each byte
-# within 3). The check sets RAE_GPU_WAIT_SECONDS, RAE_GPU_TEST_HANG, RAE_HEADLESS_FRAMES and
-# RAE_GPU2D_SCREENSHOT itself. Exit code 0 = passed.
+# of lit spheres on a plane under a procedural sky with baked volumetric clouds, the spheres
+# textured with a material image from a PNG file, one made in memory and a tile of a shared layer
+# (SurfaceImages), with a UI overlay of a box, an image made in memory and a line of text, is drawn
+# every frame. Two seconds in (the clouds baked and faded in) the presented frame is saved
+# (before.bmp) and the GPU's work never ends from the next frame (RAE_GPU_TEST_HANG's hang): the
+# device is lost, a new one becomes the device (the app allows it), and the renderer and its canvas
+# make their resources again and write their contents again. Two seconds on the new device the
+# frame is saved again (after.bmp); the two are the same (each byte within 3). The check sets
+# RAE_GPU_WAIT_SECONDS, RAE_HEADLESS_FRAMES and RAE_GPU2D_SCREENSHOT itself. Exit code 0 = passed.
 import Gpu2d
 import Gpu2dText
 import SdfText
@@ -25,10 +25,15 @@ open Gpu2dCanvas
 open Gpu2dCanvasImage
 open RendererImages
 open SurfaceImages
+open Sky
+open CloudTier
+open CloudBakeRules
 
-const frames: Int = 60
+# A backstop: the frames end by time (settleSeconds after the start and after the new device)
+const frames: Int = 20000
 
-const beforeFrame: Int = 12
+# How long the clouds' bake is given to end and fade in
+const settleSeconds: Float64 = 2.0
 
 func uploadMeshData(renderer: mod DeferredRenderer, meshData: view MeshData) ret MeshHandle {
   ret uploadMesh(
@@ -202,13 +207,18 @@ func main() ret Int {
     afterPath = "{folder}/after.bmp"
   }
   Sys.setEnv(name: "RAE_GPU_WAIT_SECONDS", value: "1")
-  Sys.setEnv(name: "RAE_GPU_TEST_HANG", value: "20")
   Sys.setEnv(name: "RAE_HEADLESS_FRAMES", value: "{frames}")
-  Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: beforePath)
+  Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: "")
   gpuAllowNewDevice()
   Gpu2d.initWindow(width: 640, height: 400, title: "The renderer on a new device")
   var renderer: DeferredRenderer = createDeferredRenderer(withUi: true)
   setTaaEnabled(renderer: renderer, on: false)
+  let light: Light3d = defaultLight3d()
+  var sky: Sky = createSkyProcedural(sunDir: light.sunDir, sunColor: light.sunColor, turbidity: 3.0)
+  sky.cloudCover = 0.6
+  setRendererSky(renderer: renderer, sky: sky)
+  setCloudTier(renderer: renderer, tier: CloudTier.volumetric)
+  setCloudBake(renderer: renderer, options: CloudBakeOptions { on: true, seconds: 60.0, side: 256 })
   let sphere: MeshHandle = uploadMeshData(
     renderer: renderer
     meshData: makeSphere(rings: 24, segments: 32)
@@ -222,8 +232,7 @@ func main() ret Int {
   var world: World3d = buildScene(sphere: sphere, ground: ground, images: images)
   var camera: Camera3d = defaultCamera3d()
   camera.position = Vec3.create(x: 0.0, y: 0.0 - 9.0, z: 5.0)
-  camera.target = Vec3.create(x: 0.0, y: 0.0, z: 0.8)
-  let light: Light3d = defaultLight3d()
+  camera.target = Vec3.create(x: 0.0, y: 0.0, z: 3.5)
   let font: SdfFont = SdfText.loadSdfFontJson(
     jsonPath: Sys.stdlibPath(path: "lib/assets/walker/Roboto-Regular.mtsdf.json")
   )
@@ -247,17 +256,29 @@ func main() ret Int {
     log("FAIL: the deferred graph is invalid")
     ret 1
   }
+  # The frames are saved by time, not by count: the clouds' bake fades in over its seconds
+  # (lib/CloudBake), from the start and again on the new device
   var frame: Int = 0
-  loop not Gpu2d.pollClose() {
-    if frame is beforeFrame + 1 {
-      Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: afterPath)
+  let started: Float64 = Gpu2d.nowSeconds()
+  var hangAt: Int = -1
+  var newDeviceAt: Float64 = -1.0
+  var savedAfter: Bool = false
+  loop not Gpu2d.pollClose() and not savedAfter {
+    let now: Float64 = Gpu2d.nowSeconds()
+    var saving: String = ""
+    if hangAt < 0 and now - started >= settleSeconds {
+      saving = beforePath
+      hangAt = frame
     }
-    if frame > beforeFrame and frame < frames - 3 {
-      # only the frames kept are saved (a save waits for the GPU)
-      Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: "")
-    } else if frame >= frames - 3 {
-      Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: afterPath)
+    if newDeviceAt < 0.0 and gpuDeviceGeneration() > 1 {
+      newDeviceAt = now
     }
+    if newDeviceAt >= 0.0 and now - newDeviceAt >= settleSeconds {
+      saving = afterPath
+      savedAfter = true
+    }
+    # only the frames kept are saved (a save waits for the GPU)
+    Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: saving)
     let aspect: Float = Gpu2d.windowWidth().toFloat() / Gpu2d.windowHeight().toFloat()
     if Gpu2d.renderGate() {
       loop var passIndex: Int = 0, passIndex < deferredOrderLength(renderer: renderer), ++passIndex {
@@ -277,6 +298,13 @@ func main() ret Int {
         }
       }
       world3dPrevTransformSystem(world: world)
+    }
+    # The GPU's work never ends from the frame after the one saved before (RAE_GPU_TEST_HANG's
+    # hang, started here at a time rather than a frame number)
+    if frame is hangAt {
+      unsafe {
+        nativeTestHang(on: 1)
+      }
     }
     frame = frame + 1
   }

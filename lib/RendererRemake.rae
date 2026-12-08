@@ -11,6 +11,8 @@ open SkinStore
 open Gpu2dCanvasRemake
 open GbufferSmaa
 open SurfaceImages
+open CloudBakeRules
+open CloudSlab
 
 # At a pass's start: on a new device, everything made again (once per device)
 func rendererRemakeIfNeeded(renderer: mod DeferredRenderer) {
@@ -33,6 +35,9 @@ func rendererRemakeIfNeeded(renderer: mod DeferredRenderer) {
     )
     # What a pass made once and fills itself (no file or kept bytes), made again
     smaaLookupsAgain(cache: renderer.passes.smaa)
+    # The volumetric clouds' map baked again from the start
+    renderer.passes.targets.cloudShadow.bake.state = CloudBakeState {}
+    cloudSlabAgain(slab: renderer.passes.targets.cloudShadow.slab, resources: resources)
     if not surfaceImagesAgain(images: renderer.passes.gbuffer.surfaceImages, resources: resources) {
       log("[renderer] some material images' pixels were gone: those layers stay empty")
     }

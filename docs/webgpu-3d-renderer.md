@@ -197,12 +197,14 @@ pass on a new device (`RendererRemake`): its manager, its meshes' vertices and
 indices (kept by MeshStore only in an app that called `gpuAllowNewDevice`), the
 SMAA lookups, its material images (SurfaceImages: PNG layers from their files,
 pictures made in memory and tiles from bytes kept in such an app), GPU timing's
-query sets and its UI canvas (check `gpu3dNewDevice`: lit meshes textured three
-ways with a UI image and text, the same frame before and after a hang). Not
-built yet: the C-owned terrain and
-sprite arrays, and what other passes made once and fill themselves (the sky's
-and the cloud bake's maps, the canopy, impostors, grass, water); until then an
-app that uses them draws those wrong after a loss.
+query sets, the clouds (the slab's profile strip written again, the volumetric
+bake begun again) and its UI canvas (check `gpu3dNewDevice`: lit meshes textured
+three ways under baked volumetric clouds, with a UI image and text, the same
+frame before and after a hang; the sky itself is drawn from per-frame uniforms).
+Not built yet: the C-owned terrain and sprite arrays, and what other passes
+made once and fill themselves (the canopy, impostors, grass, water, the
+app3d kit's own manager); until then an app that uses them draws those wrong
+after a loss.
 
 ---
 

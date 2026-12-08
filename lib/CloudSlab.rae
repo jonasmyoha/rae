@@ -286,6 +286,19 @@ func ensureCloudSlab(
   ) and isValidBuffer(resources: resources, id: slab.uniform)
 }
 
+# On a new device after a loss (the textures made again there, empty, by gpu/GpuRemake): the
+# profile strip written again (the field and the rest are drawn each frame)
+func cloudSlabAgain(slab: mod CloudSlab, resources: mod GpuResources) {
+  if isValidTexture(resources: resources, id: slab.profile) {
+    let written: Bool = writeTexture(
+      resources: resources
+      texture: slab.profile
+      bytes: cloudProfileBytes()
+      bytesPerRow: cloudProfileTexels * 4
+    )
+  }
+}
+
 func retireCloudSlabBinds(slab: mod CloudSlab, resources: mod GpuResources) {
   let fieldRetired: Bool = retireBindGroup(resources: resources, id: slab.fieldBind)
   let traceRetired: Bool = retireBindGroup(resources: resources, id: slab.traceBind)
