@@ -51,6 +51,8 @@ open webgpu/Context
 type FramePacer {
   framesInFlight: Int  # 2, or 1 under RAE_FRAMES_IN_FLIGHT=1
   previousEnd: opt UInt64  # the end mark of the frame before this one
+  # The device the marks are of (gpu/GpuFault gpuDeviceGeneration): a new device's queue counts anew
+  generation: Int = 1
   timing: Bool  # RAE_FRAME_TIMING: print frame / CPU / present / GPU-wait averages
   timingAll: Bool  # RAE_FRAME_TIMING=all: and every frame's split, not only the slow ones
   measure: Bool  # the split is measured: RAE_FRAME_TIMING or RAE_PROFILE
@@ -212,6 +214,14 @@ func paceFrame(pacer: mod FramePacer) {
     }
   }
   pacer.previousEnd = frameEnd
+  # A new device became the device during the wait: the old queue's marks mean nothing on it
+  when Target.isNative {
+    let generation: Int = gpuDeviceGeneration()
+    if generation is not pacer.generation {
+      pacer.generation = generation
+      pacer.previousEnd = none
+    }
+  }
   let gpuWaitEnd: Float64 = frameClock()
   when Target.isNative {
     holdFrameRateCap(pacer: pacer)

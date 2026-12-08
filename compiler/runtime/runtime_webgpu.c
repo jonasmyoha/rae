@@ -125,7 +125,13 @@ static void rae_wgpu_on_device(WGPURequestDeviceStatus st, WGPUDevice d, WGPUStr
 static int g_wgpu_uncaptured_errors = 0;
 static void rae_wgpu_on_device_lost(WGPUDevice const* d, WGPUDeviceLostReason reason, WGPUStringView m,
                                     void* u1, void* u2) {
-    (void)d; (void)u1; (void)u2;
+    (void)u1; (void)u2;
+    /* A device that is no longer the device (the one a new device replaced:
+     * rae_wgpu_adopt_new_device) tells of its own end: not the device's */
+    if (d && *d && g_wgpu_dev && *d != g_wgpu_dev) {
+        fprintf(stderr, "[wgpu] a replaced device is gone (reason %d)\n", (int)reason);
+        return;
+    }
     g_wgpu_device_lost = 1;
     fprintf(stderr, "[wgpu] device lost (reason %d): %.*s\n", (int)reason,
             m.data ? (int)(m.length == WGPU_STRLEN ? strlen(m.data) : m.length) : 0, m.data ? m.data : "");
@@ -296,7 +302,15 @@ int64_t rae_wgpu_new_device_works(int64_t limit_ms) {
     return 0;
 #else
     if (!g_wgpu_adapter || !g_wgpu_inst) return 0;
+    if (g_wgpu_probe_dev) { wgpuDeviceRelease(g_wgpu_probe_dev); g_wgpu_probe_dev = NULL; }
+    g_wgpu_probe_done = 0; g_wgpu_probe_ended = 0;
+    /* As the device was asked for (rae_wgpu_init): the same features and
+     * callbacks, so it can become the device (rae_wgpu_adopt_new_device) */
     WGPUDeviceDescriptor dd; memset(&dd, 0, sizeof(dd));
+    dd.requiredFeatureCount = g_wgpu_feature_count;
+    dd.requiredFeatures = g_wgpu_feature_count ? g_wgpu_features : NULL;
+    dd.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+    dd.deviceLostCallbackInfo.callback = rae_wgpu_on_device_lost;
     dd.uncapturedErrorCallbackInfo.callback = rae_wgpu_on_uncaptured_error;
     WGPURequestDeviceCallbackInfo dci; memset(&dci, 0, sizeof(dci));
     dci.mode = WGPUCallbackMode_AllowProcessEvents; dci.callback = rae_wgpu_on_probe;
@@ -321,6 +335,43 @@ int64_t rae_wgpu_new_device_works(int64_t limit_ms) {
     wgpuCommandBufferRelease(cmd); wgpuCommandEncoderRelease(enc);
     wgpuQueueRelease(queue);
     return g_wgpu_probe_ended;
+#endif
+}
+
+/* The device made again (lib/gpu/GpuFault.rae gpuLose): the probe device that
+ * took work becomes the device and its queue the queue; the window's surface
+ * is configured on it; the old device and queue are released (what Rae still
+ * holds of the old device keeps its own references and is the owners' to make
+ * again: gpuDeviceGeneration). Not lost any more, a check's hang over, the
+ * done index from the new queue's start. Returns the new generation, or 0 when
+ * there is no probe device that took work. */
+static int64_t g_wgpu_generation = 1;
+int64_t rae_wgpu_device_generation(void) { return g_wgpu_generation; }
+/* An app that makes again what it made on the old device lets a new one become
+ * the device (lib/gpu/GpuFault.rae gpuAllowNewDevice); others close as before */
+static int g_wgpu_new_device_allowed = 0;
+void rae_wgpu_allow_new_device(void) { g_wgpu_new_device_allowed = 1; }
+int64_t rae_wgpu_new_device_allowed(void) { return g_wgpu_new_device_allowed; }
+int64_t rae_wgpu_adopt_new_device(void) {
+#ifdef __EMSCRIPTEN__
+    return 0;
+#else
+    if (!g_wgpu_probe_dev || !g_wgpu_probe_ended) return 0;
+    WGPUDevice old = g_wgpu_dev;
+    WGPUQueue oldQueue = g_wgpu_queue;
+    g_wgpu_dev = g_wgpu_probe_dev;
+    g_wgpu_queue = wgpuDeviceGetQueue(g_wgpu_dev);
+    g_wgpu_probe_dev = NULL; g_wgpu_probe_done = 0; g_wgpu_probe_ended = 0;
+    g_wgpu_done_index = 0;
+    g_wgpu_test_hang = 0;
+    g_wgpu_device_lost = 0;
+    g_wgpu_have_rg11b10 = wgpuDeviceHasFeature(g_wgpu_dev, WGPUFeatureName_RG11B10UfloatRenderable) ? 1 : 0;
+    g_wgpu_have_timestamp = wgpuDeviceHasFeature(g_wgpu_dev, (WGPUFeatureName)WGPUFeatureName_TimestampQuery) ? 1 : 0;
+    g_wgpu_generation++;
+    rae_surface_reconfigure();
+    if (oldQueue) wgpuQueueRelease(oldQueue);
+    if (old) wgpuDeviceRelease(old);
+    return g_wgpu_generation;
 #endif
 }
 

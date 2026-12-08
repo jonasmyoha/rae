@@ -2,17 +2,21 @@
 # (gpu/FramePacer) has a limit and looks at the failed command buffers (on Apple: Metal's own
 # error, runtime_gpu_metal_fault.c; the error's text is on stderr as it happens). Past the limit,
 # or when the driver refuses the app's work (GpuFaultRules), the device counts as lost: the log
-# says so once, with the frame, nothing more is drawn or waited for, and Gpu2d.pollClose ends the
-# app after the OS's message says why (gpuLostClose).
+# says so once, with the frame. Then a new device is asked for (gpuTryNewDevice): when it takes
+# work, and the app makes its resources again (gpuAllowNewDevice), it becomes the device
+# (gpuAdoptNewDevice: the window's surface configured on it, a device
+# generation up by one, gpuDeviceGeneration) and the app goes on; when it takes none nothing more
+# is drawn or waited for, and Gpu2d.pollClose ends the app after the OS's message says why
+# (gpuLostClose).
 #
-# Making the device and every GPU resource again is not done: whether the OS lets a new device
-# work after a fault is tried and logged (gpuTryNewDevice), so that can be decided on what it
-# says.
+# The resources made on the old device are not made again here: their owners do, on a new
+# generation (what holds them: textures, buffers, pipelines, the 2D canvas's atlas, baked maps).
 #
 # RAE_GPU_WAIT_SECONDS=<s> the limit, RAE_GPU_FAULT_WATCH=0 without Metal's errors,
 # RAE_GPU_ENCODER_STATUS=1 (Apple) the log names the pass that failed. For a check:
 # RAE_GPU_TEST_HANG=<frame> the GPU's work never ends from that frame on,
-# RAE_GPU_TEST_FAULT=<frame>,<code> a command buffer fails so.
+# RAE_GPU_TEST_FAULT=<frame>,<code> a command buffer fails so, RAE_GPU_TEST_NO_NEW_DEVICE=1 a new
+# device counts as taking no work.
 import Sys
 import Target
 open Time
@@ -29,6 +33,14 @@ func nativeTestHang(on: Int) unsafe extern("rae_wgpu_test_hang")
 func nativeMetalDevice() unsafe extern("rae_wgpu_metal_device") ret Ptr
 
 func nativeNewDeviceWorks(limitMs: Int) unsafe extern("rae_wgpu_new_device_works") ret Int
+
+func nativeAdoptNewDevice() unsafe extern("rae_wgpu_adopt_new_device") ret Int
+
+func nativeDeviceGeneration() unsafe extern("rae_wgpu_device_generation") ret Int
+
+func nativeAllowNewDevice() unsafe extern("rae_wgpu_allow_new_device")
+
+func nativeNewDeviceAllowed() unsafe extern("rae_wgpu_new_device_allowed") ret Int
 
 func nativeFaultWatch(device: Ptr, encoders: Int) unsafe extern("rae_gpu_fault_watch") ret Int
 
@@ -71,6 +83,25 @@ type GpuFault {
   said: Bool = false
   testHang: Int = Sys.getEnv(name: "RAE_GPU_TEST_HANG").trim().toInt()
   testFault: String = Sys.getEnv(name: "RAE_GPU_TEST_FAULT").trim()
+  testNoNewDevice: Bool = Sys.getEnv(name: "RAE_GPU_TEST_NO_NEW_DEVICE").trim() is "1"
+}
+
+# Let a new device become the device after a loss: for an app that makes again, on a new
+# generation, what it made on the old device (until it does, its textures, buffers and pipelines
+# belong to a device that is gone, so without this a loss closes the app as before)
+func gpuAllowNewDevice() {
+  unsafe {
+    nativeAllowNewDevice()
+  }
+}
+
+# Which device this is: 1 the first, one more each time a new device became the device after a
+# loss (gpuAdoptNewDevice). An owner of GPU resources that made them on an earlier one makes them
+# again
+func gpuDeviceGeneration() ret Int {
+  unsafe {
+    ret nativeDeviceGeneration()
+  }
 }
 
 func gpuIsLost() ret Bool {
@@ -178,14 +209,47 @@ func gpuLose(fault: mod GpuFault, why: view String) {
   unsafe {
     nativeMarkDeviceLost()
   }
-  log(
-    "[gpu] lost at frame {fault.frame}: {why}; {fault.faults.seen} command buffers failed; nothing more is drawn"
-  )
-  if gpuTryNewDevice() {
-    log("[gpu] a new device takes work: the device could be made again")
-  } else {
-    log("[gpu] a new device takes no work")
+  log("[gpu] lost at frame {fault.frame}: {why}; {fault.faults.seen} command buffers failed")
+  if fault.testNoNewDevice or not gpuTryNewDevice() {
+    log("[gpu] a new device takes no work: nothing more is drawn")
+    ret
   }
+  var allowed: Bool = false
+  unsafe {
+    allowed = nativeNewDeviceAllowed() is 1
+  }
+  if not allowed {
+    unsafe {
+      nativeMarkDeviceLost()
+    }
+    log(
+      "[gpu] a new device takes work; this app does not make its resources again: nothing more is drawn"
+    )
+    ret
+  }
+  log("[gpu] a new device takes work")
+  gpuAdoptNewDevice(fault: fault)
+}
+
+# The new device that took work becomes the device: the loss is over, the fault watch looks at
+# the new device (its Metal device asked for again at the next frame)
+func gpuAdoptNewDevice(fault: mod GpuFault) {
+  var generation: Int = 0
+  unsafe {
+    generation = nativeAdoptNewDevice()
+  }
+  if generation <= 0 {
+    unsafe {
+      nativeMarkDeviceLost()
+    }
+    log("[gpu] the new device could not become the device: nothing more is drawn")
+    ret
+  }
+  fault.said = false
+  fault.asked = false
+  fault.faults.lost = false
+  fault.faults.inWindow = 0
+  log("[gpu] the new device is the device: generation {generation}")
 }
 
 # Would a new device work? An empty submission to one ends, and no command buffer of it fails

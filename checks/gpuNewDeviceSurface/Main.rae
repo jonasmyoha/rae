@@ -1,0 +1,117 @@
+# Hardware check: after a loss a new device that takes work becomes the device, and a window that
+# only clears its surface goes on presenting on it. A window clears its drawable each frame in a
+# pass made on the device it has now (webgpuDevice, webgpuQueue) and presents it; at frame 20 the
+# GPU's work never ends (a faked hang): the frame's wait gives up, the device is lost, a new device
+# becomes the device (generation 2) with the window's surface configured on it, and the frames after
+# it are presented again. RAE_GPU_WAIT_SECONDS=1 is set by the check itself. Exit code 0 = passed.
+import Gpu2d
+import Sys
+open webgpu/Context
+open webgpu/Webgpu
+open gpu/GpuFault
+open gpu/FramePacer
+open gpu/Surface
+
+const hangAt: Int = 20
+
+const frames: Int = 80
+
+# One frame: the drawable cleared to a color that changes with the device, presented; true when one
+# was presented
+func clearFrame(pacer: mod FramePacer, frame: view Int) ret Bool {
+  var presented: Bool = false
+  var target: FrameTarget = createFrameTarget()
+  unsafe {
+    let drawable: Ptr = acquireDrawable(target: target, pacer: pacer)
+    if drawable is not webgpuNull() {
+      let viewDescriptor: WGPUTextureViewDescriptor = {
+        format: wgpuTextureGetFormat(texture: drawable)
+        dimension: WGPUTextureViewDimension_2D
+        baseMipLevel: 0
+        mipLevelCount: 1
+        baseArrayLayer: 0
+        arrayLayerCount: 1
+        aspect: WGPUTextureAspect_All
+      }
+      let drawableView: Ptr = wgpuTextureCreateView(texture: drawable, descriptor: viewDescriptor)
+      let encoderDescriptor: WGPUCommandEncoderDescriptor = { nextInChain: webgpuNull() }
+      let encoder: Ptr = wgpuDeviceCreateCommandEncoder(
+        device: webgpuDevice()
+        descriptor: encoderDescriptor
+      )
+      var green: Float64 = 0.2
+      if gpuDeviceGeneration() > 1 {
+        green = 0.6
+      }
+      var colors: List(WGPURenderPassColorAttachment) = List.create(
+        WGPURenderPassColorAttachment
+        cap: 1
+      )
+      colors.add(value: {
+        view_: drawableView
+        depthSlice: WGPU_DEPTH_SLICE_UNDEFINED as UInt32
+        loadOp: WGPULoadOp_Clear
+        storeOp: WGPUStoreOp_Store
+        clearValue: { r: 0.1, g: green, b: 0.3, a: 1.0 }
+      })
+      let passDescriptor: WGPURenderPassDescriptor = {
+        colorAttachmentCount: 1
+        colorAttachments: colors.data
+      }
+      let pass: Ptr = wgpuCommandEncoderBeginRenderPass(
+        commandEncoder: encoder
+        descriptor: passDescriptor
+      )
+      wgpuRenderPassEncoderEnd(renderPassEncoder: pass)
+      wgpuRenderPassEncoderRelease(renderPassEncoder: pass)
+      let bufferDescriptor: WGPUCommandBufferDescriptor = { nextInChain: webgpuNull() }
+      let commandBuffer: Ptr = wgpuCommandEncoderFinish(
+        commandEncoder: encoder
+        descriptor: bufferDescriptor
+      )
+      var commands: List(Ptr) = List.create(Ptr, cap: 1)
+      commands.add(value: commandBuffer)
+      wgpuQueueSubmit(queue: webgpuQueue(), commandCount: 1, commands: commands.data)
+      let unusedPresent: Int32 = wgpuSurfacePresent(surface: nativeSurfaceHandle())
+      wgpuCommandBufferRelease(commandBuffer: commandBuffer)
+      wgpuCommandEncoderRelease(commandEncoder: encoder)
+      wgpuTextureViewRelease(textureView: drawableView)
+      wgpuTextureRelease(texture: drawable)
+      presented = true
+    }
+  }
+  if frame is hangAt {
+    unsafe {
+      nativeTestHang(on: 1)
+    }
+  }
+  paceFrame(pacer: pacer)
+  ret presented
+}
+
+func main() ret Int {
+  Sys.setEnv(name: "RAE_GPU_WAIT_SECONDS", value: "1")
+  # It makes what it draws each frame on the device there is: a new device may become the device
+  gpuAllowNewDevice()
+  Gpu2d.initWindow(width: 320, height: 240, title: "A new device after a loss")
+  var pacer: FramePacer = createFramePacer()
+  var before: Int = 0
+  var after: Int = 0
+  loop var frame: Int = 0, frame < frames and not Gpu2d.pollClose(), ++frame {
+    let presented: Bool = clearFrame(pacer: pacer, frame: frame)
+    if presented and frame < hangAt {
+      before = before + 1
+    }
+    if presented and frame > hangAt {
+      after = after + 1
+    }
+  }
+  log(
+    "presented {before} frames before the hang and {after} after it, on the device of generation {gpuDeviceGeneration()}"
+  )
+  if gpuDeviceGeneration() is not 2 or gpuIsLost() or after < frames - hangAt - 10 {
+    log("FAIL: the frames after the loss were not presented on a new device")
+    ret 1
+  }
+  ret 0
+}

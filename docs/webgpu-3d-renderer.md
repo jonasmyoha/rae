@@ -169,12 +169,21 @@ blocking wait has no limit and, on Metal, never ends for a command buffer that
 failed. Every wait for the GPU has a limit instead (5 s on a phone, 20 s on a
 desktop, `RAE_GPU_WAIT_SECONDS`), and on Apple Metal's own errors are read as
 they happen. Past the limit, or when the driver refuses the app's work, the log
-says `[gpu] lost at frame N: why`, nothing more is drawn or waited for, and
-`pollClose` shows the OS's message and ends the app. `RAE_GPU_ENCODER_STATUS=1`
-(Apple) makes the log name the pass that failed, by its shader file. To try it:
-`RAE_GPU_TEST_HANG=<frame>`, `RAE_GPU_TEST_FAULT=<frame>,<Metal's code>`; check
-`gpuHang`. Not built: making the device and its resources again. The log says
-whether a new device takes work.
+says `[gpu] lost at frame N: why`, and a new device is asked for. When it takes
+work, and the app has said it makes its resources again (`gpuAllowNewDevice()`),
+it becomes the device (`[gpu] the new device is the device: generation N`):
+the window's surface is configured on it, `gpuDeviceGeneration()` goes up by
+one, and the frames go on. Otherwise (it takes none, or the app has not said so),
+nothing more is drawn or waited
+for, and `pollClose` shows the OS's message and ends the app.
+`RAE_GPU_ENCODER_STATUS=1` (Apple) makes the log name the pass that failed, by
+its shader file. To try it: `RAE_GPU_TEST_HANG=<frame>`,
+`RAE_GPU_TEST_FAULT=<frame>,<Metal's code>`, `RAE_GPU_TEST_NO_NEW_DEVICE=1` (a
+new device counts as taking no work); checks `gpuHang` and
+`gpuNewDeviceSurface`. Not built yet: the resources made on the old device
+(textures, buffers, pipelines, the 2D canvas's, baked maps) made again by their
+owners on a new generation; until then only an app that makes what it draws
+with each frame draws on after a loss.
 
 ---
 

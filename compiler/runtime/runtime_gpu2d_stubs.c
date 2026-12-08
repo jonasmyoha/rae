@@ -10,6 +10,10 @@ rae_Bool rae_ext_Gpu2d_pollClose(void) { return 1; }
 rae_Bool rae_gpu_lost_message(rae_String title, rae_String text) { (void)title; (void)text; return 0; }
 #ifndef RAE_HAS_WEBGPU
 int64_t rae_wgpu_device_is_lost(void) { return 0; }
+int64_t rae_wgpu_device_generation(void) { return 1; }
+int64_t rae_wgpu_adopt_new_device(void) { return 0; }
+void rae_wgpu_allow_new_device(void) {}
+int64_t rae_wgpu_new_device_allowed(void) { return 0; }
 #endif
 rae_Bool rae_ext_Gpu2d_waitEvents(float timeoutSec){ (void)timeoutSec; return 0; }
 void rae_ext_Gpu2d_setMaxFrameRate(int64_t fps){ (void)fps; }
