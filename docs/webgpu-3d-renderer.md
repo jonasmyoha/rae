@@ -187,8 +187,12 @@ and samplers from the descriptors kept when they were made, its compute, render
 and depth pipelines from their kept shader text, entries, constants and spec
 (`gpu/GpuPipelineSpec`), and its bind groups from their kept entries over the new
 resources, with every ID still valid; the owners write the contents again (check
-`gpuRemake`). Bind groups over an adopted external are left to their owners. Not
-built yet: the 2D canvas's atlas and images, the renderer's
+`gpuRemake`). Bind groups over an adopted external are left to their owners. The
+2D canvas does this at the first frame on a new device (`Gpu2dCanvasRemake`) and
+writes its pixels again: each image from its file (PNG, ASTC, KTX2) or from the
+bytes kept of an image made in memory, and each font atlas from its CPU pixels;
+cached drawings count as not drawn (check `gpu2dNewDevice`: the same frame
+before and after `RAE_GPU_TEST_HANG`). Not built yet: the renderer's
 targets and Scene3d's meshes and textures, and baked maps made again on a new
 generation; until then only an app that makes what it draws with each frame
 draws on after a loss.

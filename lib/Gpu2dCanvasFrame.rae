@@ -25,12 +25,15 @@ open Gpu2dCanvasTiming
 open Gpu2dCanvasBackdrop
 open Gpu2dBindCache
 open Gpu2dCanvasCache
+open Gpu2dCanvasRemake
 
 # ----- frame (#915) ----------------------------------------------------------
 
 # Frame start: reset the clip stack and drop anything queued by a frame that
 # never got a pass (no drawable yet) so it cannot pile up across skipped frames.
 func canvasFrameBegin(canvas: mod Gpu2dCanvas) {
+  # The first frame on a new device after a loss: the canvas made again on it
+  canvasRemakeIfNeeded(canvas: canvas)
   backdropFrameBegin(backdrop: canvas.backdrop)
   canvas.batchLevel = -1
   canvas.batchAtlas = -1

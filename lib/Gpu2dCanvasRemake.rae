@@ -1,0 +1,183 @@
+# Gpu2dCanvasRemake — the 2D canvas made again on a new device after a loss (gpu/GpuFault: an app
+# that called gpuAllowNewDevice goes on on a new device). At the first frame on it the canvas's
+# manager makes every resource again (gpu/GpuRemake: pipelines, buffers, textures, views, samplers
+# and bind groups, IDs kept), and the canvas writes again what the old device took with it: each
+# image's pixels, from its file or from the bytes kept of an image made in memory, and each font
+# atlas's, from its CPU pixels. Cached drawings (Gpu2dCanvasCache) count as not drawn, so their
+# owners draw them again; buffers written each frame (the viewport, clips, instances) need nothing.
+import Math
+open webgpu/Webgpu
+open webgpu/Context
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRenderTransfer
+open gpu/GpuRemake
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+open Gpu2dCanvasCache
+open ImageScale
+
+# At a frame's start: on a new device, everything made again (once per device)
+func canvasRemakeIfNeeded(canvas: mod Gpu2dCanvas) {
+  var needed: Bool = false
+  if let resources: view GpuResources = canvas.gpuResources {
+    needed = remakeNeeded(resources: resources)
+  }
+  if not needed {
+    ret
+  }
+  if let resources: mod GpuResources = canvas.gpuResources {
+    let count: GpuRemakeCount = remakeResources(resources: resources)
+  }
+  # The old device's frames count as done (remakeResources); their IDs are gone
+  canvas.inFlight.clear()
+  var images: Int = 0
+  var failed: Int = 0
+  loop var handle: Int = 1, handle <= canvas.images.length, ++handle {
+    let written: Int = imageAgain(canvas: canvas, handle: handle)
+    if written is 1 {
+      images = images + 1
+    } else if written is 0 {
+      failed = failed + 1
+      if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
+        log(
+          "[gpu2d] image {handle} ({image.width} x {image.height}, from {image.source} {image.path}, {image.kept.length} bytes kept) not written again"
+        )
+      }
+    }
+  }
+  let atlases: Int = atlasesAgain(canvas: canvas)
+  loop var slot: Int = 0, slot < canvas.caches.slots.length, ++slot {
+    if let held: mod Gpu2dCacheSlot = canvas.caches.slots.modAt(index: slot) {
+      held.ready = false
+      held.signature = -1
+    }
+    var held: Gpu2dCacheSlot = canvas.caches.slots.copyAtDefault(index: slot)
+    if held.sized {
+      if let resources: mod GpuResources = canvas.gpuResources {
+        if not writeSlotViewport(
+          slot: held
+          resources: resources
+          width: held.width
+          height: held.height
+        ) {
+          log("[gpu2d] cached drawing {slot}'s transform not written again")
+        }
+      }
+    }
+  }
+  log(
+    "[gpu2d] the canvas on the new device: {images} images and {atlases} font atlases written again, {failed} images failed, {canvas.caches.slots.length} cached drawings to draw again"
+  )
+}
+
+# Image `handle`'s pixels written again into its new texture: 1 written, 0 failed, -1 no image
+# there (let go of)
+func imageAgain(canvas: mod Gpu2dCanvas, handle: view Int) ret Int {
+  if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
+    var live: Bool = false
+    if let resources: view GpuResources = canvas.gpuResources {
+      live = isValidTexture(resources: resources, id: image.texture)
+    }
+    if not live or image.source is imageFromDrawing {
+      ret -1
+    }
+    if image.source is imageFromAstc {
+      ret Math.min(
+        a: 1
+        b: canvasLoadCompressedImage(canvas: canvas, path: image.path, into: handle)
+      )
+    }
+    if image.source is imageFromKtx2 {
+      ret Math.min(a: 1, b: canvasLoadKtx2Image(canvas: canvas, path: image.path, into: handle))
+    }
+    if let resources: view GpuResources = canvas.gpuResources {
+      if image.source is imageFromPng {
+        if pngAgain(canvas: canvas, resources: resources, image: image) {
+          ret 1
+        }
+        ret 0
+      }
+      if image.kept.length > 0 and image.height > 0 {
+        if writeTexture(
+          resources: resources
+          texture: image.texture
+          bytes: image.kept
+          bytesPerRow: image.kept.length / image.height
+        ) {
+          ret 1
+        }
+      }
+    }
+  }
+  ret 0
+}
+
+# A PNG image's file decoded again (and made small again under the size cap) into its texture
+func pngAgain(
+  canvas: view Gpu2dCanvas
+  resources: view GpuResources
+  image: view Gpu2dImage
+) ret Bool {
+  var written: Bool = false
+  unsafe {
+    let rgba: Ptr = g2dDecodeImage(path: image.path)
+    if rgba is webgpuNull() {
+      ret false
+    }
+    let width: Int = g2dDecodedWidth()
+    let height: Int = g2dDecodedHeight()
+    if canvasImageCapped(canvas: canvas, width: width, height: height) {
+      let small: ScaledPixels = scaledDownPixels(
+        rgba: rgba as Buffer(UInt8)
+        width: width
+        height: height
+        longest: canvas.imageCapTarget
+      )
+      if small.width is image.width and small.height is image.height {
+        written = writeTexture(
+          resources: resources
+          texture: image.texture
+          bytes: small.bytes
+          bytesPerRow: small.width * 4
+        )
+      }
+    } else if width is image.width and height is image.height {
+      written = writeTextureFromPtr(
+        resources: resources
+        texture: image.texture
+        data: rgba
+        bytesPerRow: width * 4
+        rows: height
+      )
+    }
+    g2dDecodeFree(rgba: rgba)
+  }
+  ret written
+}
+
+# Each font atlas uploaded so far written again from its CPU pixels; how many
+func atlasesAgain(canvas: mod Gpu2dCanvas) ret Int {
+  var written: Int = 0
+  if let resources: view GpuResources = canvas.gpuResources {
+    loop var index: Int = 0, index < canvas.textAtlases.length, ++index {
+      if let atlas: view Gpu2dTextAtlas = canvas.textAtlases.viewAt(index: index) {
+        if isValidTexture(resources: resources, id: atlas.texture) {
+          let handle: Int = index + 1
+          unsafe {
+            if writeTextureFromPtr(
+              resources: resources
+              texture: atlas.texture
+              data: sdfAtlasPixels(handle: handle)
+              bytesPerRow: sdfAtlasWidth(handle: handle) * 4
+              rows: sdfAtlasHeight(handle: handle)
+            ) {
+              written = written + 1
+            }
+          }
+        }
+      }
+    }
+  }
+  ret written
+}

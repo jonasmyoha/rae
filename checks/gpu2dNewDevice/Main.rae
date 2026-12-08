@@ -1,0 +1,239 @@
+# Hardware check: the 2D canvas draws the same frame on a new device after a loss. Each frame
+# draws a box, an image loaded from a PNG file, an image made in memory and a line of text into a
+# 512 x 320 cached drawing (a manager texture), read back at frame 10. At frame 20 the GPU's work
+# never ends (RAE_GPU_TEST_HANG): the device is lost, a new one becomes the device (the app allows
+# it), and the canvas makes its resources again on it and writes the images' and the font's pixels
+# again. The drawing read back at frame 50 is the same as at frame 10 (each channel within 2).
+# RAE_GPU_WAIT_SECONDS=1 and RAE_GPU_TEST_HANG=20 are set by the check itself. Exit code 0 = passed.
+import Gpu2d
+import Gpu2dText
+import SdfText
+import Sys
+open webgpu/Context
+open webgpu/WebgpuEnums
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuReadback
+open gpu/GpuRenderTransfer
+open gpu/GpuFault
+open Gpu2dCanvas
+open Gpu2dCanvasCache
+open Gpu2dCanvasImage
+
+const slotWidth: Int = 512
+
+const slotHeight: Int = 320
+
+const checkWaitTries: Int = 1000
+
+const frames: Int = 55
+
+func checkWaitForGpu() {
+  unsafe {
+    webgpuPoll(wait: 1)
+  }
+}
+
+func byteAt(bytes: view List(UInt8), index: view Int) ret Int {
+  if let value: UInt8 = bytes.copyAt(index: index) {
+    ret value as Int
+  }
+  ret -1
+}
+
+func readTexture(
+  resources: mod GpuResources
+  texture: view TextureId
+  rowBytes: view Int
+  height: view Int
+) ret opt List(UInt8) {
+  let size: Int = rowBytes * height
+  if let buffer: BufferId = createBuffer(
+    resources: resources
+    size: size
+    usage: WGPUBufferUsage_MapRead + WGPUBufferUsage_CopyDst
+  ) {
+    if var recording: Recording = beginRecording(resources: resources) {
+      if not recordCopyTextureToBuffer(
+        recording: recording
+        resources: resources
+        texture: texture
+        buffer: buffer
+        bytesPerRow: rowBytes
+      ) {
+        log("FAIL: texture copy refused")
+        ret none
+      }
+      if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+        var status: Int = 0
+        loop var tries: Int = 0, status is 0 and tries < checkWaitTries, ++tries {
+          status = pollSubmission(resources: resources, id: submission)
+          if status is 0 {
+            checkWaitForGpu()
+          }
+        }
+        retireSubmission(resources: resources, id: submission)
+        if let read: ReadbackId = startReadback(resources: resources, buffer: buffer, size: size) {
+          var done: Int = 0
+          loop var tries: Int = 0, done is 0 and tries < checkWaitTries, ++tries {
+            done = pollReadback(resources: resources, id: read)
+            if done is 0 {
+              checkWaitForGpu()
+            }
+          }
+          var bytes: List(UInt8) = List.create(UInt8, cap: size)
+          loop var i: Int = 0, i < size, ++i {
+            bytes.add(value: 0)
+          }
+          let copied: Bool = copyReadback(resources: resources, id: read, destination: bytes)
+          retireReadback(resources: resources, id: read)
+          let retired: Bool = retireBuffer(resources: resources, id: buffer)
+          if copied {
+            ret bytes
+          }
+        }
+      }
+    }
+  }
+  log("FAIL: readback")
+  ret none
+}
+
+func drawScene(canvas: mod Gpu2dCanvas, font: view SdfFont) ret Int {
+  let slot: Int = canvasCacheBegin(
+    canvas: canvas
+    key: 7
+    width: slotWidth
+    height: slotHeight
+  )
+  Gpu2d.drawRect(
+    canvas: canvas
+    x: 0.0
+    y: 0.0
+    w: slotWidth.toFloat()
+    h: slotHeight.toFloat()
+    color: 0xFF203040
+  )
+  Gpu2d.drawImageKey(
+    canvas: canvas
+    key: "file"
+    x: 20.0
+    y: 20.0
+    w: 200.0
+    h: 200.0
+    radius: 0.0
+    tint: 0xFFFFFFFF
+  )
+  Gpu2d.drawImageKey(
+    canvas: canvas
+    key: "made"
+    x: 260.0
+    y: 20.0
+    w: 160.0
+    h: 160.0
+    radius: 12.0
+    tint: 0xFFFFFFFF
+  )
+  let pen: Float = Gpu2dText.drawText(
+    canvas: canvas
+    font: font
+    text: "Same frame again"
+    x: 20.0
+    y: 280.0
+    sizePx: 36.0
+    color: 0xFFFFFFFF
+  )
+  canvasCacheEnd(canvas: canvas)
+  ret slot
+}
+
+func slotPixels(canvas: mod Gpu2dCanvas, slot: view Int) ret List(UInt8) {
+  if let resources: mod GpuResources = canvas.gpuResources {
+    if let bytes: List(UInt8) = readTexture(
+      resources: resources
+      texture: canvasCacheTexture(canvas: canvas, slot: slot)
+      rowBytes: slotWidth * 4
+      height: slotHeight
+    ) {
+      ret bytes
+    }
+  }
+  ret List(UInt8) {}
+}
+
+func main() ret Int {
+  Sys.setEnv(name: "RAE_GPU_WAIT_SECONDS", value: "1")
+  Sys.setEnv(name: "RAE_GPU_TEST_HANG", value: "20")
+  gpuAllowNewDevice()
+  Gpu2d.initWindow(width: 800, height: 600, title: "2D canvas on a new device")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let font: SdfFont = SdfText.loadSdfFontJson(
+    jsonPath: Sys.stdlibPath(path: "lib/assets/walker/Roboto-Regular.mtsdf.json")
+  )
+  let fileImage: Int = Gpu2d.loadImageKey(
+    canvas: canvas
+    key: "file"
+    path: Sys.stdlibPath(path: "lib/assets/walker/walker_palette.png")
+  )
+  var bytes: List(UInt8) = List.create(UInt8, cap: 64 * 64 * 4)
+  loop var y: Int = 0, y < 64, ++y {
+    loop var x: Int = 0, x < 64, ++x {
+      bytes.add(value: (x * 4) as UInt8)
+      bytes.add(value: (y * 4) as UInt8)
+      bytes.add(value: ((x + y) * 2) as UInt8)
+      bytes.add(value: 255)
+    }
+  }
+  let madeImage: Int = canvasRegisterImageBytes(
+    canvas: canvas
+    bytes: bytes
+    width: 64
+    height: 64
+  )
+  canvasRegisterImageKey(canvas: canvas, key: "made", handle: madeImage)
+  if fileImage <= 0 or madeImage <= 0 {
+    log("FAIL: the images were not made")
+    ret 1
+  }
+  var before: List(UInt8) = {}
+  var after: List(UInt8) = {}
+  loop var frame: Int = 0, frame < frames and not Gpu2d.pollClose(), ++frame {
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+    )
+    let slot: Int = drawScene(canvas: canvas, font: font)
+    Gpu2d.endFrame(canvas: canvas)
+    if frame is 10 {
+      before = slotPixels(canvas: canvas, slot: slot)
+    }
+    if frame is frames - 5 {
+      after = slotPixels(canvas: canvas, slot: slot)
+    }
+  }
+  var differ: Int = 0
+  var lit: Int = 0
+  loop var i: Int = 0, i < before.length, ++i {
+    let one: Int = byteAt(bytes: before, index: i)
+    let other: Int = byteAt(bytes: after, index: i)
+    if one - other > 2 or other - one > 2 {
+      differ = differ + 1
+    }
+    if one > 200 {
+      lit = lit + 1
+    }
+  }
+  log(
+    "device generation {gpuDeviceGeneration()}; {before.length} bytes before the hang, {after.length} after, {differ} differ by more than 2, {lit} bright before"
+  )
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if gpuDeviceGeneration() is not 2 or before.length is 0 or before.length is not after.length or differ > 0 or lit is 0 {
+    log("FAIL: the frame after the loss is not the frame before it")
+    ret 1
+  }
+  log("SAME FRAME: drawn again on a new device after a loss")
+  ret 0
+}

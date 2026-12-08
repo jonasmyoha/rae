@@ -170,7 +170,26 @@ type Gpu2dImage {
   textureHeight: Int = 0
   # the bytes the texture takes on the GPU (4 a pixel for RGBA8, less compressed); 0: not counted
   gpuBytes: Int = 0
+  # Where its pixels come from, to write them again on a new device after a loss
+  # (Gpu2dCanvasRemake): the file at `path` loaded again (imageFromPng, imageFromAstc,
+  # imageFromKtx2), none for a drawing (imageFromDrawing), or `kept`, the bytes of an image made in
+  # memory, rows of width x 4 bytes
+  # (imageFromKept)
+  source: Int = imageFromKept
+  path: String = ""
+  kept: List(UInt8) = {}
 }
+
+const imageFromKept: Int = 0
+
+const imageFromPng: Int = 1
+
+const imageFromAstc: Int = 2
+
+const imageFromKtx2: Int = 3
+
+# A cached drawing's texture (Gpu2dCanvasCache): drawn, not uploaded
+const imageFromDrawing: Int = 4
 
 type Gpu2dCanvas {
   idIssuer: IdIssuer

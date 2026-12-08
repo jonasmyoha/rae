@@ -164,12 +164,19 @@ func canvasLoadImage(
           longest: canvas.imageCapTarget
         )
         g2dDecodeFree(rgba: rgba)
-        ret canvasRegisterImageBytes(
+        let smallHandle: Int = canvasRegisterImageBytes(
           canvas: canvas
           bytes: small.bytes
           width: small.width
           height: small.height
         )
+        imageFromFile(
+          canvas: canvas
+          handle: smallHandle
+          path: path
+          source: imageFromPng
+        )
+        ret smallHandle
       }
       if let texture: TextureId = createTexture(
         resources: resources
@@ -191,6 +198,12 @@ func canvasLoadImage(
             texture: texture
             width: width
             height: height
+          )
+          imageFromFile(
+            canvas: canvas
+            handle: handle
+            path: path
+            source: imageFromPng
           )
           noteImageUpload(canvas: canvas, bytes: width * height * 4)
         } else {
@@ -249,6 +262,7 @@ func canvasRegisterImageRgba(
           width: width
           height: height
         )
+        imageKeepBytes(canvas: canvas, handle: handle, bytes: bytes)
         noteImageUpload(canvas: canvas, bytes: width * height * 4)
       } else {
         retireTexture(resources: resources, id: texture)
@@ -292,6 +306,7 @@ func canvasRegisterImageBytes(
           width: width
           height: height
         )
+        imageKeepBytes(canvas: canvas, handle: handle, bytes: bytes)
         noteImageUpload(canvas: canvas, bytes: width * height * 4)
       } else {
         retireTexture(resources: resources, id: texture)
@@ -299,6 +314,29 @@ func canvasRegisterImageBytes(
     }
   }
   ret handle
+}
+
+# Image `handle`'s pixels come from the file at `path` (read again on a new device)
+func imageFromFile(
+  canvas: mod Gpu2dCanvas
+  handle: view Int
+  path: view String
+  source: view Int
+) {
+  if let image: mod Gpu2dImage = canvas.images.modAt(index: handle - 1) {
+    image.source = source
+    image.path = path
+    image.kept = List.create(UInt8, cap: 1)
+  }
+}
+
+# Image `handle` was made in memory: its bytes are kept, to be written again on a new device
+func imageKeepBytes(canvas: mod Gpu2dCanvas, handle: view Int, bytes: view List(UInt8)) {
+  if let image: mod Gpu2dImage = canvas.images.modAt(index: handle - 1) {
+    image.source = imageFromKept
+    image.path = ""
+    image.kept = bytes
+  }
 }
 
 # Let go of an image: no draw finds it from here on, and its texture is freed when the GPU is done
