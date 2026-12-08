@@ -1,0 +1,38 @@
+# RendererRemake — the deferred renderer made again on a new device after a loss (gpu/GpuFault: an
+# app that called gpuAllowNewDevice goes on on a new device). At its first pass on the new device
+# the renderer's manager makes every resource again (gpu/GpuRemake: IDs kept), the meshes' kept
+# vertices and indices are written again (MeshStore), and the UI canvas is made again
+# (Gpu2dCanvasRemake). Targets, uniforms and instances are written each frame and need nothing.
+open gpu/GpuResources
+open gpu/GpuRemake
+open RendererDeferred
+open MeshStore
+open SkinStore
+open Gpu2dCanvasRemake
+open GbufferSmaa
+
+# At a pass's start: on a new device, everything made again (once per device)
+func rendererRemakeIfNeeded(renderer: mod DeferredRenderer) {
+  var needed: Bool = false
+  if let resources: view GpuResources = renderer.gpuResources {
+    needed = remakeNeeded(resources: resources)
+  }
+  if not needed {
+    ret
+  }
+  if let resources: mod GpuResources = renderer.gpuResources {
+    let count: GpuRemakeCount = remakeResources(resources: resources)
+    let meshes: Int = meshStoreWriteAgain(
+      store: renderer.passes.gbuffer.meshes
+      resources: resources
+    )
+    let skins: Int = meshStoreWriteAgain(
+      store: renderer.passes.gbuffer.skins.meshes
+      resources: resources
+    )
+    # What a pass made once and fills itself (no file or kept bytes), made again
+    smaaLookupsAgain(cache: renderer.passes.smaa)
+    log("[renderer] on the new device: {meshes} meshes and {skins} skinned meshes written again")
+  }
+  canvasRemakeIfNeeded(canvas: renderer.canvas)
+}

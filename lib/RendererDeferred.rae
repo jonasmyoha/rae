@@ -70,6 +70,7 @@ open RenderResolution
 open RendererPasses
 open ForwardMain
 open RendererForward
+open RendererRemake
 
 # ----- pass tags ------------------------------------------------------
 # Which pass of the deferred frame this is. An enum (not Int consts) so the
@@ -476,6 +477,7 @@ func renderDeferredPassWorld(
   light: view Light3d
   aspect: view Float
 ) pub {
+  rendererRemakeIfNeeded(renderer: renderer)
   if tag is RenderTag.forward {
     renderForwardPassWorld(
       renderer: renderer

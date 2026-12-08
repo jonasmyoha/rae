@@ -95,6 +95,14 @@ func gpuAllowNewDevice() {
   }
 }
 
+# Whether the app let a new device become the device after a loss (gpuAllowNewDevice): an owner
+# keeps on the CPU what it must write again on a new device only then
+func gpuNewDeviceAllowed() ret Bool {
+  unsafe {
+    ret nativeNewDeviceAllowed() is 1
+  }
+}
+
 # Which device this is: 1 the first, one more each time a new device became the device after a
 # loss (gpuAdoptNewDevice). An owner of GPU resources that made them on an earlier one makes them
 # again

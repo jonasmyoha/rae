@@ -192,10 +192,15 @@ resources, with every ID still valid; the owners write the contents again (check
 writes its pixels again: each image from its file (PNG, ASTC, KTX2) or from the
 bytes kept of an image made in memory, and each font atlas from its CPU pixels;
 cached drawings count as not drawn (check `gpu2dNewDevice`: the same frame
-before and after `RAE_GPU_TEST_HANG`). Not built yet: the renderer's
-targets and Scene3d's meshes and textures, and baked maps made again on a new
-generation; until then only an app that makes what it draws with each frame
-draws on after a loss.
+before and after `RAE_GPU_TEST_HANG`). The deferred renderer does it at its first
+pass on a new device (`RendererRemake`): its manager, its meshes' vertices and
+indices (kept by MeshStore only in an app that called `gpuAllowNewDevice`), the
+SMAA lookups, GPU timing's query sets and its UI canvas (check `gpu3dNewDevice`:
+lit meshes with a UI image and text, the same frame before and after a hang).
+Not built yet: the material images (SurfaceImages), the C-owned terrain and
+sprite arrays, and what other passes made once and fill themselves (the sky's
+and the cloud bake's maps, the canopy, impostors, grass, water); until then an
+app that uses them draws those wrong after a loss.
 
 ---
 

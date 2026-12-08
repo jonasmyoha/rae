@@ -77,6 +77,8 @@ type SmaaPassCache {
   sampler: SamplerId
   args: ArgWriter
   lookupsMade: Bool
+  # their contents written (false again on a new device after a loss: smaaLookupsAgain)
+  lookupsFilled: Bool = false
   areaTexture: TextureId
   areaView: TextureViewId
   searchTexture: TextureId
@@ -195,13 +197,23 @@ func smaaBind(
 # The two lookup tables, once: the area texture rendered by its generator
 # pass (recorded into the frame's post recording, ahead of the passes that
 # read it) and the search texture uploaded from Rae.
+#
+# On a new device after a loss (RendererRemake) the lookups are filled again: the textures the
+# manager made again there (the same IDs, which the passes' bind groups hold) hold nothing
+func smaaLookupsAgain(cache: mod SmaaPassCache) {
+  cache.lookupsFilled = false
+}
+
 func ensureSmaaLookups(
   cache: mod SmaaPassCache
   resources: mod GpuResources
   targets: mod DeferredTargets
 ) ret Bool {
-  if cache.lookupsMade {
+  if cache.lookupsMade and cache.lookupsFilled {
     ret true
+  }
+  if cache.lookupsMade {
+    ret fillSmaaLookups(cache: cache, resources: resources, targets: targets)
   }
   if not makeTarget(
     resources: resources
@@ -225,6 +237,22 @@ func ensureSmaaLookups(
   ) {
     ret false
   }
+  var entries: List(ResourceRef) = List.create(ResourceRef, cap: 1)
+  entries.add(value: bufferRef(id: cache.uniform))
+  cache.areaBind = smaaBind(resources: resources, pipeline: cache.areaPipeline, entries: entries)
+  if not bindGroupIsUsable(resources: resources, id: cache.areaBind) {
+    ret false
+  }
+  cache.lookupsMade = true
+  ret fillSmaaLookups(cache: cache, resources: resources, targets: targets)
+}
+
+# The search texture uploaded and the area texture drawn by its pass, into the lookups made
+func fillSmaaLookups(
+  cache: mod SmaaPassCache
+  resources: mod GpuResources
+  targets: mod DeferredTargets
+) ret Bool {
   let searchBytes: List(UInt8) = smaaSearchTextureRgba()
   if not writeTexture(
     resources: resources
@@ -232,12 +260,6 @@ func ensureSmaaLookups(
     bytes: searchBytes
     bytesPerRow: smaaSearchWidth * 4
   ) {
-    ret false
-  }
-  var entries: List(ResourceRef) = List.create(ResourceRef, cap: 1)
-  entries.add(value: bufferRef(id: cache.uniform))
-  cache.areaBind = smaaBind(resources: resources, pipeline: cache.areaPipeline, entries: entries)
-  if not bindGroupIsUsable(resources: resources, id: cache.areaBind) {
     ret false
   }
   unsafe {
@@ -250,7 +272,7 @@ func ensureSmaaLookups(
       target: textureViewHandle(resources: resources, id: cache.areaView)
     )
   }
-  cache.lookupsMade = true
+  cache.lookupsFilled = true
   ret true
 }
 

@@ -20,6 +20,7 @@ open webgpu/Context
 open webgpu/WebgpuEnums
 open webgpu/WebgpuTypes
 open Scene3d
+open gpu/GpuFault
 
 const meshVertexFloats: Int = 8
 
@@ -37,6 +38,11 @@ type MeshEntry {
 type MeshStore {
   entries: List(MeshEntry)  # index = MeshHandle.id - 1
   indexScratch: List(Int32)  # the u32 narrowing of one upload's indices
+  # Each mesh's vertices and indices as last written (same index as `entries`), kept only in an
+  # app that lets a new device become the device after a loss (gpu/GpuFault gpuNewDeviceAllowed),
+  # to write them again on it (meshStoreWriteAgain); empty lists otherwise
+  keptVerts: List(List(Float)) = {}
+  keptIndices: List(List(Int32)) = {}
 }
 
 func createMeshStore() ret MeshStore {
@@ -129,6 +135,19 @@ func meshStoreUploadStride(
         vertexFloats: vertexFloats
         indexCapacity: indices.length
       })
+      var keptVerts: List(Float) = {}
+      var keptIndices: List(Int32) = {}
+      if gpuNewDeviceAllowed() {
+        keepFloatsAt(
+          into: keptVerts
+          at: 0
+          from: verts
+          count: vertCount * vertexFloats
+        )
+        keptIndices = store.indexScratch
+      }
+      store.keptVerts.add(value: keptVerts)
+      store.keptIndices.add(value: keptIndices)
       ret meshHandle(id: store.entries.length, generation: 0)
     }
     retireBuffer(resources: resources, id: vbuf)
@@ -140,7 +159,7 @@ func meshStoreUploadStride(
 # buffer and vertex count stay). A larger write than the mesh was created
 # with is clamped to the created size rather than overflowing.
 func meshStoreUpdateVerts(
-  store: view MeshStore
+  store: mod MeshStore
   resources: view GpuResources
   mesh: view MeshHandle
   verts: view List(Float)
@@ -162,6 +181,13 @@ func meshStoreUpdateVerts(
         size: count * meshVertexFloats * 4
       )
     }
+    keepVerts(
+      store: store
+      mesh: mesh.id
+      at: 0
+      verts: verts
+      count: count * meshVertexFloats
+    )
   }
 }
 
@@ -195,6 +221,13 @@ func meshStoreUpdateIndices(
       if let stored: mod MeshEntry = store.entries.modAt(index: mesh.id - 1) {
         stored.indexCount = indices.length
       }
+      if let kept: mod List(Int32) = store.keptIndices.modAt(index: mesh.id - 1) {
+        if kept.length > 0 {
+          loop var i: Int = 0, i < indices.length, ++i {
+            kept.set(index: i, value: store.indexScratch.copyAtFallback(index: i, fallback: 0))
+          }
+        }
+      }
     }
     ret wrote
   }
@@ -205,7 +238,7 @@ func meshStoreUpdateIndices(
 # on (pooled geometry sharing one mesh: each pool slot owns a range of its
 # vertices). A write past the mesh's end is clamped to it.
 func meshStoreUpdateVertsRange(
-  store: view MeshStore
+  store: mod MeshStore
   resources: view GpuResources
   mesh: view MeshHandle
   firstVertex: copy Int
@@ -232,6 +265,13 @@ func meshStoreUpdateVertsRange(
         size: count * meshVertexFloats * 4
       )
     }
+    keepVerts(
+      store: store
+      mesh: mesh.id
+      at: firstVertex * meshVertexFloats
+      verts: verts
+      count: count * meshVertexFloats
+    )
   }
 }
 
@@ -333,4 +373,78 @@ func meshStoreShutdown(store: mod MeshStore, resources: mod GpuResources) {
 # `shutdown()` — reaches the manager's unambiguously).
 func meshStoreDropManager(resources: mod GpuResources) {
   shutdownManager(resources: resources)
+}
+
+# `count` of `from` into `into` from `at` on (`into` grown to hold them)
+func keepFloatsAt(
+  into: mod List(Float)
+  at: view Int
+  from: view List(Float)
+  count: view Int
+) {
+  loop var i: Int = 0, i < count, ++i {
+    let value: Float = from.copyAtFallback(index: i, fallback: 0.0)
+    if at + i < into.length {
+      into.set(index: at + i, value: value)
+    } else {
+      into.add(value: value)
+    }
+  }
+}
+
+# A vertex write kept as well, where the mesh's data is kept
+func keepVerts(
+  store: mod MeshStore
+  mesh: view Int
+  at: view Int
+  verts: view List(Float)
+  count: view Int
+) {
+  if let kept: mod List(Float) = store.keptVerts.modAt(index: mesh - 1) {
+    if kept.length > 0 {
+      keepFloatsAt(
+        into: kept
+        at: at
+        from: verts
+        count: count
+      )
+    }
+  }
+}
+
+# Every mesh's kept vertices and indices written again into its buffers (made again on a new
+# device: gpu/GpuRemake); how many meshes
+func meshStoreWriteAgain(store: view MeshStore, resources: view GpuResources) ret Int {
+  var written: Int = 0
+  loop var i: Int = 0, i < store.entries.length, ++i {
+    if let entry: view MeshEntry = store.entries.viewAt(index: i) {
+      if let verts: view List(Float) = store.keptVerts.viewAt(index: i) {
+        if let indices: view List(Int32) = store.keptIndices.viewAt(index: i) {
+          if verts.length > 0 and indices.length > 0 and isValidBuffer(
+            resources: resources
+            id: entry.vbuf
+          ) {
+            unsafe {
+              let wroteVerts: Bool = writeBufferFromPtr(
+                resources: resources
+                id: entry.vbuf
+                data: verts.data
+                size: verts.length * 4
+              )
+              let wroteIndices: Bool = writeBufferFromPtr(
+                resources: resources
+                id: entry.ibuf
+                data: indices.data
+                size: indices.length * 4
+              )
+              if wroteVerts and wroteIndices {
+                written = written + 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  ret written
 }

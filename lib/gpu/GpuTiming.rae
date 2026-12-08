@@ -23,6 +23,7 @@ open webgpu/WebgpuEnums
 open webgpu/WebgpuTypes
 open gpu/GpuResources
 open gpu/GpuLifetime
+open gpu/GpuFault
 import Profile
 
 # Owns the raw timestamp query set (released by drop); the resolve and readback
@@ -63,6 +64,9 @@ type GpuTiming {
   sampleBeginCpuNs: Int = 0
   lastBeginCpuNs: Int = 0
   lastSeenCpuNs: Int = 0
+  # The device its query set was made on (gpu/GpuFault gpuDeviceGeneration): a new device after a
+  # loss gets a new query set (timingFollowDevice)
+  deviceGeneration: Int = gpuDeviceGeneration()
 }
 
 # 8 bytes per timestamp, 2 timestamps per pass.
@@ -166,6 +170,30 @@ func createGpuTiming(resources: mod GpuResources, maxPasses: view Int) ret GpuTi
   ret unavailableTiming(resources: resources)
 }
 
+# On a new device after a loss (the manager's buffers made again by gpu/GpuRemake): the query set
+# made again on it; a sample read on the old device is dropped
+func timingFollowDevice(timing: mod GpuTiming) {
+  if not timing.available or timing.deviceGeneration is gpuDeviceGeneration() {
+    ret
+  }
+  timing.deviceGeneration = gpuDeviceGeneration()
+  timing.sampling = false
+  timing.passCount = 0
+  unsafe {
+    if timing.querySet is not webgpuNull() {
+      wgpuQuerySetRelease(querySet: timing.querySet)
+    }
+    let descriptor: WGPUQuerySetDescriptor = {
+      type_: WGPUQueryType_Timestamp
+      count: (timing.maxPasses * 2) as UInt32
+    }
+    timing.querySet = wgpuDeviceCreateQuerySet(device: webgpuDevice(), descriptor: descriptor)
+    if timing.querySet is webgpuNull() {
+      timing.available = false
+    }
+  }
+}
+
 func drop(this: mod GpuTiming) {
   unsafe {
     if this.querySet is not webgpuNull() {
@@ -181,6 +209,7 @@ func timingAvailable(timing: view GpuTiming) ret Bool {
 
 # Resets the per-frame pass list. Call once before recording a frame's passes.
 func beginTimingFrame(timing: mod GpuTiming) {
+  timingFollowDevice(timing: timing)
   timing.passCount = 0
   timing.passNames.clear()
   timing.frameBeginCpuNs = nowNs()
@@ -198,8 +227,9 @@ func timedPassNamed(timing: mod GpuTiming, name: view String) ret opt Int {
   if timing.available is false {
     ret none
   }
+  timingFollowDevice(timing: timing)
   let index: Int = timing.passCount
-  if index >= timing.maxPasses {
+  if index >= timing.maxPasses or not timing.available {
     ret none
   }
   unsafe {

@@ -1,0 +1,237 @@
+# Hardware check: the deferred renderer draws the same frame on a new device after a loss. A scene
+# of lit spheres on a plane, with a UI overlay of a box, an image made in memory and a line of
+# text, is drawn every frame; the presented frame is saved at frame 12 (before.bmp) and at the last
+# frame (after.bmp). At frame 20 the GPU's work never ends (RAE_GPU_TEST_HANG): the device is lost,
+# a new one becomes the device (the app allows it), and the renderer and its canvas make their
+# resources again and write their contents again. The two saved frames are the same (each byte
+# within 3, the frame's own few bytes of dither and noise aside). The check sets
+# RAE_GPU_WAIT_SECONDS,
+# RAE_GPU_TEST_HANG, RAE_HEADLESS_FRAMES and RAE_GPU2D_SCREENSHOT
+# itself. Exit code 0 = passed.
+import Gpu2d
+import Gpu2dText
+import SdfText
+import Sys
+import Vec3
+open Gbuffer
+open Math3d
+open Mesh3d
+open RendererDeferred
+open Rendergraph
+open Scene3d
+open ecs/Entity
+open gpu/GpuFault
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+
+const frames: Int = 60
+
+const beforeFrame: Int = 12
+
+func uploadMeshData(renderer: mod DeferredRenderer, meshData: view MeshData) ret MeshHandle {
+  ret uploadMesh(
+    renderer: renderer
+    verts: meshData.verts
+    vertCount: meshData.vertCount
+    indices: meshData.indices
+  )
+}
+
+func material(
+  red: view Float
+  green: view Float
+  blue: view Float
+  roughness: view Float
+) ret Material3d {
+  ret Material3d {
+    baseColor: Vec3.create(x: red, y: green, z: blue)
+    metallic: 0.1
+    roughness: roughness
+    emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    toon: false
+  }
+}
+
+func buildScene(sphere: view MeshHandle, ground: view MeshHandle) ret World3d {
+  var world: World3d = create()
+  let noRotation: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  let oneScale: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  loop var i: Int = 0, i < 3, ++i {
+    let unusedBall: EntityId = world3dAddMeshInstance(
+      world: world
+      mesh: sphere
+      material: material(
+        red: 0.9
+        green: 0.3 + i.toFloat() * 0.25
+        blue: 0.2
+        roughness: 0.3
+      )
+      position: Vec3.create(x: (i.toFloat() - 1.0) * 2.6, y: 0.0, z: 1.0)
+      rotation: noRotation
+      scale: oneScale
+    )
+  }
+  let unusedGround: EntityId = world3dAddMeshInstance(
+    world: world
+    mesh: ground
+    material: material(
+      red: 0.3
+      green: 0.35
+      blue: 0.4
+      roughness: 0.85
+    )
+    position: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    rotation: noRotation
+    scale: oneScale
+  )
+  ret world
+}
+
+func drawOverlay(canvas: mod Gpu2dCanvas, font: view SdfFont) {
+  Gpu2d.drawRect(
+    canvas: canvas
+    x: 20.0
+    y: 20.0
+    w: 300.0
+    h: 120.0
+    color: 0xC0203040
+  )
+  Gpu2d.drawImageKey(
+    canvas: canvas
+    key: "made"
+    x: 30.0
+    y: 30.0
+    w: 100.0
+    h: 100.0
+    radius: 10.0
+    tint: 0xFFFFFFFF
+  )
+  let pen: Float = Gpu2dText.drawText(
+    canvas: canvas
+    font: font
+    text: "Same frame"
+    x: 145.0
+    y: 92.0
+    sizePx: 30.0
+    color: 0xFFFFFFFF
+  )
+}
+
+# The two saved frames' bytes that differ by more than 3, or -1 when one is missing
+func framesDiffer(beforePath: view String, afterPath: view String) ret Int {
+  let before: List(Int) = Sys.readFileBytes(path: beforePath)
+  let after: List(Int) = Sys.readFileBytes(path: afterPath)
+  log("saved frames: {before.length} bytes before the hang, {after.length} after")
+  if before.length < 1000 or before.length is not after.length {
+    ret -1
+  }
+  var differ: Int = 0
+  loop var i: Int = 0, i < before.length, ++i {
+    let difference: Int = before.copyAtFallback(index: i, fallback: 0) - after.copyAtFallback(
+      index: i
+      fallback: 0
+    )
+    if difference > 3 or difference < -3 {
+      differ = differ + 1
+    }
+  }
+  ret differ
+}
+
+func main() ret Int {
+  let folder: String = Sys.getEnv(name: "RAE_CHECK_OUT").trim()
+  var beforePath: String = "/tmp/gpu3dNewDevice-before.bmp"
+  var afterPath: String = "/tmp/gpu3dNewDevice-after.bmp"
+  if folder.length() > 0 {
+    beforePath = "{folder}/before.bmp"
+    afterPath = "{folder}/after.bmp"
+  }
+  Sys.setEnv(name: "RAE_GPU_WAIT_SECONDS", value: "1")
+  Sys.setEnv(name: "RAE_GPU_TEST_HANG", value: "20")
+  Sys.setEnv(name: "RAE_HEADLESS_FRAMES", value: "{frames}")
+  Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: beforePath)
+  gpuAllowNewDevice()
+  Gpu2d.initWindow(width: 640, height: 400, title: "The renderer on a new device")
+  var renderer: DeferredRenderer = createDeferredRenderer(withUi: true)
+  setTaaEnabled(renderer: renderer, on: false)
+  let sphere: MeshHandle = uploadMeshData(
+    renderer: renderer
+    meshData: makeSphere(rings: 24, segments: 32)
+  )
+  let ground: MeshHandle = uploadMeshData(renderer: renderer, meshData: makePlane(size: 30.0))
+  var world: World3d = buildScene(sphere: sphere, ground: ground)
+  var camera: Camera3d = defaultCamera3d()
+  camera.position = Vec3.create(x: 0.0, y: 0.0 - 9.0, z: 5.0)
+  camera.target = Vec3.create(x: 0.0, y: 0.0, z: 0.8)
+  let light: Light3d = defaultLight3d()
+  let font: SdfFont = SdfText.loadSdfFontJson(
+    jsonPath: Sys.stdlibPath(path: "lib/assets/walker/Roboto-Regular.mtsdf.json")
+  )
+  var bytes: List(UInt8) = List.create(UInt8, cap: 32 * 32 * 4)
+  loop var y: Int = 0, y < 32, ++y {
+    loop var x: Int = 0, x < 32, ++x {
+      bytes.add(value: (x * 8) as UInt8)
+      bytes.add(value: (y * 8) as UInt8)
+      bytes.add(value: 200)
+      bytes.add(value: 255)
+    }
+  }
+  let made: Int = canvasRegisterImageBytes(
+    canvas: renderer.canvas
+    bytes: bytes
+    width: 32
+    height: 32
+  )
+  canvasRegisterImageKey(canvas: renderer.canvas, key: "made", handle: made)
+  if compileDeferred(renderer: renderer) is not 0 {
+    log("FAIL: the deferred graph is invalid")
+    ret 1
+  }
+  var frame: Int = 0
+  loop not Gpu2d.pollClose() {
+    if frame is beforeFrame + 1 {
+      Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: afterPath)
+    }
+    if frame > beforeFrame and frame < frames - 3 {
+      # only the frames kept are saved (a save waits for the GPU)
+      Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: "")
+    } else if frame >= frames - 3 {
+      Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: afterPath)
+    }
+    let aspect: Float = Gpu2d.windowWidth().toFloat() / Gpu2d.windowHeight().toFloat()
+    if Gpu2d.renderGate() {
+      loop var passIndex: Int = 0, passIndex < deferredOrderLength(renderer: renderer), ++passIndex {
+        let tag: Int = deferredTagAt(renderer: renderer, i: passIndex)
+        if tag is RenderTag.uiOverlay {
+          Gpu2d.beginFrameLoad(canvas: renderer.canvas)
+          drawOverlay(canvas: renderer.canvas, font: font)
+        } else {
+          renderDeferredPassWorld(
+            renderer: renderer
+            tag: tag
+            world: world
+            camera: camera
+            light: light
+            aspect: aspect
+          )
+        }
+      }
+      world3dPrevTransformSystem(world: world)
+    }
+    frame = frame + 1
+  }
+  let generation: Int = gpuDeviceGeneration()
+  shutdownDeferredRenderer(renderer: renderer)
+  Gbuffer.shutdownAll()
+  Gpu2d.closeWindow()
+  let differ: Int = framesDiffer(beforePath: beforePath, afterPath: afterPath)
+  log(
+    "{frame} frames, device generation {generation}; {differ} bytes of the saved frames differ by more than 3"
+  )
+  if generation is not 2 or differ is not 0 {
+    log("FAIL: the frame after the loss is not the frame before it")
+    ret 1
+  }
+  log("SAME FRAME: the renderer drew it again on a new device after a loss")
+  ret 0
+}
