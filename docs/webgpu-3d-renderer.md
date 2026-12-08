@@ -195,9 +195,11 @@ cached drawings count as not drawn (check `gpu2dNewDevice`: the same frame
 before and after `RAE_GPU_TEST_HANG`). The deferred renderer does it at its first
 pass on a new device (`RendererRemake`): its manager, its meshes' vertices and
 indices (kept by MeshStore only in an app that called `gpuAllowNewDevice`), the
-SMAA lookups, GPU timing's query sets and its UI canvas (check `gpu3dNewDevice`:
-lit meshes with a UI image and text, the same frame before and after a hang).
-Not built yet: the material images (SurfaceImages), the C-owned terrain and
+SMAA lookups, its material images (SurfaceImages: PNG layers from their files,
+pictures made in memory and tiles from bytes kept in such an app), GPU timing's
+query sets and its UI canvas (check `gpu3dNewDevice`: lit meshes textured three
+ways with a UI image and text, the same frame before and after a hang). Not
+built yet: the C-owned terrain and
 sprite arrays, and what other passes made once and fill themselves (the sky's
 and the cloud bake's maps, the canopy, impostors, grass, water); until then an
 app that uses them draws those wrong after a loss.

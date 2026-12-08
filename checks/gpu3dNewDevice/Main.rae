@@ -1,13 +1,13 @@
 # Hardware check: the deferred renderer draws the same frame on a new device after a loss. A scene
-# of lit spheres on a plane, with a UI overlay of a box, an image made in memory and a line of
+# of lit spheres on a plane, textured with a material image from a PNG file, one made in memory and
+# a tile of a shared layer (SurfaceImages), with a UI overlay of a box, an image made in memory and
+# a line of
 # text, is drawn every frame; the presented frame is saved at frame 12 (before.bmp) and at the last
 # frame (after.bmp). At frame 20 the GPU's work never ends (RAE_GPU_TEST_HANG): the device is lost,
 # a new one becomes the device (the app allows it), and the renderer and its canvas make their
 # resources again and write their contents again. The two saved frames are the same (each byte
-# within 3, the frame's own few bytes of dither and noise aside). The check sets
-# RAE_GPU_WAIT_SECONDS,
-# RAE_GPU_TEST_HANG, RAE_HEADLESS_FRAMES and RAE_GPU2D_SCREENSHOT
-# itself. Exit code 0 = passed.
+# within 3). The check sets RAE_GPU_WAIT_SECONDS, RAE_GPU_TEST_HANG, RAE_HEADLESS_FRAMES and
+# RAE_GPU2D_SCREENSHOT itself. Exit code 0 = passed.
 import Gpu2d
 import Gpu2dText
 import SdfText
@@ -23,6 +23,8 @@ open ecs/Entity
 open gpu/GpuFault
 open Gpu2dCanvas
 open Gpu2dCanvasImage
+open RendererImages
+open SurfaceImages
 
 const frames: Int = 60
 
@@ -52,20 +54,73 @@ func material(
   }
 }
 
-func buildScene(sphere: view MeshHandle, ground: view MeshHandle) ret World3d {
+# The spheres' material images: a PNG file, a picture made in memory and a tile; their layers and
+# the tile's place
+type SceneImages {
+  fileLayer: Int
+  madeLayer: Int
+  tile: SurfaceImageTile
+}
+
+func gradient(side: view Int, red: view Float) ret List(Float) {
+  var pixels: List(Float) = List.create(Float, cap: side * side * 4)
+  loop var y: Int = 0, y < side, ++y {
+    loop var x: Int = 0, x < side, ++x {
+      pixels.add(value: red)
+      pixels.add(value: x.toFloat() / side.toFloat())
+      pixels.add(value: y.toFloat() / side.toFloat())
+      pixels.add(value: 1.0)
+    }
+  }
+  ret pixels
+}
+
+func sceneImages(renderer: mod DeferredRenderer) ret SceneImages {
+  let images: SceneImages = {
+    fileLayer: rendererQueueSurfaceImage(renderer: renderer, path: "lib/assets/trees/birchBark.png")
+    madeLayer: rendererQueueSurfaceImagePixels(
+      renderer: renderer
+      name: "gradient"
+      pixels: gradient(side: 512, red: 0.8)
+    )
+    tile: rendererQueueSurfaceImageTile(
+      renderer: renderer
+      name: "tile"
+      pixels: gradient(side: 256, red: 0.1)
+      side: 256
+    )
+  }
+  rendererFlushSurfaceImages(renderer: renderer)
+  ret images
+}
+
+func buildScene(
+  sphere: view MeshHandle
+  ground: view MeshHandle
+  images: view SceneImages
+) ret World3d {
   var world: World3d = create()
   let noRotation: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
   let oneScale: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
   loop var i: Int = 0, i < 3, ++i {
+    var ballMaterial: Material3d = material(
+      red: 0.9
+      green: 0.3 + i.toFloat() * 0.25
+      blue: 0.2
+      roughness: 0.3
+    )
+    if i is 0 {
+      ballMaterial.colorTextureLayer = images.fileLayer
+    } else if i is 1 {
+      ballMaterial.colorTextureLayer = images.madeLayer
+    } else {
+      ballMaterial.colorTextureLayer = images.tile.layer
+      ballMaterial.colorTextureTile = images.tile.tile
+    }
     let unusedBall: EntityId = world3dAddMeshInstance(
       world: world
       mesh: sphere
-      material: material(
-        red: 0.9
-        green: 0.3 + i.toFloat() * 0.25
-        blue: 0.2
-        roughness: 0.3
-      )
+      material: ballMaterial
       position: Vec3.create(x: (i.toFloat() - 1.0) * 2.6, y: 0.0, z: 1.0)
       rotation: noRotation
       scale: oneScale
@@ -159,7 +214,12 @@ func main() ret Int {
     meshData: makeSphere(rings: 24, segments: 32)
   )
   let ground: MeshHandle = uploadMeshData(renderer: renderer, meshData: makePlane(size: 30.0))
-  var world: World3d = buildScene(sphere: sphere, ground: ground)
+  let images: SceneImages = sceneImages(renderer: renderer)
+  if images.fileLayer < 0 or images.madeLayer < 0 or images.tile.layer < 0 {
+    log("FAIL: the material images were not made")
+    ret 1
+  }
+  var world: World3d = buildScene(sphere: sphere, ground: ground, images: images)
   var camera: Camera3d = defaultCamera3d()
   camera.position = Vec3.create(x: 0.0, y: 0.0 - 9.0, z: 5.0)
   camera.target = Vec3.create(x: 0.0, y: 0.0, z: 0.8)

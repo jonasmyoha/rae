@@ -10,6 +10,7 @@ open gpu/GpuIds
 open gpu/GpuRender
 open webgpu/Webgpu
 open webgpu/Context
+open gpu/GpuFault
 
 # The most material images one renderer's array holds. The array is made
 # with exactly as many layers as pictures are loaded, so the cap costs
@@ -96,6 +97,12 @@ type SurfaceImages {
   pendingTiles: List(SurfacePendingTile) = List.create(SurfacePendingTile, cap: 0)
   tileNames: List(String) = List.create(String, cap: 0)
   tiles: List(SurfaceImageTile) = List.create(SurfaceImageTile, cap: 0)
+  # In an app that lets a new device become the device after a loss (gpu/GpuFault
+  # gpuNewDeviceAllowed), what is only on the GPU is kept too, to write it again there
+  # (surfaceImagesAgain): the made pictures' bytes stay in madePixels, the tiles written stay
+  # here, and the layers of an array of pixels (setSurfaceImagePixels) are kept as bytes
+  keptTiles: List(SurfacePendingTile) = List.create(SurfacePendingTile, cap: 0)
+  keptLayers: List(List(UInt8)) = List.create(List(UInt8), cap: 0)
 }
 
 # How many tiles of side `side` go along a side of a `layerSide` layer: 2 or 4; 0 for any other
@@ -387,6 +394,9 @@ func surfacePathIndex(paths: view List(String), path: view String) ret Int {
 # Let go of the kept bytes of every made picture the array now holds
 # (madePixels): a rebuild copies them from it (surfaceCopyLayers)
 func surfaceReleaseMadePixels(images: mod SurfaceImages) {
+  if gpuNewDeviceAllowed() {
+    ret
+  }
   loop var made: Int = 0, made < images.madeNames.length, ++made {
     if surfacePathIndex(paths: images.builtPaths, path: images.madeNames.copyAtDefault(index: made)) >= 0 {
       if let bytes: mod List(UInt8) = images.madePixels.modAt(index: made) {
@@ -434,13 +444,20 @@ func setSurfaceImagePixels(
     log("surface images support at most {surfaceImageMaxLayers} layers per renderer")
     ret false
   }
-  ret uploadSurfaceImages(
+  let made: Bool = uploadSurfaceImages(
     images: images
     resources: resources
     paths: List.create(String, cap: 0)
     layers: layers
     size: size
   )
+  images.keptLayers = List.create(List(UInt8), cap: 0)
+  if made and gpuNewDeviceAllowed() {
+    loop let layer: view List(Float) in layers {
+      images.keptLayers.add(value: surfaceBytesOf(pixels: layer))
+    }
+  }
+  ret made
 }
 
 # The texture array, its mip levels, view and sampler: of `paths` when it has
@@ -727,8 +744,75 @@ func surfaceWriteTiles(images: mod SurfaceImages, resources: mod GpuResources) {
         tileLayer.written = tileLayer.written + 1
       }
     }
+    if gpuNewDeviceAllowed() {
+      images.keptTiles.add(value: pending)
+    }
   }
   images.pendingTiles = waiting
+}
+
+# On a new device after a loss (the array made again there, empty, by gpu/GpuRemake): every layer
+# and every mip level written again, from its file, its made picture's bytes or the kept layers,
+# and the tiles written into them again; false when a layer's pixels are gone (an app that did
+# not call gpuAllowNewDevice before making them)
+func surfaceImagesAgain(images: mod SurfaceImages, resources: mod GpuResources) ret Bool {
+  if not isValidTexture(resources: resources, id: images.texture) {
+    ret true
+  }
+  let size: Int = images.builtSize
+  var count: Int = images.builtPaths.length
+  if count is 0 {
+    count = Math.max(a: images.keptLayers.length, b: 1)
+  }
+  var whole: Bool = true
+  loop var layer: Int = 0, layer < count, ++layer {
+    var pixels: List(Float) = { 1.0, 1.0, 1.0, 1.0 }
+    if images.builtPaths.length > 0 {
+      let path: String = images.builtPaths.copyAtDefault(index: layer)
+      if path.startsWith(prefix: surfaceTilePrefix) {
+        pixels = List.create(Float, cap: size * size * 4)
+        loop var value: Int = 0, value < size * size * 4, ++value {
+          pixels.add(value: 1.0)
+        }
+      } else {
+        pixels = surfaceLayerPixels(
+          images: images
+          paths: images.builtPaths
+          layers: List.create(List(Float), cap: 0)
+          layer: layer
+          size: size
+        )
+      }
+    } else if let bytes: view List(UInt8) = images.keptLayers.viewAt(index: layer) {
+      pixels = surfacePixelsOf(bytes: bytes)
+    }
+    if pixels.length is not size * size * 4 {
+      whole = false
+      continue
+    }
+    var side: Int = size
+    loop var level: Int = 0, level < images.builtLevels, ++level {
+      uploadSurfaceLevel(
+        images: images
+        resources: resources
+        pixels: pixels
+        size: side
+        layer: layer
+        level: level
+      )
+      if side > 1 {
+        pixels = surfaceDownsample(pixels: pixels, side: side)
+        side = side / 2
+      }
+    }
+  }
+  # The tiles written before, written again (and kept again)
+  let waiting: List(SurfacePendingTile) = images.pendingTiles
+  images.pendingTiles = images.keptTiles
+  images.keptTiles = List.create(SurfacePendingTile, cap: 0)
+  surfaceWriteTiles(images: images, resources: resources)
+  images.pendingTiles = waiting
+  ret whole
 }
 
 func surfaceImageEntries(
