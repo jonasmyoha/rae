@@ -4,8 +4,11 @@
 # texture's new object and the descriptor kept when it was made; each live sampler from its kept
 # descriptor. Every ID stays valid (same slot, same generation): an owner keeps its IDs and only
 # writes the contents again (a buffer's bytes, a texture's pixels), which the old device took with
-# it. Work in flight on the old device counts as done (as at shutdown). Pipelines, bind groups and
-# readbacks are not made here: their owners make them again (remakeLeft counts them).
+# it. Work in flight on the old device counts as done (as at shutdown). Each live pipeline is made
+# again from what was kept of it (gpu/GpuPipelineSpec: its shader's text, entries, constants and
+# spec), and each bind group from its kept entries, now over the new resources. Readbacks, and
+# anything over an adopted external (made and owned outside the manager), are left to their owners
+# (`left` counts them).
 open webgpu/Context
 open webgpu/Webgpu
 open webgpu/WebgpuEnums
@@ -14,6 +17,9 @@ open gpu/SlotTable
 open gpu/GpuResources
 open gpu/GpuLifetime
 open gpu/GpuFault
+open gpu/GpuPipelineSpec
+open gpu/GpuRender
+open gpu/GpuRenderDepth
 
 # What one remake did
 type GpuRemakeCount {
@@ -21,10 +27,12 @@ type GpuRemakeCount {
   textures: Int = 0
   views: Int = 0
   samplers: Int = 0
+  pipelines: Int = 0
+  bindGroups: Int = 0
   # Live slots that could not be made again (a view of no texture of this manager, a native create
   # that failed): their IDs point at nothing usable
   failed: Int = 0
-  # Live pipelines, bind groups and readbacks, for their owners to make again
+  # Live readbacks, and bind groups over an adopted external, for their owners to make again
   left: Int = 0
 }
 
@@ -65,15 +73,6 @@ func remakeResources(resources: mod GpuResources) ret GpuRemakeCount {
         count.failed = count.failed + 1
       }
     }
-    if liveAt(table: resources.pipelines, slot: slot) {
-      count.left = count.left + 1
-    }
-    if liveAt(table: resources.renderPipelines, slot: slot) {
-      count.left = count.left + 1
-    }
-    if liveAt(table: resources.bindGroups, slot: slot) {
-      count.left = count.left + 1
-    }
     if liveAt(table: resources.readbacks, slot: slot) {
       count.left = count.left + 1
     }
@@ -88,9 +87,30 @@ func remakeResources(resources: mod GpuResources) ret GpuRemakeCount {
       }
     }
   }
+  # Pipelines, then the bind groups over them and the new resources
+  loop var slot: Int = 0, slot < resources.capacity, ++slot {
+    if liveAt(table: resources.pipelines, slot: slot) {
+      tally(count: count, made: remakeComputePipeline(resources: resources, slot: slot))
+    }
+    if liveAt(table: resources.renderPipelines, slot: slot) {
+      tally(count: count, made: remakeRenderPipeline(resources: resources, slot: slot))
+    }
+  }
+  loop var slot: Int = 0, slot < resources.capacity, ++slot {
+    if liveAt(table: resources.bindGroups, slot: slot) {
+      let made: Int = remakeBindGroup(resources: resources, slot: slot)
+      if made is 1 {
+        count.bindGroups = count.bindGroups + 1
+      } else if made is 0 {
+        count.failed = count.failed + 1
+      } else {
+        count.left = count.left + 1
+      }
+    }
+  }
   resources.deviceGeneration = gpuDeviceGeneration()
   log(
-    "[gpu] made again on device {resources.deviceGeneration}: {count.buffers} buffers, {count.textures} textures, {count.views} views, {count.samplers} samplers; {count.failed} failed, {count.left} left to their owners"
+    "[gpu] made again on device {resources.deviceGeneration}: {count.buffers} buffers, {count.textures} textures, {count.views} views, {count.samplers} samplers, {count.pipelines} pipelines, {count.bindGroups} bind groups; {count.failed} failed, {count.left} left to their owners"
   )
   ret count
 }
@@ -205,4 +225,178 @@ func remakeSampler(resources: mod GpuResources, slot: view Int) ret Bool {
     ret true
   }
   ret false
+}
+
+func tally(count: mod GpuRemakeCount, made: view Bool) {
+  if made {
+    count.pipelines = count.pipelines + 1
+  } else {
+    count.failed = count.failed + 1
+  }
+}
+
+# A new pipeline is made by the create that made the old one, into a free slot; its native object
+# then trades places with the old one, and that slot is retired (releasing the old object): the
+# kept slot, its generation and its pins stay
+func tradeHandles(table: mod SlotTable, slot: view Int, other: view Int) {
+  unsafe {
+    let old: Ptr = slotHandle(table: table, slot: slot)
+    let new: Ptr = slotHandle(table: table, slot: other)
+    rae_ext_rae_buf_set(
+      V: Ptr
+      buf: table.handles.data
+      index: slot
+      value: new
+    )
+    rae_ext_rae_buf_set(
+      V: Ptr
+      buf: table.handles.data
+      index: other
+      value: old
+    )
+  }
+}
+
+func remakeComputePipeline(resources: mod GpuResources, slot: view Int) ret Bool {
+  if let kept: KeptPipeline = resources.computeKept.copyAt(index: slot) {
+    if kept.kind is not keptCompute {
+      ret false
+    }
+    if let made: PipelineId = createComputePipelineSource(
+      resources: resources
+      wgsl: kept.wgsl
+      entryPoint: kept.firstEntry
+      constants: kept.constants
+    ) {
+      tradeHandles(table: resources.pipelines, slot: slot, other: made.slot)
+      resources.computeKept.set(index: slot, value: kept)
+      let unusedRetired: Bool = retirePipeline(resources: resources, id: made)
+      ret true
+    }
+  }
+  ret false
+}
+
+func remakeRenderPipeline(resources: mod GpuResources, slot: view Int) ret Bool {
+  if let kept: KeptPipeline = resources.renderKept.copyAt(index: slot) {
+    var made: opt RenderPipelineId = none
+    if kept.kind is keptRender {
+      made = createRenderPipelineSource(
+        resources: resources
+        wgsl: kept.wgsl
+        vertexEntry: kept.firstEntry
+        fragmentEntry: kept.secondEntry
+        spec: kept.render
+        constants: kept.constants
+      )
+    } else if kept.kind is keptDepth {
+      made = createDepthPipelineSource(
+        resources: resources
+        wgsl: kept.wgsl
+        vertexEntry: kept.firstEntry
+        spec: kept.depth
+      )
+    }
+    if let pipeline: view RenderPipelineId = made {
+      tradeHandles(table: resources.renderPipelines, slot: slot, other: pipeline.slot)
+      resources.renderKept.set(index: slot, value: kept)
+      let unusedRetired: Bool = retireRenderPipeline(resources: resources, id: pipeline)
+      ret true
+    }
+  }
+  ret false
+}
+
+# 1 made again, 0 failed, -1 left to its owner (it is over an adopted external)
+func remakeBindGroup(resources: mod GpuResources, slot: view Int) ret Int {
+  let start: Int = intAt(list: resources.bindGroups.depStart, index: slot)
+  let depCount: Int = intAt(list: resources.bindGroups.depCount, index: slot)
+  if depCount < 1 {
+    ret 0
+  }
+  if let kept: KeptBindGroup = resources.bindGroupKept.copyAt(index: slot) {
+    var entries: List(WGPUBindGroupEntry) = List.create(
+      WGPUBindGroupEntry
+      cap: kept.entries.length
+    )
+    var entry: Int = 0
+    loop var dep: Int = start + 1, dep < start + depCount, ++dep {
+      let kind: Int = intAt(list: resources.depKinds, index: dep)
+      let depSlot: Int = intAt(list: resources.depSlots, index: dep)
+      if kind is kindExternal {
+        ret -1
+      }
+      if kind is not kindTexture {
+        if let old: WGPUBindGroupEntry = kept.entries.copyAt(index: entry) {
+          unsafe {
+            if kind is kindBuffer {
+              entries.add(
+                value: {
+                  binding: old.binding
+                  buffer: slotHandle(table: resources.buffers, slot: depSlot)
+                  offset: old.offset
+                  size: old.size
+                }
+              )
+            } else if kind is kindTextureView {
+              entries.add(
+                value: {
+                  binding: old.binding
+                  textureView: slotHandle(table: resources.textureViews, slot: depSlot)
+                }
+              )
+            } else if kind is kindSampler {
+              entries.add(
+                value: {
+                  binding: old.binding
+                  sampler: slotHandle(table: resources.samplers, slot: depSlot)
+                }
+              )
+            }
+          }
+        }
+        entry = entry + 1
+      }
+    }
+    if entries.length is not kept.entries.length {
+      ret 0
+    }
+    let layoutKind: Int = intAt(list: resources.depKinds, index: start)
+    let layoutSlot: Int = intAt(list: resources.depSlots, index: start)
+    unsafe {
+      var layout: Ptr = webgpuNull()
+      if layoutKind is kindPipeline {
+        layout = wgpuComputePipelineGetBindGroupLayout(
+          computePipeline: slotHandle(table: resources.pipelines, slot: layoutSlot)
+          groupIndex: 0
+        )
+      } else if layoutKind is kindRenderPipeline {
+        layout = wgpuRenderPipelineGetBindGroupLayout(
+          renderPipeline: slotHandle(table: resources.renderPipelines, slot: layoutSlot)
+          groupIndex: 0
+        )
+      } else {
+        ret -1
+      }
+      let descriptor: WGPUBindGroupDescriptor = {
+        layout: layout
+        entryCount: entries.length as UInt64
+        entries: entries.data
+      }
+      let handle: Ptr = wgpuDeviceCreateBindGroup(device: webgpuDevice(), descriptor: descriptor)
+      wgpuBindGroupLayoutRelease(bindGroupLayout: layout)
+      if handle is webgpuNull() {
+        ret 0
+      }
+      swapHandle(
+        table: resources.bindGroups
+        slot: slot
+        kind: kindBindGroup
+        handle: handle
+      )
+    }
+    resources.bindGroupKept.set(index: slot, value: { entries: entries })
+    ret 1
+  }
+  ret 0
 }

@@ -13,19 +13,10 @@ open webgpu/Webgpu
 open webgpu/WebgpuEnums
 open webgpu/WebgpuTypes
 open gpu/GpuResources
+open gpu/GpuPipelineSpec
 open gpu/SlotTable
 open gpu/GpuRender
 open gpu/PipelineWatch
-
-type DepthPipelineSpec {
-  vertexStride: Int
-  attributes: List(VertexAttributeSpec)  # empty = no vertex buffer (vertex_index geometry)
-  fragmentEntry: String  # "" = no fragment stage (depth from the rasteriser)
-  depthFormat: Int32
-  cullMode: Int32
-  depthBias: Int
-  depthBiasSlopeScale: Float
-}
 
 # A depth-only pipeline from a DECLARED shader (`shader(files: [...])`).
 func createDepthPipeline(
@@ -175,6 +166,10 @@ func createDepthPipelineSource(
       }
       notePipelineCreated(kind: "depth pipeline", wgsl: wgsl)
       storeHandle(table: resources.renderPipelines, slot: slot, handle: handle)
+      resources.renderKept.set(
+        index: slot
+        value: { kind: keptDepth, wgsl: wgsl, firstEntry: vertexEntry, depth: spec }
+      )
     }
     ret RenderPipelineId {
       managerTag: resources.managerTag

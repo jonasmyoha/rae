@@ -26,6 +26,7 @@ open webgpu/WebgpuEnums
 open webgpu/WebgpuTypes
 open webgpu/Readback
 open gpu/GpuResources
+open gpu/GpuPipelineSpec
 open gpu/SlotTable
 open gpu/GpuDependencies
 open gpu/GpuReadback
@@ -207,6 +208,10 @@ func createComputePipelineSource(
       }
       notePipelineCreated(kind: "compute pipeline", wgsl: wgsl)
       storeHandle(table: resources.pipelines, slot: slot, handle: handle)
+      resources.computeKept.set(
+        index: slot
+        value: { kind: keptCompute, wgsl: wgsl, firstEntry: entryPoint, constants: constants }
+      )
     }
     ret PipelineId {
       managerTag: resources.managerTag
@@ -367,6 +372,7 @@ func createBindGroup(
         ret none
       }
       storeHandle(table: resources.bindGroups, slot: slot, handle: handle)
+      resources.bindGroupKept.set(index: slot, value: { entries: entries })
     }
     resources.bindGroups.depStart.set(index: slot, value: start)
     resources.bindGroups.depCount.set(index: slot, value: count)

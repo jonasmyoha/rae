@@ -1,8 +1,10 @@
-# Hardware check for gpu/GpuRemake: a manager's buffer, texture, view and sampler made again on a
-# new device after a loss. The device is lost (marked, as a wait that gave up does), a new device
-# that takes work becomes the device (generation 2), remakeResources makes the four again: every
-# ID stays valid, the texture keeps its size, and bytes written to the buffer on the new device
-# read back. No window is created; exit code 0 means every check passed.
+# Hardware check for gpu/GpuRemake: a manager's buffers, texture, view, sampler, pipelines and
+# bind groups made again on a new device after a loss. A compute pipeline writes a buffer; the
+# device is lost (marked, as a wait that gave up does), a new device that takes work becomes the
+# device (generation 2), remakeResources makes them all again: every ID stays valid, the texture
+# keeps its size, bytes written to a buffer on the new device read back, and the compute pipeline
+# with its bind group writes its buffer again there. A render pipeline with a bind group of a view
+# and a sampler is made again too. No window is created; exit code 0 means every check passed.
 import Sys
 open webgpu/Context
 open webgpu/WebgpuEnums
@@ -10,6 +12,8 @@ open webgpu/ReadRequest
 open gpu/GpuResources
 open gpu/GpuFault
 open gpu/GpuRemake
+open gpu/GpuLifetime
+open gpu/GpuRender
 open gpu/DeviceFeatures
 
 const checkWaitTries: Int = 1000
@@ -75,6 +79,111 @@ func readsBack(resources: view GpuResources, buffer: view BufferId) ret Bool {
   ret false
 }
 
+# 16 threads write data[i] = i * 2
+func kernelSource() ret String {
+  ret "@group(0) @binding(0) var<storage, read_write> data: array<u32>; @compute @workgroup_size(16) fn main(@builtin(global_invocation_id) id: vec3<u32>) \{ data[id.x] = id.x * 2u; \}"
+}
+
+# A pipeline that samples a texture: a bind group of a view and a sampler
+func samplingSource() ret String {
+  ret "@group(0) @binding(0) var image: texture_2d<f32>; @group(0) @binding(1) var imageSampler: sampler; @vertex fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> \{ return vec4<f32>(0.0, 0.0, 0.0, 1.0); \} @fragment fn fs() -> @location(0) vec4<f32> \{ return textureSample(image, imageSampler, vec2<f32>(0.5, 0.5)); \}"
+}
+
+# The kernel run once over `storage`, copied to `readback` and read: data[i] is i * 2
+func kernelWrites(
+  resources: mod GpuResources
+  pipeline: view PipelineId
+  bindGroup: view BindGroupId
+  storage: view BufferId
+  readback: view BufferId
+) ret Bool {
+  if var recording: Recording = beginRecording(resources: resources) {
+    if not recordCompute(
+      recording: recording
+      resources: resources
+      pipeline: pipeline
+      bindGroup: bindGroup
+      workgroupsX: 1
+      workgroupsY: 1
+      workgroupsZ: 1
+    ) {
+      log("recordCompute refused")
+      ret false
+    }
+    if not recordCopyBuffer(
+      recording: recording
+      resources: resources
+      source: storage
+      destination: readback
+      size: 64
+    ) {
+      log("recordCopyBuffer refused")
+      ret false
+    }
+    if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+      var status: Int = 0
+      loop var tries: Int = 0, status is 0 and tries < checkWaitTries, ++tries {
+        status = pollSubmission(resources: resources, id: submission)
+        if status is 0 {
+          unsafe {
+            webgpuPoll(wait: 1)
+          }
+        }
+      }
+      if status is not 1 {
+        log("the submission did not end: status {status}")
+        ret false
+      }
+      ret bytesRead(resources: resources, buffer: readback, stride: 2)
+    }
+  }
+  log("no recording or submission")
+  ret false
+}
+
+# The first 16 words of `buffer` read back as i * stride
+func bytesRead(resources: view GpuResources, buffer: view BufferId, stride: view Int) ret Bool {
+  if let request: ReadRequest = readBuffer(
+    resources: resources
+    id: buffer
+    offset: 0
+    size: 64
+  ) {
+    var status: Int = 0
+    loop var tries: Int = 0, status is 0 and tries < checkWaitTries, ++tries {
+      status = poll(this: request)
+      if status is 0 {
+        unsafe {
+          webgpuPoll(wait: 1)
+        }
+      }
+    }
+    if status is not 1 {
+      log("read did not end: status {status}")
+      ret false
+    }
+    var out: List(UInt8) = List.create(UInt8, cap: 64)
+    loop var i: Int = 0, i < 64, ++i {
+      out.add(value: 0)
+    }
+    if not copyToBytes(this: request, destination: out) {
+      log("copy refused")
+      ret false
+    }
+    loop var i: Int = 0, i < 16, ++i {
+      if let value: UInt8 = out.copyAt(index: i * 4) {
+        if value is not ((i * stride) as UInt8) {
+          log("word {i} read back {value as Int}")
+          ret false
+        }
+      }
+    }
+    ret true
+  }
+  log("readBuffer refused")
+  ret false
+}
+
 func main() ret Int {
   Sys.setEnv(name: "RAE_GPU_WAIT_SECONDS", value: "1")
   gpuAllowNewDevice()
@@ -106,68 +215,83 @@ func main() ret Int {
           texture: texture
         ) {
           if let sampler: SamplerId = createSampler(resources: resources) {
-            if not readsBack(resources: resources, buffer: buffer) {
-              ret fail(message: "the buffer did not read back on the first device")
-            }
-            if remakeNeeded(resources: resources) {
-              ret fail(message: "a remake was asked for before any loss")
-            }
-            var oldBuffer: Ptr = {}
-            var oldView: Ptr = {}
-            unsafe {
-              oldBuffer = slotHandle(table: resources.buffers, slot: buffer.slot)
-              oldView = slotHandle(table: resources.textureViews, slot: textureView.slot)
-            }
-            var fault: GpuFault = {}
-            gpuLose(fault: fault, why: "the check marks it lost")
-            if gpuDeviceGeneration() is not 2 or gpuIsLost() {
-              ret fail(message: "no new device became the device")
-            }
-            if not remakeNeeded(resources: resources) {
-              ret fail(message: "no remake was asked for on the new device")
-            }
-            let count: GpuRemakeCount = remakeResources(resources: resources)
-            if count.buffers is not 1 or count.textures is not 1 or count.views is not 1 or count.samplers is not 1 or count.failed is not 0 {
-              ret fail(
-                message: "made again {count.buffers} {count.textures} {count.views} {count.samplers}, {count.failed} failed"
-              )
-            }
-            if remakeNeeded(resources: resources) {
-              ret fail(message: "a remake was still asked for after it")
-            }
-            if not isValidBuffer(resources: resources, id: buffer) or not isValidTexture(
+            if let storage: BufferId = createBuffer(
               resources: resources
-              id: texture
-            ) or not isValidTextureView(resources: resources, id: textureView) or not isValidSampler(
-              resources: resources
-              id: sampler
+              size: 64
+              usage: WGPUBufferUsage_Storage + WGPUBufferUsage_CopySrc
             ) {
-              ret fail(message: "an ID went stale")
-            }
-            if textureWidth(resources: resources, id: texture) is not 48 or textureHeight(
-              resources: resources
-              id: texture
-            ) is not 32 {
-              ret fail(message: "the texture's size changed")
-            }
-            if bufferSize(resources: resources, id: buffer) is not 64 {
-              ret fail(message: "the buffer's size changed")
-            }
-            unsafe {
-              if slotHandle(table: resources.buffers, slot: buffer.slot) is oldBuffer or slotHandle(
-                table: resources.textureViews
-                slot: textureView.slot
-              ) is oldView {
-                ret fail(message: "a native object was not made again")
+              if let readback: BufferId = createBuffer(
+                resources: resources
+                size: 64
+                usage: WGPUBufferUsage_MapRead + WGPUBufferUsage_CopyDst
+              ) {
+                if let pipeline: PipelineId = createComputePipelineSource(
+                  resources: resources
+                  wgsl: kernelSource()
+                  entryPoint: "main"
+                  constants: noShaderConstants()
+                ) {
+                  var buffers: List(BufferId) = List.create(BufferId, cap: 1)
+                  buffers.add(value: storage)
+                  let noViews: List(TextureViewId) = List.create(TextureViewId, cap: 1)
+                  let noSamplers: List(SamplerId) = List.create(SamplerId, cap: 1)
+                  if let bindGroup: BindGroupId = createBindGroup(
+                    resources: resources
+                    pipeline: pipeline
+                    buffers: buffers
+                    textureViews: noViews
+                    samplers: noSamplers
+                  ) {
+                    var colorFormats: List(Int32) = List.create(Int32, cap: 1)
+                    colorFormats.add(value: WGPUTextureFormat_RGBA8Unorm)
+                    let spec: RenderPipelineSpec = {
+                      vertexStride: 0
+                      attributes: List.create(VertexAttributeSpec, cap: 1)
+                      colorFormats: own colorFormats
+                      alphaBlend: false
+                      premultiplied: false
+                      additive: false
+                      depthFormat: 0
+                      depthWrite: false
+                      depthCompare: WGPUCompareFunction_Always
+                      cullMode: WGPUCullMode_None
+                      sampleCount: 1
+                    }
+                    if let sampling: RenderPipelineId = createRenderPipelineSource(
+                      resources: resources
+                      wgsl: samplingSource()
+                      vertexEntry: "vs"
+                      fragmentEntry: "fs"
+                      spec: spec
+                      constants: noShaderConstants()
+                    ) {
+                      var entries: List(ResourceRef) = List.create(ResourceRef, cap: 2)
+                      entries.add(value: textureViewRef(id: textureView))
+                      entries.add(value: samplerRef(id: sampler))
+                      if let samplingGroup: BindGroupId = createRenderBindGroup(
+                        resources: resources
+                        pipeline: sampling
+                        entries: entries
+                      ) {
+                        ret lostAndMade(
+                          resources: resources
+                          buffer: buffer
+                          texture: texture
+                          textureView: textureView
+                          sampler: sampler
+                          storage: storage
+                          readback: readback
+                          pipeline: pipeline
+                          bindGroup: bindGroup
+                          sampling: sampling
+                          samplingGroup: samplingGroup
+                        )
+                      }
+                    }
+                  }
+                }
               }
             }
-            if not readsBack(resources: resources, buffer: buffer) {
-              ret fail(message: "the buffer did not read back on the new device")
-            }
-            log(
-              "made again on device 2: a buffer, a texture, a view and a sampler; the buffer reads back"
-            )
-            ret 0
           }
         }
       }
@@ -175,4 +299,108 @@ func main() ret Int {
     ret fail(message: "a resource was not made")
   }
   ret fail(message: "no manager")
+}
+
+func lostAndMade(
+  resources: mod GpuResources
+  buffer: view BufferId
+  texture: view TextureId
+  textureView: view TextureViewId
+  sampler: view SamplerId
+  storage: view BufferId
+  readback: view BufferId
+  pipeline: view PipelineId
+  bindGroup: view BindGroupId
+  sampling: view RenderPipelineId
+  samplingGroup: view BindGroupId
+) ret Int {
+  if not readsBack(resources: resources, buffer: buffer) {
+    ret fail(message: "the buffer did not read back on the first device")
+  }
+  if remakeNeeded(resources: resources) {
+    ret fail(message: "a remake was asked for before any loss")
+  }
+  if not kernelWrites(
+    resources: resources
+    pipeline: pipeline
+    bindGroup: bindGroup
+    storage: storage
+    readback: readback
+  ) {
+    ret fail(message: "the kernel did not write its buffer on the first device")
+  }
+  var oldBuffer: Ptr = {}
+  var oldView: Ptr = {}
+  unsafe {
+    oldBuffer = slotHandle(table: resources.buffers, slot: buffer.slot)
+    oldView = slotHandle(table: resources.textureViews, slot: textureView.slot)
+  }
+  var fault: GpuFault = {}
+  gpuLose(fault: fault, why: "the check marks it lost")
+  if gpuDeviceGeneration() is not 2 or gpuIsLost() {
+    ret fail(message: "no new device became the device")
+  }
+  if not remakeNeeded(resources: resources) {
+    ret fail(message: "no remake was asked for on the new device")
+  }
+  let count: GpuRemakeCount = remakeResources(resources: resources)
+  if count.buffers is not 3 or count.pipelines is not 2 or count.bindGroups is not 2 or count.left is not 0 or count.textures is not 1 or count.views is not 1 or count.samplers is not 1 or count.failed is not 0 {
+    ret fail(
+      message: "made again {count.buffers} {count.textures} {count.views} {count.samplers} {count.pipelines} {count.bindGroups}, {count.failed} failed, {count.left} left"
+    )
+  }
+  if remakeNeeded(resources: resources) {
+    ret fail(message: "a remake was still asked for after it")
+  }
+  if not isValidBuffer(resources: resources, id: buffer) or not isValidTexture(
+    resources: resources
+    id: texture
+  ) or not isValidTextureView(resources: resources, id: textureView) or not isValidSampler(
+    resources: resources
+    id: sampler
+  ) {
+    ret fail(message: "an ID went stale")
+  }
+  if not isValidPipeline(resources: resources, id: pipeline) or not isValidBindGroup(
+    resources: resources
+    id: bindGroup
+  ) or not isValidRenderPipeline(resources: resources, id: sampling) or not bindGroupIsUsable(
+    resources: resources
+    id: samplingGroup
+  ) {
+    ret fail(message: "a pipeline's or bind group's ID went stale")
+  }
+  if textureWidth(resources: resources, id: texture) is not 48 or textureHeight(
+    resources: resources
+    id: texture
+  ) is not 32 {
+    ret fail(message: "the texture's size changed")
+  }
+  if bufferSize(resources: resources, id: buffer) is not 64 {
+    ret fail(message: "the buffer's size changed")
+  }
+  unsafe {
+    if slotHandle(table: resources.buffers, slot: buffer.slot) is oldBuffer or slotHandle(
+      table: resources.textureViews
+      slot: textureView.slot
+    ) is oldView {
+      ret fail(message: "a native object was not made again")
+    }
+  }
+  if not readsBack(resources: resources, buffer: buffer) {
+    ret fail(message: "the buffer did not read back on the new device")
+  }
+  if not kernelWrites(
+    resources: resources
+    pipeline: pipeline
+    bindGroup: bindGroup
+    storage: storage
+    readback: readback
+  ) {
+    ret fail(message: "the kernel did not write its buffer on the new device")
+  }
+  log(
+    "made again on device 2: buffers, a texture, a view, a sampler, a compute and a render pipeline and their bind groups; a buffer reads back and the kernel writes its buffer"
+  )
+  ret 0
 }

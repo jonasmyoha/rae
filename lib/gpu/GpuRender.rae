@@ -22,6 +22,7 @@ open webgpu/Webgpu
 open webgpu/WebgpuEnums
 open webgpu/WebgpuTypes
 open gpu/GpuResources
+open gpu/GpuPipelineSpec
 open gpu/SlotTable
 open gpu/GpuLifetime
 open gpu/PipelineWatch
@@ -397,42 +398,6 @@ func liveRenderPipelineCount(resources: view GpuResources) ret Int {
   ret liveCount(table: resources.renderPipelines, capacity: resources.capacity)
 }
 
-# One vertex attribute of the single vertex buffer.
-type VertexAttributeSpec {
-  format: Int32
-  offset: Int
-  location: Int
-}
-
-# What a render pipeline needs beyond its shader: one interleaved vertex buffer
-# layout (NO vertex buffer when `attributes` is empty and the vertex shader
-# builds geometry from vertex_index, as grass and sprites do), one or more
-# color targets (all alpha-blended when `alphaBlend`, as water's surface is;
-# the G-buffer's three targets are unblended), and an optional depth test
-# (format 0 = none; water uses read-only reverse-Z: Depth32Float, no write,
-# Greater; the geometry pass writes depth).
-type RenderPipelineSpec {
-  vertexStride: Int
-  attributes: List(VertexAttributeSpec)
-  colorFormats: List(Int32)
-  alphaBlend: Bool
-  # With alphaBlend: true, the source color is already premultiplied by its
-  # alpha (One / OneMinusSrcAlpha — the 2D box pass) instead of straight
-  # (SrcAlpha / OneMinusSrcAlpha — water, transparents).
-  premultiplied: Bool
-  # With alphaBlend: true, the source is added to the target in every channel
-  # (One / One), alpha too: work split over several draws that add up
-  # (CloudBake's rays). premultiplied is then not read.
-  additive: Bool
-  depthFormat: Int32
-  depthWrite: Bool
-  depthCompare: Int32
-  cullMode: Int32
-  # Samples per pixel of the color and depth targets: 1, or 4 for an MSAA
-  # pass (the forward main pass, ForwardMain.rae)
-  sampleCount: Int
-}
-
 # A render pipeline from a DECLARED shader (`shader(files: [...])`).
 func createRenderPipeline(
   resources: mod GpuResources
@@ -685,6 +650,17 @@ func createRenderPipelineSource(
       }
       notePipelineCreated(kind: "render pipeline", wgsl: wgsl)
       storeHandle(table: resources.renderPipelines, slot: slot, handle: handle)
+      resources.renderKept.set(
+        index: slot
+        value: {
+          kind: keptRender
+          wgsl: wgsl
+          firstEntry: vertexEntry
+          secondEntry: fragmentEntry
+          constants: constants
+          render: spec
+        }
+      )
     }
     ret RenderPipelineId {
       managerTag: resources.managerTag
@@ -785,6 +761,7 @@ func finishBindGroup(
       ret none
     }
     storeHandle(table: resources.bindGroups, slot: slot, handle: handle)
+    resources.bindGroupKept.set(index: slot, value: { entries: nativeEntries })
   }
   resources.bindGroups.depStart.set(index: slot, value: start)
   resources.bindGroups.depCount.set(index: slot, value: count)

@@ -37,6 +37,7 @@ open webgpu/ReadRequest
 open webgpu/Readback
 open gpu/SlotTable
 open gpu/GpuFault
+open gpu/GpuPipelineSpec
 
 # ----- identities ------------------------------------------------------
 type IdIssuer {
@@ -303,6 +304,10 @@ type GpuResources {
   # asked their own sizes, formats and uses
   viewKept: List(WGPUTextureViewDescriptor) = {}
   samplerKept: List(WGPUSamplerDescriptor) = {}
+  # And what each pipeline and bind group was made with (gpu/GpuPipelineSpec)
+  computeKept: List(KeptPipeline) = {}
+  renderKept: List(KeptPipeline) = {}
+  bindGroupKept: List(KeptBindGroup) = {}
   # The device they were made on (gpu/GpuFault gpuDeviceGeneration)
   deviceGeneration: Int = 1
 }
@@ -348,6 +353,9 @@ func create(issuer: mod IdIssuer, capacity: view Int) ret opt GpuResources {
       depCompactedLength: 0
       viewKept: keptViewsFor(capacity: capacity)
       samplerKept: keptSamplersFor(capacity: capacity)
+      computeKept: keptPipelinesFor(capacity: capacity)
+      renderKept: keptPipelinesFor(capacity: capacity)
+      bindGroupKept: keptBindGroupsFor(capacity: capacity)
       deviceGeneration: gpuDeviceGeneration()
     }
   }

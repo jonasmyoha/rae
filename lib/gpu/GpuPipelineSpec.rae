@@ -1,0 +1,94 @@
+# gpu/GpuPipelineSpec — what a render pipeline is made with beyond its shader (gpu/GpuRender,
+# gpu/GpuRenderDepth), and what the manager keeps of each pipeline it made, to make it again on a
+# new device after a loss (gpu/GpuRemake): the shader's text, its entry points, its constants and
+# its spec; and of each bind group, its native entries.
+open webgpu/WebgpuTypes
+
+# One vertex attribute of the single vertex buffer.
+type VertexAttributeSpec {
+  format: Int32
+  offset: Int
+  location: Int
+}
+
+# What a render pipeline needs beyond its shader: one interleaved vertex buffer
+# layout (NO vertex buffer when `attributes` is empty and the vertex shader
+# builds geometry from vertex_index, as grass and sprites do), one or more
+# color targets (all alpha-blended when `alphaBlend`, as water's surface is;
+# the G-buffer's three targets are unblended), and an optional depth test
+# (format 0 = none; water uses read-only reverse-Z: Depth32Float, no write,
+# Greater; the geometry pass writes depth).
+type RenderPipelineSpec {
+  vertexStride: Int
+  attributes: List(VertexAttributeSpec)
+  colorFormats: List(Int32)
+  alphaBlend: Bool
+  # With alphaBlend: true, the source color is already premultiplied by its
+  # alpha (One / OneMinusSrcAlpha — the 2D box pass) instead of straight
+  # (SrcAlpha / OneMinusSrcAlpha — water, transparents).
+  premultiplied: Bool
+  # With alphaBlend: true, the source is added to the target in every channel
+  # (One / One), alpha too: work split over several draws that add up
+  # (CloudBake's rays). premultiplied is then not read.
+  additive: Bool
+  depthFormat: Int32
+  depthWrite: Bool
+  depthCompare: Int32
+  cullMode: Int32
+  # Samples per pixel of the color and depth targets: 1, or 4 for an MSAA
+  # pass (the forward main pass, ForwardMain.rae)
+  sampleCount: Int
+}
+
+type DepthPipelineSpec {
+  vertexStride: Int
+  attributes: List(VertexAttributeSpec)  # empty = no vertex buffer (vertex_index geometry)
+  fragmentEntry: String  # "" = no fragment stage (depth from the rasteriser)
+  depthFormat: Int32
+  cullMode: Int32
+  depthBias: Int
+  depthBiasSlopeScale: Float
+}
+
+const keptNone: Int = 0
+
+const keptCompute: Int = 1
+
+const keptRender: Int = 2
+
+const keptDepth: Int = 3
+
+# A pipeline as it was made: `kind` says which create made it (none for an empty slot)
+type KeptPipeline {
+  kind: Int = keptNone
+  wgsl: String = ""
+  # The compute entry point, or the vertex entry
+  firstEntry: String = ""
+  # The fragment entry of a render pipeline
+  secondEntry: String = ""
+  constants: List(ShaderConstant) = {}
+  render: RenderPipelineSpec = {}
+  depth: DepthPipelineSpec = {}
+}
+
+func keptPipelinesFor(capacity: view Int) ret List(KeptPipeline) {
+  var kept: List(KeptPipeline) = List.create(KeptPipeline, cap: capacity)
+  loop var i: Int = 0, i < capacity, ++i {
+    kept.add(value: {})
+  }
+  ret kept
+}
+
+# A bind group as it was made: its native entries in the order of its dependencies after the
+# first (gpu/GpuDependencies; a view's texture, recorded after it, has no entry of its own)
+type KeptBindGroup {
+  entries: List(WGPUBindGroupEntry) = {}
+}
+
+func keptBindGroupsFor(capacity: view Int) ret List(KeptBindGroup) {
+  var kept: List(KeptBindGroup) = List.create(KeptBindGroup, cap: capacity)
+  loop var i: Int = 0, i < capacity, ++i {
+    kept.add(value: {})
+  }
+  ret kept
+}
