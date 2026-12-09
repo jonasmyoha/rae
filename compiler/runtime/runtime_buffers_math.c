@@ -143,7 +143,7 @@ void* rae_ext_rae_buf_alloc(int64_t count, int64_t elem_size) {
   RAE_REALTIME_GUARD("rae_ext_rae_buf_alloc", "a Buffer allocation");
   if (count <= 0) return NULL;
   void* p = calloc((size_t)count, (size_t)elem_size);
-  if (p) { RAE_STAT_ADD(RAE_MC_BUF_ALLOC_N, 1); RAE_STAT_ADD(RAE_MC_BUF_ALLOC_B, rae_mem_buf_bytes(p, count * elem_size)); }
+  if (p) { RAE_STAT_ADD(RAE_MC_BUF_ALLOC_N, 1); RAE_STAT_ADD(RAE_MC_BUF_ALLOC_B, rae_mem_buf_bytes(p, count * elem_size)); rae_alloc_site_note(1); }
   RAE_BR_REGISTER(p, count, elem_size);
   return p;
 }
@@ -175,7 +175,7 @@ void* rae_ext_rae_buf_resize(void* buf, int64_t new_count, int64_t elem_size) {
   RAE_BR_UNREGISTER(buf);
   void* p = realloc(buf, (size_t)new_count * (size_t)elem_size);
   if (buf) { RAE_STAT_ADD(RAE_MC_BUF_FREE_N, 1); RAE_STAT_ADD(RAE_MC_BUF_FREE_B, old_bytes); }
-  if (p)   { RAE_STAT_ADD(RAE_MC_BUF_ALLOC_N, 1); RAE_STAT_ADD(RAE_MC_BUF_ALLOC_B, rae_mem_buf_bytes(p, new_count * elem_size)); }
+  if (p)   { RAE_STAT_ADD(RAE_MC_BUF_ALLOC_N, 1); RAE_STAT_ADD(RAE_MC_BUF_ALLOC_B, rae_mem_buf_bytes(p, new_count * elem_size)); rae_alloc_site_note(2); }
   RAE_STAT_ADD(RAE_MC_BUF_RESIZE_N, 1);
   RAE_BR_REGISTER(p, new_count, elem_size);
   return p;

@@ -651,6 +651,7 @@ static inline void rae_mem_str_tag(void* ptr, int64_t bytes, uint8_t site) {
    * complete count of Rae's string heap traffic. */
   RAE_REALTIME_GUARD("rae_mem_str_tag", site < RAE_SITE__COUNT ? g_rae_site_names[site] : "a String");
   RAE_STAT_ADD(RAE_MC_ALLOC_TOTAL_N, 1);
+  rae_alloc_site_note(0);
   if (!g_mem_stats_enabled) return;
   RAE_STAT_ADD(RAE_MC_SITE_ALLOC_N + site, 1);
   RAE_STAT_ADD(RAE_MC_SITE_ALLOC_B + site, rae_mem_block_bytes(ptr, bytes));

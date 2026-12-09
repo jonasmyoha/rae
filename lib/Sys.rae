@@ -588,6 +588,10 @@ func processMemoryLeftKb() ret Int {
 
 func rae_ext_rae_mem_thread_alloc_total() unsafe extern ret Int
 
+func rae_ext_rae_alloc_sites_begin(every: Int) unsafe extern ret Bool
+
+func rae_ext_rae_alloc_sites_end(path: String) unsafe extern ret Bool
+
 func rae_ext_rae_mem_live_buffers() unsafe extern ret Int
 
 func rae_ext_rae_mem_live_buffer_bytes() unsafe extern ret Int
@@ -635,6 +639,23 @@ func liveStringCount() ret Int {
 # and List/Buffer storage, a growing List's reallocation included. Always
 # counted (no env var). Sample it either side of some work: the difference is
 # what that work allocated, and a steady frame loop wants it to be 0.
+# Where allocations come from: from now the call stack of one allocation in `every` (those
+# allocationCount counts) is kept, up to 65536 (runtime_alloc_sites.c); false where the platform has
+# no stack walk (WASM, Android)
+func allocationSitesBegin(every: view Int) ret Bool {
+  unsafe {
+    ret rae_ext_rae_alloc_sites_begin(every: every)
+  }
+}
+
+# Stop keeping allocation stacks and write them to `path`, grouped and counted, the most frequent
+# first ("count|kind|function;its caller;..."); false when none were kept or it cannot be written
+func allocationSitesEnd(path: view String) ret Bool {
+  unsafe {
+    ret rae_ext_rae_alloc_sites_end(path: path)
+  }
+}
+
 func allocationCount() ret Int {
   unsafe {
     ret rae_ext_rae_mem_alloc_total()

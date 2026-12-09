@@ -92,6 +92,7 @@ static inline void rae_perf_lock(pthread_mutex_t* mutex, int64_t code);
 #include "runtime_threads.c"
 #include "runtime_signal.c"
 #include "runtime_sched_io.c"
+#include "runtime_alloc_sites.c"
 #include "runtime_core_memory.c"
 #include "runtime_strings_core.c"
 #include "runtime_system_log.c"

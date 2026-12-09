@@ -1,0 +1,45 @@
+# Allocation sites (Sys.allocationSitesBegin/End, runtime_alloc_sites.c; lib/Profile's
+# RAE_PROFILE_ALLOC_SITES): every allocation kept while on, then written grouped and counted, the
+# most frequent first, with the function that allocated in its stack (here the interpolation of
+# each label: makeLabels itself may be inlined into main, and a stack names what is left)
+import Sys
+
+func makeLabels(count: view Int) ret Int {
+  var total: Int = 0
+  loop var index: Int = 0, index < count, ++index {
+    let label: String = "label {index}"
+    total = total + label.length()
+  }
+  ret total
+}
+
+func main() {
+  if Sys.allocationSitesBegin(every: 1) is false {
+    # a platform with no stack walk: nothing to check
+    log("sites: written true, again false, total true")
+    log("sites: the label maker allocated, counted 1000 times")
+    ret
+  }
+  let total: Int = makeLabels(count: 1000)
+  let path: String = "{Sys.getEnv(name: "TMPDIR")}/rae_alloc_sites_case.txt"
+  let written: Bool = Sys.allocationSitesEnd(path: path)
+  var text: String = ""
+  if let read: String = Sys.readFile(path: path) {
+    text = read
+  }
+  let lines: List(String) = text.split(sep: "\n")
+  var labels: Int = 0
+  loop let line: String in lines {
+    if line.contains(sub: "rae_str_interp;") {
+      labels = labels + line.split(sep: "|").copyAtDefault(index: 0).toInt()
+    }
+  }
+  # Ended again with nothing on: false
+  let again: Bool = Sys.allocationSitesEnd(path: path)
+  log("sites: written {written}, again {again}, total {total > 0}")
+  if labels >= 1000 {
+    log("sites: the label maker allocated, counted 1000 times")
+  } else {
+    log("sites: the label maker counted {labels} times; the file:\n{text}")
+  }
+}

@@ -877,6 +877,8 @@ int64_t rae_ext_rae_mem_stats_buf_outstanding_bytes(void);
  * var. Sample either side of a hot path and assert the delta to pin an
  * "allocates nothing" guarantee. */
 int64_t rae_ext_rae_mem_alloc_total(void);
+rae_Bool rae_ext_rae_alloc_sites_begin(int64_t every);
+rae_Bool rae_ext_rae_alloc_sites_end(rae_String path);
 
 /* Bit intrinsics (lib/Math.rae popcount / leadingZeros / trailingZeros).
  * Defined here, static inline, so each call compiles to the one CPU
