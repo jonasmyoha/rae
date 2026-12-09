@@ -345,7 +345,7 @@ func dispatchFft(
     workgroupsX: workgroups(extent: width)
     workgroupsY: workgroups(extent: height)
   )
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "WaterFft 1") {
     if recordComputeCommand(recording: recording, resources: resources, command: command) {
       waterSubmit(inFlight: mod waterSystem.inFlight, resources: resources, recording: recording)
     }
@@ -789,7 +789,7 @@ func waterFftUpdate(waterSystem: mod WaterSystem, resources: mod GpuResources, t
   }
   let timed: Bool = beginWaterPerf(performance: waterSystem.performance, resources: resources)
   var submitted: Bool = false
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "WaterFft 2") {
     if recordWaterCompute(
       recording: recording
       resources: resources

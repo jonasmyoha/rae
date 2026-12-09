@@ -633,7 +633,7 @@ func stepLeafParticles(
   if not prepareLeafStep(leafParticles: leafParticles, resources: resources, step: step) {
     ret
   }
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "LeafParticles") {
     if recordLeafCompute(leafParticles: leafParticles, resources: resources, recording: recording) {
       let unusedSubmission: opt SubmissionId = trackSubmission(
         inFlight: leafParticles.inFlight

@@ -809,7 +809,7 @@ func grassGenerate(
 
   # ceil(blades / 64) workgroups; the kernel's bounds check skips the last
   # group's extra invocations (lib/gpu/GpuCompute)
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "GrassCompute 1") {
     if recordBoundedCompute(
       recording: recording
       resources: resources
@@ -902,7 +902,7 @@ func grassReadVisible(grass: mod GrassCompute, resources: mod GpuResources) ret 
     ret none
   }
   var copied: Bool = false
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "GrassCompute 2") {
     if recordCopyBuffer(
       recording: recording
       resources: resources

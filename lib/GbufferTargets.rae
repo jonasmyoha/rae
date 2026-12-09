@@ -936,7 +936,7 @@ func postEncoder(targets: mod DeferredTargets, resources: mod GpuResources) ret 
       }
     }
   }
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "GbufferTargets") {
     unsafe {
       let encoder: Ptr = recording.encoder
       targets.post = own recording

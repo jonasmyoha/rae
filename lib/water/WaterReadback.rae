@@ -158,7 +158,7 @@ func updateWaterReadback(waterSystem: mod WaterSystem, resources: mod GpuResourc
         workgroupsY: (fftCacheSize + 7) / 8
       )
       var submitted: Bool = false
-      if var recording: Recording = beginRecording(resources: resources) {
+      if var recording: Recording = beginRecordingNamed(resources: resources, label: "WaterReadback") {
         if recordComputeCommand(recording: recording, resources: resources, command: command) {
           if recordCopyBuffer(
             recording: recording

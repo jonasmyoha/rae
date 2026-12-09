@@ -433,8 +433,18 @@ type Recording {
 }
 
 func beginRecording(resources: view GpuResources) ret opt Recording {
+  ret beginRecordingNamed(resources: resources, label: "")
+}
+
+# The same with a label on its command buffer: a GPU fault or hang names the buffer it was in
+# ("[gpu] a command buffer failed ... ('label')", gpu/GpuFault)
+func beginRecordingNamed(resources: view GpuResources, label: view String) ret opt Recording {
   unsafe {
-    let descriptor: WGPUCommandEncoderDescriptor = { nextInChain: webgpuNull() }
+    let labelC: Buffer(Any) = label.toCStr()
+    var descriptor: WGPUCommandEncoderDescriptor = { nextInChain: webgpuNull() }
+    if label.length() > 0 {
+      descriptor = { nextInChain: webgpuNull(), label: { data: labelC, length: WGPU_STRLEN } }
+    }
     let encoder: Ptr = wgpuDeviceCreateCommandEncoder(
       device: webgpuDevice()
       descriptor: descriptor

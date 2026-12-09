@@ -62,7 +62,11 @@ func createFullscreenPipeline(
 
 func beginFullscreen(target: copy Ptr) unsafe ret FullscreenPass {
   unsafe {
-    let encDesc: WGPUCommandEncoderDescriptor = { nextInChain: webgpuNull() }
+    let encLabel: Buffer(Any) = "GbufferFullscreen".toCStr()
+    let encDesc: WGPUCommandEncoderDescriptor = {
+      nextInChain: webgpuNull()
+      label: { data: encLabel, length: WGPU_STRLEN }
+    }
     let enc: Ptr = wgpuDeviceCreateCommandEncoder(device: webgpuDevice(), descriptor: encDesc)
     var atts: List(WGPURenderPassColorAttachment) = List.create(
       WGPURenderPassColorAttachment

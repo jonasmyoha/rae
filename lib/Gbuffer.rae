@@ -416,7 +416,7 @@ func openGeometryPass(
   cache.drawFoliage = cache.foliage
   cache.drawPipeline = pipeline
   cache.drawBind = bind
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "Gbuffer") {
     unsafe {
       cache.pass = beginRenderPassMulti(
         recording: recording

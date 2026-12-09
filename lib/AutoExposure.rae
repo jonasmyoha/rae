@@ -241,7 +241,7 @@ func startAutoExposureMeasure(
     }
   }
   pollSubmissions(inFlight: autoExposure.inFlight, resources: resources)
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "AutoExposure") {
     if not recordCompute(
       recording: recording
       resources: resources

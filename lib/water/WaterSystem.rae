@@ -818,7 +818,7 @@ func drawWaterBody(
   # one sample in flight, resolved on this recording, read back later — so
   # the reflection cost (SSR on vs off) is measured apart from the compute.
   let timed: Bool = beginWaterPerf(performance: waterSystem.surfacePerf, resources: resources)
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "WaterSystem") {
     var recorded: Bool = false
     unsafe {
       var timestampWrites: Ptr = webgpuNull()

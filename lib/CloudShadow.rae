@@ -188,7 +188,7 @@ func drawFrameClouds(
       litHeight: litHeight
     )
   }
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "CloudShadow") {
     unsafe {
       let encoder: Ptr = recording.encoder
       drawCloudShadow(

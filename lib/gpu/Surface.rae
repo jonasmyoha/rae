@@ -231,7 +231,11 @@ func copyIntoDrawable(
     if height < copyHeight {
       copyHeight = height
     }
-    let encoderDescriptor: WGPUCommandEncoderDescriptor = { nextInChain: webgpuNull() }
+    let encoderLabel: Buffer(Any) = "Surface copy".toCStr()
+    let encoderDescriptor: WGPUCommandEncoderDescriptor = {
+      nextInChain: webgpuNull()
+      label: { data: encoderLabel, length: WGPU_STRLEN }
+    }
     let encoder: Ptr = wgpuDeviceCreateCommandEncoder(
       device: webgpuDevice()
       descriptor: encoderDescriptor

@@ -56,7 +56,7 @@ func readbackFloat4(
   let rowBytes: Int = readbackRowBytes(width: width)
   let bytes: Int = rowBytes * height
   var copied: Bool = false
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "WaterFftDiagnose") {
     if recordCopyTextureToBuffer(
       recording: recording
       resources: resources

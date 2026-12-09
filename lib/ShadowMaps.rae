@@ -788,7 +788,7 @@ func shadowEnd(shadow: mod ShadowCache, resources: mod GpuResources) {
   }
   ensureShadowBinds(shadow: shadow, resources: resources)
   let spritesReady: Bool = shadowSpritePrepare(shadow: shadow, resources: resources)
-  if var recording: Recording = beginRecording(resources: resources) {
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "ShadowMaps") {
     loop var c: Int = 0, c < shadow.cascadeCount, ++c {
       var targets: RenderTargetSet = createRenderTargetSet(clear: false)
       setDepthTarget(
