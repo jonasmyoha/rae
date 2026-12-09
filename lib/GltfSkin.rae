@@ -595,9 +595,12 @@ func emptyClip() ret Clip {
 # Find a node in the skeleton by name. Linear, but this runs once per
 # channel at LOAD, never per frame.
 func nodeByName(sk: view Skeleton, name: view String) ret opt Int {
+  # Each name compared where it is (copying it allocated once a node, every lookup: a game posing
+  # its characters' arms each frame made thousands of copies a frame). Look a node up once and keep
+  # its index where a frame needs it (CharacterReach armNodesOf)
   var i: Int = 0
   loop i < sk.nodeNames.length {
-    if let nodeName: String = sk.nodeNames.copyAt(index: i) {
+    if let nodeName: view String = sk.nodeNames.viewAt(index: i) {
       if nodeName is name {
         ret i
       }

@@ -5,6 +5,7 @@
 # straight at it; a joint pointed along a way; a finger curled.
 import Math
 import Quat
+import Sys
 import Vec3
 open GltfSkin
 open app3d/CharacterReach
@@ -201,6 +202,27 @@ func main() ret Int {
     "the finger curled 1.1 rad about its X: {Math.abs(value: bent.x - Math.sin(x: 0.55)) < 0.0001 and Math.abs(
       value: bent.w - Math.cos(x: 0.55)
     ) < 0.0001}"
+  )
+  # The arm's nodes found once (armNodesOf) and posed by index: the same curl, and a lookup by
+  # name that copies nothing
+  let skeleton: Skeleton = arm()
+  let armNodes: ArmNodes = armNodesOf(sk: skeleton, prefix: "", side: "Right")
+  var byIndex: Skeleton = arm()
+  let before: Int = Sys.allocationCount()
+  curlArmFingers(sk: byIndex, arm: armNodes, angle: 1.1)
+  let found: Int = skeletonNode(sk: skeleton, name: "RightHandIndex1")
+  let allocated: Int = Sys.allocationCount() - before
+  let same: Quat = skeletonLocalTurn(sk: byIndex, node: 4)
+  log(
+    "the arm's nodes: {armNodes.upper} {armNodes.lower} {armNodes.hand} {armNodes.fingers.length}, index finger {armNodes.fingers.copyAtFallback(
+      index: 0
+      fallback: -9
+    )}, middle {armNodes.finger}"
+  )
+  log(
+    "curled by index as by name: {Math.abs(value: same.x - bent.x) < 0.000001 and Math.abs(
+      value: same.w - bent.w
+    ) < 0.000001}; found {found}; allocations {allocated}"
   )
   ret 0
 }

@@ -217,35 +217,72 @@ func twoBoneReach(
 
 # A hand's fingers curled round a grip on a Mixamo-named rig (Rae's walker:
 # "<prefix><side>HandIndex1" ...): each of the three joints of the index, middle,
-# ring and little finger bent `angle` about its own X, the thumb's by half
+# ring and little finger bent `angle` about its own X, the thumb's by half. It finds the nodes by
+# name each call: a frame loop keeps armNodesOf's and calls curlArmFingers
 func curlHandFingers(
   sk: mod Skeleton
   prefix: view String
   side: view String
   angle: view Float
 ) {
-  let fingers: List(String) = {
+  curlArmFingers(sk: sk, arm: armNodesOf(sk: sk, prefix: prefix, side: side), angle: angle)
+}
+
+# An arm's nodes in a rig named the Mixamo way ("<prefix><side>Arm", "...ForeArm", "...Hand",
+# "...HandIndex1" to "...HandThumb3"), found once by name (armNodesOf) and kept: posing by these
+# indices builds no names and looks nothing up, each frame. -1 for a node the rig has not;
+# `nodeCount` is the skeleton's when found (another skeleton of the same rig shares the indices)
+type ArmNodes {
+  upper: Int = -1
+  lower: Int = -1
+  hand: Int = -1
+  # the middle finger's first joint: the hand's way (skeletonPointNode)
+  finger: Int = -1
+  # the finger joints, index to little finger, 3 each, then the thumb's 3 (-1 where missing)
+  fingers: List(Int) = {}
+  nodeCount: Int = -1
+}
+
+func armNodesOf(sk: view Skeleton, prefix: view String, side: view String) ret ArmNodes {
+  var arm: ArmNodes = {
+    upper: skeletonNode(sk: sk, name: "{prefix}{side}Arm")
+    lower: skeletonNode(sk: sk, name: "{prefix}{side}ForeArm")
+    hand: skeletonNode(sk: sk, name: "{prefix}{side}Hand")
+    finger: skeletonNode(sk: sk, name: "{prefix}{side}HandMiddle1")
+    nodeCount: sk.nodeCount
+  }
+  let names: List(String) = {
     "Index"
     "Middle"
     "Ring"
     "Pinky"
     "Thumb"
   }
-  loop let finger: view String in fingers {
+  loop let finger: view String in names {
+    loop var joint: Int = 1, joint <= 3, ++joint {
+      arm.fingers.add(value: skeletonNode(sk: sk, name: "{prefix}{side}Hand{finger}{joint}"))
+    }
+  }
+  ret arm
+}
+
+# The arm's fingers curled: each joint of the four fingers bent `angle` about its own X, the thumb's
+# (the last three) by half. Looks nothing up
+func curlArmFingers(sk: mod Skeleton, arm: view ArmNodes, angle: view Float) {
+  var index: Int = 0
+  loop let node: view Int in arm.fingers {
     var bend: Float = angle
-    if finger is "Thumb" {
+    if index >= 12 {
       bend = angle * 0.5
     }
-    loop var joint: Int = 1, joint <= 3, ++joint {
-      let node: Int = skeletonNode(sk: sk, name: "{prefix}{side}Hand{finger}{joint}")
-      if node >= 0 {
-        skeletonBendNode(
-          sk: sk
-          node: node
-          axis: Vec3.create(x: 1.0, y: 0.0, z: 0.0)
-          angle: bend
-        )
-      }
+    if node >= 0 {
+      skeletonBendNode(
+        sk: sk
+        node: node
+        axis: Vec3.create(x: 1.0, y: 0.0, z: 0.0)
+        angle: bend
+      )
     }
+    index = index + 1
   }
 }
