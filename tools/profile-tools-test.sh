@@ -170,5 +170,34 @@ check "desktop: the time limit exits 1" equal "$code" 1
 check "desktop: the time limit holds ($took s)" [ "$took" -lt 20 ]
 check "desktop: says so" has 'STOPPED: the time limit of 2 s came during one' "$work/deskLate.out"
 
+# tools/perf-frames.py: a capture of 8 frames (one slow) and its allocation sites, a page and a summary
+python3 - "$work/frames.json" <<'PYEOF'
+import json, sys
+events = []
+t = 0.0
+for frame in range(8):
+    length = 40000.0 if frame == 4 else 16000.0
+    events += [{"name": "app.frame begin", "ph": "B", "ts": t, "pid": 1, "tid": 0},
+               {"name": "app.frame begin", "ph": "E", "ts": t + 100, "pid": 1, "tid": 0},
+               {"name": "update", "ph": "B", "ts": t + 100, "pid": 1, "tid": 0},
+               {"name": "inner", "ph": "B", "ts": t + 200, "pid": 1, "tid": 0},
+               {"name": "inner", "ph": "E", "ts": t + 1200, "pid": 1, "tid": 0},
+               {"name": "update", "ph": "E", "ts": t + 3000, "pid": 1, "tid": 0},
+               {"name": "app.present", "ph": "B", "ts": t + 3000, "pid": 1, "tid": 0},
+               {"name": "app.present", "ph": "E", "ts": t + length - 10, "pid": 1, "tid": 0},
+               {"name": "gbuffer", "ph": "X", "ts": t + 500, "dur": 2000, "pid": 2, "tid": 0},
+               {"name": "command buffer", "ph": "X", "ts": t + 500, "dur": 2500, "pid": 2, "tid": 1},
+               {"name": "mem.frame allocations", "ph": "C", "ts": t + 50, "pid": 1, "tid": 0, "args": {"v": 100}}]
+    t += length
+json.dump({"traceEvents": events}, open(sys.argv[1], "w"))
+PYEOF
+printf '# 800 allocations seen, 3 kept, one in 256; 2 stacks\n2|String|rae_ext_rae_str_interp;rae_Thing_makeLabel_rae_View_Int64_;main;\n1|Buffer|rae_core_List_add;main;\n' > "$work/frames.allocs.txt"
+python3 "$here/perf-frames.py" "$work/frames.json" --allocs "$work/frames.allocs.txt" --out "$work/frames.html" --title "a test" > "$work/frames.out" 2>&1
+check "perf-frames: runs" equal "$?" 0
+check "perf-frames: the frames" has 'frames: 7, median 16.0 ms' "$work/frames.out"
+check "perf-frames: work and waiting" has 'work 3.0 ms, waiting 13.0 ms' "$work/frames.out"
+check "perf-frames: the top site by its function" has 'rae_Thing_makeLabel 66.7%' "$work/frames.out"
+check "perf-frames: a page with both groups" has 'Three frames around a slow one' "$work/frames.html"
+
 echo "profile tools: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
