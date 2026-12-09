@@ -1,0 +1,92 @@
+# ECS refactor: performance before and after
+
+Rae's rule is that per-thing data is components on entities (AGENTS.md, "New code: ECS systems").
+An audit (2026-12-09) found lib code that keeps per-thing state in lists of structs found by an
+id, and multi-table query loops that build a match list every time they run. The work to fix it is
+queued as the `[ecs: ...]` tasks in QUEUE.md. This page holds the numbers: the baseline taken
+before any of it, then each task's before and after, then the full comparison at the end.
+
+## How the numbers are taken
+
+- **Machine:** Apple M1 Max, 64 GB, macOS 27.0. The windows open on the main display, a
+  6016 x 3384 external screen (the built-in 3456 x 2234 screen is the second one). Other apps ran
+  meanwhile, as they do on a working machine (the SUMU desktop app used about 1.2 cores).
+- **Capture:** `tools/perf-examples.sh <captures> [example ...]` builds each example
+  (`rae build --target compiled`) and runs it twice, one app at a time, in a real visible window:
+  `RAE_PROFILE=1 RAE_PROFILE_AFTER=8 RAE_PROFILE_SECONDS=10 RAE_PROFILE_ALLOC_SITES=256
+  RAE_DRS=off RAE_RENDER_SCALE=1 RAE_PRESENT_MODE=immediate`. It raises the window to the front
+  when it opens and when the capture begins, and saves a screenshot of the main display in the
+  middle of each capture. A covered window draws at a background rate (1 to 4 frames a second),
+  so a run with a frame median near 250 or 1000 ms is a hidden window, not a result: run it
+  again. 106 draws only on input, so it gets the runtime's test pointer sweeping a column of its
+  window (`RAE_GPU2D_TEST_POINTER="sweep:196,120,780,90"`). The captures stay outside the repo.
+- **Summary:** `tools/perf-table.py <captures> [example ...]` gives one row an example through
+  `tools/perf-frames.py`. Each cell is "run 1 / run 2". The frame median and p95 are measured
+  from frame start to frame start. Main thread work is the main thread's zones minus the waits
+  (zones named `*present*`, or of the category `wait`, also when nested in a frame zone). GPU
+  busy is the union of the Metal command buffers' times a frame. Allocations a frame is the
+  median of the profiler's `mem.frame allocations` counter. The top zones and the top allocation
+  sites (one allocation in 256 traced) are from run 1. `tools/perf-table.py <before> --after <after>`
+  prints the before-and-after comparison.
+- **Profiler hook:** 106, 121 and the walkers (`lib/app3d/WalkerAppRun`) already started the
+  profiler. 134, 138, 140, 141 and 145 got the same small hook in their `Main.rae` for this:
+  a `Profiler`, `Profile.maybeAutoStart` once, `Profile.tick` and a `frame` zone around the
+  loop body each frame. Their main thread work is the whole loop body, including the wait for
+  the surface where the present mode does not take `immediate`.
+
+## Which examples, and why
+
+Only the examples whose program contains the code the refactor changes:
+
+| area | examples measured |
+|---|---|
+| terrain tiles, prop tiles, far sprites, water, TileStreaming, UI layers and captures, multi-table query loops (all of them) | the walkers 136, 137, 143, 148 |
+| prop tiles (`PropField`) | 138 |
+| water bodies, multi-table query loops (3 in each) | 140, 141 |
+| `TerrainTiles` and `TileStreaming` | 145 |
+| UI layers (`UiLayers`) | 106 |
+| UI layers and pointer captures (`LayerCapture`) | 134 |
+
+Not measured:
+- **121_ui_editor**, which also uses `UiLayers` and `LayerCapture`. The editor draws only on
+  input and sleeps otherwise. With no input, its loop did not run again after the capture began,
+  so the capture never ended, and the test pointer did not wake it (no moves logged). The UI
+  layers task measures it once it has a scripted input that wakes it.
+- **The small examples that use none of the changed code, or only its UI layer stack in passing**
+  (the gpu2d examples, the file browser, the games 91, 94 and 97, the physics playgrounds and the
+  vehicles): they are not where the refactor shows.
+- **No headless runs and no headless perf fixtures**: every number on this page is from a
+  visible window.
+
+## Baseline (2026-12-09, commit f117cf6af, Rae 0.4.235)
+
+| example | frames | frame median ms | frame p95 ms | main thread work ms | GPU busy ms | allocations a frame | top zones (ms) | top allocation sites |
+|---|---|---|---|---|---|---|---|---|
+| 136_walker_character | 602 / 601 | 16.3 / 16.3 | 26.7 / 26.7 | 4.4 / 4.3 | 15.4 / 15.4 | 1922 / 1914 | gbuffer 1.41, shadow 0.66, waterFft 0.65 | Cities_cities_ 39.8%, core_List_copyAtDefault 7.7%, app3d_SettingsDialog_settingsApplyToWorld 5.5% |
+| 137_walker_forward | 588 / 587 | 16.6 / 16.5 | 28.6 / 28.5 | 8.0 / 9.3 | 16.2 / 16.2 | 1822 / 1816 | composite 2.02, gbuffer 1.21, forward 1.03 | Cities_cities_ 41.7%, core_List_copyAtDefault 8.4%, app3d_SettingsDialog_settingsApplyToWorld 6.2% |
+| 143_walker_forest | 549 / 551 | 17.4 / 17.5 | 33.4 / 32.8 | 10.0 / 11.2 | 16.5 / 16.4 | 1922 / 1928 | gbuffer 2.64, composite 1.18, waterFft 0.71 | Cities_cities_ 39.4%, core_List_copyAtDefault 8.2%, app3d_SettingsDialog_settingsApplyToWorld 5.8% |
+| 148_walker_game | 557 / 557 | 17.3 / 17.4 | 34.1 / 30.5 | 9.5 / 10.0 | 16.3 / 16.4 | 1941 / 1939 | gbuffer 2.58, composite 1.22, waterFft 0.70 | Cities_cities_ 39.1%, core_List_copyAtDefault 8.1%, app3d_WalkerPhysics_walkerPhysicsTick 6.3% |
+| 138_procgen_showcase | 873 / 885 | 6.7 / 7.5 | 29.2 / 28.3 | 6.6 / 7.5 | 7.8 / 7.8 | 335 / 335 | frame 6.73, present 0.02 | app3d_EditorPanel_updateEditorSettings 21.0%, app3d_ModeMenu_updateModeMenuItems 14.8%, app3d_EditorPanel_drawEditorPanel 7.0% |
+| 140_water_lake | 887 / 883 | 9.9 / 7.1 | 31.5 / 31.6 | 9.8 / 7.0 | 4.9 / 4.8 | 151 / 151 | frame 9.85, present 0.02 | GbufferFullscreen_runFullscreenInBatch_Buffer_void 13.8%, gpu_GpuLifetime_submit 12.8%, gpu_GpuTiming_startTimingSample 8.4% |
+| 141_ocean_fft | 895 / 879 | 6.2 / 7.8 | 31.2 / 31.5 | 6.1 / 7.7 | 5.6 / 5.6 | 191 / 189 | frame 6.96, present 0.02 | GbufferFullscreen_runFullscreenInBatch_Buffer_void 11.4%, gpu_GpuTiming_startTimingSample 7.9%, RendererDeferred_gpuPassMark 6.9% |
+| 145_tile_streaming | 893 / 890 | 8.6 / 9.0 | 33.0 / 32.4 | 8.3 / 9.0 | - / - | 80 / 80 | frame 8.39, present 0.02 | GbufferFullscreen_runFullscreenInBatch_Buffer_void 26.0%, ShadowMaps_shadowEnd 22.8%, Main_renderTiles 12.5% |
+| 106_mobile_ui | 885 / 881 | 9.9 / 10.5 | 33.3 / 32.7 | 9.9 / 10.5 | 0.3 / 0.3 | 201 / 201 | render 2.43, update 0.06, wait 0.04 | ui_UiLayers_addUiLayer 17.2%, Gpu2dCanvasImage_addImageShare 15.4%, Gpu2dCanvasImage_canvasDrawImageKeyScaled 14.8% |
+| 134_metaballs_deferred | 914 / 909 | 7.8 / 8.6 | 30.9 / 30.8 | 7.7 / 8.6 | 7.3 / 7.3 | 1652 / 1652 | frame 7.74, present 0.02 | Cities_cities_ 46.3%, core_List_copyAtDefault 12.8%, app3d_SettingsDialog_settingsApplyToWorld 6.8% |
+
+Reading it:
+- The walkers are GPU-bound (15-16.5 ms of GPU work a frame, about 60 frames a second), so a
+  CPU-side change shows in their main thread work, their zones and their allocations, not in
+  the frame time. The two runs of a walker agree within 1-2%, except 137's and 143's main
+  thread work (8.0 / 9.3, 10.0 / 11.2), which varies more from run to run.
+- The walkers make about 1,800-1,950 allocations a frame. About 40% come from
+  `Cities_cities_`, which is not in the refactor's scope (queued as its own task, `[perf: the walkers' allocations in Cities]`). The UI layer
+  stack shows in 106 (`ui_UiLayers_addUiLayer`, 17% of its sampled allocations).
+- The examples with the profiler hook show a frame median of 6-10 ms and a p95 near 30 ms, with
+  their main thread work close to the frame time (the hook's `frame` zone includes the wait for
+  the surface).
+
+## Task results
+
+Each `[ecs: ...]` task adds its before and after here: the `tools/perf-table.py --after` rows of
+the examples it touches, two visible runs each, taken the way described above. A number that gets
+worse is written here as it is and gets its own task.

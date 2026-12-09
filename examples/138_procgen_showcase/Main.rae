@@ -35,6 +35,7 @@ open ui/WindowGeometry
 open HotReload
 open app3d/TreeForest
 open GroveLod
+import Profile
 
 # The sun's three cascades, fitted to this frame's camera, with every mesh of
 # the world as a caster. Without `castShadows` (the panel's shadow switch) the
@@ -92,6 +93,7 @@ type ShowcaseState {
   windSettings: WindSettings = windSettingsFromEnv(settings: defaultWindSettings())
   time: Float
   lastTime: Float64
+  profiler: Profiler
 }
 
 # The window, the generated grove, the sky and the camera
@@ -177,6 +179,8 @@ func createShowcase() ret ShowcaseState {
     )
   }
 
+  var profiler: Profiler = Profile.createProfiler()
+  Profile.maybeAutoStart(profiler: profiler)
   # The state takes the renderer's GPU handles with it: moved, never copied
   unsafe {
     ret ShowcaseState {
@@ -193,6 +197,7 @@ func createShowcase() ret ShowcaseState {
       forest: own forest
       time: 0.0
       lastTime: Gpu2d.nowSeconds()
+      profiler: own profiler
     }
   }
 }
@@ -481,11 +486,15 @@ func main() ret Int {
     ret 1
   }
   mainLoop state {
+    let unusedWritten: Bool = Profile.tick(profiler: state.profiler)
+    Profile.zoneBegin(profiler: state.profiler, name: "frame")
     if Gpu2d.pollClose() {
       endShowcase(state: state)
+      Profile.zoneEnd(profiler: state.profiler, name: "frame")
       break
     }
     runShowcaseFrame(state: state)
+    Profile.zoneEnd(profiler: state.profiler, name: "frame")
   }
   ret 0
 }

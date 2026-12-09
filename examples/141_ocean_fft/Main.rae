@@ -39,6 +39,7 @@ open water/Underwater
 open waterSpray/Spray
 open ecs/Entity
 open app3d/RenderScale
+import Profile
 
 const bedDepth: Float = 6.0
 
@@ -273,7 +274,11 @@ func main() ret Int {
   var checksOk: Bool = true
   var oceanFrames: Int = 0
   var underwaterFrames: Int = 0
+  var profiler: Profiler = Profile.createProfiler()
+  Profile.maybeAutoStart(profiler: profiler)
   loop not Gpu2d.pollClose() and (not tierCheck or oceanFrames < waterCheckFrames) {
+    let unusedWritten: Bool = Profile.tick(profiler: profiler)
+    Profile.zoneBegin(profiler: profiler, name: "frame")
     if Gpu2d.windowResized() {
       syncDesignResolution()
     }
@@ -464,6 +469,7 @@ func main() ret Int {
         }
       }
     }
+    Profile.zoneEnd(profiler: profiler, name: "frame")
   }
 
   if waterSystem.performance.enabled {

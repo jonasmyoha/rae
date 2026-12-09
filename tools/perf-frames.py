@@ -13,7 +13,7 @@ frame, and three around a slow frame (one past 1.5 times the median) when the ca
 Each frame is a strip: the main thread's zones by depth and the GPU passes under them, hover for a
 zone's time, the mouse wheel zooms, a drag pans, a double-click resets; beside it, the zones by
 their own time. A zone takes its top-level zone's color; zones with "present" in their name, and
-spans of the category "wait", count as waiting.
+spans of the category "wait", count as waiting, also inside a working zone.
 
 Frames start at the zone named by --frame-zone (default "app.frame begin", app3d's frame loop);
 without it in the capture, at each top-level zone named like the first one."""
@@ -39,7 +39,8 @@ def waits(name, category):
 
 
 def mainSpans(events):
-    """The main thread's zones as [start, end, depth, name, category], paired in the file's order"""
+    """The main thread's zones as [start, end, depth, name, category, inWait], paired in the file's
+    order; inWait is true for a zone inside a waiting zone"""
     spans = []
     opened = {}
     for event in [e for e in events if e.get("pid") == 1 and e.get("tid") == 0 and e.get("ph") in ("B", "E")]:
@@ -54,6 +55,7 @@ def mainSpans(events):
         while stack and stack[-1][1] <= span[0]:
             stack.pop()
         span[2] = len(stack)
+        span.append(any(waits(outer[3], outer[4]) for outer in stack))
         stack.append(span)
     return spans
 
@@ -128,9 +130,12 @@ def summary(events, spans, starts, sites):
     work = []
     waiting = []
     for a, b in zip(starts, starts[1:]):
-        tops = [span for span in spans if a <= span[0] < b and span[2] == 0]
-        work.append(sum(s[1] - s[0] for s in tops if not waits(s[3], s[4])) / 1000.0)
-        waiting.append(sum(s[1] - s[0] for s in tops if waits(s[3], s[4])) / 1000.0)
+        inside = [span for span in spans if a <= span[0] < b]
+        tops = [span for span in inside if span[2] == 0]
+        # a wait nested in a working zone (a frame zone around the whole loop body) is waiting too
+        nested = sum(s[1] - s[0] for s in inside if s[2] > 0 and waits(s[3], s[4]) and not s[5])
+        work.append((sum(s[1] - s[0] for s in tops if not waits(s[3], s[4])) - nested) / 1000.0)
+        waiting.append((sum(s[1] - s[0] for s in tops if waits(s[3], s[4])) + nested) / 1000.0)
     if work:
         lines.append(f"main thread a frame: work {median(work):.1f} ms, waiting {median(waiting):.1f} ms (medians)")
     zones = {}

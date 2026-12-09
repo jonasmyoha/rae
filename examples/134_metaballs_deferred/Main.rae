@@ -71,6 +71,7 @@ open app3d/UiShell
 open Gpu2dCanvas
 open ui/UiSystems
 open app3d/RenderScale
+import Profile
 
 type DemoUiResource {
   paused: Bool
@@ -334,7 +335,11 @@ func main() ret Int {
   # after the last change, then idle on a fully converged picture.
   var taaSettleFrames: Int = 0
 
+  var profiler: Profiler = Profile.createProfiler()
+  Profile.maybeAutoStart(profiler: profiler)
   loop not Gpu2d.pollClose() {
+    let unusedWritten: Bool = Profile.tick(profiler: profiler)
+    Profile.zoneBegin(profiler: profiler, name: "frame")
     let now: Float64 = Gpu2d.nowSeconds()
     var deltaTime: Float = (now - lastFrame) as Float
     lastFrame = now
@@ -474,7 +479,9 @@ func main() ret Int {
         frameSeconds: 0.016667
         heartbeatSeconds: 1.0
       )
+      Profile.zoneBegin(profiler: profiler, name: "wait present")
       Gpu2d.waitEvents(timeoutSeconds: idleTimeout)
+      Profile.zoneEnd(profiler: profiler, name: "wait present")
     } else {
       if sceneAnimating or cameraMoved or uiLayoutDirty or extentChanged or hadUiEvents or timeAnimating {
         taaSettleFrames = 6
@@ -701,6 +708,7 @@ func main() ret Int {
         world3dPrevTransformSystem(world: asset3.world)
       }
     }
+    Profile.zoneEnd(profiler: profiler, name: "frame")
   }
   # Final flush: the throttle may have a pending change when the loop ends.
   # Headless runs neither read nor write the snapshot — a smoke test must

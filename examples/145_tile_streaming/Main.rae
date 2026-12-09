@@ -49,6 +49,7 @@ open ecs/Event
 open app3d/TileStreaming
 open app3d/SlotMeshes
 open app3d/FarTiles
+import Profile
 
 const paintGrass: Int = 0
 
@@ -574,7 +575,11 @@ func main() ret Int {
   var frames: Int = 0
   var lastLog: Float = 0.0
   var exitCode: Int = 0
+  var profiler: Profiler = Profile.createProfiler()
+  Profile.maybeAutoStart(profiler: profiler)
   loop not Gpu2d.pollClose() {
+    let unusedWritten: Bool = Profile.tick(profiler: profiler)
+    Profile.zoneBegin(profiler: profiler, name: "frame")
     if testing {
       seconds = seconds + 1.0 / 10.0
     } else {
@@ -615,6 +620,7 @@ func main() ret Int {
       ) is false {
         exitCode = 1
       }
+      Profile.zoneEnd(profiler: profiler, name: "frame")
       break
     }
     if Gpu2d.renderGate() {
@@ -630,6 +636,7 @@ func main() ret Int {
         light: light
       )
     }
+    Profile.zoneEnd(profiler: profiler, name: "frame")
   }
   shutdownDeferredRenderer(renderer: renderer)
   Gbuffer.shutdownAll()
