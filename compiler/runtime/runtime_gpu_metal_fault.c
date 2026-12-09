@@ -68,7 +68,8 @@ static void rae_gpu_fault_completed(void* buffer) {
     /* a denied app's every buffer fails: the first ones are enough */
     if (atomic_load(&g_fault_count) < RAE_GPU_FAULTS_KEPT) {
         void* text = error ? ((void* (*)(void*, SEL))objc_msgSend)(error, sel_registerName("localizedDescription")) : NULL;
-        fprintf(stderr, "[gpu] a command buffer failed (code %lld): %s\n", (long long)code, rae_ns_text(text));
+        void* label = ((void* (*)(void*, SEL))objc_msgSend)(buffer, sel_registerName("label"));
+        fprintf(stderr, "[gpu] a command buffer failed (code %lld): %s ('%s')\n", (long long)code, rae_ns_text(text), rae_ns_text(label));
         if (error) rae_gpu_fault_encoders(error);
     }
     rae_gpu_fault_note(code);

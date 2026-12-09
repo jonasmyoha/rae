@@ -16,6 +16,7 @@
 # the wind and the eye's way (deferred_light.wgsl cloudBakedAt), so the clouds
 # drift on. The forward pass keeps the layer, as with the marched clouds.
 import Time
+import Sys
 open Scene3d
 open Sky
 open Vec3
@@ -41,6 +42,11 @@ open LightUnits
 const cloudBakeSteps: Int = 64
 
 type CloudBake {
+  # RAE_CLOUD_BAKE_SPLIT=1 (a diagnostic for a device that hangs or faults while baking): each step
+  # of a frame's bake in its own command buffer, labeled ("cloud bake: field", "cloud bake: tile
+  # N") and submitted at once, so a failed one names itself in '[gpu] a command buffer failed'
+  # (RAE_GPU_ENCODER_STATUS=1 names its pass too). Off: the steps go into the frame's work
+  split: Bool = Sys.getEnv(name: "RAE_CLOUD_BAKE_SPLIT").trim() is "1"
   state: CloudBakeState = CloudBakeState {}
   work: CloudBakeWork = CloudBakeWork {}
   # this frame draws the baked clouds
@@ -237,6 +243,38 @@ func retireCloudBakeBinds(bake: mod CloudBake, resources: mod GpuResources) {
   bake.fieldBind = noBindGroupId()
 }
 
+# A command encoder of its own labeled `label` (RAE_CLOUD_BAKE_SPLIT), or `frame` when not split
+func bakeStepEncoder(bake: view CloudBake, frame: copy Ptr, label: view String) unsafe ret Ptr {
+  unsafe {
+    if not bake.split {
+      ret frame
+    }
+    let labelC: Buffer(Any) = label.toCStr()
+    let descriptor: WGPUCommandEncoderDescriptor = { label: { data: labelC, length: WGPU_STRLEN } }
+    ret wgpuDeviceCreateCommandEncoder(device: webgpuDevice(), descriptor: descriptor)
+  }
+}
+
+# A split step's encoder finished, labeled as it was, and submitted at once (nothing when not split)
+func bakeStepSubmit(bake: view CloudBake, encoder: copy Ptr, label: view String) unsafe {
+  unsafe {
+    if not bake.split {
+      ret
+    }
+    let labelC: Buffer(Any) = label.toCStr()
+    let descriptor: WGPUCommandBufferDescriptor = { label: { data: labelC, length: WGPU_STRLEN } }
+    let commandBuffer: Ptr = wgpuCommandEncoderFinish(
+      commandEncoder: encoder
+      descriptor: descriptor
+    )
+    var commands: List(Ptr) = List.create(Ptr, cap: 1)
+    commands.add(value: commandBuffer)
+    wgpuQueueSubmit(queue: webgpuQueue(), commandCount: 1, commands: commands.data)
+    wgpuCommandBufferRelease(commandBuffer: commandBuffer)
+    wgpuCommandEncoderRelease(commandEncoder: encoder)
+  }
+}
+
 # Record this frame's tiles into `encoder`
 func drawCloudBake(
   bake: mod CloudBake
@@ -298,13 +336,19 @@ func drawCloudBake(
   }
   unsafe {
     if bake.work.begins {
+      let fieldEncoder: Ptr = bakeStepEncoder(
+        bake: bake
+        frame: encoder
+        label: "cloud bake: field"
+      )
       runFullscreenInBatch(
-        encoder: encoder
+        encoder: fieldEncoder
         resources: resources
         pipeline: slab.fieldPipeline
         bind: bake.fieldBind
         target: textureViewHandle(resources: resources, id: slab.fieldView)
       )
+      bakeStepSubmit(bake: bake, encoder: fieldEncoder, label: "cloud bake: field")
     }
     let from: Ptr = textureHandle(resources: resources, id: bake.tile)
     let into: Ptr = textureHandle(resources: resources, id: bake.map)
@@ -313,12 +357,14 @@ func drawCloudBake(
     }
     loop var i: Int = 0, i < bake.work.tiles, ++i {
       let index: Int = bake.work.firstTile + i
+      let stepLabel: String = "cloud bake: tile {index}"
+      let stepEncoder: Ptr = bakeStepEncoder(bake: bake, frame: encoder, label: stepLabel)
       var writes: Ptr = webgpuNull()
-      if i is 0 {
+      if i is 0 and not bake.split {
         writes = cloudTimingPass(cloudTiming: cloudTiming, name: "cloud bake")
       }
       runFullscreenInBatchInstances(
-        encoder: encoder
+        encoder: stepEncoder
         resources: resources
         pipeline: bake.pipeline
         bind: bake.bind
@@ -344,11 +390,12 @@ func drawCloudBake(
         depthOrArrayLayers: 1
       }
       wgpuCommandEncoderCopyTextureToTexture(
-        commandEncoder: encoder
+        commandEncoder: stepEncoder
         source: source
         destination: destination
         copySize: extent
       )
+      bakeStepSubmit(bake: bake, encoder: stepEncoder, label: stepLabel)
     }
   }
 }
