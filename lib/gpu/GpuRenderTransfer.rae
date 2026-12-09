@@ -529,6 +529,12 @@ func writeBufferFromPtr(
       data: data
       size: size as UInt64
     )
+    nativeKeepBufferWrite(
+      buffer: slotHandle(table: resources.buffers, slot: id.slot)
+      offset: offset
+      data: data
+      size: size
+    )
   }
   ret true
 }

@@ -14,6 +14,11 @@ int64_t rae_wgpu_device_generation(void) { return 1; }
 int64_t rae_wgpu_adopt_new_device(void) { return 0; }
 void rae_wgpu_allow_new_device(void) {}
 int64_t rae_wgpu_new_device_allowed(void) { return 0; }
+void rae_wgpu_keep_buffer_write(void* buffer, int64_t offset, const void* data, int64_t size) {
+    (void)buffer; (void)offset; (void)data; (void)size;
+}
+int64_t rae_wgpu_kept_buffer_again(void* old, void* fresh) { (void)old; (void)fresh; return 0; }
+void rae_wgpu_kept_buffer_forget(void* buffer) { (void)buffer; }
 #endif
 rae_Bool rae_ext_Gpu2d_waitEvents(float timeoutSec){ (void)timeoutSec; return 0; }
 void rae_ext_Gpu2d_setMaxFrameRate(int64_t fps){ (void)fps; }

@@ -187,7 +187,10 @@ and samplers from the descriptors kept when they were made, its compute, render
 and depth pipelines from their kept shader text, entries, constants and spec
 (`gpu/GpuPipelineSpec`), and its bind groups from their kept entries over the new
 resources, with every ID still valid; the owners write the contents again (check
-`gpuRemake`). Bind groups over an adopted external are left to their owners. The
+`gpuRemake`). A small buffer (at most 1 KB: a uniform) is the exception: in an
+app that allows a new device the runtime keeps the bytes written to it, and a
+remake writes them again, so a buffer written once (a static uniform, the sea's
+FFT stage numbers) needs nothing from its owner. Bind groups over an adopted external are left to their owners. The
 2D canvas does this at the first frame on a new device (`Gpu2dCanvasRemake`) and
 writes its pixels again: each image from its file (PNG, ASTC, KTX2) or from the
 bytes kept of an image made in memory, and each font atlas from its CPU pixels;
@@ -207,9 +210,8 @@ passes adopt the new views). The app3d walker kit does all this at its first
 frame on a new device (`app3d/WalkerRemake`): its own manager follows the
 renderer's (`remakeResourcesAdopting`: an external adopted from another manager
 takes the handle that replaced its old one, and the bind groups over it are made
-again), the grass writes its pictures and surface field again, the sea makes its
-FFT again (`resetWaterFft`; made again in place it drew flat, not yet understood)
-and the far trees' impostors are baked again (check `walkerNewDevice`, run with
+again), the grass writes its pictures and surface field again, the sea bakes its
+spectrum again (`waterFftInvalidate`) and the far trees' impostors are baked again (check `walkerNewDevice`, run with
 `sh checks/walkerNewDevice/run.sh`: the frame at frame 450 is the same with and
 without a hang at frame 150).
 

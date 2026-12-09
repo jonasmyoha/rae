@@ -352,6 +352,56 @@ int64_t rae_wgpu_device_generation(void) { return g_wgpu_generation; }
 static int g_wgpu_new_device_allowed = 0;
 void rae_wgpu_allow_new_device(void) { g_wgpu_new_device_allowed = 1; }
 int64_t rae_wgpu_new_device_allowed(void) { return g_wgpu_new_device_allowed; }
+
+/* The bytes written to small buffers (uniforms and the like, at most RAE_WGPU_KEPT_MAX bytes),
+ * kept only while the app lets a new device become the device after a loss, keyed by the native
+ * buffer: a buffer written once (a static uniform) is made again EMPTY on a new device
+ * (lib/gpu/GpuRemake), and these bytes are what it is written with again there. Larger buffers
+ * (meshes, images) are their owners' to write again. */
+#define RAE_WGPU_KEPT_MAX 1024
+typedef struct { void* buffer; uint64_t size; unsigned char* bytes; } RaeKeptBuffer;
+static RaeKeptBuffer* g_wgpu_kept = NULL;
+static int64_t g_wgpu_kept_count = 0;
+static int64_t g_wgpu_kept_cap = 0;
+static int64_t rae_wgpu_kept_find(void* buffer) {
+    for (int64_t i = 0; i < g_wgpu_kept_count; i++) if (g_wgpu_kept[i].buffer == buffer) return i;
+    return -1;
+}
+void rae_wgpu_keep_buffer_write(void* buffer, int64_t offset, const void* data, int64_t size) {
+    if (!g_wgpu_new_device_allowed || !buffer || !data || size <= 0 || offset < 0) return;
+    uint64_t whole = wgpuBufferGetSize((WGPUBuffer)buffer);
+    if (whole > RAE_WGPU_KEPT_MAX || (uint64_t)(offset + size) > whole) return;
+    int64_t at = rae_wgpu_kept_find(buffer);
+    if (at < 0) {
+        if (g_wgpu_kept_count == g_wgpu_kept_cap) {
+            int64_t cap = g_wgpu_kept_cap ? g_wgpu_kept_cap * 2 : 64;
+            RaeKeptBuffer* grown = (RaeKeptBuffer*)realloc(g_wgpu_kept, (size_t)cap * sizeof(RaeKeptBuffer));
+            if (!grown) return;
+            g_wgpu_kept = grown; g_wgpu_kept_cap = cap;
+        }
+        unsigned char* bytes = (unsigned char*)calloc(1, (size_t)whole);
+        if (!bytes) return;
+        at = g_wgpu_kept_count++;
+        g_wgpu_kept[at].buffer = buffer; g_wgpu_kept[at].size = whole; g_wgpu_kept[at].bytes = bytes;
+    }
+    memcpy(g_wgpu_kept[at].bytes + offset, data, (size_t)size);
+}
+/* `old` was made again as `fresh` on the device there is now: its kept bytes written into
+ * `fresh`, and kept for it from here on. 1 when there were any. */
+int64_t rae_wgpu_kept_buffer_again(void* old, void* fresh) {
+    int64_t at = rae_wgpu_kept_find(old);
+    if (at < 0 || !fresh || !g_wgpu_queue) return 0;
+    wgpuQueueWriteBuffer(g_wgpu_queue, (WGPUBuffer)fresh, 0, g_wgpu_kept[at].bytes, (size_t)g_wgpu_kept[at].size);
+    g_wgpu_kept[at].buffer = fresh;
+    return 1;
+}
+/* The buffer is released: its kept bytes go too */
+void rae_wgpu_kept_buffer_forget(void* buffer) {
+    int64_t at = rae_wgpu_kept_find(buffer);
+    if (at < 0) return;
+    free(g_wgpu_kept[at].bytes);
+    g_wgpu_kept[at] = g_wgpu_kept[--g_wgpu_kept_count];
+}
 int64_t rae_wgpu_adopt_new_device(void) {
 #ifdef __EMSCRIPTEN__
     return 0;

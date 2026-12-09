@@ -41,10 +41,10 @@ func walkerRemakeIfNeeded(
   loop let tier: mod GrassTier in walkerGrass.rings.tiers {
     grassComputeAgain(grass: tier.compute, resources: resources)
   }
-  # The sea's FFT objects and maps made again by the water itself (made again in place, the sea
-  # drew flat), its spectrum baked again
+  # The sea's spectrum, baked once, baked again (its static stage uniforms keep their bytes:
+  # gpu/GpuRemake writes a small buffer's kept bytes again)
   if let water: mod WaterSystem = waterSystem {
-    resetWaterFft(waterSystem: water, resources: resources)
+    waterFftInvalidate(waterSystem: water, resources: resources)
   }
   log("[walker] the kit's own resources on the new device")
 }

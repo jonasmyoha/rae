@@ -183,6 +183,11 @@ func remakeAll(
       }
     }
   }
+  # The kept bytes written again land with the queue's next submission: one now, so a map or a
+  # copy before the next frame sees them
+  unsafe {
+    wgpuQueueSubmit(queue: webgpuQueue(), commandCount: 0, commands: webgpuNull())
+  }
   resources.deviceGeneration = gpuDeviceGeneration()
   log(
     "[gpu] made again on device {resources.deviceGeneration}: {count.buffers} buffers, {count.textures} textures, {count.views} views, {count.samplers} samplers, {count.pipelines} pipelines, {count.bindGroups} bind groups; {count.failed} failed, {count.left} left to their owners"
@@ -220,6 +225,8 @@ func remakeBuffer(resources: mod GpuResources, slot: view Int) ret Bool {
     if handle is webgpuNull() {
       ret false
     }
+    # A small buffer written once (a static uniform) is written again with its kept bytes
+    let unusedKept: Int = nativeKeptBufferAgain(old: old, fresh: handle)
     swapHandle(
       table: resources.buffers
       slot: slot

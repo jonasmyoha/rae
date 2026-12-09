@@ -1471,6 +1471,9 @@ int64_t rae_wgpu_device_generation(void);
 int64_t rae_wgpu_adopt_new_device(void);
 void rae_wgpu_allow_new_device(void);
 int64_t rae_wgpu_new_device_allowed(void);
+void rae_wgpu_keep_buffer_write(void* buffer, int64_t offset, const void* data, int64_t size);
+int64_t rae_wgpu_kept_buffer_again(void* old, void* fresh);
+void rae_wgpu_kept_buffer_forget(void* buffer);
 void rae_g2d_tick(void);
 /* #915: the design->physical transform (8 floats = 2*vec4) the canvas writes
  * into its viewport uniform each flush; batches, clips and scissor are Rae. */

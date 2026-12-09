@@ -24,12 +24,17 @@ func fail(message: view String) ret Int {
 }
 
 # Bytes written to `buffer` read back the same, on the device there is now
-func readsBack(resources: view GpuResources, buffer: view BufferId) ret Bool {
+# `write`: false reads what is there (written before, on the first device) without writing it
+func readsBack(
+  resources: view GpuResources
+  buffer: view BufferId
+  write: view Bool = true
+) ret Bool {
   var bytes: List(UInt8) = List.create(UInt8, cap: 16)
   loop var i: Int = 0, i < 16, ++i {
     bytes.add(value: (i * 7) as UInt8)
   }
-  if not writeBuffer(
+  if write and not writeBuffer(
     resources: resources
     id: buffer
     offset: 0
@@ -386,6 +391,12 @@ func lostAndMade(
     ) is oldView {
       ret fail(message: "a native object was not made again")
     }
+  }
+  # Written once, on the first device: its bytes were kept (a small buffer) and written again
+  if not readsBack(resources: resources, buffer: buffer, write: false) {
+    ret fail(
+      message: "the buffer written on the first device did not keep its bytes on the new one"
+    )
   }
   if not readsBack(resources: resources, buffer: buffer) {
     ret fail(message: "the buffer did not read back on the new device")

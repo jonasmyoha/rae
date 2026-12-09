@@ -132,9 +132,24 @@ func storeHandle(table: mod SlotTable, slot: view Int, handle: copy Ptr) {
   table.completed.set(index: slot, value: 0)
 }
 
+# A small buffer's written bytes, kept by the runtime while the app allows a new device after a
+# loss (runtime_webgpu.c): a buffer written once is written with them again when it is made again
+# there (gpu/GpuRemake)
+func nativeKeepBufferWrite(
+  buffer: Ptr
+  offset: Int
+  data: Ptr
+  size: Int
+) unsafe extern("rae_wgpu_keep_buffer_write")
+
+func nativeKeptBufferAgain(old: Ptr, fresh: Ptr) unsafe extern("rae_wgpu_kept_buffer_again") ret Int
+
+func nativeKeptBufferForget(buffer: Ptr) unsafe extern("rae_wgpu_kept_buffer_forget")
+
 func releaseHandle(kind: view Int, handle: copy Ptr) {
   unsafe {
     if kind is kindBuffer {
+      nativeKeptBufferForget(buffer: handle)
       wgpuBufferRelease(buffer: handle)
     }
     if kind is kindTexture {
@@ -697,6 +712,12 @@ func writeBuffer(
       bufferOffset: offset as UInt64
       data: bytes.data
       size: bytes.length as UInt64
+    )
+    nativeKeepBufferWrite(
+      buffer: slotHandle(table: resources.buffers, slot: id.slot)
+      offset: offset
+      data: bytes.data
+      size: bytes.length
     )
     wgpuQueueSubmit(queue: webgpuQueue(), commandCount: 0, commands: webgpuNull())
   }
