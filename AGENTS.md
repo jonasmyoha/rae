@@ -547,6 +547,61 @@ compiler's own C.
   a packet was refused, a session ended), send an event and let those
   systems read it, instead of calling across into them. `lib/ecs` and
   `lib/net/ecs` are the models.
+- **Per-thing data is components in `ComponentTable` tables that the owning
+  system holds.** A thing a program has many of (a layer, a pointer capture,
+  a terrain tile, a body of water, a window, a connection) is an entity, and
+  its data is components in tables on the system that owns them
+  (`lib/app3d/TileStreaming` is the model). **Never a `List` of structs on a
+  system, one element per thing, found by an id.** Finding an element is a
+  scan of the list, reading it by value copies it (and every `String` in it),
+  and nothing records that it changed. A table finds a row in O(1), lends it
+  as `view`/`mod`, and stamps each write.
+- **Walk components each frame with the query loop**, `loop let ... in
+  query(...)` / `query2(...)` ... `query5(...)`, never by calling the query
+  functions directly inside a frame. The loop allocates nothing (since Rae
+  0.4.236): it walks the smallest table and probes the others. A direct
+  `query2(...)` call builds a snapshot `List` each time, which is only for
+  code that really wants a list.
+  One known entity is `componentView` / `componentMod`.
+- **What may stay a `List`:** one frame's events; draw lists and render
+  batches; fixed config data; the inputs and results of pure functions; and
+  the many small instances inside one thing (a tile's placements, grass blades
+  in GPU buffers, vertex arrays), where the entity is the chunk and the
+  instances are packed arrays in its component.
+
+  ```rae
+  # WRONG: one element per layer, found by a scan; layerOf copies the layer and its name
+  type LayerSystem {
+    layers: List(Layer)
+  }
+
+  func layerOf(layerSystem: view LayerSystem, layerId: view Int) ret Layer {
+    loop let layer: view Layer in layerSystem.layers {
+      if layer.id is layerId {
+        ret layer
+      }
+    }
+    ret Layer {}
+  }
+
+  # RIGHT: a layer is an entity, its data components in the system's tables
+  type LayerSystem {
+    layers: ComponentTable(Layer)
+    opacities: ComponentTable(LayerOpacity)
+  }
+
+  func fadeLayers(layerSystem: mod LayerSystem, deltaTime: view Float) {
+    loop let layer: view Layer, opacity: mod LayerOpacity in query2(
+      tableA: layerSystem.layers
+      tableB: layerSystem.opacities
+    ) {
+      opacity.value = opacity.value + (opacity.target - opacity.value) * deltaTime * layer.fadeRate
+    }
+  }
+
+  # one layer, by its id: O(1), lent, not copied
+  let layer: view Layer = componentView(this: layerSystem.layers, entityId: layerEntityId)
+  ```
 - **Pure functions stay plain.** A codec, a parser, or a protocol step over
   bytes and time (`lib/net/Wire.rae`, `lib/net/Connection.rae`) is a set of
   functions over its data. It is not a system. Systems call these functions.
