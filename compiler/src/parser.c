@@ -2401,16 +2401,12 @@ static AstStmt* parse_if_statement(Parser* parser, const Token* if_token) {
 // This is Rae's native way to walk a component join: it reads like the
 // architecture — "for each entity that has a Pos and a Vel, give me the entity,
 // a mutable Pos and a read-only Vel". It is PURE SUGAR: the parser rewrites it
-// to the ordinary match loop plus the storage-aliasing accessor bindings that
-// systems used to write by hand, so sema and codegen see plain Rae:
-//
-//   let raeQueryHits0: List(Query2Match) = query2(tableA: pos, tableB: vel)
-//   loop let raeQueryHit0: view Query2Match in raeQueryHits0 {
-//     let entityId: EntityId = raeQueryHit0.entityId
-//     let p: mod Pos  => queryModAt(table: pos, denseIndex: raeQueryHit0.indexA)
-//     let v: view Vel => queryViewAt(table: vel, denseIndex: raeQueryHit0.indexB)
-//     …
-//   }
+// to an ordinary counted loop plus the storage-aliasing accessor bindings that
+// systems used to write by hand, so sema and codegen see plain Rae. It walks
+// the rows of the first smallest table (the one query2(...) would walk) and
+// probes the others; it builds no match list, so a per-frame join allocates
+// nothing (the expansion is spelled out at `driven` below). A direct
+// `query2(...)` call still returns its snapshot List for code that wants one.
 //
 // Rules (all diagnosed here, at parse time):
 //   - the iterable must be a query / query2 / query3 / query4 / query5 call
@@ -2425,13 +2421,11 @@ static AstStmt* parse_if_statement(Parser* parser, const Token* if_token) {
 //     `world.positions`): the loop aliases each component back into that same
 //     table, so the expression is re-spelled — a computed table would be
 //     evaluated twice and alias the wrong storage.
-// The query call is HOISTED into a hidden `let raeQueryHits<N>` ahead of the
-// loop (so the result list is owned and dropped exactly like the hand-written
-// idiom — iterating a call directly would leak the snapshot), and the hidden
-// match binding is `raeQueryHit<N>`; both are camelCase and unique per loop, so
-// nested query loops each own and alias their own result. The statement
-// therefore expands to a two-statement chain (hoist -> loop); parse_block walks
-// the chain when appending.
+// The loop's driver is HOISTED into a hidden `let raeQueryDriver<N>` ahead of
+// the loop, and the hidden counter is `raeQueryIndex<N>`; the names are
+// camelCase and unique per loop, so nested query loops each walk their own.
+// The statement therefore expands to a two-statement chain (hoist -> loop);
+// parse_block walks the chain when appending.
 //
 // The SINGLE-table form (`in query(table: t)`) does not build a match list at
 // all (#72253723). Its hoist is the packed row count, and a hidden counter
@@ -2534,6 +2528,16 @@ static AstExpr* query_loop_accessor(Parser* parser, const Token* tok, const AstE
   return query_loop_call(parser, tok, qualifier, fn,
                          query_loop_arg(parser, "table", table,
                          query_loop_arg(parser, "denseIndex", dense_index, NULL)));
+}
+
+// `tableA: <t0>, tableB: <t1>, …` (fresh copies of the loop's table places), ahead of `tail`
+static AstCallArg* query_loop_table_args(Parser* parser, AstExpr** tables, int arity, AstCallArg* tail) {
+  static const char* names[5] = { "tableA", "tableB", "tableC", "tableD", "tableE" };
+  AstCallArg* args = tail;
+  for (int i = arity - 1; i >= 0; i--) {
+    args = query_loop_arg(parser, names[i], query_loop_clone_place(parser, tables[i]), args);
+  }
+  return args;
 }
 
 static bool is_query_callee(const Token* tok) {
@@ -2669,11 +2673,33 @@ static AstStmt* parse_query_loop(Parser* parser, AstStmt* stmt, bool has_let,
   // allocation, one pass — with the accessors keyed by the counter.
   int loop_id = hit_counter++;
   bool direct = ok && single_table;
+  // A join (query2-5) builds no match list either: the hoist is its DRIVER, the first smallest
+  // table (ecs/Query's QueryDriver: its slot and row count), a hidden counter walks the
+  // driver's rows, and each other table is probed for the driver's entity with
+  // componentIndexOf; an entity a table lacks is skipped. Same entities, same order as the
+  // query2-5 call, no allocation:
+  //
+  //   let raeQueryDriver0: QueryDriver = queryDriver2(tableA: pos, tableB: vel)
+  //   loop var raeQueryIndex0: Int = 0, raeQueryIndex0 < raeQueryDriver0.count, ++raeQueryIndex0 {
+  //     let raeQueryEntity0: EntityId = queryDriverEntity2(tableA: pos, tableB: vel,
+  //                                       driver: raeQueryDriver0, denseIndex: raeQueryIndex0)
+  //     let raeQueryRowA0: Int = queryRowOf(table: pos, entityId: raeQueryEntity0, slot: 0,
+  //                                         driver: raeQueryDriver0, denseIndex: raeQueryIndex0)
+  //     if raeQueryRowA0 < 0 { continue }
+  //     let raeQueryRowB0: Int = queryRowOf(table: vel, …, slot: 1, …)
+  //     if raeQueryRowB0 < 0 { continue }
+  //     let entityId: EntityId = raeQueryEntity0
+  //     let p: mod Pos = queryModAt(table: pos, denseIndex: raeQueryRowA0)
+  //     let v: view Vel = queryViewAt(table: vel, denseIndex: raeQueryRowB0)
+  //     …
+  //   }
+  bool driven = ok && !single_table;
   char hits_buf[32];
-  snprintf(hits_buf, sizeof hits_buf, direct ? "raeQueryCount%d" : "raeQueryHits%d", loop_id);
+  snprintf(hits_buf, sizeof hits_buf,
+           direct ? "raeQueryCount%d" : driven ? "raeQueryDriver%d" : "raeQueryHits%d", loop_id);
   Str hits_name = parser_copy_str(parser, str_from_cstr(hits_buf));
   char hidden_buf[32];
-  snprintf(hidden_buf, sizeof hidden_buf, direct ? "raeQueryIndex%d" : "raeQueryHit%d", loop_id);
+  snprintf(hidden_buf, sizeof hidden_buf, (direct || driven) ? "raeQueryIndex%d" : "raeQueryHit%d", loop_id);
   Str hidden = parser_copy_str(parser, str_from_cstr(hidden_buf));
   const char* mt = match_type ? match_type : "QueryMatch";
 
@@ -2683,6 +2709,12 @@ static AstStmt* parse_query_loop(Parser* parser, AstStmt* stmt, bool has_let,
     hoist->as.let_stmt.type = query_loop_type(parser, first_name, "Int", false);
     hoist->as.let_stmt.value = query_loop_call(parser, first_name, qualifier, "queryCount",
                                  query_loop_arg(parser, "table", query_loop_clone_place(parser, tables[0]), NULL));
+  } else if (driven) {
+    char driver_fn[32];
+    snprintf(driver_fn, sizeof driver_fn, "queryDriver%d", arity);
+    hoist->as.let_stmt.type = query_loop_type(parser, first_name, "QueryDriver", false);
+    hoist->as.let_stmt.value = query_loop_call(parser, first_name, qualifier, driver_fn,
+                                 query_loop_table_args(parser, tables, arity, NULL));
   } else {
     hoist->as.let_stmt.type = query_loop_type(parser, first_name, "List", false);
     hoist->as.let_stmt.type->generic_args = query_loop_type(parser, first_name, mt, false);
@@ -2716,8 +2748,9 @@ static AstStmt* parse_query_loop(Parser* parser, AstStmt* stmt, bool has_let,
   init->as.let_stmt.is_bind = false;
   init->as.let_stmt.is_const = false;
   stmt->as.loop_stmt.init = init;
-  if (direct) {
+  if (direct || driven) {
     // loop var raeQueryIndex<N>: Int = 0, raeQueryIndex<N> < raeQueryCount<N>, ++raeQueryIndex<N>
+    // (a join: `< raeQueryDriver<N>.count`)
     init->as.let_stmt.type = query_loop_type(parser, first_name, "Int", false);
     init->as.let_stmt.value = new_expr(parser, AST_EXPR_INTEGER, first_name);
     init->as.let_stmt.value->as.integer = parser_copy_str(parser, str_from_cstr("0"));
@@ -2725,7 +2758,9 @@ static AstStmt* parse_query_loop(Parser* parser, AstStmt* stmt, bool has_let,
     AstExpr* cond = new_expr(parser, AST_EXPR_BINARY, first_name);
     cond->as.binary.op = AST_BIN_LT;
     cond->as.binary.lhs = query_loop_ident(parser, first_name, hidden);
-    cond->as.binary.rhs = query_loop_ident(parser, first_name, hits_name);
+    cond->as.binary.rhs = driven
+      ? query_loop_member(parser, first_name, query_loop_ident(parser, first_name, hits_name), "count")
+      : query_loop_ident(parser, first_name, hits_name);
     AstExpr* inc = new_expr(parser, AST_EXPR_UNARY, first_name);
     inc->as.unary.op = AST_UNARY_PRE_INC;
     inc->as.unary.operand = query_loop_ident(parser, first_name, hidden);
@@ -2746,11 +2781,68 @@ static AstStmt* parse_query_loop(Parser* parser, AstStmt* stmt, bool has_let,
   AstStmt* head = NULL;
   AstStmt* tail = NULL;
   #define RAE_QUERY_LOOP_APPEND(s) do { if (tail) tail->next = (s); else head = (s); tail = (s); } while (0)
+  // A join: the driver's entity, then its row in each table, skipping the entity at the first
+  // table that lacks it.
+  Str entity_name = {0};
+  Str row_names[5] = {{0}};
+  if (driven) {
+    char entity_buf[32];
+    snprintf(entity_buf, sizeof entity_buf, "raeQueryEntity%d", loop_id);
+    entity_name = parser_copy_str(parser, str_from_cstr(entity_buf));
+    char entity_fn[32];
+    snprintf(entity_fn, sizeof entity_fn, "queryDriverEntity%d", arity);
+    AstStmt* entity = new_stmt(parser, AST_STMT_LET, first_name);
+    entity->as.let_stmt.name = entity_name;
+    entity->as.let_stmt.type = query_loop_type(parser, first_name, "EntityId", false);
+    entity->as.let_stmt.value = query_loop_call(parser, first_name, qualifier, entity_fn,
+        query_loop_table_args(parser, tables, arity,
+          query_loop_arg(parser, "driver", query_loop_ident(parser, first_name, hits_name),
+          query_loop_arg(parser, "denseIndex", query_loop_ident(parser, first_name, hidden), NULL))));
+    entity->is_synthetic = true;
+    RAE_QUERY_LOOP_APPEND(entity);
+    for (int i = 0; i < arity; i++) {
+      char row_buf[32];
+      snprintf(row_buf, sizeof row_buf, "raeQueryRow%c%d", 'A' + i, loop_id);
+      row_names[i] = parser_copy_str(parser, str_from_cstr(row_buf));
+      AstExpr* slot = new_expr(parser, AST_EXPR_INTEGER, first_name);
+      char slot_buf[4];
+      snprintf(slot_buf, sizeof slot_buf, "%d", i);
+      slot->as.integer = parser_copy_str(parser, str_from_cstr(slot_buf));
+      AstStmt* row = new_stmt(parser, AST_STMT_LET, first_name);
+      row->as.let_stmt.name = row_names[i];
+      row->as.let_stmt.type = query_loop_type(parser, first_name, "Int", false);
+      row->as.let_stmt.value = query_loop_call(parser, first_name, qualifier, "queryRowOf",
+          query_loop_arg(parser, "table", query_loop_clone_place(parser, tables[i]),
+          query_loop_arg(parser, "entityId", query_loop_ident(parser, first_name, entity_name),
+          query_loop_arg(parser, "slot", slot,
+          query_loop_arg(parser, "driver", query_loop_ident(parser, first_name, hits_name),
+          query_loop_arg(parser, "denseIndex", query_loop_ident(parser, first_name, hidden), NULL))))));
+      row->is_synthetic = true;
+      RAE_QUERY_LOOP_APPEND(row);
+      // if raeQueryRow<X><N> < 0 { continue }
+      AstExpr* zero = new_expr(parser, AST_EXPR_INTEGER, first_name);
+      zero->as.integer = parser_copy_str(parser, str_from_cstr("0"));
+      AstExpr* missing = new_expr(parser, AST_EXPR_BINARY, first_name);
+      missing->as.binary.op = AST_BIN_LT;
+      missing->as.binary.lhs = query_loop_ident(parser, first_name, row_names[i]);
+      missing->as.binary.rhs = zero;
+      AstBlock* skip = parser_alloc(parser, sizeof(AstBlock));
+      skip->first = new_stmt(parser, AST_STMT_CONTINUE, first_name);
+      AstStmt* check = new_stmt(parser, AST_STMT_IF, first_name);
+      check->as.if_stmt.condition = missing;
+      check->as.if_stmt.then_block = skip;
+      check->as.if_stmt.else_block = NULL;
+      check->is_synthetic = true;
+      RAE_QUERY_LOOP_APPEND(check);
+    }
+  }
   if (comp_start == 1) {
     AstStmt* es = new_stmt(parser, AST_STMT_LET, bindings[0].name_tok);
     es->as.let_stmt.name = bindings[0].name;
     es->as.let_stmt.type = bindings[0].type;
-    es->as.let_stmt.value = direct
+    es->as.let_stmt.value = driven
+      ? query_loop_ident(parser, bindings[0].name_tok, entity_name)
+      : direct
       ? query_loop_accessor(parser, bindings[0].name_tok, qualifier, "queryEntityAt",
                             query_loop_clone_place(parser, tables[0]),
                             query_loop_ident(parser, bindings[0].name_tok, hidden))
@@ -2767,7 +2859,9 @@ static AstStmt* parse_query_loop(Parser* parser, AstStmt* stmt, bool has_let,
     QueryLoopBinding* cb = &bindings[comp_start + i];
     const char* field = single_table ? "index" : index_fields[i];
     AstExpr* table = query_loop_clone_place(parser, tables[i]);
-    AstExpr* dense = direct
+    AstExpr* dense = driven
+      ? query_loop_ident(parser, cb->name_tok, row_names[i])
+      : direct
       ? query_loop_ident(parser, cb->name_tok, hidden)
       : query_loop_member(parser, cb->name_tok, query_loop_ident(parser, cb->name_tok, hidden), field);
     AstExpr* accessor = query_loop_accessor(parser, cb->name_tok, qualifier,

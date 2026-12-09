@@ -1,0 +1,235 @@
+# The query loop over two to five tables builds no match list (parser.c, parse_query_loop): it
+# walks the first smallest table (the driver) and probes the others. It must walk exactly the
+# entities, in the order, that the direct query2-5 call returns, whichever table drives, and its
+# `mod` writes must land; a per-frame loop allocates nothing.
+import Sys
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Query
+
+type Position {
+  x: Int
+}
+
+type Velocity {
+  v: Int
+}
+
+type Mass {
+  m: Int
+}
+
+type Heat {
+  h: Int
+}
+
+type Charge {
+  c: Int
+}
+
+type Tables {
+  positions: ComponentTable(Position)
+  velocities: ComponentTable(Velocity)
+  masses: ComponentTable(Mass)
+  heats: ComponentTable(Heat)
+  charges: ComponentTable(Charge)
+}
+
+func entityAt(index: view Int) ret EntityId {
+  ret EntityId { index: index, generation: 0 }
+}
+
+# Positions on 0-9, velocities on `velocityIndices`, masses on the even ones, heats and charges on
+# every one but 4
+func createTables(velocityIndices: view List(Int)) ret Tables {
+  var positions: ComponentTable(Position) = ComponentTable.create(Position)
+  var velocities: ComponentTable(Velocity) = ComponentTable.create(Velocity)
+  var masses: ComponentTable(Mass) = ComponentTable.create(Mass)
+  var heats: ComponentTable(Heat) = ComponentTable.create(Heat)
+  var charges: ComponentTable(Charge) = ComponentTable.create(Charge)
+  loop var i: Int = 0, i < 10, ++i {
+    componentSet(this: positions, entityId: entityAt(index: i), data: Position { x: i * 10 })
+    if i % 2 is 0 {
+      componentSet(this: masses, entityId: entityAt(index: i), data: Mass { m: 2 })
+    }
+    if i is not 4 {
+      componentSet(this: heats, entityId: entityAt(index: i), data: Heat { h: 0 })
+      componentSet(this: charges, entityId: entityAt(index: i), data: Charge { c: 1 })
+    }
+  }
+  # added in reverse, so the velocity table's dense order is not the entities' order
+  loop var i: Int = velocityIndices.length - 1, i >= 0, --i {
+    let index: Int = velocityIndices.copyAtFallback(index: i, fallback: 0)
+    componentSet(
+      this: velocities
+      entityId: entityAt(index: index)
+      data: Velocity { v: index + 1 }
+    )
+  }
+  ret Tables {
+    positions: own positions
+    velocities: own velocities
+    masses: own masses
+    heats: own heats
+    charges: own charges
+  }
+}
+
+# The direct call's entities, the snapshot the loop must equal
+func snapshotTwo(tables: view Tables) ret String {
+  var text: String = ""
+  let hits: List(Query2Match) = query2(tableA: tables.positions, tableB: tables.velocities)
+  loop let hit: view Query2Match in hits {
+    text = "{text} {hit.entityId.index}"
+  }
+  ret text
+}
+
+func snapshotThree(tables: view Tables) ret String {
+  var text: String = ""
+  let hits: List(Query3Match) = query3(
+    tableA: tables.velocities
+    tableB: tables.positions
+    tableC: tables.masses
+  )
+  loop let hit: view Query3Match in hits {
+    text = "{text} {hit.entityId.index}"
+  }
+  ret text
+}
+
+func check(name: view String, tables: mod Tables) {
+  var two: String = ""
+  loop let entityId: EntityId, position: mod Position, velocity: view Velocity in query2(
+    tableA: tables.positions
+    tableB: tables.velocities
+  ) {
+    position.x = position.x + velocity.v
+    two = "{two} {entityId.index}"
+  }
+  var three: String = ""
+  loop let entityId: EntityId, velocity: view Velocity, position: view Position, mass: mod Mass in query3(
+    tableA: tables.velocities
+    tableB: tables.positions
+    tableC: tables.masses
+  ) {
+    mass.m = mass.m + velocity.v + position.x
+    three = "{three} {entityId.index}"
+  }
+  let directTwo: String = snapshotTwo(tables: tables)
+  let directThree: String = snapshotThree(tables: tables)
+  log("{name}: query2 [{two} ] direct [{directTwo} ] same {two is directTwo}")
+  log("{name}: query3 [{three} ] direct [{directThree} ] same {three is directThree}")
+  # the writes landed: x + v on every query2 entity, m on every query3 entity
+  var positions: String = ""
+  loop let entityId: EntityId, position: view Position in query(table: tables.positions) {
+    positions = "{positions} {position.x}"
+  }
+  var masses: String = ""
+  loop let mass: view Mass in query(table: tables.masses) {
+    masses = "{masses} {mass.m}"
+  }
+  log("{name}: positions [{positions} ] masses [{masses} ]")
+}
+
+func main() {
+  # the velocity table smallest: it drives query2 (slot B) and query3 (slot A)
+  var velocityDrives: Tables = createTables(velocityIndices: [7, 2, 4])
+  check(name: "velocity drives", tables: velocityDrives)
+  # the position table drives query2 (A, the first of equal tables); masses drive query3 (C)
+  var positionDrives: Tables = createTables(velocityIndices: [
+    0
+    1
+    2
+    3
+    4
+    5
+    6
+    7
+    8
+    9
+  ])
+  check(name: "every match", tables: positionDrives)
+  # no velocity on an even entity: query3 matches nothing
+  var noMatch: Tables = createTables(velocityIndices: [
+    1
+    3
+    5
+    7
+    9
+  ])
+  check(name: "no query3 match", tables: noMatch)
+  var empty: Tables = createTables(velocityIndices: [])
+  check(name: "empty table", tables: empty)
+
+  # query4 and query5, a qualified call, and break / continue inside the loop
+  var count: Int = 0
+  var sum: Int = 0
+  loop let entityId: EntityId, position: view Position, mass: view Mass, heat: mod Heat, charge: view Charge, velocity: view Velocity in Query.query5(
+    tableA: positionDrives.positions
+    tableB: positionDrives.masses
+    tableC: positionDrives.heats
+    tableD: positionDrives.charges
+    tableE: positionDrives.velocities
+  ) {
+    heat.h = heat.h + charge.c
+    if entityId.index is 2 {
+      continue
+    }
+    if entityId.index is 8 {
+      break
+    }
+    count = count + 1
+    sum = sum + entityId.index
+  }
+  log("query5: {count} counted, index sum {sum} (0 and 6: 4 has no heat, 2 skipped, 8 stops)")
+  var heats: String = ""
+  loop let heat: view Heat in query(table: positionDrives.heats) {
+    heats = "{heats} {heat.h}"
+  }
+  log("query5 heats [{heats} ]")
+  var four: Int = 0
+  loop let mass: view Mass, heat: view Heat, charge: view Charge, velocity: view Velocity in query4(
+    tableA: velocityDrives.masses
+    tableB: velocityDrives.heats
+    tableC: velocityDrives.charges
+    tableD: velocityDrives.velocities
+  ) {
+    four = four + mass.m + heat.h + charge.c + velocity.v
+  }
+  log("query4: {four}")
+
+  # nested join loops each walk their own driver
+  var pairs: Int = 0
+  loop let outerVelocity: view Velocity, outerPosition: view Position in query2(
+    tableA: velocityDrives.velocities
+    tableB: velocityDrives.positions
+  ) {
+    loop let innerMass: view Mass, innerVelocity: view Velocity in query2(
+      tableA: velocityDrives.masses
+      tableB: velocityDrives.velocities
+    ) {
+      pairs = pairs + 1
+    }
+  }
+  log("nested pairs: {pairs}")
+
+  # a frame of join loops allocates nothing
+  let before: Int = Sys.allocationCount()
+  loop var frame: Int = 0, frame < 100, ++frame {
+    loop let position: mod Position, velocity: view Velocity in query2(
+      tableA: positionDrives.positions
+      tableB: positionDrives.velocities
+    ) {
+      position.x = position.x + velocity.v
+    }
+    loop let velocity: view Velocity, position: view Position, mass: mod Mass in query3(
+      tableA: velocityDrives.velocities
+      tableB: velocityDrives.positions
+      tableC: velocityDrives.masses
+    ) {
+      mass.m = mass.m + position.x / 1000
+    }
+  }
+  log("allocations in 100 frames of query2 + query3 loops: {Sys.allocationCount() - before}")
+}

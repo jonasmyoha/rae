@@ -226,6 +226,211 @@ func queryEntityAt(T: type, table: view ComponentTable(T), denseIndex: view Int)
   ret componentEntityAt(this: table, i: denseIndex)
 }
 
+# ----- the join loop's driver (the query loop over 2-5 tables) ---------------
+#
+# `loop let ... in query2(...)` to `query5(...)` builds no match list: the parser
+# lowers it (parser.c, parse_query_loop) to a counter over the DRIVER, the first
+# smallest of the joined tables (the table query2-5 would walk), and probes every
+# other table for the driver's entity with componentIndexOf (O(1)). A table
+# missing the entity skips it. The same entities in the same order as query2-5,
+# with no allocation:
+#
+#   let raeQueryDriver0: QueryDriver = queryDriver2(tableA: pos, tableB: vel)
+#   loop var raeQueryIndex0: Int = 0, raeQueryIndex0 < raeQueryDriver0.count, ++raeQueryIndex0 {
+#     let raeQueryEntity0: EntityId = queryDriverEntity2(tableA: pos, tableB: vel, driver: …,
+#     denseIndex: …)
+#     let raeQueryRowA0: Int = queryRowOf(table: pos, entityId: …, slot: 0, driver: …, denseIndex:
+#     …)
+#     if raeQueryRowA0 < 0 { continue }
+#     …   (the same for each table, then the visible bindings through queryModAt/queryViewAt)
+#   }
+
+# The table a join loop walks: its place in the call (0 = tableA) and its row count
+type QueryDriver {
+  slot: Int
+  count: Int
+}
+
+# The row of `entityId` in `table` (the joined table at `slot`): the loop's own index when the
+# table is the driver, else its dense index there, or -1 when the table does not have it
+func queryRowOf(
+  T: type
+  table: view ComponentTable(T)
+  entityId: view EntityId
+  slot: view Int
+  driver: view QueryDriver
+  denseIndex: view Int
+) ret Int {
+  if driver.slot is slot {
+    ret denseIndex
+  }
+  if let row: Int = componentIndexOf(this: table, entityId: entityId) {
+    ret row
+  }
+  ret -1
+}
+
+func queryDriver2(
+  A: type
+  B: type
+  tableA: view ComponentTable(A)
+  tableB: view ComponentTable(B)
+) ret QueryDriver {
+  var driver: QueryDriver = { slot: 0, count: componentCount(this: tableA) }
+  let countB: Int = componentCount(this: tableB)
+  if countB < driver.count {
+    driver = { slot: 1, count: countB }
+  }
+  ret driver
+}
+
+func queryDriverEntity2(
+  A: type
+  B: type
+  tableA: view ComponentTable(A)
+  tableB: view ComponentTable(B)
+  driver: view QueryDriver
+  denseIndex: view Int
+) ret EntityId {
+  if driver.slot is 0 {
+    ret componentEntityAt(this: tableA, i: denseIndex)
+  }
+  ret componentEntityAt(this: tableB, i: denseIndex)
+}
+
+func queryDriver3(
+  A: type
+  B: type
+  C: type
+  tableA: view ComponentTable(A)
+  tableB: view ComponentTable(B)
+  tableC: view ComponentTable(C)
+) ret QueryDriver {
+  var driver: QueryDriver = { slot: 0, count: componentCount(this: tableA) }
+  let countB: Int = componentCount(this: tableB)
+  if countB < driver.count {
+    driver = { slot: 1, count: countB }
+  }
+  let countC: Int = componentCount(this: tableC)
+  if countC < driver.count {
+    driver = { slot: 2, count: countC }
+  }
+  ret driver
+}
+
+func queryDriverEntity3(
+  A: type
+  B: type
+  C: type
+  tableA: view ComponentTable(A)
+  tableB: view ComponentTable(B)
+  tableC: view ComponentTable(C)
+  driver: view QueryDriver
+  denseIndex: view Int
+) ret EntityId {
+  if driver.slot is 0 {
+    ret componentEntityAt(this: tableA, i: denseIndex)
+  }
+  if driver.slot is 1 {
+    ret componentEntityAt(this: tableB, i: denseIndex)
+  }
+  ret componentEntityAt(this: tableC, i: denseIndex)
+}
+
+func queryDriver4(
+  A: type
+  B: type
+  C: type
+  D: type
+  tableA: view ComponentTable(A)
+  tableB: view ComponentTable(B)
+  tableC: view ComponentTable(C)
+  tableD: view ComponentTable(D)
+) ret QueryDriver {
+  var driver: QueryDriver = queryDriver3(tableA: tableA, tableB: tableB, tableC: tableC)
+  let countD: Int = componentCount(this: tableD)
+  if countD < driver.count {
+    driver = { slot: 3, count: countD }
+  }
+  ret driver
+}
+
+func queryDriverEntity4(
+  A: type
+  B: type
+  C: type
+  D: type
+  tableA: view ComponentTable(A)
+  tableB: view ComponentTable(B)
+  tableC: view ComponentTable(C)
+  tableD: view ComponentTable(D)
+  driver: view QueryDriver
+  denseIndex: view Int
+) ret EntityId {
+  if driver.slot is 3 {
+    ret componentEntityAt(this: tableD, i: denseIndex)
+  }
+  ret queryDriverEntity3(
+    tableA: tableA
+    tableB: tableB
+    tableC: tableC
+    driver: driver
+    denseIndex: denseIndex
+  )
+}
+
+func queryDriver5(
+  A: type
+  B: type
+  C: type
+  D: type
+  E: type
+  tableA: view ComponentTable(A)
+  tableB: view ComponentTable(B)
+  tableC: view ComponentTable(C)
+  tableD: view ComponentTable(D)
+  tableE: view ComponentTable(E)
+) ret QueryDriver {
+  var driver: QueryDriver = queryDriver4(
+    tableA: tableA
+    tableB: tableB
+    tableC: tableC
+    tableD: tableD
+  )
+  let countE: Int = componentCount(this: tableE)
+  if countE < driver.count {
+    driver = { slot: 4, count: countE }
+  }
+  ret driver
+}
+
+func queryDriverEntity5(
+  A: type
+  B: type
+  C: type
+  D: type
+  E: type
+  tableA: view ComponentTable(A)
+  tableB: view ComponentTable(B)
+  tableC: view ComponentTable(C)
+  tableD: view ComponentTable(D)
+  tableE: view ComponentTable(E)
+  driver: view QueryDriver
+  denseIndex: view Int
+) ret EntityId {
+  if driver.slot is 4 {
+    ret componentEntityAt(this: tableE, i: denseIndex)
+  }
+  ret queryDriverEntity4(
+    tableA: tableA
+    tableB: tableB
+    tableC: tableC
+    tableD: tableD
+    driver: driver
+    denseIndex: denseIndex
+  )
+}
+
 # Read the component for a single-table query match through a `view` ref.
 func queryView(T: type, table: view ComponentTable(T), hit: view QueryMatch) ret view T {
   unsafe {

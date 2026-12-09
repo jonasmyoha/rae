@@ -1,0 +1,114 @@
+# benchmarks/ecsQueryLoop: the ECS query loop over two and three tables
+# (`loop let ... in query2(...)` / `query3(...)`), the form a per-frame system writes.
+# 10 000 entities, 1000 frames a scenario; each frame walks the join once and writes
+# through a `mod` binding. Prints one RESULT line a scenario: its name, the nanoseconds
+# a frame (best of the runs) and the allocations a frame. run.sh builds and runs it.
+import Sys
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Query
+
+type Position {
+  x: Float
+  y: Float
+}
+
+type Velocity {
+  x: Float
+  y: Float
+}
+
+type Mass {
+  value: Float
+}
+
+const entityCount: Int = 10000
+
+const frameCount: Int = 1000
+
+const runCount: Int = 3
+
+type Tables {
+  positions: ComponentTable(Position)
+  velocities: ComponentTable(Velocity)
+  masses: ComponentTable(Mass)
+}
+
+# Every entity has a Position; one in `velocityEvery` a Velocity and one in `massEvery` a Mass
+func createTables(velocityEvery: view Int, massEvery: view Int) ret Tables {
+  var positions: ComponentTable(Position) = ComponentTable.create(Position)
+  var velocities: ComponentTable(Velocity) = ComponentTable.create(Velocity)
+  var masses: ComponentTable(Mass) = ComponentTable.create(Mass)
+  loop var i: Int = 0, i < entityCount, ++i {
+    let entityId: EntityId = { index: i, generation: 0 }
+    componentSet(this: positions, entityId: entityId, data: Position { x: 0.0, y: 0.0 })
+    if i % velocityEvery is 0 {
+      componentSet(this: velocities, entityId: entityId, data: Velocity { x: 1.0, y: 0.5 })
+    }
+    if i % massEvery is 0 {
+      componentSet(this: masses, entityId: entityId, data: Mass { value: 2.0 })
+    }
+  }
+  ret Tables { positions: own positions, velocities: own velocities, masses: own masses }
+}
+
+func stepTwo(tables: mod Tables) {
+  loop let position: mod Position, velocity: view Velocity in query2(
+    tableA: tables.positions
+    tableB: tables.velocities
+  ) {
+    position.x = position.x + velocity.x * 0.016
+    position.y = position.y + velocity.y * 0.016
+  }
+}
+
+func stepThree(tables: mod Tables) {
+  loop let entityId: EntityId, position: mod Position, velocity: view Velocity, mass: view Mass in query3(
+    tableA: tables.positions
+    tableB: tables.velocities
+    tableC: tables.masses
+  ) {
+    position.x = position.x + velocity.x * 0.016 / mass.value
+    position.y = position.y + velocity.y * 0.016 / mass.value + entityId.index.toFloat() * 0.0
+  }
+}
+
+# One scenario: the best of the runs in ns a frame, and its allocations a frame
+func measure(name: view String, tables: mod Tables, three: view Bool) {
+  var best: Int = 0
+  var allocations: Int = 0
+  loop var run: Int = 0, run < runCount, ++run {
+    let allocationsBefore: Int = Sys.allocationCount()
+    let start: Int = nowNs()
+    loop var frame: Int = 0, frame < frameCount, ++frame {
+      if three {
+        stepThree(tables: tables)
+      } else {
+        stepTwo(tables: tables)
+      }
+    }
+    let elapsed: Int = nowNs() - start
+    allocations = Sys.allocationCount() - allocationsBefore
+    if run is 0 or elapsed < best {
+      best = elapsed
+    }
+  }
+  # a checksum, so the writes are not dead code
+  var sum: Float = 0.0
+  loop let position: view Position in query(table: tables.positions) {
+    sum = sum + position.x
+  }
+  log("RESULT,{name},{best / frameCount},{allocations / frameCount},{sum}")
+}
+
+func main() ret Int {
+  # query2, both tables full: every entity matches, A drives (the first of equal tables)
+  var full: Tables = createTables(velocityEvery: 1, massEvery: 1)
+  measure(name: "query2 10000 x 10000", tables: full, three: false)
+  measure(name: "query3 10000 x 10000 x 10000", tables: full, three: true)
+  # one entity in ten has a Velocity, one in four a Mass: the small tables drive
+  var sparse: Tables = createTables(velocityEvery: 10, massEvery: 4)
+  measure(name: "query2 10000 x 1000", tables: sparse, three: false)
+  measure(name: "query3 10000 x 1000 x 2500", tables: sparse, three: true)
+  ret 0
+}

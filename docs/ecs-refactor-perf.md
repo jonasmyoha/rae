@@ -90,3 +90,34 @@ Reading it:
 Each `[ecs: ...]` task adds its before and after here: the `tools/perf-table.py --after` rows of
 the examples it touches, two visible runs each, taken the way described above. A number that gets
 worse is written here as it is and gets its own task.
+
+### [ecs: allocation-free multi-table query loops] (2026-12-10)
+
+The query loop over two to five tables (`loop let ... in query2(...)` to `query5(...)`) no longer
+builds a match list: it walks the first smallest table with a counter and probes the others
+(compiler/src/parser.c `parse_query_loop`, helpers `QueryDriver`, `queryDriver2..5`,
+`queryDriverEntity2..5`, `queryRowOf` in lib/ecs/Query.rae).
+
+- **Same entities, same order:** case 1748 prints every loop's entities next to the direct
+  `queryN(...)` call's list for driver A smallest, driver B smallest, no match, an empty table
+  and every entity matching, plus query4, a qualified `Query.query5` with `continue` and
+  `break`, nested join loops, and the `mod` writes read back afterwards. Its output is identical
+  before and after the change, except one line.
+- **Allocations:** 100 frames of a query2 loop and a query3 loop allocated 200 times before
+  and 0 times after.
+- **Micro-benchmark** (`benchmarks/ecsQueryLoop/run.sh`, 10,000 entities, 1000 frames, release
+  build, best of 3; the old and the new build run back to back, twice, with the same numbers):
+
+| scenario | before | after | allocations a frame |
+|---|---|---|---|
+| query2 10000 x 10000 | 47.0 us | 22.2 us | 11 → 0 |
+| query3 10000 x 10000 x 10000 | 74.0 us | 38.8 us | 11 → 0 |
+| query2 10000 x 1000 | 6.1 us | 3.9 us | 7 → 0 |
+| query3 10000 x 1000 x 2500 | 6.2 us | 5.0 us | 6 → 0 |
+
+- **Examples (136, 137, 140, 141, 143, 148):** not measured again in windows in this task. The
+  display setup changed after the baseline, and the windows then opened half off-screen, so new
+  window captures could not be compared with the baseline fairly. Their before-and-after is
+  part of `[ecs: measure every example again, the before-and-after comparison]`. Each of these
+  examples has three join loops, a small share of its frame. The change removes their per-frame
+  match-list allocations; the micro-benchmark above shows what a loop gains.
