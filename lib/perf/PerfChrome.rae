@@ -15,16 +15,23 @@ type PerfChromeTrace {
   events: Int
 }
 
-# Nanoseconds as the trace's microseconds, to the nanosecond ("12.034")
+# Nanoseconds as the trace's microseconds, to the nanosecond ("12.034"; "-17758.583" before the
+# capture's start, as a GPU span that began before it: the sign once, before the whole number)
 func traceMicroseconds(nanoseconds: view Int) ret String {
-  let fraction: Int = nanoseconds % 1000
+  var sign: String = ""
+  var size: Int = nanoseconds
+  if nanoseconds < 0 {
+    sign = "-"
+    size = 0 - nanoseconds
+  }
+  let fraction: Int = size % 1000
   if fraction < 10 {
-    ret "{nanoseconds / 1000}.00{fraction}"
+    ret "{sign}{size / 1000}.00{fraction}"
   }
   if fraction < 100 {
-    ret "{nanoseconds / 1000}.0{fraction}"
+    ret "{sign}{size / 1000}.0{fraction}"
   }
-  ret "{nanoseconds / 1000}.{fraction}"
+  ret "{sign}{size / 1000}.{fraction}"
 }
 
 # The GPU's process in the trace: its counters and spans, apart from the threads

@@ -19,6 +19,8 @@
 # Environment (zero-UI capture, works on desktop AND iPhone):
 #   RAE_PROFILE=1                start a capture at launch
 #   RAE_PROFILE_SECONDS=20       capture length (default 20s)
+#   RAE_PROFILE_AFTER=60         begin that many seconds after launch, not at once: a moment
+#                                in the program's run, not its loading
 #   RAE_PROFILE_OUT=path.json    output path (default rae_profile.json; on iOS the
 #                                cwd is the app's Documents dir, pulled like rae.log)
 #
@@ -79,6 +81,10 @@ type Profiler {
   # a rolling capture (startRolling): no end, nothing written by itself; its window is the last
   # seconds, saved on request (saveRecent)
   rolling: Bool = false
+  # RAE_PROFILE_AFTER: the capture asked for begins at this time (ns; 0: none waiting), tick starts
+  # it, `pendingSeconds` long, to `outPath`
+  pendingStartNs: Int = 0
+  pendingSeconds: Float = 0.0
 }
 
 func idlePerfSettings() ret PerfSettings {
@@ -216,6 +222,14 @@ func maybeAutoStart(profiler: mod Profiler) {
   let outEnv: String = Sys.getEnv(name: "RAE_PROFILE_OUT")
   if outEnv.length() > 0 {
     out = "{outEnv}"
+  }
+  let after: Float = Sys.getEnv(name: "RAE_PROFILE_AFTER").trim().toFloat()
+  if after > 0.0 {
+    profiler.pendingStartNs = nowNs() + (after * 1000000000.0).toInt()
+    profiler.pendingSeconds = seconds
+    profiler.outPath = "{out}"
+    log("profile: a capture of {seconds} s begins {after} s from now")
+    ret
   }
   startCapture(profiler: profiler, seconds: seconds, outPath: out)
 }
@@ -508,6 +522,11 @@ func memoryCounters(profiler: mod Profiler) {
 # it wrote the file.
 func tick(profiler: mod Profiler) ret Bool {
   if profiler.capturing is false {
+    if profiler.pendingStartNs > 0 and nowNs() >= profiler.pendingStartNs {
+      profiler.pendingStartNs = 0
+      log("profile: the capture begins")
+      startCapture(profiler: profiler, seconds: profiler.pendingSeconds, outPath: profiler.outPath)
+    }
     ret false
   }
   memoryCounters(profiler: profiler)

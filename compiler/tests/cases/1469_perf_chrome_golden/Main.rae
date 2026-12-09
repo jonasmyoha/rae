@@ -169,4 +169,10 @@ func main() {
   log("{trace.events} events")
   # one event per line, for a readable golden
   log(trace.json.replace(old: "\},\{", new: "\},\n\{"))
+  # a time before the capture's start (a GPU span begun before it): one sign, then the number
+  log(
+    "before the start: {traceMicroseconds(nanoseconds: -17758583)}, {traceMicroseconds(
+      nanoseconds: -5
+    )}, {traceMicroseconds(nanoseconds: -1050)}"
+  )
 }

@@ -39,6 +39,7 @@ RAE_PROFILE=1 RAE_PERF_LIVE=127.0.0.1:7470 ./compiler/bin/rae run examples/143_w
 | variable | default | meaning |
 |---|---|---|
 | `RAE_PROFILE` | unset | any value starts a capture at launch (an app that calls `Profile.maybeAutoStart`: 106, 121, the walkers) |
+| `RAE_PROFILE_AFTER` | unset | seconds after launch the capture begins (with `RAE_PROFILE`): a moment of the run, not its loading |
 | `RAE_PROFILE_SECONDS` | `20` | how long the capture runs; a program that ends sooner writes what it has |
 | `RAE_PROFILE_OUT` | `rae_profile.json` | the Perfetto trace (on iOS in the app's Documents folder) |
 | `RAE_PERF_OUT` | unset | also the capture file; under `RAE_AB` one per setting beside it |
