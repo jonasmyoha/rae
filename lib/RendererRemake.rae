@@ -14,6 +14,11 @@ open SurfaceImages
 open CloudBakeRules
 open CloudSlab
 
+# The terrain and sprite texture arrays C owns, made again on the new device and written again
+# from the levels C kept (runtime_gpu3d_gbuffer.c); their generations go up, so the passes that
+# adopted their views adopt the new ones
+func nativeGbArraysAgain() unsafe extern("rae_gb_arrays_again")
+
 # At a pass's start: on a new device, everything made again (once per device)
 func rendererRemakeIfNeeded(renderer: mod DeferredRenderer) {
   var needed: Bool = false
@@ -35,6 +40,9 @@ func rendererRemakeIfNeeded(renderer: mod DeferredRenderer) {
     )
     # What a pass made once and fills itself (no file or kept bytes), made again
     smaaLookupsAgain(cache: renderer.passes.smaa)
+    unsafe {
+      nativeGbArraysAgain()
+    }
     # The volumetric clouds' map baked again from the start
     renderer.passes.targets.cloudShadow.bake.state = CloudBakeState {}
     cloudSlabAgain(slab: renderer.passes.targets.cloudShadow.slab, resources: resources)

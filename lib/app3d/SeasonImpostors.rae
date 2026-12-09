@@ -55,6 +55,28 @@ func updateSeasonImpostors(forest: mod TreeForest, renderer: mod DeferredRendere
   forest.seasonBakedWarming = forest.field.seasonWarming
   forest.seasonBakeWait = seasonRebakeFrames
   setSeasonImpostorSubjects(subjects: forest.sprites.impostors.bakedSubjects, field: forest.field)
+  ret bakeForestImpostors(
+    forest: forest
+    renderer: renderer
+    why: "at {forest.seasonBakedSlow} °C (warming {forest.seasonBakedWarming})"
+  )
+}
+
+# On a new device after a loss (the textures they were baked into made again, empty): the far
+# trees' pictures and the far canopy baked again (app3d/WalkerRemake). True when it baked
+func impostorsAgain(forest: mod TreeForest, renderer: mod DeferredRenderer) ret Bool {
+  if forest.sprites.impostors.bakedSubjects.length is 0 {
+    ret false
+  }
+  ret bakeForestImpostors(forest: forest, renderer: renderer, why: "on the new device")
+}
+
+# The far trees' pictures baked again in place from their subjects, then the far canopy from them
+func bakeForestImpostors(
+  forest: mod TreeForest
+  renderer: mod DeferredRenderer
+  why: view String
+) ret Bool {
   let started: Int = nowMs()
   var baked: Bool = false
   var canopyMs: Int = -1
@@ -75,7 +97,7 @@ func updateSeasonImpostors(forest: mod TreeForest, renderer: mod DeferredRendere
     }
   }
   log(
-    "[seasonImpostors] baked at {forest.seasonBakedSlow} °C (warming {forest.seasonBakedWarming}): {forest.sprites.impostors.bakedSubjects.length} kinds in {nowMs() - started} ms, the canopy {canopyMs} ms; ok={baked}"
+    "[seasonImpostors] baked {why}: {forest.sprites.impostors.bakedSubjects.length} kinds in {nowMs() - started} ms, the canopy {canopyMs} ms; ok={baked}"
   )
   ret baked
 }

@@ -212,6 +212,42 @@ int64_t rae_gb_prepare(void) {
  * asset-upload ABI (rae_gb_terrain_array_*) and exposes its 2d-array view, which
  * Rae adopts into the bind group; gen bumps whenever the array is (re)created so
  * Rae rebuilds the bind group. */
+/* What each array's levels were written with, kept only in an app that lets a new device become
+ * the device after a loss (rae_wgpu_new_device_allowed), to make the array again there
+ * (rae_gb_arrays_again): its size and, per layer and mip level, the RGBA bytes last written. */
+typedef struct {
+    int64_t w, h, layers, mips;
+    unsigned char** levels; /* layers * mips, NULL where nothing was written */
+    int64_t* levelW;
+    int64_t* levelH;
+} GbArrayKept;
+static GbArrayKept gb_terrain_kept;
+static GbArrayKept gb_sprite_kept;
+static void gb_kept_clear(GbArrayKept* kept) {
+    if (kept->levels) {
+        for (int64_t i = 0; i < kept->layers * kept->mips; i++) free(kept->levels[i]);
+        free(kept->levels); free(kept->levelW); free(kept->levelH);
+    }
+    memset(kept, 0, sizeof(*kept));
+}
+static void gb_kept_init(GbArrayKept* kept, int64_t w, int64_t h, int64_t layers, int64_t mips) {
+    gb_kept_clear(kept);
+    kept->w = w; kept->h = h; kept->layers = layers; kept->mips = mips;
+    if (!rae_wgpu_new_device_allowed()) return;
+    kept->levels = (unsigned char**)calloc((size_t)(layers * mips), sizeof(unsigned char*));
+    kept->levelW = (int64_t*)calloc((size_t)(layers * mips), sizeof(int64_t));
+    kept->levelH = (int64_t*)calloc((size_t)(layers * mips), sizeof(int64_t));
+}
+static void gb_kept_write(GbArrayKept* kept, int64_t layer, int64_t mip, const unsigned char* rgba, int64_t w, int64_t h) {
+    if (!kept->levels || layer < 0 || layer >= kept->layers || mip < 0 || mip >= kept->mips) return;
+    int64_t at = layer * kept->mips + mip;
+    free(kept->levels[at]);
+    kept->levels[at] = (unsigned char*)malloc((size_t)(w * h * 4));
+    if (!kept->levels[at]) return;
+    memcpy(kept->levels[at], rgba, (size_t)(w * h * 4));
+    kept->levelW[at] = w; kept->levelH[at] = h;
+}
+
 static WGPUTextureView gb_terrain_tex_view = NULL;
 static int64_t gb_terrain_tex_gen = 0;
 void* rae_gb_terrain_array_view(void)      { return (void*)gb_terrain_tex_view; }
@@ -246,6 +282,7 @@ void rae_gb_terrain_array_init(int64_t w, int64_t h, int64_t layers) {
     if (gb_terrain_tex_view) { wgpuTextureViewRelease(gb_terrain_tex_view); gb_terrain_tex_view = NULL; }
     gb_terrain_tex_view = wgpuTextureCreateView(gb_terrain_array_tex, &vd);
     gb_terrain_tex_gen++;
+    gb_kept_init(&gb_terrain_kept, w, h, layers, 1);
 }
 void rae_gb_terrain_array_write(int64_t layer, const int64_t* pixels, int64_t w, int64_t h) {
     WGPUQueue q = (WGPUQueue)rae_wgpu_ctx_queue();
@@ -267,6 +304,7 @@ void rae_gb_terrain_array_write(int64_t layer, const int64_t* pixels, int64_t w,
     layout.bytesPerRow = (uint32_t)w * 4; layout.rowsPerImage = (uint32_t)h;
     WGPUExtent3D ext; ext.width = (uint32_t)w; ext.height = (uint32_t)h; ext.depthOrArrayLayers = 1;
     wgpuQueueWriteTexture(q, &dst, rgba, n * 4, &layout, &ext);
+    gb_kept_write(&gb_terrain_kept, layer, 0, rgba, w, h);
     free(rgba);
     /* No gen bump: writing a layer updates the texture the existing view already
      * points at, so the bind group stays valid — only init (new view) rebinds. */
@@ -306,6 +344,7 @@ void rae_gb_sprite_array_init(int64_t w, int64_t h, int64_t layers, int64_t mips
     if (gb_sprite_array_view) { wgpuTextureViewRelease(gb_sprite_array_view); gb_sprite_array_view = NULL; }
     gb_sprite_array_view = wgpuTextureCreateView(gb_sprite_array_tex, &vd);
     gb_sprite_tex_gen++;
+    gb_kept_init(&gb_sprite_kept, w, h, layers, mips);
 }
 /* One mip level `mip` of one layer, `w` x `h` (that level's size). */
 void rae_gb_sprite_array_write(int64_t layer, int64_t mip, const int64_t* pixels, int64_t w, int64_t h) {
@@ -328,7 +367,46 @@ void rae_gb_sprite_array_write(int64_t layer, int64_t mip, const int64_t* pixels
     layout.bytesPerRow = (uint32_t)w * 4; layout.rowsPerImage = (uint32_t)h;
     WGPUExtent3D ext; ext.width = (uint32_t)w; ext.height = (uint32_t)h; ext.depthOrArrayLayers = 1;
     wgpuQueueWriteTexture(q, &dst, rgba, n * 4, &layout, &ext);
+    gb_kept_write(&gb_sprite_kept, layer, mip, rgba, w, h);
     free(rgba);
+}
+
+/* One kept array made again on the device there is now: `init` makes it (and bumps its gen, so
+ * the passes adopt the new view), then every kept level is written again. The kept levels are
+ * taken out first, since init clears them, and put back. */
+static void gb_array_again(GbArrayKept* kept, int isSprite) {
+    if (kept->w <= 0) return;
+    GbArrayKept old = *kept;
+    memset(kept, 0, sizeof(*kept));
+    if (isSprite) rae_gb_sprite_array_init(old.w, old.h, old.layers, old.mips);
+    else rae_gb_terrain_array_init(old.w, old.h, old.layers);
+    gb_kept_clear(kept);
+    *kept = old;
+    WGPUQueue q = (WGPUQueue)rae_wgpu_ctx_queue();
+    WGPUTexture tex = isSprite ? gb_sprite_array_tex : gb_terrain_array_tex;
+    if (!q || !tex || !kept->levels) return;
+    for (int64_t layer = 0; layer < kept->layers; layer++) {
+        for (int64_t mip = 0; mip < kept->mips; mip++) {
+            int64_t at = layer * kept->mips + mip;
+            if (!kept->levels[at]) continue;
+            int64_t w = kept->levelW[at], h = kept->levelH[at];
+            WGPUTexelCopyTextureInfo dst; memset(&dst, 0, sizeof(dst));
+            dst.texture = tex; dst.aspect = WGPUTextureAspect_All;
+            dst.origin.z = (uint32_t)layer; dst.mipLevel = (uint32_t)mip;
+            WGPUTexelCopyBufferLayout layout; memset(&layout, 0, sizeof(layout));
+            layout.bytesPerRow = (uint32_t)w * 4; layout.rowsPerImage = (uint32_t)h;
+            WGPUExtent3D ext; ext.width = (uint32_t)w; ext.height = (uint32_t)h; ext.depthOrArrayLayers = 1;
+            wgpuQueueWriteTexture(q, &dst, kept->levels[at], (size_t)(w * h * 4), &layout, &ext);
+        }
+    }
+}
+
+/* The terrain and sprite arrays made again on a new device after a loss (lib/RendererRemake):
+ * made on it and written again from their kept levels; an array whose levels were not kept (an
+ * app that did not call gpuAllowNewDevice before writing them) is made again empty. */
+void rae_gb_arrays_again(void) {
+    if (gb_terrain_array_tex) gb_array_again(&gb_terrain_kept, 0);
+    if (gb_sprite_array_tex) gb_array_again(&gb_sprite_kept, 1);
 }
 
 /* #905: rae_gb_mesh_* are gone — the Rae MeshStore owns the meshes.

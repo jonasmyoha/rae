@@ -1,0 +1,77 @@
+# Hardware check: the walker kit (lib/app3d/WalkerApp: the island with its sea, grass, trees and
+# walkers) plays on on a new device after a loss. Time is almost stopped (RAE_FIXED_DT=0.000001: the
+# wind, the waves and the day stay still), the clouds are the 2D layer (the volumetric bake is
+# checks/gpu3dNewDevice's). From the frame after `beforeFrame` the GPU's work never ends
+# (RAE_GPU_TEST_HANG's hang): the device is lost, a new one becomes the device (the app allows it),
+# and the kit makes its resources again and writes their contents again. The frame at `afterFrame`
+# is saved (after.bmp in RAE_CHECK_OUT, else /tmp). Exit code 0: every frame ran, on the second
+# device (on the first with WALKER_CHECK_NO_HANG=1). The walkers keep walking, so the frame is not
+# the frame before the hang: run.sh runs this twice, with and without the hang, and compares the
+# two frames at `afterFrame`.
+import Gpu2d
+import Sys
+open app3d/WalkerApp
+open app3d/WalkerAppRun
+open app3d/WalkerAppSetup
+open gpu/GpuFault
+
+const beforeFrame: Int = 150
+
+const afterFrame: Int = 450
+
+func main() ret Int {
+  let folder: String = Sys.getEnv(name: "RAE_CHECK_OUT").trim()
+  var afterPath: String = "/tmp/walkerNewDevice-after.bmp"
+  if folder.length() > 0 {
+    afterPath = "{folder}/after.bmp"
+  }
+  let hang: Bool = Sys.getEnv(name: "WALKER_CHECK_NO_HANG").length() is 0
+  Sys.setEnv(name: "RAE_GPU_WAIT_SECONDS", value: "1")
+  Sys.setEnv(name: "RAE_HEADLESS_FRAMES", value: "{afterFrame + 5}")
+  Sys.setEnv(name: "RAE_FIXED_DT", value: "0.000001")
+  Sys.setEnv(name: "RAE_CLOUD_TIER", value: "layer")
+  Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: "")
+  gpuAllowNewDevice()
+  let settings: WalkerAppSettings = {
+    title: "The walker kit on a new device"
+    appId: "walkerNewDevice"
+    assets: walkerAssets
+    forward: false
+    land: WalkerLand.island
+  }
+  var app: WalkerApp = createWalkerApp(settings: settings)
+  let run: WalkerRun = walkerRunStart(app: app)
+  var frame: Int = 0
+  loop walkerRunGoing(run: run, app: app) and frame <= afterFrame {
+    var saving: String = ""
+    if frame is afterFrame {
+      saving = afterPath
+    }
+    # only the frames kept are saved (a save waits for the GPU)
+    Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: saving)
+    walkerRunUpdate(app: app)
+    if walkerRunRender(app: app) {
+      walkerRunPresent(app: app)
+    }
+    walkerRunFrameEnd(app: app)
+    if frame is beforeFrame and hang {
+      unsafe {
+        nativeTestHang(on: 1)
+      }
+    }
+    frame = frame + 1
+  }
+  let generation: Int = gpuDeviceGeneration()
+  walkerRunEnd(app: app)
+  var expected: Int = 1
+  if hang {
+    expected = 2
+  }
+  log("{frame} frames, device generation {generation}")
+  if generation is not expected or frame <= afterFrame {
+    log("FAIL: the walker did not play on to frame {afterFrame} on device {expected}")
+    ret 1
+  }
+  log("PLAYED ON: frame {afterFrame} drawn on device {generation}, saved to {afterPath}")
+  ret 0
+}

@@ -10,6 +10,7 @@ import Math
 import Profile
 import Gpu2d
 import Vec3
+open app3d/WalkerRemake
 open app3d/UiModes
 open app3d/ReferenceTree
 open ecs/Entity
@@ -149,6 +150,14 @@ func renderWalkerApp(
   profiler: mod Profiler
   walkerGrass: mod WalkerGrass
 ) {
+  # The first frame on a new device after a loss: the renderer and the kit made again on it
+  walkerRemakeIfNeeded(
+    renderSystem: renderSystem
+    resources: resources
+    waterSystem: waterSystem
+    walkerGrass: walkerGrass
+    terrainSystem: terrainSystem
+  )
   frame.renderedOnce = true
   inputSystem.lastLogRevision = inputSystem.logOverlay.revision
   let deltaTime: Float = frame.deltaTime

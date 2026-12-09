@@ -1,0 +1,50 @@
+# app3d/WalkerRemake — the walker kit made again on a new device after a loss (gpu/GpuFault: an
+# app that called gpuAllowNewDevice goes on on a new device). At the first frame on it the
+# renderer is made again (RendererRemake) and so is the kit's own manager (gpu/GpuRemake: the
+# grass's, the water's and the other passes' objects, IDs kept), and what those passes made once
+# and fill themselves is written or made again.
+open gpu/GpuResources
+open gpu/GpuRemake
+open RendererRemake
+open app3d/WalkerRender
+open water/WaterSystem
+open water/WaterFft
+open app3d/WalkerGrass
+open GrassCompute
+open GrassTiers
+open app3d/WalkerTerrain
+open app3d/SeasonImpostors
+
+# At a frame's start: on a new device, everything made again (once per device)
+func walkerRemakeIfNeeded(
+  renderSystem: mod WalkerRender
+  resources: mod GpuResources
+  waterSystem: opt mod WaterSystem
+  walkerGrass: mod WalkerGrass
+  terrainSystem: mod WalkerTerrain
+) {
+  rendererRemakeIfNeeded(renderer: renderSystem.renderer)
+  if not remakeNeeded(resources: resources) {
+    ret
+  }
+  var count: GpuRemakeCount = {}
+  if let rendererResources: view GpuResources = renderSystem.renderer.gpuResources {
+    count = remakeResourcesAdopting(resources: resources, other: rendererResources)
+  }
+  # The far trees' pictures and the far canopy baked again
+  let unusedBaked: Bool = impostorsAgain(
+    forest: terrainSystem.forest
+    renderer: renderSystem.renderer
+  )
+  # The grass's pictures and surface field, in the near field and every ring
+  grassComputeAgain(grass: walkerGrass.near, resources: resources)
+  loop let tier: mod GrassTier in walkerGrass.rings.tiers {
+    grassComputeAgain(grass: tier.compute, resources: resources)
+  }
+  # The sea's FFT objects and maps made again by the water itself (made again in place, the sea
+  # drew flat), its spectrum baked again
+  if let water: mod WaterSystem = waterSystem {
+    resetWaterFft(waterSystem: water, resources: resources)
+  }
+  log("[walker] the kit's own resources on the new device")
+}

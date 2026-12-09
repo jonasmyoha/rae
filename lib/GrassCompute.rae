@@ -36,6 +36,7 @@ open gpu/GpuIds
 import Profile
 import GrassConfig
 open SurfaceImages
+open gpu/GpuRenderTransfer
 open Gbuffer
 open GbufferIssue
 open GbufferRecord
@@ -206,6 +207,27 @@ func grassSetComputeShaderWithConstants(
   grass.computeConstants = constants
   grass.computeShaderSet = true
   resetGrassPipeline(grass: grass)
+}
+
+# On a new device after a loss (the kit's manager made again, its textures and buffers empty, by
+# gpu/GpuRemake): the grass's own pictures and its surface field written again
+func grassComputeAgain(grass: mod GrassCompute, resources: mod GpuResources) {
+  if not surfaceImagesAgain(images: grass.images, resources: resources) {
+    log("[grass] some of the grass's pictures were gone: those layers stay empty")
+  }
+  if grass.surfaceField.length > 0 and isValidBuffer(
+    resources: resources
+    id: grass.surfaceFieldBuffer
+  ) {
+    unsafe {
+      let written: Bool = writeBufferFromPtr(
+        resources: resources
+        id: grass.surfaceFieldBuffer
+        data: grass.surfaceField.data
+        size: grass.surfaceField.length * 4
+      )
+    }
+  }
 }
 
 # Give the app's compute shader its own data: `values` go to the GPU once, as a

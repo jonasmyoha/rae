@@ -47,27 +47,76 @@ func liveAt(table: view SlotTable, slot: view Int) ret Bool {
 
 # Makes every live resource again on the device there is now; once per new generation
 func remakeResources(resources: mod GpuResources) ret GpuRemakeCount {
+  let noHandles: List(Ptr) = {}
+  ret remakeAll(resources: resources, adoptedFrom: noHandles, adoptedTo: noHandles)
+}
+
+# The same for a manager that adopted another's objects as externals (a pass of an app's own
+# manager binding the renderer's frame uniform or targets): made again after `other`, its
+# externals follow what took their old handles' places there, and the bind groups over them are
+# made again too
+func remakeResourcesAdopting(
+  resources: mod GpuResources
+  other: view GpuResources
+) ret GpuRemakeCount {
+  ret remakeAll(resources: resources, adoptedFrom: other.remadeFrom, adoptedTo: other.remadeTo)
+}
+
+# `kind`'s slot `slot` made again; its old handle and the new one kept for a manager that adopted
+# the old one (remakeResourcesAdopting)
+func remakeOne(resources: mod GpuResources, kind: view Int, slot: view Int) ret Bool {
+  unsafe {
+    let old: Ptr = slotHandle(table: tableFor(resources: resources, kind: kind), slot: slot)
+    var made: Bool = false
+    if kind is kindBuffer {
+      made = remakeBuffer(resources: resources, slot: slot)
+    } else if kind is kindTexture {
+      made = remakeTexture(resources: resources, slot: slot)
+    } else if kind is kindTextureView {
+      made = remakeView(resources: resources, slot: slot)
+    } else if kind is kindSampler {
+      made = remakeSampler(resources: resources, slot: slot)
+    }
+    let new: Ptr = slotHandle(table: tableFor(resources: resources, kind: kind), slot: slot)
+    if made and old is not new {
+      resources.remadeFrom.add(value: old)
+      resources.remadeTo.add(value: new)
+    }
+    ret made
+  }
+}
+
+func remakeAll(
+  resources: mod GpuResources
+  adoptedFrom: view List(Ptr)
+  adoptedTo: view List(Ptr)
+) ret GpuRemakeCount {
   var count: GpuRemakeCount = {}
   # The old device's work will never be seen to end: it counts as done, and what it pinned is
   # unpinned (a retired resource it held is released)
   shutdown(resources: resources)
+  resources.remadeFrom.clear()
+  resources.remadeTo.clear()
   loop var slot: Int = 0, slot < resources.capacity, ++slot {
     if liveAt(table: resources.buffers, slot: slot) {
-      if remakeBuffer(resources: resources, slot: slot) {
+      let made: Bool = remakeOne(resources: resources, kind: kindBuffer, slot: slot)
+      if made {
         count.buffers = count.buffers + 1
       } else {
         count.failed = count.failed + 1
       }
     }
     if liveAt(table: resources.textures, slot: slot) {
-      if remakeTexture(resources: resources, slot: slot) {
+      let made: Bool = remakeOne(resources: resources, kind: kindTexture, slot: slot)
+      if made {
         count.textures = count.textures + 1
       } else {
         count.failed = count.failed + 1
       }
     }
     if liveAt(table: resources.samplers, slot: slot) {
-      if remakeSampler(resources: resources, slot: slot) {
+      let made: Bool = remakeOne(resources: resources, kind: kindSampler, slot: slot)
+      if made {
         count.samplers = count.samplers + 1
       } else {
         count.failed = count.failed + 1
@@ -80,10 +129,36 @@ func remakeResources(resources: mod GpuResources) ret GpuRemakeCount {
   # Views after every texture is new
   loop var slot: Int = 0, slot < resources.capacity, ++slot {
     if liveAt(table: resources.textureViews, slot: slot) {
-      if remakeView(resources: resources, slot: slot) {
+      let made: Bool = remakeOne(resources: resources, kind: kindTextureView, slot: slot)
+      if made {
         count.views = count.views + 1
       } else {
         count.failed = count.failed + 1
+      }
+    }
+  }
+  # Externals adopted from a manager made again before this one follow its new objects; one this
+  # cannot follow (made outside any manager) is marked, and the bind groups over it are left
+  var followed: List(Bool) = List.create(Bool, cap: resources.capacity)
+  loop var slot: Int = 0, slot < resources.capacity, ++slot {
+    followed.add(value: false)
+    if liveAt(table: resources.externals, slot: slot) {
+      loop var at: Int = 0, at < adoptedFrom.length, ++at {
+        unsafe {
+          if let candidate: Ptr = adoptedFrom.copyAt(index: at) {
+            if candidate is slotHandle(table: resources.externals, slot: slot) {
+              if let new: Ptr = adoptedTo.copyAt(index: at) {
+                rae_ext_rae_buf_set(
+                  V: Ptr
+                  buf: resources.externals.handles.data
+                  index: slot
+                  value: new
+                )
+                followed.set(index: slot, value: true)
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -98,7 +173,7 @@ func remakeResources(resources: mod GpuResources) ret GpuRemakeCount {
   }
   loop var slot: Int = 0, slot < resources.capacity, ++slot {
     if liveAt(table: resources.bindGroups, slot: slot) {
-      let made: Int = remakeBindGroup(resources: resources, slot: slot)
+      let made: Int = remakeBindGroup(resources: resources, slot: slot, followed: followed)
       if made is 1 {
         count.bindGroups = count.bindGroups + 1
       } else if made is 0 {
@@ -308,7 +383,11 @@ func remakeRenderPipeline(resources: mod GpuResources, slot: view Int) ret Bool 
 }
 
 # 1 made again, 0 failed, -1 left to its owner (it is over an adopted external)
-func remakeBindGroup(resources: mod GpuResources, slot: view Int) ret Int {
+func remakeBindGroup(
+  resources: mod GpuResources
+  slot: view Int
+  followed: view List(Bool)
+) ret Int {
   let start: Int = intAt(list: resources.bindGroups.depStart, index: slot)
   let depCount: Int = intAt(list: resources.bindGroups.depCount, index: slot)
   if depCount < 1 {
@@ -324,7 +403,26 @@ func remakeBindGroup(resources: mod GpuResources, slot: view Int) ret Int {
       let kind: Int = intAt(list: resources.depKinds, index: dep)
       let depSlot: Int = intAt(list: resources.depSlots, index: dep)
       if kind is kindExternal {
-        ret -1
+        if not followed.copyAtFallback(index: depSlot, fallback: false) {
+          ret -1
+        }
+        # An adopted object that followed its manager: the entry as it was, with the new handle
+        if let old: WGPUBindGroupEntry = kept.entries.copyAt(index: entry) {
+          unsafe {
+            let handle: Ptr = slotHandle(table: resources.externals, slot: depSlot)
+            var again: WGPUBindGroupEntry = old
+            if old.buffer is not webgpuNull() {
+              again.buffer = handle
+            } else if old.textureView is not webgpuNull() {
+              again.textureView = handle
+            } else {
+              again.sampler = handle
+            }
+            entries.add(value: again)
+          }
+        }
+        entry = entry + 1
+        continue
       }
       if kind is not kindTexture {
         if let old: WGPUBindGroupEntry = kept.entries.copyAt(index: entry) {

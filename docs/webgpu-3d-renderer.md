@@ -201,10 +201,17 @@ query sets, the clouds (the slab's profile strip written again, the volumetric
 bake begun again) and its UI canvas (check `gpu3dNewDevice`: lit meshes textured
 three ways under baked volumetric clouds, with a UI image and text, the same
 frame before and after a hang; the sky itself is drawn from per-frame uniforms).
-Not built yet: the C-owned terrain and sprite arrays, and what other passes
-made once and fill themselves (the canopy, impostors, grass, water, the
-app3d kit's own manager); until then an app that uses them draws those wrong
-after a loss.
+The terrain and sprite texture arrays C owns are made again from the levels C
+keeps in such an app (`rae_gb_arrays_again`; their generations go up, so the
+passes adopt the new views). The app3d walker kit does all this at its first
+frame on a new device (`app3d/WalkerRemake`): its own manager follows the
+renderer's (`remakeResourcesAdopting`: an external adopted from another manager
+takes the handle that replaced its old one, and the bind groups over it are made
+again), the grass writes its pictures and surface field again, the sea makes its
+FFT again (`resetWaterFft`; made again in place it drew flat, not yet understood)
+and the far trees' impostors are baked again (check `walkerNewDevice`, run with
+`sh checks/walkerNewDevice/run.sh`: the frame at frame 450 is the same with and
+without a hang at frame 150).
 
 ---
 

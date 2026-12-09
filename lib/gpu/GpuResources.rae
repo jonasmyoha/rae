@@ -310,6 +310,10 @@ type GpuResources {
   bindGroupKept: List(KeptBindGroup) = {}
   # The device they were made on (gpu/GpuFault gpuDeviceGeneration)
   deviceGeneration: Int = 1
+  # The last remake's handles: each old one and what took its place (gpu/GpuRemake), for a
+  # manager that adopted them as externals to follow (remakeResourcesAdopting)
+  remadeFrom: List(Ptr) = {}
+  remadeTo: List(Ptr) = {}
 }
 
 # Fails (none) for a nonsensical capacity or when no device is available (the
