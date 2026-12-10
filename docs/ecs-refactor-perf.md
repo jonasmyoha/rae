@@ -302,3 +302,20 @@ sense if GPU resources become entities, which is not this refactor.
   relay smoke passes again, and uiFileOperations passes.
 - **Examples (106, 134, the walkers):** not measured in windows in this task (the display setup
   changed after the baseline); their before-and-after is in the final comparison task.
+
+### [ecs: perf listener sources and perf HUD lanes] (2026-12-10)
+
+| list | now | found by |
+|---|---|---|
+| `PerfListener.sources` (PerfLiveSource) | `ComponentTable(PerfLiveSource)`, a source's entity index the order it connected (a source stays listed) | its place: `perfSourceAt`, `perfSourceModAt`, `perfSourceCount` |
+| `PerfHud.lanes` (PerfHudLane) | `ComponentTable(PerfHudLane)` keyed by the lane's ring | `perfHudLaneIndex`: `componentIndexOf` in place of a scan on every event |
+
+The HUD's bars stay in the order the lanes were first seen. Stay lists: PerfHud.shares and bars
+(draws), PerfHub.rings (handed to threads by index), PerfCapture, PerfFile, Perf's window and frames.
+
+- **Allocations:** none added; the HUD's per-event lane lookup is O(1) now (it scanned the lanes).
+- **Checks:** perf/ (48) and ui/PerfHud (1) cases pass; checks/perfHud passes in a window; 94, 97,
+  102, 106, 121, 122, 134, 135, 136, 143 and 151 build, and every program under checks/ and tools/.
+- **Examples:** the walkers and 106 with RAE_PERF_HUD=1 are not measured in windows in this task
+  (the display setup changed after the baseline; the final comparison task); 151 is the small
+  perf viewer and is not measured.

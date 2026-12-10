@@ -32,6 +32,9 @@ import String
 import Sys
 import Profile
 open perf/Perf
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Query
 open gpu/FramePacer
 open gpu/FramePacing
 
@@ -83,7 +86,9 @@ type PerfHud {
   captureStartNs: Int = 0
   nextEvent: Int = 0
   mainRing: Int = -1
-  lanes: List(PerfHudLane)
+  # Each thread followed an entity whose index is its ring (perfHudLaneIndex finds it in O(1)),
+  # in the order they were first seen
+  lanes: ComponentTable(PerfHudLane)
   # per name id: 0 not looked at yet, 1 a share counter, 2 something else
   nameKinds: List(Int)
   shares: List(PerfHudShare)
@@ -136,7 +141,7 @@ func createPerfHud() ret PerfHud {
   var allocations: List(Int) = List.create(Int, cap: perfHudSampleSlots)
   allocations.addDefaults(count: perfHudSampleSlots)
   ret PerfHud {
-    lanes: {}
+    lanes: ComponentTable.create(PerfHudLane)
     nameKinds: {}
     shares: {}
     sampleTimes: times
@@ -161,7 +166,7 @@ func setPerfHudOpen(perfHud: mod PerfHud, open: view Bool) {
     perfHud.mainBusySeconds = 0.0
     perfHud.mainWaitSeconds = 0.0
     perfHud.bars = {}
-    perfHud.lanes = {}
+    perfHud.lanes = ComponentTable.create(PerfHudLane)
     perfHud.shares = {}
     perfHud.nameKinds = {}
     perfHud.captureStartNs = 0
@@ -251,17 +256,16 @@ func perfHudLaneIsThread(name: view String) ret Bool {
 
 # The lane following ring `ring`, made on its first event
 func perfHudLaneIndex(perfHud: mod PerfHud, hub: view PerfHub, ring: view Int) ret Int {
-  loop var i: Int = 0, i < perfHud.lanes.length, ++i {
-    if let lane: view PerfHudLane = perfHud.lanes.viewAt(index: i) {
-      if lane.ring is ring {
-        ret i
-      }
-    }
+  let entityId: EntityId = { index: ring, generation: 0 }
+  if let row: Int = componentIndexOf(this: perfHud.lanes, entityId: entityId) {
+    ret row
   }
-  perfHud.lanes.add(
-    value: PerfHudLane { ring: ring, name: hub.ringNames.copyAtDefault(index: ring) }
+  componentSet(
+    this: perfHud.lanes
+    entityId: entityId
+    data: PerfHudLane { ring: ring, name: hub.ringNames.copyAtDefault(index: ring) }
   )
-  ret perfHud.lanes.length - 1
+  ret componentCount(this: perfHud.lanes) - 1
 }
 
 # Counter `nameId` is a share counter (its name ends in " share %")
@@ -341,7 +345,7 @@ func perfHudScan(
   if perfHud.captureStartNs is not captureStartNs {
     perfHud.captureStartNs = captureStartNs
     perfHud.nextEvent = hub.perfOldest()
-    perfHud.lanes = {}
+    perfHud.lanes = ComponentTable.create(PerfHudLane)
     perfHud.shares = {}
     perfHud.nameKinds = {}
   }
@@ -361,7 +365,8 @@ func perfHudScan(
       if let laneName: view String = hub.ringNames.viewAt(index: ring) {
         if perfHudLaneIsThread(name: laneName) {
           let index: Int = perfHud.perfHudLaneIndex(hub: hub, ring: ring)
-          if let lane: mod PerfHudLane = perfHud.lanes.modAt(index: index) {
+          if index >= 0 and index < componentCount(this: perfHud.lanes) {
+            let lane: mod PerfHudLane = queryModAt(table: perfHud.lanes, denseIndex: index)
             perfHudLaneEvent(lane: lane, event: event)
           }
         }
@@ -371,8 +376,9 @@ func perfHudScan(
   }
   perfHud.nextEvent = end
   # a named thread's lane gets its name once the thread claimed it
-  loop var i: Int = 0, i < perfHud.lanes.length, ++i {
-    if let lane: mod PerfHudLane = perfHud.lanes.modAt(index: i) {
+  loop var i: Int = 0, i < componentCount(this: perfHud.lanes), ++i {
+    if i >= 0 and i < componentCount(this: perfHud.lanes) {
+      let lane: mod PerfHudLane = queryModAt(table: perfHud.lanes, denseIndex: i)
       if let name: view String = hub.ringNames.viewAt(index: lane.ring) {
         if lane.name is not name {
           lane.name = name
@@ -403,8 +409,9 @@ func perfHudPeriod(perfHud: mod PerfHud, now: view Float64, nowNanoseconds: view
     }
   )
   let elapsedNs: Float64 = Math.max(a: 1, b: nowNanoseconds - perfHud.periodStartNs) as Float64
-  loop var i: Int = 0, i < perfHud.lanes.length, ++i {
-    if let lane: mod PerfHudLane = perfHud.lanes.modAt(index: i) {
+  loop var i: Int = 0, i < componentCount(this: perfHud.lanes), ++i {
+    if i >= 0 and i < componentCount(this: perfHud.lanes) {
+      let lane: mod PerfHudLane = queryModAt(table: perfHud.lanes, denseIndex: i)
       bars.add(
         value: PerfHudBar {
           name: lane.name

@@ -28,7 +28,7 @@ func main() ret Int {
     loop var i: Int = 0, i < 300, ++i {
       let unusedChanged: Bool = perfListenStep(listener: listener)
       var ended: Bool = false
-      if let source: view PerfLiveSource = listener.sources.viewAt(index: 0) {
+      if let source: view PerfLiveSource = perfSourceAt(listener: listener, index: 0) {
         ended = not source.connected
       }
       if ended {
@@ -36,8 +36,8 @@ func main() ret Int {
       }
       sleep(ms: 5)
     }
-    log("linked {linked}, sources {listener.sources.length}")
-    if let source: mod PerfLiveSource = listener.sources.modAt(index: 0) {
+    log("linked {linked}, sources {perfSourceCount(listener: listener)}")
+    if let source: mod PerfLiveSource = perfSourceModAt(listener: listener, index: 0) {
       let capture: PerfCapture = perfCaptureOf(file: perfLiveSourceFile(source: source))
       var frames: Int = 0
       var updates: Int = 0

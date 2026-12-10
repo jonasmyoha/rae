@@ -5,6 +5,7 @@
 # folder (RAE_PERF_FOLDER, this example's samples by default: a profile run's folder of captures).
 # A click on a row opens it; a live one keeps its views current as its blocks arrive (the last
 # 10 s, lib/perf/PerfListen).
+open ecs/Query
 open Files
 import Sys
 import String
@@ -100,8 +101,8 @@ func fillSources(state: mod StatTableState, sources: mod ViewerSources) {
   state.order = {}
   sources.rows = {}
   if let listener: view PerfListener = sources.listener {
-    loop var i: Int = 0, i < listener.sources.length, ++i {
-      if let source: view PerfLiveSource = listener.sources.viewAt(index: i) {
+    loop var i: Int = 0, i < perfSourceCount(listener: listener), ++i {
+      if let source: view PerfLiveSource = perfSourceAt(listener: listener, index: i) {
         var status: String = "live"
         if not source.connected {
           status = "live, ended"
@@ -133,8 +134,8 @@ func fillSources(state: mod StatTableState, sources: mod ViewerSources) {
 # What the viewer read, for its last log line
 func sourcesSummary(sources: view ViewerSources) ret String {
   if let listener: view PerfListener = sources.listener {
-    var text: String = "{listener.sources.length} live"
-    loop let source: view PerfLiveSource in listener.sources {
+    var text: String = "{perfSourceCount(listener: listener)} live"
+    loop let source: view PerfLiveSource in query(table: listener.sources) {
       text = "{text}; {perfLiveSourceName(source: source)}: {source.received > 0} blocks, ended {not source.connected}"
     }
     ret text
@@ -150,7 +151,7 @@ func showLive(
   index: view Int
 ) {
   if let listener: mod PerfListener = sources.listener {
-    if let source: mod PerfLiveSource = listener.sources.modAt(index: index) {
+    if let source: mod PerfLiveSource = perfSourceModAt(listener: listener, index: index) {
       let file: PerfFile = perfLiveSourceFile(source: source)
       source.fresh = false
       showCapture(
@@ -216,7 +217,7 @@ func sourcesFrame(world: mod UiWorld, viewer: mod PerfViewer, sources: mod Viewe
   if sources.follow and viewer.liveIndex < 0 {
     var streaming: Bool = false
     if let listener: view PerfListener = sources.listener {
-      if let first: view PerfLiveSource = listener.sources.viewAt(index: 0) {
+      if let first: view PerfLiveSource = perfSourceAt(listener: listener, index: 0) {
         streaming = first.received > 0
       }
     }
@@ -237,7 +238,7 @@ func sourcesFrame(world: mod UiWorld, viewer: mod PerfViewer, sources: mod Viewe
   if viewer.liveIndex >= 0 and nowNs() - viewer.liveFilledNs >= 500000000 {
     var fresh: Bool = false
     if let listener: view PerfListener = sources.listener {
-      if let source: view PerfLiveSource = listener.sources.viewAt(index: viewer.liveIndex) {
+      if let source: view PerfLiveSource = perfSourceAt(listener: listener, index: viewer.liveIndex) {
         fresh = source.fresh
       }
     }
@@ -260,7 +261,7 @@ func followedEnded(viewer: view PerfViewer, sources: view ViewerSources) ret Boo
     ret false
   }
   if let listener: view PerfListener = sources.listener {
-    if let source: view PerfLiveSource = listener.sources.viewAt(index: viewer.liveIndex) {
+    if let source: view PerfLiveSource = perfSourceAt(listener: listener, index: viewer.liveIndex) {
       ret not source.connected and not source.fresh
     }
   }
@@ -282,8 +283,8 @@ func writeStatus(sources: mod ViewerSources, ended: view Bool) {
   var text: String = "\{\"updatedMs\": {nowMs()}, \"ended\": {ended}"
   if let listener: view PerfListener = sources.listener {
     text = "{text}, \"port\": {listener.port}, \"sources\": ["
-    loop var i: Int = 0, i < listener.sources.length, ++i {
-      if let source: view PerfLiveSource = listener.sources.viewAt(index: i) {
+    loop var i: Int = 0, i < perfSourceCount(listener: listener), ++i {
+      if let source: view PerfLiveSource = perfSourceAt(listener: listener, index: i) {
         var program: String = ""
         var machine: String = ""
         if let header: view PerfFileHeader = source.header {

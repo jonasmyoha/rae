@@ -10,6 +10,9 @@ open net/Tcp
 open perf/Perf
 open perf/PerfFile
 open perf/PerfLive
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Query
 
 type PerfLiveSource {
   socketId: SocketId
@@ -28,7 +31,9 @@ type PerfListener {
   socketId: SocketId
   port: Int
   keepSeconds: Int = 10
-  sources: List(PerfLiveSource)
+  # Each program connected an entity whose index is the order it came (a source stays listed
+  # after its program ends): perfSourceCount, perfSourceAt, perfSourceModAt
+  sources: ComponentTable(PerfLiveSource)
 }
 
 func emptyPerfTables() ret PerfFileTables {
@@ -46,7 +51,11 @@ func perfListen(host: view String, port: view Int) ret opt PerfListener {
   if let local: Int = socketLocalPort(socketId: resultSocketId) {
     bound = local
   }
-  ret PerfListener { socketId: resultSocketId, port: bound, sources: {} }
+  ret PerfListener {
+    socketId: resultSocketId
+    port: bound
+    sources: ComponentTable.create(PerfLiveSource)
+  }
 }
 
 # Its whole messages into the source: the header, the tables, the blocks
@@ -104,8 +113,10 @@ func perfListenStep(listener: mod PerfListener) ret Bool {
     if acceptedStatus is not NetStatus.ok {
       break
     }
-    listener.sources.add(
-      value: PerfLiveSource {
+    componentSet(
+      this: listener.sources
+      entityId: EntityId { index: componentCount(this: listener.sources), generation: 0 }
+      data: PerfLiveSource {
         socketId: acceptedSocketId
         bytes: {}
         tables: emptyPerfTables()
@@ -114,8 +125,9 @@ func perfListenStep(listener: mod PerfListener) ret Bool {
     )
     changed = true
   }
-  loop var s: Int = 0, s < listener.sources.length, ++s {
-    if let source: mod PerfLiveSource = listener.sources.modAt(index: s) {
+  loop var s: Int = 0, s < componentCount(this: listener.sources), ++s {
+    if true {
+      let source: mod PerfLiveSource = queryModAt(table: listener.sources, denseIndex: s)
       if source.connected {
         let before: Int = source.received
         loop var reads: Int = 0, reads < 64, ++reads {
@@ -174,8 +186,29 @@ func perfLiveSourceName(source: view PerfLiveSource) ret String {
   ret "a program (no header yet)"
 }
 
+# How many programs connected (their sources are 0 to this, in the order they came)
+func perfSourceCount(listener: view PerfListener) ret Int {
+  ret componentCount(this: listener.sources)
+}
+
+# Source `index`, lent, if there is one
+func perfSourceAt(listener: view PerfListener, index: view Int) ret opt view PerfLiveSource {
+  if index >= 0 and index < componentCount(this: listener.sources) {
+    ret queryViewAt(table: listener.sources, denseIndex: index)
+  }
+  ret none
+}
+
+# Source `index`, to change, if there is one
+func perfSourceModAt(listener: mod PerfListener, index: view Int) ret opt mod PerfLiveSource {
+  if index >= 0 and index < componentCount(this: listener.sources) {
+    ret queryModAt(table: listener.sources, denseIndex: index)
+  }
+  ret none
+}
+
 func perfListenClose(listener: mod PerfListener) {
-  loop let source: view PerfLiveSource in listener.sources {
+  loop let source: view PerfLiveSource in query(table: listener.sources) {
     if source.connected {
       socketClose(socketId: source.socketId)
     }
