@@ -5,6 +5,7 @@
 # an
 # app saves, two browsers in one world, a source of the app's own, dividers. Runs under
 # ThreadSanitizer too.
+open ecs/Query
 import Files
 import SdfText
 import Sys
@@ -841,7 +842,7 @@ func saved(app: mod App) {
   listKey(app: app, keys: ListSelectionKeys { up: true })
   settle(app: app)
   show(app: app, browser: app.right, step: "right: Up")
-  log("watches {app.files.watches.length}")
+  log("watches {componentCount(this: app.files.watches)}")
 }
 
 func large(app: mod App) {

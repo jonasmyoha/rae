@@ -4,6 +4,7 @@
 # double click: the column is as wide as its widest name needs, measured. The folders have no
 # notifications here (config.env): a change shows by the look every 2 s while the window has the
 # focus.
+open ecs/Query
 import Files
 import SdfText
 import Sys
@@ -325,7 +326,9 @@ func main() {
   fit(app: app, browser: left, place: 1)
 
   # no notifications: the folders are looked at
-  log("watched {app.files.watches.length}, looked at {app.files.polling.folders.length}")
+  log(
+    "watched {componentCount(this: app.files.watches)}, looked at {app.files.polling.folders.length}"
+  )
   app.focused = false
   settle(app: app)
   writeFile(path: "{base}/late.txt", text: "1")

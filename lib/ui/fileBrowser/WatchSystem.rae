@@ -5,6 +5,9 @@ import FileNotify
 open Channel
 open ecs/ComponentTable
 open ecs/Entity
+open ecs/World
+open ecs/Query
+open collections/StringMap
 open ui/fileBrowser/FileBrowserComponents
 open ui/fileBrowser/FolderListing
 open ui/fileBrowser/NavigationSystem
@@ -23,10 +26,11 @@ func fileWatchSystem(systems: mod FileBrowserSystems, windowFocused: view Bool) 
     setWatches(systems: systems)
   }
   var changed: Bool = pollFolders(systems: systems, windowFocused: windowFocused)
-  loop var i: Int = 0, i < systems.watches.length, ++i {
+  loop var i: Int = 0, i < componentCount(this: systems.watches), ++i {
     var due: Bool = false
     var folder: String = ""
-    if let watch: mod FolderWatch = systems.watches.modAt(index: i) {
+    if true {
+      let watch: mod FolderWatch = queryModAt(table: systems.watches, denseIndex: i)
       if FileNotify.fileNotifyTakeChanged(fileNotify: watch.notify) {
         watch.changed = true
       }
@@ -121,7 +125,7 @@ func watchDeadline(systems: view FileBrowserSystems) ret Float64 {
   if systems.polling.focused and systems.polling.folders.length > 0 and systems.polling.jobs.length is 0 {
     deadline = systems.polling.nextSeconds
   }
-  loop let watch: view FolderWatch in systems.watches {
+  loop let watch: view FolderWatch in query(table: systems.watches) {
     let at: Float64 = watch.lastSeconds + relistSeconds
     if watch.changed and (deadline < 0.0 or at < deadline) {
       deadline = at
@@ -141,10 +145,14 @@ func setWatches(systems: mod FileBrowserSystems) {
       wanted.add(value: "{mine.folder}")
     }
   }
-  loop var i: Int = systems.watches.length - 1, i >= 0, --i {
+  # back to front: a dropped watch's row takes the last one, already looked at
+  loop var i: Int = componentCount(this: systems.watches) - 1, i >= 0, --i {
     var unwanted: Bool = false
-    if let watch: mod FolderWatch = systems.watches.modAt(index: i) {
+    var folder: String = ""
+    if true {
+      let watch: mod FolderWatch = queryModAt(table: systems.watches, denseIndex: i)
       unwanted = wanted.contains(value: watch.folder) is false
+      folder = "{watch.folder}"
       if unwanted {
         FileNotify.closeFileNotify(fileNotify: watch.notify)
       } else if let at: Int = wanted.indexOf(value: watch.folder) {
@@ -152,17 +160,26 @@ func setWatches(systems: mod FileBrowserSystems) {
       }
     }
     if unwanted {
-      systems.watches.removeAt(index: i)
+      let entityId: EntityId = componentEntityAt(this: systems.watches, i: i)
+      componentRemove(this: systems.watches, entityId: entityId)
+      systems.watchEntities.remove(k: folder)
+      freeEntity(this: systems.watchAllocator, entityId: entityId)
     }
   }
   systems.polling.folders.clear()
   loop let folder: view String in wanted {
     var watched: Bool = false
-    if systems.watches.length < watchedFolders {
+    if componentCount(this: systems.watches) < watchedFolders {
       var notify: FileNotify = FileNotify.createFileNotify()
       watched = FileNotify.fileNotifyWatch(fileNotify: notify, path: folder)
       if watched {
-        systems.watches.add(value: FolderWatch { folder: "{folder}", notify: own notify })
+        let entityId: EntityId = allocEntity(this: systems.watchAllocator)
+        systems.watchEntities.set(k: folder, value: entityId)
+        componentSet(
+          this: systems.watches
+          entityId: entityId
+          data: FolderWatch { folder: "{folder}", notify: own notify }
+        )
       } else {
         FileNotify.closeFileNotify(fileNotify: notify)
       }
@@ -174,8 +191,10 @@ func setWatches(systems: mod FileBrowserSystems) {
 }
 
 func closeWatches(systems: mod FileBrowserSystems) {
-  loop let watch: mod FolderWatch in systems.watches {
+  loop let watch: mod FolderWatch in query(table: systems.watches) {
     FileNotify.closeFileNotify(fileNotify: watch.notify)
   }
-  systems.watches.clear()
+  systems.watches = ComponentTable.create(FolderWatch)
+  systems.watchEntities = createStringMap(EntityId, cap: 8)
+  systems.watchAllocator = createEntityAllocator()
 }

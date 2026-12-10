@@ -8,6 +8,9 @@ open Channel
 open Signal
 open ecs/ComponentTable
 open ecs/Entity
+open ecs/World
+open ecs/Query
+open collections/IntMap
 open ecs/Event
 open ui/BindingComponents
 open ui/Components
@@ -147,7 +150,7 @@ func beginSearch(
 
 # The thread of a browser's search is told to stop
 func stopSearchOf(systems: mod FileBrowserSystems, browser: view EntityId) {
-  loop let job: view SearchJob in systems.search.jobs {
+  loop let job: view SearchJob in query(table: systems.search.jobs) {
     if job.browser is browser {
       job.stop.post()
     }
@@ -561,8 +564,12 @@ func startSearch(systems: mod FileBrowserSystems, browser: view EntityId) {
       stop: stop
       request: own request
     )
-    systems.search.jobs.add(
-      value: SearchJob { generation: generation, browser: browser, stop: stop, task: own task }
+    let entityId: EntityId = allocEntity(this: systems.search.jobAllocator)
+    set(this: systems.search.jobEntities, k: generation, value: entityId)
+    componentSet(
+      this: systems.search.jobs
+      entityId: entityId
+      data: SearchJob { generation: generation, browser: browser, stop: stop, task: own task }
     )
   } else {
     # a browser build has no threads
@@ -574,17 +581,12 @@ func startSearch(systems: mod FileBrowserSystems, browser: view EntityId) {
 # The thread of `generation` has sent its last answer: it is at its end, so dropping its task does
 # not wait
 func finishSearch(systems: mod FileBrowserSystems, generation: view Int) {
-  loop var i: Int = systems.search.jobs.length - 1, i >= 0, --i {
-    var mine: Bool = false
-    var stop: Signal = { handle: 0 }
-    if let job: view SearchJob = systems.search.jobs.viewAt(index: i) {
-      mine = job.generation is generation
-      stop = job.stop
-    }
-    if mine {
-      systems.search.jobs.removeAt(index: i)
-      stop.freeSignal()
-    }
+  if let entityId: EntityId = get(this: systems.search.jobEntities, k: generation) {
+    let stop: Signal = componentView(this: systems.search.jobs, entityId: entityId).stop
+    componentRemove(this: systems.search.jobs, entityId: entityId)
+    remove(this: systems.search.jobEntities, k: generation)
+    freeEntity(this: systems.search.jobAllocator, entityId: entityId)
+    stop.freeSignal()
   }
 }
 
@@ -692,21 +694,21 @@ func searchDeadline(systems: view FileBrowserSystems) ret Float64 {
 
 # Every search is over; false when a disk has not answered in `waitMs`
 func stopSearches(systems: mod FileBrowserSystems, waitMs: view Int) ret Bool {
-  loop let job: view SearchJob in systems.search.jobs {
+  loop let job: view SearchJob in query(table: systems.search.jobs) {
     job.stop.post()
   }
-  loop var i: Int = 0, i < waitMs and systems.search.jobs.length > 0, ++i {
+  loop var i: Int = 0, i < waitMs and componentCount(this: systems.search.jobs) > 0, ++i {
     loop systems.search.answers.pending() > 0 {
       let answer: SearchAnswer = systems.search.answers.receive()
       if answer.finished {
         finishSearch(systems: systems, generation: answer.generation)
       }
     }
-    if systems.search.jobs.length > 0 {
+    if componentCount(this: systems.search.jobs) > 0 {
       sleep(ms: 1)
     }
   }
-  if systems.search.jobs.length > 0 {
+  if componentCount(this: systems.search.jobs) > 0 {
     ret false
   }
   systems.search.answers.freeChannel()

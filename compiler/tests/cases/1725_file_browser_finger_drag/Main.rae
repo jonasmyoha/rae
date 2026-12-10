@@ -3,6 +3,7 @@
 # finger held still on a row is the menu, moved after the hold it drags (and the menu closes); one
 # that moves at once scrolls; held at the left edge of one column the drag pops a column, at the
 # first one shows the sidebar's page; dropped on a folder above or on a place, the file is moved.
+open ecs/Query
 import Files
 import SdfText
 import Sys
@@ -190,7 +191,7 @@ func idle(app: mod App) {
 }
 
 func busy(app: view App) ret Bool {
-  loop let job: view OperationJob in app.files.operations.jobs {
+  loop let job: view OperationJob in query(table: app.files.operations.jobs) {
     if job.state is OperationJobState.running or job.state is OperationJobState.waiting {
       ret true
     }

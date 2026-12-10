@@ -254,3 +254,24 @@ leavers).
   with no error.
 - **Examples (136, 137, 143, 148):** not measured in windows in this task (the display setup
   changed after the baseline); their before-and-after is in the final comparison task.
+
+### [ecs: file browser jobs, watches, searches and the thumbnail cache] (2026-12-10)
+
+| list | now | found by |
+|---|---|---|
+| `FileOperations.jobs` (OperationJob) | `ComponentTable(OperationJob)` | number through `jobEntities` (`operationIndex`, `operationAt`, `addOperationJob`) |
+| `FileBrowserSystems.watches` (FolderWatch) | `ComponentTable(FolderWatch)` | folder through `watchEntities: StringMap(EntityId)` |
+| `SearchJobs.jobs` (SearchJob) | `ComponentTable(SearchJob)` | generation through `jobEntities` |
+| `ThumbnailCache.entries` (its own table: a list, `places` and a free list) | `ComponentTable(ThumbnailEntry)` and an `EntityAllocator` (the free list) | key through `places` (key to the entity's index, `thumbnailEntityId`) |
+
+Where an order showed, it is kept: the oldest waiting operation starts first and the first one
+that asks is the oldest (numbers only grow), and the thumbnails the cache lets go of on equal
+frames, and the ones it hands out on equal priority and order, are the lower place first, as the
+walk in place order found them (case 1590 checks the order). Stay lists: the undo/redo stacks,
+kinds, menuItems, the thread answers, waiting/asked, ColumnEntries.entries, found, the worker pool.
+
+- **Allocations:** none added a frame.
+- **Checks:** ui/fileBrowser (19), fileBrowser (19), Thumbnails (2) cases pass; 121 and 155
+  build; 155 ran in a window listing a folder, no error.
+- **Examples:** 121 is not measured yet (it waits for a scripted input, see the final comparison
+  task); 155 is the small file manager and is not measured.

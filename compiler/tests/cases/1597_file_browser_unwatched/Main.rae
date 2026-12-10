@@ -2,6 +2,7 @@
 # window
 # has the focus, at once when it gets it, not without it, not read again while nothing changed, and
 # watched again when fewer are shown.
+open ecs/Query
 import Files
 import SdfText
 import Sys
@@ -270,14 +271,17 @@ func main() {
   )
   settle(app: app)
   log(
-    "{browserColumns(systems: app.files, browser: browser).length} columns, {app.files.watches.length} watched, {app.files.polling.folders.length} looked at"
+    "{browserColumns(systems: app.files, browser: browser).length} columns, {componentCount(
+      this: app.files.watches
+    )} watched, {app.files.polling.folders.length} looked at"
   )
   app.focused = false
   settle(app: app)
   loop let polled: view String in app.files.polling.folders {
     writeFile(path: "{polled}/unseen.txt", text: "1")
   }
-  if let watched: view FolderWatch = app.files.watches.viewAt(index: 0) {
+  if componentCount(this: app.files.watches) > 0 {
+    let watched: view FolderWatch = queryViewAt(table: app.files.watches, denseIndex: 0)
     writeFile(path: "{watched.folder}/seen.txt", text: "1")
   }
   waitFor(app: app, browser: browser, name: "seen.txt")
@@ -322,7 +326,9 @@ func main() {
     pass(app: app, seconds: 0.3)
   }
   log(
-    "{browserColumns(systems: app.files, browser: browser).length} columns, {app.files.watches.length} watched, {app.files.polling.folders.length} looked at, needs a frame {fileBrowserDeadline(
+    "{browserColumns(systems: app.files, browser: browser).length} columns, {componentCount(
+      this: app.files.watches
+    )} watched, {app.files.polling.folders.length} looked at, needs a frame {fileBrowserDeadline(
       systems: app.files
     ) >= 0.0}"
   )

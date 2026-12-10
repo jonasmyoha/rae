@@ -9,6 +9,8 @@ open Signal
 open collections/StringMap
 open ecs/ComponentTable
 open ecs/Entity
+open ecs/World
+open collections/IntMap
 open ecs/Event
 open ui/SelectionComponents
 open ui/fileBrowser/FileKinds
@@ -437,7 +439,11 @@ type SearchJob {
 
 type SearchJobs {
   answers: Channel(SearchAnswer)
-  jobs: List(SearchJob) = {}
+  # Each running search thread an entity with its SearchJob, found by its generation through
+  # `jobEntities`
+  jobs: ComponentTable(SearchJob) = ComponentTable.create(SearchJob)
+  jobEntities: IntMap(EntityId) = createIntMap(EntityId, cap: 4)
+  jobAllocator: EntityAllocator = createEntityAllocator()
   nextGeneration: Int = 1
 }
 
@@ -533,7 +539,11 @@ type FileOperations {
   # What every operation is held to (an app's own trash folder, a limit)
   rules: OperationRules
   updates: Channel(OperationUpdate)
-  jobs: List(OperationJob) = {}
+  # Each operation an entity with its OperationJob, found by its number through `jobEntities`;
+  # numbers only grow, so the smallest is the oldest (operationIndex gives a job's row)
+  jobs: ComponentTable(OperationJob) = ComponentTable.create(OperationJob)
+  jobEntities: IntMap(EntityId) = createIntMap(EntityId, cap: 8)
+  jobAllocator: EntityAllocator = createEntityAllocator()
   lastNumber: Int = 0
   # the last is the newest
   undo: List(UndoRecord) = {}
@@ -672,7 +682,11 @@ type FileBrowserSystems {
   operationRows: ComponentTable(OperationRow)
   # resources, shared by every browser of the app
   listing: ListingJobs
-  watches: List(FolderWatch) = {}
+  # Each folder watched an entity with its FolderWatch, found by its folder through
+  # `watchEntities`
+  watches: ComponentTable(FolderWatch) = ComponentTable.create(FolderWatch)
+  watchEntities: StringMap(EntityId) = createStringMap(EntityId, cap: 8)
+  watchAllocator: EntityAllocator = createEntityAllocator()
   polling: FolderPolling
   places: FileBrowserPlaces
   search: SearchJobs

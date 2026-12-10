@@ -3,6 +3,7 @@
 # with what did not work; and the question of one that asks, over everything.
 open ecs/ComponentTable
 open ecs/Entity
+open ecs/Query
 open ecs/Event
 open ui/BindingComponents
 open ui/Components
@@ -34,7 +35,7 @@ func fileOperationRowsSystem(
     keys: keys
   ) or changed
   changed = dropRows(systems: systems, world: world, uiSystems: uiSystems) or changed
-  loop var i: Int = 0, i < systems.operations.jobs.length, ++i {
+  loop var i: Int = 0, i < componentCount(this: systems.operations.jobs), ++i {
     changed = showRow(
       systems: systems
       world: world
@@ -50,7 +51,7 @@ func fileOperationRowsSystem(
 # waits)
 func operationDeadline(systems: view FileBrowserSystems) ret Float64 {
   var deadline: Float64 = -1.0
-  loop let job: view OperationJob in systems.operations.jobs {
+  loop let job: view OperationJob in query(table: systems.operations.jobs) {
     var at: Float64 = job.startedSeconds + rowSeconds
     if at <= systems.now {
       # listings that wait for it go on then (ListingSystem renameSeconds)
@@ -134,7 +135,7 @@ func showRow(
   var browser: EntityId = noEntity()
   var notice: Bool = false
   var due: Bool = false
-  if let job: view OperationJob = systems.operations.jobs.viewAt(index: index) {
+  if let job: view OperationJob = operationAt(systems: systems, index: index) {
     text = rowText(job: job)
     part = rowFraction(job: job)
     number = job.number
@@ -221,12 +222,16 @@ func takeRowClicks(systems: mod FileBrowserSystems, world: view UiWorld) ret Boo
 
 # The first operation that asks (0 none)
 func askingNumber(systems: view FileBrowserSystems) ret Int {
-  loop let job: view OperationJob in systems.operations.jobs {
+  # the first asked for: the smallest number
+  var first: Int = 0
+  loop let job: view OperationJob in query(table: systems.operations.jobs) {
     if job.state is OperationJobState.asking or job.state is OperationJobState.deleting {
-      ret job.number
+      if first is 0 or job.number < first {
+        first = job.number
+      }
     }
   }
-  ret 0
+  ret first
 }
 
 func stepQuestion(
@@ -242,7 +247,8 @@ func stepQuestion(
   }
   let asking: Int = askingNumber(systems: systems)
   var asked: String = ""
-  if let job: view OperationJob = systems.operations.jobs.viewAt(
+  if let job: view OperationJob = operationAt(
+    systems: systems
     index: operationIndex(systems: systems, number: asking)
   ) {
     asked = "{asking}|{job.target}|{job.index}"
@@ -319,7 +325,8 @@ func openQuestion(
   var detail: String = ""
   var deleting: Bool = false
   var more: Bool = false
-  if let job: view OperationJob = systems.operations.jobs.viewAt(
+  if let job: view OperationJob = operationAt(
+    systems: systems
     index: operationIndex(systems: systems, number: number)
   ) {
     deleting = job.state is OperationJobState.deleting
@@ -384,7 +391,8 @@ func takeAnswer(
 ) ret Bool {
   let number: Int = systems.operations.question.number
   var deleting: Bool = false
-  if let job: view OperationJob = systems.operations.jobs.viewAt(
+  if let job: view OperationJob = operationAt(
+    systems: systems
     index: operationIndex(systems: systems, number: number)
   ) {
     deleting = job.state is OperationJobState.deleting

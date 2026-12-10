@@ -4,6 +4,7 @@
 # of what the panes and the disk show and a screenshot into RAE_FILE_BROWSER_SHOTS. With
 # RAE_FILE_BROWSER_SCRIPT=walk it walks the folders of the tree it opens, in and out, for
 # RAE_FILE_BROWSER_WALK_SECONDS (60), for the memory test. Without either it does nothing.
+open ecs/Query
 import Files
 import Gpu2d
 import Sys
@@ -129,7 +130,7 @@ func gateStepExtra(step: view Int, frames: view Int) ret GateKeys {
 }
 
 func filesBusy(files: view FileBrowserSystems) ret Bool {
-  loop let job: view OperationJob in files.operations.jobs {
+  loop let job: view OperationJob in query(table: files.operations.jobs) {
     if job.state is OperationJobState.running or job.state is OperationJobState.waiting {
       ret true
     }

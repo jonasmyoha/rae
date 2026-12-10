@@ -5,6 +5,9 @@ open Channel
 open Signal
 open ecs/ComponentTable
 open ecs/Entity
+open ecs/World
+open ecs/Query
+open collections/IntMap
 open ecs/Event
 open ui/Components
 open ui/Ecs
@@ -110,7 +113,7 @@ func addOperation(
     commands: createChannel(OperationCommand)
     signal: createSignal()
   }
-  systems.operations.jobs.add(value: own job)
+  let unusedRow: Int = addOperationJob(systems: systems, job: own job)
   startOperations(systems: systems)
   ret number
 }
@@ -356,31 +359,67 @@ func undoOperation(systems: mod FileBrowserSystems, browser: view EntityId, redo
     folder: ""
     operation: Files.undoFiles(steps: steps, rules: systems.operations.rules)
   )
-  if let job: mod OperationJob = systems.operations.jobs.modAt(
-    index: systems.operations.jobs.length - 1
-  ) {
+  let index: Int = operationIndex(systems: systems, number: number)
+  if index >= 0 {
+    let job: mod OperationJob = queryModAt(table: systems.operations.jobs, denseIndex: index)
     job.undoing = redo is false
     job.redoing = redo
   }
 }
 
 # ----- between ------------------------------------------------------------------------------------
+# The row of operation `number` (for queryViewAt / queryModAt), -1 for none
 func operationIndex(systems: view FileBrowserSystems, number: view Int) ret Int {
-  loop var i: Int = 0, i < systems.operations.jobs.length, ++i {
-    if let job: view OperationJob = systems.operations.jobs.viewAt(index: i) {
-      if job.number is number {
-        ret i
-      }
+  if let entityId: view EntityId = viewGet(this: systems.operations.jobEntities, key: number) {
+    if let row: Int = componentIndexOf(this: systems.operations.jobs, entityId: entityId) {
+      ret row
     }
   }
   ret -1
+}
+
+# How many operations there are
+func operationCount(systems: view FileBrowserSystems) ret Int {
+  ret componentCount(this: systems.operations.jobs)
+}
+
+# The operation at row `index`, lent, if there is one
+func operationAt(systems: view FileBrowserSystems, index: view Int) ret opt view OperationJob {
+  if index >= 0 and index < componentCount(this: systems.operations.jobs) {
+    ret queryViewAt(table: systems.operations.jobs, denseIndex: index)
+  }
+  ret none
+}
+
+# A new operation; its row
+func addOperationJob(systems: mod FileBrowserSystems, job: own OperationJob) ret Int {
+  let number: Int = job.number
+  let entityId: EntityId = allocEntity(this: systems.operations.jobAllocator)
+  set(this: systems.operations.jobEntities, k: number, value: entityId)
+  componentSet(this: systems.operations.jobs, entityId: entityId, data: own job)
+  ret operationIndex(systems: systems, number: number)
+}
+
+# The row of the oldest waiting operation (the smallest number), -1 for none
+func oldestWaitingOperation(systems: view FileBrowserSystems) ret Int {
+  var best: Int = -1
+  var bestNumber: Int = 0
+  loop var i: Int = 0, i < componentCount(this: systems.operations.jobs), ++i {
+    let job: view OperationJob = queryViewAt(table: systems.operations.jobs, denseIndex: i)
+    if job.state is OperationJobState.waiting and (best < 0 or job.number < bestNumber) {
+      best = i
+      bestNumber = job.number
+    }
+  }
+  ret best
 }
 
 # Stop an operation: what it did stays done. One that waits is not begun; a notice goes.
 func cancelFileOperation(systems: mod FileBrowserSystems, number: view Int) {
   let index: Int = operationIndex(systems: systems, number: number)
   var ended: Bool = false
-  if let job: mod OperationJob = systems.operations.jobs.modAt(index: index) {
+  if index >= 0 and index < componentCount(this: systems.operations.jobs) {
+    let job: mod OperationJob = queryModAt(table: systems.operations.jobs, denseIndex: index)
     ended = job.state is OperationJobState.waiting or job.state is OperationJobState.notice or job.state is OperationJobState.deleting
     if ended is false {
       job.commands.channelSend(value: OperationCommand {})
@@ -405,7 +444,8 @@ func answerOperation(
   var paths: List(String) = {}
   var browser: EntityId = noEntity()
   var deleting: Bool = false
-  if let job: mod OperationJob = systems.operations.jobs.modAt(index: index) {
+  if index >= 0 and index < componentCount(this: systems.operations.jobs) {
+    let job: mod OperationJob = queryModAt(table: systems.operations.jobs, denseIndex: index)
     if job.state is OperationJobState.asking {
       job.state = OperationJobState.running
       job.commands.channelSend(
@@ -441,25 +481,40 @@ func answerOperation(
 
 # Its thread has ended or was never begun
 func dropJob(systems: mod FileBrowserSystems, index: view Int) {
-  if let job: mod OperationJob = systems.operations.jobs.modAt(index: index) {
+  if index < 0 or index >= componentCount(this: systems.operations.jobs) {
+    ret
+  }
+  var number: Int = 0
+  if true {
+    let job: mod OperationJob = queryModAt(table: systems.operations.jobs, denseIndex: index)
     if let task: view Task(Int) = job.task {
       let count: Int = task.get()
     }
     job.commands.freeChannel()
     job.signal.freeSignal()
+    number = job.number
   }
-  systems.operations.jobs.removeAt(index: index)
+  let entityId: EntityId = componentEntityAt(this: systems.operations.jobs, i: index)
+  componentRemove(this: systems.operations.jobs, entityId: entityId)
+  remove(this: systems.operations.jobEntities, k: number)
+  freeEntity(this: systems.operations.jobAllocator, entityId: entityId)
 }
 
 func startOperations(systems: mod FileBrowserSystems) {
   var running: Int = 0
-  loop let job: view OperationJob in systems.operations.jobs {
+  loop let job: view OperationJob in query(table: systems.operations.jobs) {
     if job.state is OperationJobState.running or job.state is OperationJobState.asking {
       running = running + 1
     }
   }
-  loop let job: mod OperationJob in systems.operations.jobs {
-    if job.state is OperationJobState.waiting and running < operationsAtOnce {
+  # the oldest waiting first (the order they were asked for)
+  loop running < operationsAtOnce {
+    let row: Int = oldestWaitingOperation(systems: systems)
+    if row < 0 {
+      break
+    }
+    if true {
+      let job: mod OperationJob = queryModAt(table: systems.operations.jobs, denseIndex: row)
       running = running + 1
       job.state = OperationJobState.running
       job.startedSeconds = systems.now
@@ -503,7 +558,8 @@ func takeUpdate(systems: mod FileBrowserSystems, world: mod UiWorld, update: vie
   let index: Int = operationIndex(systems: systems, number: update.number)
   var browser: EntityId = noEntity()
   var kind: OperationKind = OperationKind.copy
-  if let job: mod OperationJob = systems.operations.jobs.modAt(index: index) {
+  if index >= 0 and index < componentCount(this: systems.operations.jobs) {
+    let job: mod OperationJob = queryModAt(table: systems.operations.jobs, denseIndex: index)
     job.index = update.index
     job.bytesDone = update.bytesDone
     job.bytesTotal = update.bytesTotal
@@ -545,7 +601,7 @@ func finishOperation(
   var kind: OperationKind = OperationKind.copy
   var undoing: Bool = false
   var redoing: Bool = false
-  if let job: view OperationJob = systems.operations.jobs.viewAt(index: index) {
+  if let job: view OperationJob = operationAt(systems: systems, index: index) {
     browser = job.browser
     folder = "{job.folder}"
     kind = job.kind
@@ -609,7 +665,8 @@ func finishOperation(
   searchesAgain(systems: systems)
   eventSend(this: systems.operationDone, value: own done)
   # the job ends, or stays as a notice, or as a question
-  if let job: mod OperationJob = systems.operations.jobs.modAt(index: index) {
+  if index >= 0 and index < componentCount(this: systems.operations.jobs) {
+    let job: mod OperationJob = queryModAt(table: systems.operations.jobs, denseIndex: index)
     job.state = OperationJobState.notice
     if noTrash.length > 0 {
       job.state = OperationJobState.deleting
@@ -862,25 +919,25 @@ func failureText(
 
 # Cancel what runs and wait for its threads to end; false when one has not in `waitMs`
 func stopOperations(systems: mod FileBrowserSystems, waitMs: view Int) ret Bool {
-  loop var i: Int = systems.operations.jobs.length - 1, i >= 0, --i {
+  loop var i: Int = componentCount(this: systems.operations.jobs) - 1, i >= 0, --i {
     var number: Int = 0
-    if let job: view OperationJob = systems.operations.jobs.viewAt(index: i) {
+    if let job: view OperationJob = operationAt(systems: systems, index: i) {
       number = job.number
     }
     cancelFileOperation(systems: systems, number: number)
   }
-  loop var i: Int = 0, i < waitMs and systems.operations.jobs.length > 0, ++i {
+  loop var i: Int = 0, i < waitMs and componentCount(this: systems.operations.jobs) > 0, ++i {
     loop systems.operations.updates.pending() > 0 {
       let update: OperationUpdate = systems.operations.updates.receive()
       if update.kind is OperationUpdateKind.done {
         dropJob(systems: systems, index: operationIndex(systems: systems, number: update.number))
       }
     }
-    if systems.operations.jobs.length > 0 {
+    if componentCount(this: systems.operations.jobs) > 0 {
       sleep(ms: 1)
     }
   }
-  if systems.operations.jobs.length > 0 {
+  if componentCount(this: systems.operations.jobs) > 0 {
     ret false
   }
   systems.operations.updates.freeChannel()

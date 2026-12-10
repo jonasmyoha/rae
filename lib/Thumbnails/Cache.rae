@@ -2,13 +2,18 @@
 open Channel
 open Signal
 open collections/StringMap
+open ecs/Entity
+open ecs/World
+open ecs/ComponentTable
 
 type ThumbnailCache {
   settings: ThumbnailSettings
-  entries: List(ThumbnailEntry)
-  # key -> index of `entries`, and the indexes that are free
+  # Each picture known an entity with its ThumbnailEntry in `entries`, made from `allocator`; a
+  # picture's place is its entity's index (thumbnailEntityId)
+  entries: ComponentTable(ThumbnailEntry)
+  allocator: EntityAllocator
+  # key -> place
   places: StringMap(Int)
-  free: List(Int)
   workers: List(ThumbnailWorker)
   results: Channel(ThumbnailResult)
   running: Bool = false
@@ -32,9 +37,9 @@ type ThumbnailCache {
 func createThumbnails(settings: view ThumbnailSettings) ret ThumbnailCache {
   var cache: ThumbnailCache = {
     settings: settings
-    entries: {}
+    entries: ComponentTable.create(ThumbnailEntry)
+    allocator: createEntityAllocator()
     places: createStringMap(Int, cap: 256)
-    free: {}
     workers: {}
     results: createChannel(ThumbnailResult)
     running: true
@@ -84,6 +89,30 @@ func stopThumbnails(cache: mod ThumbnailCache) {
   cache.results.freeChannel()
 }
 
+# The entity of the picture at `place` (its index, with the generation it has now)
+func thumbnailEntityId(cache: view ThumbnailCache, place: view Int) ret EntityId {
+  if let generation: Int = allocatorGeneration(this: cache.allocator, index: place) {
+    ret EntityId { index: place, generation: generation }
+  }
+  ret EntityId { index: place, generation: -1 }
+}
+
+# Is there a picture at `place`?
+func thumbnailHas(cache: view ThumbnailCache, place: view Int) ret Bool {
+  ret place >= 0 and componentHas(
+    this: cache.entries
+    entityId: thumbnailEntityId(cache: cache, place: place)
+  )
+}
+
+# The picture at `place`, lent, if there is one
+func thumbnailEntryAt(cache: view ThumbnailCache, place: view Int) ret opt view ThumbnailEntry {
+  if thumbnailHas(cache: cache, place: place) {
+    ret componentView(this: cache.entries, entityId: thumbnailEntityId(cache: cache, place: place))
+  }
+  ret none
+}
+
 # The key a request's picture has in the cache (and its name on the canvas)
 func thumbnailKey(request: view ThumbnailRequest) ret String {
   ret "thumbnail|{request.path}|{request.fileSize}|{request.modifiedMs}|{request.pixels}"
@@ -91,7 +120,7 @@ func thumbnailKey(request: view ThumbnailRequest) ret String {
 
 func thumbnailState(cache: view ThumbnailCache, key: view String) ret ThumbnailState {
   if let place: Int = cache.places.get(k: key) {
-    if let entry: view ThumbnailEntry = cache.entries.viewAt(index: place) {
+    if let entry: view ThumbnailEntry = thumbnailEntryAt(cache: cache, place: place) {
       ret entry.state
     }
   }
@@ -123,7 +152,11 @@ func takeThumbnailResult(cache: mod ThumbnailCache, result: view ThumbnailResult
     ret
   }
   var made: Bool = false
-  if let entry: mod ThumbnailEntry = cache.entries.modAt(index: place) {
+  if thumbnailHas(cache: cache, place: place) {
+    let entry: mod ThumbnailEntry = componentMod(
+      this: cache.entries
+      entityId: thumbnailEntityId(cache: cache, place: place)
+    )
     if entry.state is ThumbnailState.sent {
       entry.worker = -1
       if result.answer is ThumbnailAnswer.made {
@@ -180,7 +213,11 @@ func wantThumbnailAt(
   priority: view Int
 ) ret ThumbnailState {
   cache.order = cache.order + 1
-  if let entry: mod ThumbnailEntry = cache.entries.modAt(index: place) {
+  if thumbnailHas(cache: cache, place: place) {
+    let entry: mod ThumbnailEntry = componentMod(
+      this: cache.entries
+      entityId: thumbnailEntityId(cache: cache, place: place)
+    )
     # wanted twice in a frame: the sooner
     if entry.seenFrame is not cache.frame or priority < entry.priority {
       entry.priority = priority
@@ -198,33 +235,31 @@ func addThumbnail(
   request: view ThumbnailRequest
 ) ret Int {
   let entry: ThumbnailEntry = { key: "{key}", request: request, state: ThumbnailState.queued }
-  var place: Int = cache.entries.length
-  if cache.free.length > 0 {
-    place = cache.free.pop()
-    cache.entries.set(index: place, value: own entry)
-  } else {
-    cache.entries.add(value: own entry)
-  }
-  cache.places.set(k: key, value: place)
-  ret place
+  var added: ThumbnailEntry = entry
+  let entityId: EntityId = allocEntity(this: cache.allocator)
+  componentSet(this: cache.entries, entityId: entityId, data: own added)
+  cache.places.set(k: key, value: entityId.index)
+  ret entityId.index
 }
 
 # The entry gone (its picture on the GPU is the caller's to let go of)
 func dropThumbnail(cache: mod ThumbnailCache, place: view Int) {
   var key: String = ""
-  if let entry: view ThumbnailEntry = cache.entries.viewAt(index: place) {
+  if let entry: view ThumbnailEntry = thumbnailEntryAt(cache: cache, place: place) {
     key = "{entry.key}"
   }
   cache.places.remove(k: key)
-  cache.entries.set(index: place, value: ThumbnailEntry {})
-  cache.free.add(value: place)
+  let entityId: EntityId = thumbnailEntityId(cache: cache, place: place)
+  componentRemove(this: cache.entries, entityId: entityId)
+  freeEntity(this: cache.allocator, entityId: entityId)
 }
 
 # The frame's wishes are known: what is no longer wanted and not made is dropped, work is handed out
 # by what is wanted first, and what was seen longest ago is let go of where the budget is exceeded
 func endThumbnails(cache: mod ThumbnailCache) {
-  loop var i: Int = 0, i < cache.entries.length, ++i {
-    dropUnwanted(cache: cache, place: i)
+  # back to front: a dropped picture's row takes the last one, already looked at
+  loop var row: Int = componentCount(this: cache.entries) - 1, row >= 0, --row {
+    dropUnwanted(cache: cache, place: componentEntityAt(this: cache.entries, i: row).index)
   }
   handOutThumbnails(cache: cache)
   evictThumbnails(cache: cache)
@@ -235,7 +270,7 @@ func dropUnwanted(cache: mod ThumbnailCache, place: view Int) {
   var key: String = ""
   var path: String = ""
   var pixels: Int = 0
-  if let entry: view ThumbnailEntry = cache.entries.viewAt(index: place) {
+  if let entry: view ThumbnailEntry = thumbnailEntryAt(cache: cache, place: place) {
     if entry.seenFrame is cache.frame {
       ret
     }
@@ -267,11 +302,12 @@ func nextThumbnail(cache: view ThumbnailCache, forProgram: view Bool) ret Int {
   var bestPriority: Int = 0
   var bestOrder: Int = 0
   let hasDisk: Bool = cache.settings.diskFolder.length() > 0
-  loop var i: Int = 0, i < cache.entries.length, ++i {
-    if let entry: view ThumbnailEntry = cache.entries.viewAt(index: i) {
+  loop var row: Int = 0, row < componentCount(this: cache.entries), ++row {
+    let i: Int = componentEntityAt(this: cache.entries, i: row).index
+    if let entry: view ThumbnailEntry = thumbnailEntryAt(cache: cache, place: i) {
       let program: Bool = entry.request.byProgram and (entry.looked or hasDisk is false)
       if entry.state is ThumbnailState.queued and program is forProgram {
-        if best < 0 or entry.priority < bestPriority or (entry.priority is bestPriority and entry.order < bestOrder) {
+        if best < 0 or entry.priority < bestPriority or (entry.priority is bestPriority and (entry.order < bestOrder or (entry.order is bestOrder and i < best))) {
           best = i
           bestPriority = entry.priority
           bestOrder = entry.order
@@ -308,7 +344,11 @@ func handOutThumbnails(cache: mod ThumbnailCache) {
       break
     }
     var job: ThumbnailJob = { kind: ThumbnailJobKind.make }
-    if let entry: mod ThumbnailEntry = cache.entries.modAt(index: place) {
+    if thumbnailHas(cache: cache, place: place) {
+      let entry: mod ThumbnailEntry = componentMod(
+        this: cache.entries
+        entityId: thumbnailEntityId(cache: cache, place: place)
+      )
       entry.state = ThumbnailState.sent
       entry.worker = index
       job.key = "{entry.key}"
@@ -330,7 +370,11 @@ func handOutThumbnails(cache: mod ThumbnailCache) {
       break
     }
     var asked: ThumbnailAsked = { key: "", path: "", pixels: 0 }
-    if let entry: mod ThumbnailEntry = cache.entries.modAt(index: place) {
+    if thumbnailHas(cache: cache, place: place) {
+      let entry: mod ThumbnailEntry = componentMod(
+        this: cache.entries
+        entityId: thumbnailEntityId(cache: cache, place: place)
+      )
       entry.state = ThumbnailState.asked
       asked.key = "{entry.key}"
       asked.path = "{entry.request.path}"
@@ -362,7 +406,11 @@ func setThumbnail(cache: mod ThumbnailCache, key: view String, pixels: own Thumb
   }
   var store: ThumbnailJob = { kind: ThumbnailJobKind.store }
   var taken: Bool = false
-  if let entry: mod ThumbnailEntry = cache.entries.modAt(index: place) {
+  if thumbnailHas(cache: cache, place: place) {
+    let entry: mod ThumbnailEntry = componentMod(
+      this: cache.entries
+      entityId: thumbnailEntityId(cache: cache, place: place)
+    )
     if entry.state is ThumbnailState.asked {
       var small: ThumbnailPixels = {}
       unsafe {
@@ -400,7 +448,11 @@ func failThumbnail(cache: mod ThumbnailCache, key: view String) {
     place = found
   }
   var failed: Bool = false
-  if let entry: mod ThumbnailEntry = cache.entries.modAt(index: place) {
+  if thumbnailHas(cache: cache, place: place) {
+    let entry: mod ThumbnailEntry = componentMod(
+      this: cache.entries
+      entityId: thumbnailEntityId(cache: cache, place: place)
+    )
     if entry.state is ThumbnailState.asked {
       entry.state = ThumbnailState.failed
       failed = true
@@ -422,9 +474,10 @@ func takeThumbnailUpload(cache: mod ThumbnailCache) ret opt ThumbnailUpload {
   var best: Int = -1
   var bestPriority: Int = 0
   var bestOrder: Int = 0
-  loop var i: Int = 0, i < cache.entries.length, ++i {
-    if let entry: view ThumbnailEntry = cache.entries.viewAt(index: i) {
-      if entry.state is ThumbnailState.made and (best < 0 or entry.priority < bestPriority or (entry.priority is bestPriority and entry.order < bestOrder)) {
+  loop var row: Int = 0, row < componentCount(this: cache.entries), ++row {
+    let i: Int = componentEntityAt(this: cache.entries, i: row).index
+    if let entry: view ThumbnailEntry = thumbnailEntryAt(cache: cache, place: i) {
+      if entry.state is ThumbnailState.made and (best < 0 or entry.priority < bestPriority or (entry.priority is bestPriority and (entry.order < bestOrder or (entry.order is bestOrder and i < best)))) {
         best = i
         bestPriority = entry.priority
         bestOrder = entry.order
@@ -435,7 +488,11 @@ func takeThumbnailUpload(cache: mod ThumbnailCache) ret opt ThumbnailUpload {
     ret none
   }
   var upload: ThumbnailUpload = { key: "", pixels: {} }
-  if let entry: mod ThumbnailEntry = cache.entries.modAt(index: best) {
+  if thumbnailHas(cache: cache, place: best) {
+    let entry: mod ThumbnailEntry = componentMod(
+      this: cache.entries
+      entityId: thumbnailEntityId(cache: cache, place: best)
+    )
     upload.key = "{entry.key}"
     upload.pixels = entry.pixels
     entry.pixels.bytes = {}
@@ -453,7 +510,11 @@ func thumbnailUploaded(cache: mod ThumbnailCache, key: view String, uploaded: vi
     place = found
   }
   var bytes: Int = 0
-  if let entry: mod ThumbnailEntry = cache.entries.modAt(index: place) {
+  if thumbnailHas(cache: cache, place: place) {
+    let entry: mod ThumbnailEntry = componentMod(
+      this: cache.entries
+      entityId: thumbnailEntityId(cache: cache, place: place)
+    )
     if uploaded {
       entry.state = ThumbnailState.ready
       bytes = entry.pixels.width * entry.pixels.height * 4
@@ -477,7 +538,7 @@ func evictThumbnails(cache: mod ThumbnailCache) {
     }
     var key: String = ""
     var bytes: Int = 0
-    if let entry: view ThumbnailEntry = cache.entries.viewAt(index: place) {
+    if let entry: view ThumbnailEntry = thumbnailEntryAt(cache: cache, place: place) {
       key = "{entry.key}"
       bytes = entry.pixels.width * entry.pixels.height * 4
     }
@@ -497,9 +558,11 @@ func evictThumbnails(cache: mod ThumbnailCache) {
 func longestUnseen(cache: view ThumbnailCache, state: view ThumbnailState) ret Int {
   var best: Int = -1
   var bestFrame: Int = cache.frame
-  loop var i: Int = 0, i < cache.entries.length, ++i {
-    if let entry: view ThumbnailEntry = cache.entries.viewAt(index: i) {
-      if entry.state is state and entry.seenFrame < bestFrame {
+  loop var row: Int = 0, row < componentCount(this: cache.entries), ++row {
+    let i: Int = componentEntityAt(this: cache.entries, i: row).index
+    if let entry: view ThumbnailEntry = thumbnailEntryAt(cache: cache, place: i) {
+      # on equal frames the lower place, as a walk in place order found
+      if entry.state is state and (entry.seenFrame < bestFrame or (best >= 0 and entry.seenFrame is bestFrame and i < best)) {
         best = i
         bestFrame = entry.seenFrame
       }

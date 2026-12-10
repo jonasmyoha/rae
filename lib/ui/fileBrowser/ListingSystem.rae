@@ -4,6 +4,7 @@
 open Channel
 open ecs/ComponentTable
 open ecs/Entity
+open ecs/Query
 open ecs/Event
 open ui/Components
 open ui/Ecs
@@ -67,7 +68,7 @@ const renameSeconds: Float64 = 1.0
 # is
 # gone) waits until we know the new one.
 func renaming(systems: view FileBrowserSystems) ret Bool {
-  loop let job: view OperationJob in systems.operations.jobs {
+  loop let job: view OperationJob in query(table: systems.operations.jobs) {
     let renames: Bool = job.kind is OperationKind.rename or job.kind is OperationKind.move or job.kind is OperationKind.undo
     if renames and job.state is OperationJobState.running and systems.now - job.startedSeconds < renameSeconds {
       ret true

@@ -1,4 +1,5 @@
 # What drives the file browser in this case: frames, clicks, keys, and what is shown.
+open ecs/Query
 import Files
 import SdfText
 import Sys
@@ -326,12 +327,14 @@ func busy(app: view App) ret Bool {
       ret true
     }
   }
-  loop let job: view OperationJob in app.files.operations.jobs {
+  loop let job: view OperationJob in query(table: app.files.operations.jobs) {
     if job.state is OperationJobState.running or job.state is OperationJobState.waiting {
       ret true
     }
   }
-  ret app.files.listing.jobs.length + app.files.listing.waiting.length + app.files.search.jobs.length > 0
+  ret app.files.listing.jobs.length + app.files.listing.waiting.length + componentCount(
+    this: app.files.search.jobs
+  ) > 0
 }
 
 # Frames until nothing is read or done, and some more
@@ -665,7 +668,7 @@ func searchText(app: view App) ret String {
   ret "field \"{componentView(this: app.world.textFields, entityId: field).text}\", typing {typing}, {shown}, searching {componentHas(
     this: app.files.searches
     entityId: app.left
-  )}, {app.files.search.jobs.length} threads"
+  )}, {componentCount(this: app.files.search.jobs)} threads"
 }
 
 # What the first column says in place of rows
