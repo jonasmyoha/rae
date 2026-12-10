@@ -319,3 +319,17 @@ The HUD's bars stay in the order the lanes were first seen. Stay lists: PerfHud.
 - **Examples:** the walkers and 106 with RAE_PERF_HUD=1 are not measured in windows in this task
   (the display setup changed after the baseline; the final comparison task); 151 is the small
   perf viewer and is not measured.
+
+### [ecs: 106's artwork fetch jobs] (2026-12-10)
+
+`examples/106_mobile_ui/assetSystem/ArtworkFetch.rae`: each fetch in flight is an entity with its
+`ArtworkFetchJob` and an `ArtworkFetchWorker` (its thread's task; the two parallel lists
+`inFlight` and `tasks` are gone), found by its serial (`serialEntities: IntMap(EntityId)`, the
+worker's result names it) and by its output path (`pathEntities: StringMap(EntityId)`, the dedup
+key); `finished` stays a list (each result read once).
+
+- **Checks:** 106 builds; the example-copy gate passes; 106 ran in a window with its cover cache
+  moved aside: the 375 covers were fetched again in about 30 s (up to 8 at once) and shown, then
+  the cache was put back. No case covers ArtworkFetch.
+- **Example (106):** not measured in windows in this task (the display setup changed after the
+  baseline); its before-and-after is in the final comparison task.

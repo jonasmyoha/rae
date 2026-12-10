@@ -1,4 +1,9 @@
 open Channel
+open ecs/Entity
+open ecs/World
+open ecs/ComponentTable
+open collections/IntMap
+open collections/StringMap
 open sys/Spotify
 open ui/EventLoop
 
@@ -59,10 +64,20 @@ type ArtworkResult {
   ok: Bool
 }
 
+# The worker thread of an in-flight fetch (a component beside its ArtworkFetchJob)
+type ArtworkFetchWorker {
+  task: opt Task(Int) = none
+}
+
 type ArtworkFetchQueue {
-  inFlight: List(ArtworkFetchJob)
-  # `tasks[i]` is the worker of `inFlight[i]`.
-  tasks: List(Task(Int))
+  # Each fetch in flight an entity with its ArtworkFetchJob and its worker, found by its serial
+  # (the worker's result names it) and by its output path (the dedup key)
+  inFlight: ComponentTable(ArtworkFetchJob)
+  workers: ComponentTable(ArtworkFetchWorker)
+  serialEntities: IntMap(EntityId)
+  pathEntities: StringMap(EntityId)
+  fetchAllocator: EntityAllocator
+  # the finished fetches not read yet (events: each read once by artworkFetchStatus)
   finished: List(ArtworkFetchJob)
   results: Channel(ArtworkResult)
   nextSerial: Int
@@ -70,8 +85,11 @@ type ArtworkFetchQueue {
 
 func createArtworkFetchQueue() ret ArtworkFetchQueue {
   ret ArtworkFetchQueue {
-    inFlight: {}
-    tasks: {}
+    inFlight: ComponentTable.create(ArtworkFetchJob)
+    workers: ComponentTable.create(ArtworkFetchWorker)
+    serialEntities: createIntMap(EntityId, cap: 8)
+    pathEntities: createStringMap(EntityId, cap: 8)
+    fetchAllocator: createEntityAllocator()
     finished: {}
     results: createChannel(ArtworkResult)
     nextSerial: 1
@@ -144,7 +162,7 @@ func artworkFetchIndexOf(jobs: view List(ArtworkFetchJob), outPath: view String)
 # True when `outPath` already names an in-flight or finished-unread job —
 # shared dedup check for both start functions below.
 func artworkFetchAlreadyKnown(queue: view ArtworkFetchQueue, outPath: view String) ret Bool {
-  if artworkFetchIndexOf(jobs: queue.inFlight, outPath: outPath) >= 0 {
+  if queue.pathEntities.has(k: outPath) {
     ret true
   }
   ret artworkFetchIndexOf(jobs: queue.finished, outPath: outPath) >= 0
@@ -156,15 +174,31 @@ func artworkFetchAlreadyKnown(queue: view ArtworkFetchQueue, outPath: view Strin
 # the caller still does its own dedup check first (`artworkFetchAlreadyKnown`)
 # since the two start functions spawn different worker bodies.
 func artworkFetchReserve(queue: mod ArtworkFetchQueue, outPath: view String) ret Int {
-  if queue.inFlight.length() >= artworkFetchMaxInFlight {
+  if componentCount(this: queue.inFlight) >= artworkFetchMaxInFlight {
     ret -1
   }
   let serial: Int = queue.nextSerial
   queue.nextSerial = serial + 1
-  queue.inFlight.add(
-    value: ArtworkFetchJob { serial: serial, outPath: "{outPath}", status: artworkStatusPending }
+  let entityId: EntityId = allocEntity(this: queue.fetchAllocator)
+  queue.serialEntities.set(k: serial, value: entityId)
+  queue.pathEntities.set(k: outPath, value: entityId)
+  componentSet(
+    this: queue.inFlight
+    entityId: entityId
+    data: ArtworkFetchJob { serial: serial, outPath: "{outPath}", status: artworkStatusPending }
   )
   ret serial
+}
+
+# The worker `task` of the fetch `serial` (reserved by artworkFetchReserve)
+func artworkFetchSetWorker(queue: mod ArtworkFetchQueue, serial: view Int, task: own Task(Int)) {
+  if let entityId: EntityId = queue.serialEntities.get(k: serial) {
+    componentSet(
+      this: queue.workers
+      entityId: entityId
+      data: ArtworkFetchWorker { task: own task }
+    )
+  }
 }
 
 # Start a background download of `url` into `outPath`. Returns true when the
@@ -187,12 +221,13 @@ func artworkFetchStart(
   }
   let urlForWorker: String = "{url}"
   let pathForWorker: String = "{outPath}"
-  queue.tasks.add(value: spawn artworkFetchWorker(
+  let task: Task(Int) = spawn artworkFetchWorker(
     serial: serial
     url: urlForWorker
     outPath: pathForWorker
     results: queue.results
-  ))
+  )
+  artworkFetchSetWorker(queue: queue, serial: serial, task: own task)
   ret true
 }
 
@@ -221,13 +256,14 @@ func artworkFetchStartWithFallback(
   let urlForWorker: String = "{url}"
   let termForWorker: String = "{term}"
   let pathForWorker: String = "{outPath}"
-  queue.tasks.add(value: spawn artworkFetchWorkerWithFallback(
+  let task: Task(Int) = spawn artworkFetchWorkerWithFallback(
     serial: serial
     url: urlForWorker
     term: termForWorker
     outPath: pathForWorker
     results: queue.results
-  ))
+  )
+  artworkFetchSetWorker(queue: queue, serial: serial, task: own task)
   ret true
 }
 
@@ -238,33 +274,26 @@ func artworkFetchDrain(queue: mod ArtworkFetchQueue) {
   loop pending(this: queue.results) > 0 {
     let message: ArtworkResult = receive(this: queue.results)
     let serial: Int = message.serial
-    var index: Int = -1
-    var i: Int = 0
-    loop i < queue.inFlight.length() and index < 0 {
-      if let job: view ArtworkFetchJob = queue.inFlight.viewAt(index: i) {
-        if job.serial is serial {
-          index = i
+    if let entityId: EntityId = queue.serialEntities.get(k: serial) {
+      # the worker has sent its result: the join returns at once
+      if componentHas(this: queue.workers, entityId: entityId) {
+        if let task: view Task(Int) = componentView(this: queue.workers, entityId: entityId).task {
+          let workerOk: Int = task.get()
         }
+        componentRemove(this: queue.workers, entityId: entityId)
       }
-      i = i + 1
-    }
-    if index >= 0 {
-      # The copied Task handle is joined by get() and freed when the copy
-      # drops; the list slot is then removed without touching it again.
-      if let task: view Task(Int) = queue.tasks.viewAt(index: index) {
-        let workerOk: Int = task.get()
-      }
-      queue.tasks.removeAt(index: index)
       var status: Int = artworkStatusFailed
       if message.ok {
         status = artworkStatusFetched
       }
-      if let job: view ArtworkFetchJob = queue.inFlight.viewAt(index: index) {
-        queue.finished.add(
-          value: ArtworkFetchJob { serial: job.serial, outPath: "{job.outPath}", status: status }
-        )
-      }
-      queue.inFlight.removeAt(index: index)
+      let outPath: String = "{componentView(this: queue.inFlight, entityId: entityId).outPath}"
+      queue.finished.add(
+        value: ArtworkFetchJob { serial: serial, outPath: "{outPath}", status: status }
+      )
+      componentRemove(this: queue.inFlight, entityId: entityId)
+      queue.serialEntities.remove(k: serial)
+      queue.pathEntities.remove(k: outPath)
+      freeEntity(this: queue.fetchAllocator, entityId: entityId)
     }
   }
 }
@@ -288,15 +317,20 @@ func artworkFetchStatus(queue: mod ArtworkFetchQueue, outPath: view String) ret 
 # Teardown: join every worker still running (each is one bounded curl call)
 # and release the channel. Afterwards the queue must not be used.
 func shutdownArtworkFetchQueue(queue: mod ArtworkFetchQueue) {
-  var i: Int = 0
-  loop i < queue.tasks.length() {
-    if let task: view Task(Int) = queue.tasks.viewAt(index: i) {
+  loop var i: Int = 0, i < componentCount(this: queue.workers), ++i {
+    let worker: view ArtworkFetchWorker = componentView(
+      this: queue.workers
+      entityId: componentEntityAt(this: queue.workers, i: i)
+    )
+    if let task: view Task(Int) = worker.task {
       let workerOk: Int = task.get()
     }
-    i = i + 1
   }
-  queue.tasks.clear()
-  queue.inFlight.clear()
+  queue.workers = ComponentTable.create(ArtworkFetchWorker)
+  queue.inFlight = ComponentTable.create(ArtworkFetchJob)
+  queue.serialEntities = createIntMap(EntityId, cap: 8)
+  queue.pathEntities = createStringMap(EntityId, cap: 8)
+  queue.fetchAllocator = createEntityAllocator()
   queue.finished.clear()
   freeChannel(this: queue.results)
 }
