@@ -266,6 +266,7 @@ func renderGpu2dFrame(
   logW: view Float
   logH: view Float
   renderCache: mod RenderCache
+  layers: mod StandardLayers
   bg: view RgbaColor
   now: view Float64
   targetFrameSeconds: view Float
@@ -279,7 +280,8 @@ func renderGpu2dFrame(
   let frameDue: Bool = busyAnimating or forceRender or (now - lastRenderTime) >= targetFrameSeconds * 0.85
   if (busyAnimating or active or forceRender or now < renderUntil) and frameDue and switching is false {
     uiBeginFrame(canvas: canvas, clear: bg)
-    renderSystemGpu2d(
+    renderStandardLayersGpu2d(
+      layers: layers
       world: world
       uiSystems: uiSystems
       res: gpuUi

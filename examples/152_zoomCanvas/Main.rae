@@ -187,6 +187,8 @@ func main() ret Int {
   # The canvas's own palette and text styles
   gpuUi.theme = parseTheme(scene: scene)
   var world: UiWorld = create()
+  # the standard layer stack and paint plan, kept from frame to frame
+  var layers: StandardLayers = createStandardLayers()
   var uiSystems: UiSystems = createUiSystems()
   seedWorldTheme(world: world, res: gpuUi)
   syncDesignResolution()
@@ -246,7 +248,8 @@ func main() ret Int {
         g: 0.102
         b: 0.133
       )
-      renderSystemGpu2d(
+      renderStandardLayersGpu2d(
+        layers: layers
         world: world
         uiSystems: uiSystems
         res: gpuUi

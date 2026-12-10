@@ -770,38 +770,73 @@ func paintChildrenG(
   }
 }
 
+# The standard layer stack with one world (key 0), that world's contribution and the paint plan,
+# kept by a program from frame to frame so painting allocates nothing (renderStandardLayersGpu2d).
+# One belongs to one world: make a new one when the program makes a new world.
+type StandardLayers {
+  stack: LayerStack
+  contributions: List(LayerContribution)
+  plan: LayerPaintPlan
+}
+
+func createStandardLayers() ret StandardLayers {
+  var stack: LayerStack = createStandardLayerStack()
+  layerStackAddWorld(stack: stack, worldKey: 0)
+  ret StandardLayers {
+    stack: own stack
+    contributions: { createLayerContribution(worldKey: 0) }
+    plan: createLayerPaintPlan()
+  }
+}
+
 # Render `world` on the gpu2d backend. Call between Gpu2d.beginFrame/endFrame. The one-call
 # form for a program with one world and only scene nodes: it builds the standard stack and its
 # paint plan for this call, and paints by it (a LayerTag names one of the standard layers)
-# (docs/ui-layers-design.md §4.4). A program that keeps its own LayerStack builds the plan once
-# per frame and walks it with renderLayerPlanGpu2d, with no allocation.
+# (docs/ui-layers-design.md §4.4). A program that paints every frame keeps a StandardLayers and
+# calls renderStandardLayersGpu2d, which allocates nothing.
 func renderSystemGpu2d(
   world: view UiWorld
   uiSystems: view UiSystems
   res: view Gpu2dUi
   canvas: mod Gpu2dCanvas
-) pub {
-  var stack: LayerStack = createStandardLayerStack()
-  layerStackAddWorld(stack: stack, worldKey: 0)
-  var contributions: List(LayerContribution) = { createLayerContribution(worldKey: 0) }
-  if let contribution: mod LayerContribution = contributions.modAt(index: 0) {
+) {
+  var layers: StandardLayers = createStandardLayers()
+  renderStandardLayersGpu2d(
+    layers: layers
+    world: world
+    uiSystems: uiSystems
+    res: res
+    canvas: canvas
+  )
+}
+
+# renderSystemGpu2d with the program's kept stack, contribution and plan: the contribution is
+# brought up to date with the world (made again only when its roots changed) and the plan is
+# rebuilt into its own lists, so a frame allocates nothing here
+func renderStandardLayersGpu2d(
+  layers: mod StandardLayers
+  world: view UiWorld
+  uiSystems: view UiSystems
+  res: view Gpu2dUi
+  canvas: mod Gpu2dCanvas
+) {
+  if let contribution: mod LayerContribution = layers.contributions.modAt(index: 0) {
     refreshLayerContribution(
       contribution: contribution
-      stack: stack
+      stack: layers.stack
       world: world
       uiSystems: uiSystems
     )
   }
-  var plan: LayerPaintPlan = createLayerPaintPlan()
   buildLayerPaintPlan(
-    plan: plan
-    stack: stack
-    contributions: contributions
+    plan: layers.plan
+    stack: layers.stack
+    contributions: layers.contributions
     editor: false
   )
   renderLayerPlanGpu2d(
-    plan: plan
-    stack: stack
+    plan: layers.plan
+    stack: layers.stack
     worldKey: 0
     world: world
     uiSystems: uiSystems

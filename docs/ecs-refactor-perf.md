@@ -444,3 +444,29 @@ What it shows:
   in examples whose GPU time and allocations did not change. They are the difference between the two
   sessions, not the code. A same-session "before" (the baseline commit built in a worktree and run
   alternately with the current one) would settle them and is queued as a postponed task.
+
+### [ui: 106 paints with a kept LayerStack, not the one-call renderSystemGpu2d] (2026-12-10)
+
+`lib/ui/RenderSystem` has `StandardLayers` (the standard stack with world 0, its contribution and
+the paint plan) and `renderStandardLayersGpu2d(layers:, ...)`, which refreshes the kept
+contribution and rebuilds the plan into its own lists. `renderSystemGpu2d` is that function with a
+fresh `StandardLayers`, unchanged for its callers. A program that paints every frame keeps one per
+world: 106 on its `WorldFrame` (made again with each world), 121 on its `App` and its files panel,
+and 150, 151, 152 and 155 as a local beside their world. The small demos, the checks, 106's stress
+runner and the `physicsScenes` package keep the one-call form.
+
+Two visible runs each (`tools/perf-examples.sh <captures> 106_mobile_ui 121_ui_editor`), against the
+after captures of the full comparison:
+
+| example | allocations a frame | `UiLayers` in the sampled allocation stacks |
+|---|---|---|
+| 106_mobile_ui | 186 / 186 → 130 / 130 (-30%) | 43 → 0 |
+| 121_ui_editor | 30 / 30 → 30 / 30 | 101 → 50 |
+
+106's top allocation sites are now the canvas's image draws (`Gpu2dCanvasImage_addImageShare` 27%,
+`canvasDrawImageKeyScaled` 23%) and `ui_RenderSystem_paintSubtreeG` (14%). In 121 the remaining
+`UiLayers` stacks are `rootsInPaintOrder` (lib/ui/UiLayers/Plan.rae), which builds a standard stack
+on each call from the input system (`stepUiInput`, the wheel route and the hit index); its median
+count did not move. The timings of these runs are not comparable: another program kept the load
+average near 30 during them (the second run of each drew 666 frames where the first drew 879), and
+the GPU busy time rose in both apps although nothing on the GPU side changed.
