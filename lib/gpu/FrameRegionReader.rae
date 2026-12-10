@@ -113,7 +113,10 @@ func frameRegionStart(
         ret false
       }
     }
-    if var recording: Recording = beginRecordingNamed(resources: resources, label: "FrameRegionReader") {
+    if var recording: Recording = beginRecordingNamed(
+      resources: resources
+      label: "FrameRegionReader"
+    ) {
       if not recordCopyTextureRegionToBuffer(
         recording: recording
         resources: resources
