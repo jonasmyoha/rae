@@ -31,6 +31,7 @@ open LightUnits
 open Scene3d
 open water/Water
 open water/WaterSystem
+open ecs/Entity
 open water/FftSurfaceCache
 open GbufferUnderwater
 open RendererDeferred
@@ -115,14 +116,16 @@ func underwaterSelect(
   var bestSurface: Float = 0.0
   var bestSubmersion: Float = 0.0
   var stillLevel: Bool = false
-  loop var i: Int = 0, i < waterSystem.bodies.length, ++i {
-    if let body: WaterBody = waterSystem.bodies.copyAt(index: i) {
+  loop var i: Int = 0, i < waterBodyCount(waterSystem: waterSystem), ++i {
+    if true {
+      # a copy: the surface sample writes the system's cache
+      let body: WaterBody = waterBodyCopy(waterSystem: waterSystem, index: i)
       if waterBodyContains(body: body, x: camera.position.x, y: camera.position.y) {
         var fellBack: Bool = false
         let surface: Float = waterSurfaceAtCamera(
           waterSystem: waterSystem
           body: body
-          primary: i is 0
+          primary: ownsWaterFft(waterSystem: waterSystem, index: i)
           x: camera.position.x
           y: camera.position.y
           usedStillLevel: fellBack
@@ -151,7 +154,8 @@ func underwaterSelect(
   if stillLevel {
     waterSystem.underwaterStillFrames = waterSystem.underwaterStillFrames + 1
   }
-  if let body: WaterBody = waterSystem.bodies.copyAt(index: best) {
+  if hasWaterBody(waterSystem: waterSystem, index: best) {
+    let body: WaterBody = waterBodyCopy(waterSystem: waterSystem, index: best)
     # Caustics: the body's toggle, lit by the frame's sun. sunDir is the
     # direction TOWARD the sun (the shader zeroes the effect when it is below
     # the horizon or the sun color is black), so negate Light3d.sunDir (which

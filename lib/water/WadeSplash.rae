@@ -32,6 +32,7 @@ open TransparentForward
 open WorldBiome
 open ecs/Entity
 open ecs/ComponentTable
+open ecs/Query
 open water/WaterContact
 open water/WaterSystem
 open water/WaterLighting
@@ -136,7 +137,7 @@ func wadeFeetOf(wadeSplash: view WadeSplash, entityId: view EntityId) ret opt Wa
 # The water level under `position`: the FFT surface where its cache is fresh
 # (`cached` true), else the still level
 func wadeFootLevel(waterSystem: view WaterSystem, position: view Vec3, cached: mod Bool) ret Float {
-  loop let body: view WaterBody in waterSystem.bodies {
+  loop let body: view WaterBody in query(table: waterSystem.bodies) {
     if let sample: FftSurfaceSample = sampleFftSurface(
       cache: waterSystem.surfaceCache
       body: body

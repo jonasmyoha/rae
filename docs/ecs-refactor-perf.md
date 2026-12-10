@@ -195,3 +195,22 @@ each, minutes apart on the same machine:
 **Worse:** about 10 ns more per block uploaded (a table set and a table mod in place of a list
 add), 0.07 us a frame at 6 blocks. Queued as its own task: `[perf: GrassBlockField's queue costs
 about 10 ns more a block since its blocks are components]`.
+
+### [ecs: water bodies as entities] (2026-12-10)
+
+`lib/water/WaterSystem` (now a module folder: `System.rae`, `Bodies.rae`; it would have passed
+the 1,000-line cap) keeps each body of water as a `WaterBody` component in a table on the
+system, its entity index being the order it was added (bodies are never removed; drawn in that
+order). The body that owns the FFT cascades is a resource field naming its entity,
+`fftOwnerEntityId` (the first body), in place of "body 0". `waterBodyAt` lends a body,
+`waterBodyCopy` copies it for code that writes the system while it reads it, `waterBodyCount`,
+`hasWaterBody`, `ownsWaterFft` and `setWaterBody` (141's checks set their sea's state with it).
+`inFlight`, WaterGpuIds and the FFT cache's cascades stay lists.
+
+- **Allocations:** none added a frame; a WaterBody holds only numbers, so the draw's copy of each
+  body allocates nothing, as before.
+- **Checks:** the water/ (10), water (15), Wade (1) and app3d/ (138) cases pass; 136, 137, 140,
+  141, 143 and 148 build; 140, 141 and 136 ran in a window, their water drawn (the toon lake, the
+  FFT ocean, 3 x 256 cascades), no error.
+- **Examples (136, 137, 140, 141, 143, 148):** not measured in windows in this task (the display
+  setup changed after the baseline); their before-and-after is in the final comparison task.

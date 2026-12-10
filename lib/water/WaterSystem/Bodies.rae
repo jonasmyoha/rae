@@ -1,0 +1,81 @@
+# water/WaterSystem: its bodies of water, each an entity in the system's table (waterBodyAt,
+# waterBodyCount), and the one that owns the FFT cascades (fftOwnerEntityId, primaryBody).
+open water/Water
+open water/WaterSchedule
+open ecs/Entity
+open ecs/ComponentTable
+
+# Add another body (a pond on an island, an ocean beyond a lake). Same mesh,
+# same pipeline; drawn after the earlier bodies.
+func waterAddBody(waterSystem: mod WaterSystem, body: view WaterBody) {
+  var added: WaterBody = body
+  componentSet(
+    this: waterSystem.bodies
+    entityId: waterBodyEntityId(index: waterBodyCount(waterSystem: waterSystem))
+    data: own added
+  )
+}
+
+# The entity of the body added `index`-th (0: the first)
+func waterBodyEntityId(index: view Int) ret EntityId {
+  ret EntityId { index: index, generation: 0 }
+}
+
+# How many bodies the system draws (their indexes are 0 to this)
+func waterBodyCount(waterSystem: view WaterSystem) ret Int {
+  ret componentCount(this: waterSystem.bodies)
+}
+
+# Does the system have body `index`?
+func hasWaterBody(waterSystem: view WaterSystem, index: view Int) ret Bool {
+  ret index >= 0 and componentHas(
+    this: waterSystem.bodies
+    entityId: waterBodyEntityId(index: index)
+  )
+}
+
+# Body `index`, lent (the first body when there is no such body)
+func waterBodyAt(waterSystem: view WaterSystem, index: view Int) ret view WaterBody {
+  if hasWaterBody(waterSystem: waterSystem, index: index) {
+    ret componentView(this: waterSystem.bodies, entityId: waterBodyEntityId(index: index))
+  }
+  ret componentView(this: waterSystem.bodies, entityId: waterSystem.fftOwnerEntityId)
+}
+
+# Body `index`, a copy (a body holds only numbers), for code that writes the system while it reads
+# the body
+func waterBodyCopy(waterSystem: view WaterSystem, index: view Int) ret WaterBody {
+  let body: view WaterBody = waterBodyAt(waterSystem: waterSystem, index: index)
+  ret body
+}
+
+# Body `index` is `body` from now on (a program changing its sea's state)
+func setWaterBody(waterSystem: mod WaterSystem, index: view Int, body: view WaterBody) {
+  if hasWaterBody(waterSystem: waterSystem, index: index) {
+    var replaced: WaterBody = body
+    componentSet(
+      this: waterSystem.bodies
+      entityId: waterBodyEntityId(index: index)
+      data: own replaced
+    )
+  }
+}
+
+# Is body `index` the one that owns the FFT cascades?
+func ownsWaterFft(waterSystem: view WaterSystem, index: view Int) ret Bool {
+  ret waterBodyEntityId(index: index) is waterSystem.fftOwnerEntityId
+}
+
+# The FFT owner (the first body): it sizes the shared mesh and owns the FFT cascades.
+func primaryBody(waterSystem: view WaterSystem) ret WaterBody {
+  if componentHas(this: waterSystem.bodies, entityId: waterSystem.fftOwnerEntityId) {
+    let owner: view WaterBody = componentView(
+      this: waterSystem.bodies
+      entityId: waterSystem.fftOwnerEntityId
+    )
+    var body: WaterBody = owner
+    normalizeWaterTier(body: body)
+    ret body
+  }
+  ret createLakeToon(surfaceZ: 0.0, extent: 1.0)
+}

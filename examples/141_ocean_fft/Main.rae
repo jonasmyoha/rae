@@ -491,7 +491,7 @@ func main() ret Int {
   if tierCheck {
     var endingBody: WaterBody = primaryBody(waterSystem: waterSystem)
     endingBody.cascadeCount = 1
-    waterSystem.bodies.set(index: 0, value: endingBody)
+    setWaterBody(waterSystem: waterSystem, index: 0, body: endingBody)
   }
   if let resources: mod GpuResources = gpuManager {
     if tierCheck and not verifyWaterDependencyArena(resources: resources) {

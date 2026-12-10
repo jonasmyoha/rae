@@ -102,7 +102,7 @@ func verifyKnownWaterCache(waterSystem: mod WaterSystem, resources: mod GpuResou
   let savedBody: WaterBody = primaryBody(waterSystem: waterSystem)
   var body: WaterBody = savedBody
   body.choppiness = 0.0
-  waterSystem.bodies.set(index: 0, value: body)
+  setWaterBody(waterSystem: waterSystem, index: 0, body: body)
   waterFftInvalidate(waterSystem: waterSystem, resources: resources)
   waterSystem.fftTestMode = true
   bakeFftSpectrum(waterSystem: waterSystem, resources: resources)
@@ -196,7 +196,7 @@ func verifyKnownWaterCache(waterSystem: mod WaterSystem, resources: mod GpuResou
   body.cascadeTile0 = 32.0
   body.cascadeTile1 = 32.0
   body.cascadeTile2 = 32.0
-  waterSystem.bodies.set(index: 0, value: body)
+  setWaterBody(waterSystem: waterSystem, index: 0, body: body)
   waterFftInvalidate(waterSystem: waterSystem, resources: resources)
   bakeFftSpectrum(waterSystem: waterSystem, resources: resources)
   waterFftUpdate(waterSystem: waterSystem, resources: resources, time: 0.0)
@@ -218,7 +218,7 @@ func verifyKnownWaterCache(waterSystem: mod WaterSystem, resources: mod GpuResou
   } else {
     ok = false
   }
-  waterSystem.bodies.set(index: 0, value: savedBody)
+  setWaterBody(waterSystem: waterSystem, index: 0, body: savedBody)
   waterSystem.fftTestMode = false
   waterFftInvalidate(waterSystem: waterSystem, resources: resources)
   bakeFftSpectrum(waterSystem: waterSystem, resources: resources)

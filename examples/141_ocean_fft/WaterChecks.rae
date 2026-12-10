@@ -65,7 +65,7 @@ func prepareWaterCheck(waterSystem: mod WaterSystem, resources: mod GpuResources
       body.cascadeCount = 3
       body.updateRate = 2
     }
-    waterSystem.bodies.set(index: 0, value: body)
+    setWaterBody(waterSystem: waterSystem, index: 0, body: body)
     log("[water tiers] stage {stage}: {body.fftSize} x {body.cascadeCount}, N={body.updateRate}")
   }
   # Deliberately non-unit elapsed time: missed updates must sample the CURRENT
@@ -203,7 +203,7 @@ func stepTwinWater(
     body.fftSize = 128
     body.cascadeCount = 1
     body.updateRate = 1
-    twin.bodies.set(index: 0, value: body)
+    setWaterBody(waterSystem: twin, index: 0, body: body)
     twin.fftFrame = 0
     twin.time = 1.0
     twin.drawCount = liveWaterObjects(resources: resources)  # remembers the primary-only count

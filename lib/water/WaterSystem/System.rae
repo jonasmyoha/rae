@@ -42,6 +42,8 @@ open gpu/GpuTiming
 open water/WaterSchedule
 open water/WaterGpuIds
 open water/WaterGpuBridge
+open ecs/Entity
+open ecs/ComponentTable
 open GbufferUnderwater
 open gpu/GpuResources
 open gpu/GpuDependencies
@@ -108,8 +110,11 @@ type WaterSystem {
   iceSnow: Float = 0.0
   # Every body this system draws (#847): they share ONE unit-grid mesh (sized
   # by the first body's gridSegments) and one pipeline; each is one draw with
-  # its own uniform upload. The first body also owns the FFT cascades.
-  bodies: List(WaterBody)
+  # its own uniform upload. Each body is an entity whose index is its place in the order they
+  # were added (waterBodyEntityId; a body stays as long as the system), drawn in that order.
+  bodies: ComponentTable(WaterBody)
+  # The body that owns the FFT cascades (the first one; a resource, not a body's flag)
+  fftOwnerEntityId: EntityId
   mesh: MeshHandle
   pipeMade: Bool  # creation attempted (a missing shader is reported once)
   pipeReady: Bool  # creation succeeded; the draw is skipped otherwise
@@ -174,13 +179,14 @@ func createWaterSystem(renderer: mod DeferredRenderer, body: view WaterBody) ret
       uniform.add(value: 0.0)
       i = i + 1
     }
-    var bodies: List(WaterBody) = List.create(WaterBody, cap: 4)
-    bodies.add(value: body)
+    var bodies: ComponentTable(WaterBody) = ComponentTable.create(WaterBody)
+    componentSet(this: bodies, entityId: waterBodyEntityId(index: 0), data: body)
     let updateCounts: List(Int) = { 0, 0, 0 }
     let sampleTimes: List(Float) = { 0.0, 0.0, 0.0 }
     ret WaterSystem {
       surfaceCache: createFftSurfaceCache(body: body)
       bodies: own bodies
+      fftOwnerEntityId: waterBodyEntityId(index: 0)
       mesh: mesh
       pipeMade: false
       pipeReady: false
@@ -244,21 +250,6 @@ func waterPollSubmissions(waterSystem: mod WaterSystem, resources: mod GpuResour
 
 func waterDrainSubmissions(waterSystem: mod WaterSystem, resources: mod GpuResources) {
   drainSubmissions(inFlight: waterSystem.inFlight, resources: resources)
-}
-
-# Add another body (a pond on an island, an ocean beyond a lake). Same mesh,
-# same pipeline; drawn after the earlier bodies.
-func waterAddBody(waterSystem: mod WaterSystem, body: view WaterBody) {
-  waterSystem.bodies.add(value: body)
-}
-
-# The first body: it sizes the shared mesh and owns the FFT cascades.
-func primaryBody(waterSystem: view WaterSystem) ret WaterBody {
-  if var body: WaterBody = waterSystem.bodies.copyAt(index: 0) {
-    normalizeWaterTier(body: body)
-    ret body
-  }
-  ret createLakeToon(surfaceZ: 0.0, extent: 1.0)
 }
 
 func waterSurfaceShader() ret Shader {
@@ -905,8 +896,10 @@ func waterDraw(
   }
   waterSystem.time = waterSystem.time + deltaTime
   var i: Int = 0
-  loop i < waterSystem.bodies.length {
-    if let body: WaterBody = waterSystem.bodies.copyAt(index: i) {
+  loop i < waterBodyCount(waterSystem: waterSystem) {
+    if true {
+      # a copy: drawing writes the system (its uniform, its submissions)
+      let body: WaterBody = waterBodyCopy(waterSystem: waterSystem, index: i)
       drawWaterBody(
         waterSystem: waterSystem
         resources: resources
@@ -925,7 +918,7 @@ func waterDraw(
   if waterSystem.drawCount is 0 {
     let first: WaterBody = primaryBody(waterSystem: waterSystem)
     log(
-      "[water] toon lake: {waterSystem.bodies.length} bodies, extent {first.extent}, {first.gridSegments}x{first.gridSegments} grid, {first.waveCount} gerstner waves, surface z {first.center.z}"
+      "[water] toon lake: {waterBodyCount(waterSystem: waterSystem)} bodies, extent {first.extent}, {first.gridSegments}x{first.gridSegments} grid, {first.waveCount} gerstner waves, surface z {first.center.z}"
     )
   }
   waterSystem.drawCount = waterSystem.drawCount + 1
