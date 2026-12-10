@@ -138,3 +138,20 @@ and captures are components").
   for the same reason as the query loops: the display setup changed after the baseline and the
   windows opened half off-screen. Their before-and-after, and 121's scripted input, are in
   `[ecs: measure every example again, the before-and-after comparison]`.
+
+### [ecs: terrain tiles as entities] (2026-12-10)
+
+`lib/app3d/TerrainTiles` keeps each tile as a `TerrainTile` component in a ComponentTable on
+TerrainTiles. The grid is a ring buffer, so a cell's tile is the entity whose index is the cell's
+slot, `(cellY mod gridSide) * gridSide + (cellX mod gridSide)` (`terrainCellEntityId`): the cell
+finds it in O(1) with no search, as before, now through the table. `wanted` (this frame's
+requests) stays a list, and the vertices and indices stay inside the tile's mesh.
+
+- **Allocations:** none a frame before or after. The frame's only use is `drawTerrainTiles`,
+  which reads the tiles in place (now with a query loop); the moves happen when the center cell
+  changes.
+- **Checks:** the 138 cases importing `app3d/` and the terrain cases pass; 136, 137, 143, 145
+  and 148 build; 143 walked 14 s across its terrain in a window (RAE_WALKER_AUTOWALK) and 145
+  ran in a window, both drawing their ground with no gap and no error.
+- **Examples (136, 137, 143, 145, 148):** not measured in windows in this task (the display
+  setup changed after the baseline); their before-and-after is in the final comparison task.

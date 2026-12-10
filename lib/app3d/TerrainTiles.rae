@@ -55,6 +55,9 @@ open Gbuffer
 open gpu/GpuResources
 open app3d/TerrainPatch
 open app3d/TerrainTileLevels
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Query
 
 # One tile: its mesh and the cell it covers now
 type TerrainTile {
@@ -76,8 +79,10 @@ type TerrainTiles {
   # The cell the grid is centered on (none yet: a far-off sentinel)
   centerCellX: Int
   centerCellY: Int
-  # Row-major by (cellX mod gridSide, cellY mod gridSide)
-  tiles: List(TerrainTile)
+  # Each tile an entity whose index is its slot (terrainTileEntityId): the grid is a ring
+  # buffer, a cell's slot is (cellY mod gridSide) * gridSide + (cellX mod gridSide), so the
+  # cell finds its tile in O(1) (terrainCellEntityId); a tile stays as long as the pool
+  tiles: ComponentTable(TerrainTile)
   # Reused staging buffer for one tile's vertices
   scratchVerts: List(Float)
   # Drawn this far below its heights (m): a coarse far ground under a finer
@@ -117,7 +122,7 @@ func createTerrainTiles(
   biome: view BiomeConfig
 ) ret TerrainTiles {
   let plane: MeshData = makePlane(size: cellSize, segments: segments)
-  var tiles: List(TerrainTile) = List.create(TerrainTile, cap: gridSide * gridSide)
+  var tiles: ComponentTable(TerrainTile) = ComponentTable.create(TerrainTile)
   loop var i: Int = 0, i < gridSide * gridSide, ++i {
     let mesh: MeshHandle = RendererDeferred.uploadMesh(
       renderer: renderer
@@ -125,7 +130,11 @@ func createTerrainTiles(
       vertCount: plane.vertCount
       indices: plane.indices
     )
-    tiles.add(value: { meshId: mesh.id, cellX: 1000000000, cellY: 1000000000 })
+    componentSet(
+      this: tiles
+      entityId: terrainTileEntityId(slot: i)
+      data: TerrainTile { meshId: mesh.id, cellX: 1000000000, cellY: 1000000000 }
+    )
   }
   let floats: Int = (segments + 1) * (segments + 1) * 8
   var scratch: List(Float) = List.create(Float, cap: floats)
@@ -191,6 +200,35 @@ func terrainTilesHeight(tiles: view TerrainTiles, x: view Float, y: view Float) 
 }
 
 # `value` mod `side`, never negative
+# The entity of the tile in `slot`: the slot is its index
+func terrainTileEntityId(slot: view Int) ret EntityId {
+  ret EntityId { index: slot, generation: 0 }
+}
+
+# The entity of the tile that covers cell (`cellX`, `cellY`) when the grid is centered near it
+func terrainCellEntityId(tiles: view TerrainTiles, cellX: view Int, cellY: view Int) ret EntityId {
+  ret terrainTileEntityId(
+    slot: terrainTileWrap(value: cellY, side: tiles.gridSide) * tiles.gridSide + terrainTileWrap(
+      value: cellX
+      side: tiles.gridSide
+    )
+  )
+}
+
+# The tile in `slot` (a copy: a tile holds only numbers)
+func terrainTileAt(tiles: view TerrainTiles, slot: view Int) ret TerrainTile {
+  let tile: view TerrainTile = componentView(
+    this: tiles.tiles
+    entityId: terrainTileEntityId(slot: slot)
+  )
+  ret tile
+}
+
+# How many tiles the pool has (its slots are 0 to this)
+func terrainTileCount(tiles: view TerrainTiles) ret Int {
+  ret componentCount(this: tiles.tiles)
+}
+
 func terrainTileWrap(value: view Int, side: view Int) ret Int {
   let wrapped: Int = value % side
   if wrapped < 0 {
@@ -218,21 +256,18 @@ func updateTerrainTiles(
     loop var column: Int = 0, column < tiles.gridSide, ++column {
       let wantX: Int = cellX - half + column
       let wantY: Int = cellY - half + row
-      let slot: Int = terrainTileWrap(value: wantY, side: tiles.gridSide) * tiles.gridSide + terrainTileWrap(
-        value: wantX
-        side: tiles.gridSide
-      )
+      let entityId: EntityId = terrainCellEntityId(tiles: tiles, cellX: wantX, cellY: wantY)
       # Which mesh is in the slot, and does it cover another cell? (read
       # first: the reshape below writes `tiles`)
       var meshId: Int = 0
-      if let tile: view TerrainTile = tiles.tiles.viewAt(index: slot) {
-        if tile.cellX is not wantX or tile.cellY is not wantY {
-          meshId = tile.meshId
-        }
+      let placed: TerrainTile = terrainTileAt(tiles: tiles, slot: entityId.index)
+      if placed.cellX is not wantX or placed.cellY is not wantY {
+        meshId = placed.meshId
       }
       if meshId > 0 and tiles.appSource {
         # the app answers it (commitTerrainPatch); hidden until then
-        if let tile: mod TerrainTile = tiles.tiles.modAt(index: slot) {
+        if true {
+          let tile: mod TerrainTile = componentMod(this: tiles.tiles, entityId: entityId)
           tile.cellX = wantX
           tile.cellY = wantY
           tile.ready = false
@@ -256,13 +291,13 @@ func updateTerrainTiles(
             cellY: wantY
           )
         }
-        if let tile: mod TerrainTile = tiles.tiles.modAt(index: slot) {
-          tile.cellX = wantX
-          tile.cellY = wantY
-          # a cut hole wrote every point's indices
-          if terrainTilesHasHole(tiles: tiles) {
-            tile.step = 1
-          }
+        let hole: Bool = terrainTilesHasHole(tiles: tiles)
+        let tile: mod TerrainTile = componentMod(this: tiles.tiles, entityId: entityId)
+        tile.cellX = wantX
+        tile.cellY = wantY
+        # a cut hole wrote every point's indices
+        if hole {
+          tile.step = 1
         }
         moved = true
       }
@@ -294,8 +329,8 @@ func setTerrainTilesCoarse(
 # every point): its index list rewritten when that changed
 func levelTerrainTiles(tiles: mod TerrainTiles, renderer: mod DeferredRenderer) {
   let hole: Bool = terrainTilesHasHole(tiles: tiles)
-  loop var i: Int = 0, i < tiles.tiles.length, ++i {
-    let tile: TerrainTile = tiles.tiles.copyAtDefault(index: i)
+  loop var i: Int = 0, i < terrainTileCount(tiles: tiles), ++i {
+    let tile: TerrainTile = terrainTileAt(tiles: tiles, slot: i)
     if tile.meshId < 1 or tile.cellX is 1000000000 {
       continue
     }
@@ -330,9 +365,11 @@ func levelTerrainTiles(tiles: mod TerrainTiles, renderer: mod DeferredRenderer) 
         indices: tiles.scratchIndices
       )
     }
-    if let kept: mod TerrainTile = tiles.tiles.modAt(index: i) {
-      kept.step = step
-    }
+    let kept: mod TerrainTile = componentMod(
+      this: tiles.tiles
+      entityId: terrainTileEntityId(slot: i)
+    )
+    kept.step = step
   }
 }
 
@@ -399,7 +436,7 @@ func drawTerrainTiles(
   resources: mod GpuResources
   time: view Float
 ) {
-  loop let tile: view TerrainTile in tiles.tiles {
+  loop let tile: view TerrainTile in query(table: tiles.tiles) {
     if tile.meshId >= 1 and tile.cellX is not 1000000000 and tile.ready {
       let model: Mat4 = mat4Translate(
         x: tile.cellX.toFloat() * tiles.cellSize
@@ -463,8 +500,8 @@ func setTerrainTilesHole(
   tiles.holeMinY = minY
   tiles.holeMaxX = maxX
   tiles.holeMaxY = maxY
-  loop var i: Int = 0, i < tiles.tiles.length, ++i {
-    let tile: TerrainTile = tiles.tiles.copyAtDefault(index: i)
+  loop var i: Int = 0, i < terrainTileCount(tiles: tiles), ++i {
+    let tile: TerrainTile = terrainTileAt(tiles: tiles, slot: i)
     if tile.meshId < 1 or tile.cellX is 1000000000 {
       continue
     }
@@ -492,9 +529,11 @@ func setTerrainTilesHole(
         cellX: tile.cellX
         cellY: tile.cellY
       )
-      if let cut: mod TerrainTile = tiles.tiles.modAt(index: i) {
-        cut.step = 1
-      }
+      let cut: mod TerrainTile = componentMod(
+        this: tiles.tiles
+        entityId: terrainTileEntityId(slot: i)
+      )
+      cut.step = 1
     }
   }
 }
@@ -555,15 +594,11 @@ func commitTerrainPatch(
   renderer: mod DeferredRenderer
   patch: view TerrainPatch
 ) ret Bool {
-  let slot: Int = terrainTileWrap(value: patch.cellY, side: tiles.gridSide) * tiles.gridSide + terrainTileWrap(
-    value: patch.cellX
-    side: tiles.gridSide
-  )
+  let entityId: EntityId = terrainCellEntityId(tiles: tiles, cellX: patch.cellX, cellY: patch.cellY)
   var meshId: Int = 0
-  if let tile: view TerrainTile = tiles.tiles.viewAt(index: slot) {
-    if tile.cellX is patch.cellX and tile.cellY is patch.cellY {
-      meshId = tile.meshId
-    }
+  let placed: TerrainTile = terrainTileAt(tiles: tiles, slot: entityId.index)
+  if placed.cellX is patch.cellX and placed.cellY is patch.cellY {
+    meshId = placed.meshId
   }
   var still: List(TerrainCell) = List.create(TerrainCell, cap: tiles.wanted.length)
   loop let cell: view TerrainCell in tiles.wanted {
@@ -675,9 +710,8 @@ func commitTerrainPatch(
       cellY: patch.cellY
     )
   }
-  if let tile: mod TerrainTile = tiles.tiles.modAt(index: slot) {
-    tile.ready = true
-  }
+  let tile: mod TerrainTile = componentMod(this: tiles.tiles, entityId: entityId)
+  tile.ready = true
   tiles.kindsChanged = true
   ret true
 }
