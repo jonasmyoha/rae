@@ -227,8 +227,9 @@ func pumpAll(game: mod Game) {
 }
 
 func slotEntity(game: view Game, slotId: view Int) ret EntityId {
-  if let slot: view PlayerSlot = game.session.slots.viewAt(
-    index: sessionSlotIndex(host: game.session, slotId: slotId)
+  if let slot: view PlayerSlot = sessionSlotAt(
+    host: game.session
+    slotIndex: sessionSlotIndex(host: game.session, slotId: slotId)
   ) {
     ret slot.entityId
   }
@@ -272,7 +273,10 @@ func hostFrame(game: mod Game) {
                 netId: netId
               )
             }
-            if let slot: view PlayerSlot = game.session.slots.viewAt(index: resultSlotIndex) {
+            if let slot: view PlayerSlot = sessionSlotAt(
+              host: game.session
+              slotIndex: resultSlotIndex
+            ) {
               link.slotId = slot.slotId
               link.peer = createReplicaPeer(peerId: slot.slotId, config: game.config)
               link.peer.focusNetId = slot.netId
@@ -403,8 +407,9 @@ func hostFrame(game: mod Game) {
 }
 
 func slotEntityOf(session: view SessionHost, slotId: view Int) ret EntityId {
-  if let slot: view PlayerSlot = session.slots.viewAt(
-    index: sessionSlotIndex(host: session, slotId: slotId)
+  if let slot: view PlayerSlot = sessionSlotAt(
+    host: session
+    slotIndex: sessionSlotIndex(host: session, slotId: slotId)
   ) {
     ret slot.entityId
   }
@@ -603,7 +608,7 @@ func leaveClient(game: mod Game, index: view Int) {
 }
 
 func hostSlotCount(game: view Game) ret Int {
-  ret game.session.slots.length
+  ret sessionSlotCount(host: game.session)
 }
 
 func main() ret Int {

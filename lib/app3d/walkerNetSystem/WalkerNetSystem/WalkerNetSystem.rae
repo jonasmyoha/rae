@@ -398,8 +398,9 @@ func seatIndexOf(net: view WalkerNet, peerId: view Int) ret Int {
 }
 
 func slotEntityId(session: view SessionHost, slotId: view Int) ret EntityId {
-  if let slot: view PlayerSlot = session.slots.viewAt(
-    index: sessionSlotIndex(host: session, slotId: slotId)
+  if let slot: view PlayerSlot = sessionSlotAt(
+    host: session
+    slotIndex: sessionSlotIndex(host: session, slotId: slotId)
   ) {
     ret slot.entityId
   }
@@ -591,7 +592,10 @@ func walkerNetHostFrame(net: mod WalkerNet, localPose: view WalkerPose, nowMs: v
               )
             }
             if resultKind is not JoinKind.refused {
-              if let slot: view PlayerSlot = net.session.slots.viewAt(index: resultSlotIndex) {
+              if let slot: view PlayerSlot = sessionSlotAt(
+                host: net.session
+                slotIndex: resultSlotIndex
+              ) {
                 seat.slotId = slot.slotId
                 seat.peer = createReplicaPeer(peerId: peerId, config: net.config)
                 seat.peer.focusNetId = slot.netId

@@ -181,8 +181,9 @@ func seatIndex(machine: view Machine, peerId: view Int) ret Int {
 }
 
 func slotEntity(session: view SessionHost, slotId: view Int) ret EntityId {
-  if let slot: view PlayerSlot = session.slots.viewAt(
-    index: sessionSlotIndex(host: session, slotId: slotId)
+  if let slot: view PlayerSlot = sessionSlotAt(
+    host: session
+    slotIndex: sessionSlotIndex(host: session, slotId: slotId)
   ) {
     ret slot.entityId
   }
@@ -265,7 +266,10 @@ func hostFrame(machine: mod Machine, nowMs: view Int) {
               )
             }
             if resultKind is not JoinKind.refused {
-              if let slot: view PlayerSlot = machine.session.slots.viewAt(index: resultSlotIndex) {
+              if let slot: view PlayerSlot = sessionSlotAt(
+                host: machine.session
+                slotIndex: resultSlotIndex
+              ) {
                 seat.slotId = slot.slotId
                 seat.peer = createReplicaPeer(peerId: peerId, config: machine.replication.config)
                 seat.peer.focusNetId = slot.netId

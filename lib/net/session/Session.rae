@@ -20,6 +20,10 @@
 # for a slot that is still connected (the player came back on a new
 # connection before the old one timed out) takes it over. After the grace
 # period the slot is freed (`sessionExpired`) and the app removes the entity.
+open ecs/World
+open ecs/ComponentTable
+open ecs/Query
+open collections/IntMap
 open ecs/Entity
 open net/Wire
 open crypto/SecureRandom
@@ -51,7 +55,12 @@ enum JoinKind {
 }
 
 type SessionHost {
-  slots: List(PlayerSlot)
+  # Each slot an entity with its PlayerSlot in `slots`; `slotEntities` maps a slot id to its
+  # entity, made from `slotAllocator`. A slot's row in `slots` (sessionSlotIndex, the slotIndex the
+  # hello answers) is valid until a slot is freed.
+  slots: ComponentTable(PlayerSlot)
+  slotEntities: IntMap(EntityId)
+  slotAllocator: EntityAllocator
   graceMs: Int
   maxPlayers: Int
   nextSlotId: Int
@@ -66,7 +75,48 @@ type SessionPlayer {
 }
 
 func createSessionHost(graceMs: view Int, maxPlayers: view Int) ret SessionHost {
-  ret SessionHost { slots: {}, graceMs: graceMs, maxPlayers: maxPlayers, nextSlotId: 1 }
+  ret SessionHost {
+    slots: ComponentTable.create(PlayerSlot)
+    slotEntities: createIntMap(EntityId, cap: 8)
+    slotAllocator: createEntityAllocator()
+    graceMs: graceMs
+    maxPlayers: maxPlayers
+    nextSlotId: 1
+  }
+}
+
+# How many slots the host has
+func sessionSlotCount(host: view SessionHost) ret Int {
+  ret componentCount(this: host.slots)
+}
+
+# The slot at row `slotIndex`, lent, if there is one
+func sessionSlotAt(host: view SessionHost, slotIndex: view Int) ret opt view PlayerSlot {
+  if slotIndex >= 0 and slotIndex < componentCount(this: host.slots) {
+    ret queryViewAt(table: host.slots, denseIndex: slotIndex)
+  }
+  ret none
+}
+
+# A new slot; its row
+func addSessionSlot(host: mod SessionHost, slot: own PlayerSlot) ret Int {
+  let slotId: Int = slot.slotId
+  let entityId: EntityId = allocEntity(this: host.slotAllocator)
+  set(this: host.slotEntities, k: slotId, value: entityId)
+  componentSet(this: host.slots, entityId: entityId, data: own slot)
+  ret sessionSlotIndex(host: host, slotId: slotId)
+}
+
+# The slot at row `slotIndex` is known by `slotId` from now on
+func rekeySessionSlot(host: mod SessionHost, slotIndex: view Int, slotId: view Int) {
+  if slotIndex < 0 or slotIndex >= componentCount(this: host.slots) {
+    ret
+  }
+  let entityId: EntityId = componentEntityAt(this: host.slots, i: slotIndex)
+  remove(this: host.slotEntities, k: queryViewAt(table: host.slots, denseIndex: slotIndex).slotId)
+  set(this: host.slotEntities, k: slotId, value: entityId)
+  let slot: mod PlayerSlot = queryModAt(table: host.slots, denseIndex: slotIndex)
+  slot.slotId = slotId
 }
 
 func createSessionPlayer() ret SessionPlayer {
@@ -97,19 +147,20 @@ func sessionTakeHello(
   if message.length < 1 + sessionTokenBytes or readU8(bytes: message, offset: 0) is not sessionMessageHello {
     ret kind: JoinKind.refused, slotIndex: -1
   }
-  loop var i: Int = 0, i < host.slots.length, ++i {
+  # a token is matched by a walk of the few slots: it is not their key
+  loop var i: Int = 0, i < componentCount(this: host.slots), ++i {
     var matches: Bool = false
-    if let slot: view PlayerSlot = host.slots.viewAt(index: i) {
+    if true {
+      let slot: view PlayerSlot = queryViewAt(table: host.slots, denseIndex: i)
       matches = sameToken(slot: slot, message: message, start: 1) and (slot.connected or nowMs - slot.disconnectedAtMs <= host.graceMs)
     }
     if matches {
-      if let slot: mod PlayerSlot = host.slots.modAt(index: i) {
-        slot.connected = true
-      }
+      let slot: mod PlayerSlot = queryModAt(table: host.slots, denseIndex: i)
+      slot.connected = true
       ret kind: JoinKind.resumed, slotIndex: i
     }
   }
-  if host.slots.length >= host.maxPlayers {
+  if componentCount(this: host.slots) >= host.maxPlayers {
     ret kind: JoinKind.refused, slotIndex: -1
   }
   var token: List(UInt8) = List.create(UInt8, cap: sessionTokenBytes)
@@ -117,16 +168,19 @@ func sessionTakeHello(
   if not secureRandomFill(bytes: token, start: 0, count: sessionTokenBytes) {
     ret kind: JoinKind.refused, slotIndex: -1
   }
-  host.slots.add(value: PlayerSlot {
-    slotId: host.nextSlotId
-    token: token
-    connected: true
-    disconnectedAtMs: 0
-    entityId: noEntity()
-    netId: -1
-  })
+  let slotIndex: Int = addSessionSlot(
+    host: host
+    slot: PlayerSlot {
+      slotId: host.nextSlotId
+      token: own token
+      connected: true
+      disconnectedAtMs: 0
+      entityId: noEntity()
+      netId: -1
+    }
+  )
   host.nextSlotId = host.nextSlotId + 1
-  ret kind: JoinKind.joined, slotIndex: host.slots.length - 1
+  ret kind: JoinKind.joined, slotIndex: slotIndex
 }
 
 # The welcome for slot `slotIndex` into `out` (send it reliably)
@@ -137,7 +191,7 @@ func sessionWriteWelcome(
   out: mod List(UInt8)
 ) {
   out.clear()
-  if let slot: view PlayerSlot = host.slots.viewAt(index: slotIndex) {
+  if let slot: view PlayerSlot = sessionSlotAt(host: host, slotIndex: slotIndex) {
     writeU8(bytes: out, value: sessionMessageWelcome)
     writeU32(bytes: out, value: slot.slotId)
     if resumed {
@@ -161,7 +215,8 @@ func sessionSetEntity(
   entityId: view EntityId
   netId: view Int
 ) {
-  if let slot: mod PlayerSlot = host.slots.modAt(index: slotIndex) {
+  if slotIndex >= 0 and slotIndex < componentCount(this: host.slots) {
+    let slot: mod PlayerSlot = queryModAt(table: host.slots, denseIndex: slotIndex)
     slot.entityId = entityId
     slot.netId = netId
   }
@@ -169,11 +224,9 @@ func sessionSetEntity(
 
 # The index of slot `slotId`, -1 for none
 func sessionSlotIndex(host: view SessionHost, slotId: view Int) ret Int {
-  loop var i: Int = 0, i < host.slots.length, ++i {
-    if let slot: view PlayerSlot = host.slots.viewAt(index: i) {
-      if slot.slotId is slotId {
-        ret i
-      }
+  if let entityId: view EntityId = viewGet(this: host.slotEntities, key: slotId) {
+    if let row: Int = componentIndexOf(this: host.slots, entityId: entityId) {
+      ret row
     }
   }
   ret -1
@@ -188,7 +241,8 @@ func sessionConnectionLost(
   nowMs: view Int
 ) {
   let index: Int = sessionSlotIndex(host: host, slotId: slotId)
-  if let slot: mod PlayerSlot = host.slots.modAt(index: index) {
+  if index >= 0 {
+    let slot: mod PlayerSlot = queryModAt(table: host.slots, denseIndex: index)
     slot.connected = false
     slot.disconnectedAtMs = nowMs
     if left {
@@ -200,17 +254,24 @@ func sessionConnectionLost(
 # Free the slots whose player left, or stayed away past the grace period:
 # appended to `out` (the app removes their entities)
 func sessionExpired(host: mod SessionHost, nowMs: view Int, out: mod List(PlayerSlot)) {
+  # a freed slot's row takes the last one: that one is looked at next, at the same row
   var i: Int = 0
-  loop i < host.slots.length {
+  loop i < componentCount(this: host.slots) {
     var expired: Bool = false
-    if let slot: view PlayerSlot = host.slots.viewAt(index: i) {
+    var slotId: Int = 0
+    if true {
+      let slot: view PlayerSlot = queryViewAt(table: host.slots, denseIndex: i)
       expired = not slot.connected and nowMs - slot.disconnectedAtMs > host.graceMs
-    }
-    if expired {
-      if let slot: view PlayerSlot = host.slots.viewAt(index: i) {
+      slotId = slot.slotId
+      if expired {
         out.add(value: slot)
       }
-      host.slots.remove(index: i)
+    }
+    if expired {
+      let entityId: EntityId = componentEntityAt(this: host.slots, i: i)
+      componentRemove(this: host.slots, entityId: entityId)
+      remove(this: host.slotEntities, k: slotId)
+      freeEntity(this: host.slotAllocator, entityId: entityId)
     } else {
       i = i + 1
     }
@@ -267,12 +328,11 @@ func sessionTakeHelloFromPeer(
   }
   let index: Int = sessionSlotIndex(host: host, slotId: peerId)
   if index >= 0 {
-    if let slot: mod PlayerSlot = host.slots.modAt(index: index) {
-      slot.connected = true
-      if slot.token.length is not sessionTokenBytes {
-        slot.token.addDefaults(count: sessionTokenBytes - slot.token.length)
-        let filled: Bool = secureRandomFill(bytes: slot.token, start: 0, count: sessionTokenBytes)
-      }
+    let slot: mod PlayerSlot = queryModAt(table: host.slots, denseIndex: index)
+    slot.connected = true
+    if slot.token.length is not sessionTokenBytes {
+      slot.token.addDefaults(count: sessionTokenBytes - slot.token.length)
+      let filled: Bool = secureRandomFill(bytes: slot.token, start: 0, count: sessionTokenBytes)
     }
     ret kind: JoinKind.resumed, slotIndex: index
   }
@@ -283,9 +343,7 @@ func sessionTakeHelloFromPeer(
       nowMs: nowMs
     )
   if resultKind is JoinKind.joined {
-    if let slot: mod PlayerSlot = host.slots.modAt(index: resultSlotIndex) {
-      slot.slotId = peerId
-    }
+    rekeySessionSlot(host: host, slotIndex: resultSlotIndex, slotId: peerId)
   }
   ret kind: resultKind, slotIndex: resultSlotIndex
 }
@@ -300,12 +358,15 @@ func sessionRestoreSlot(
   netId: view Int
   nowMs: view Int
 ) {
-  host.slots.add(value: PlayerSlot {
-    slotId: peerId
-    token: {}
-    connected: false
-    disconnectedAtMs: nowMs
-    entityId: entityId
-    netId: netId
-  })
+  let unusedRow: Int = addSessionSlot(
+    host: host
+    slot: PlayerSlot {
+      slotId: peerId
+      token: {}
+      connected: false
+      disconnectedAtMs: nowMs
+      entityId: entityId
+      netId: netId
+    }
+  )
 }
