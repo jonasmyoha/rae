@@ -109,6 +109,14 @@ window moved there; 2026-12-01, 0.4.207): 60, 87-120, 30, 60, 110-120, 30 ...; t
 of 60 take 16-18 ms and under 30 33-34 ms (RAE_FRAME_TIMING=all, none more than 4 ms off). With no
 cap the rate is 96-120 there whether or not a cap was ever set: macOS presents a window at up to 120,
 not always at 120.
+- **No cap on a fast desktop screen:** each frame waits for the system's next drawable, and macOS's
+  compositor can hand them out slower than the screen's rate while other windows animate on the
+  same screen. Measured on a 120 Hz MacBook screen (2026-12-10): 72-118 frames a second from run to
+  run, 96-97% of each frame in the drawable acquire and under 1 ms of Rae's own work.
+  checks/gpu2dFrameRate therefore asks that no cap be clearly above the cap of 60 (over 66), and
+  under 80 on a faster screen only when most of the frame waited for a drawable; it logs that
+  share for each uncapped phase.
+
 
 ## MSAA
 

@@ -4,7 +4,12 @@
 # counted: under a cap about the cap a second, and with no cap, on a screen faster than 60 (a
 # ProMotion iPhone built with RAE_IOS_HIGH_REFRESH=1), clearly more than 60. On a 60 Hz screen the
 # cap of 30 is held by the frame pacer's wait; on iOS by the display link, which reaches 30 more
-# slowly. Exit code 0 = passed.
+# slowly. With no cap the frame waits for the system's next drawable (vsync); a desktop's
+# compositor can hand them out slower than the screen's rate while other windows animate on the
+# same screen (measured on a 120 Hz Mac: 72-80 a second, nearly all of each frame in the drawable
+# acquire, the CPU's work under 1 ms). So with no cap the rate must be clearly above the 60 cap,
+# and under 80 on a screen faster than that only when most of the frame waited for a drawable (the
+# system's, not Rae's); each uncapped phase logs that share. Exit code 0 = passed.
 import Gpu2d
 open Gpu2dCanvas
 
@@ -36,6 +41,8 @@ func drawFrame(canvas: mod Gpu2dCanvas, frame: view Int) {
 func main() ret Int {
   Gpu2d.initWindow(width: 420, height: 420, title: "2D frame rate cap check")
   var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  # the frame pacer's split of each frame (lastAcquireSeconds: the wait for the drawable)
+  canvas.framePacer.measure = true
   let fastest: Int = Gpu2d.maxDisplayFrameRate()
   log("the screen's fastest rate: {fastest}")
   var frame: Int = 0
@@ -54,6 +61,8 @@ func main() ret Int {
     let start: Float64 = Gpu2d.nowSeconds()
     var counted: Int = 0
     var countStart: Float64 = 0.0
+    var acquireSeconds: Float64 = 0.0
+    var frameSeconds: Float64 = 0.0
     var now: Float64 = start
     loop now - start < phaseSeconds and not Gpu2d.pollClose() {
       drawFrame(canvas: canvas, frame: frame)
@@ -67,6 +76,8 @@ func main() ret Int {
           countStart = now
         }
         counted = counted + 1
+        acquireSeconds = acquireSeconds + canvas.framePacer.lastAcquireSeconds
+        frameSeconds = frameSeconds + canvas.framePacer.lastFrameSeconds
       }
     }
     var rate: Float64 = 0.0
@@ -85,9 +96,25 @@ func main() ret Int {
       log("FAIL: under the cap of {cap} the rate was {rate}")
       passed = false
     }
-    if cap is 0 and fastest > 80 and rate < 80.0 {
-      log("FAIL: with no cap on a {fastest} Hz screen the rate was {rate}")
-      passed = false
+    if cap is 0 {
+      var acquireShare: Float64 = 0.0
+      if frameSeconds > 0.0 {
+        acquireShare = acquireSeconds / frameSeconds
+      }
+      log(
+        "  waiting for the system's drawable: {((acquireShare * 100.0) as Int)}% of the frames' time"
+      )
+      if rate <= 66.0 {
+        log("FAIL: with no cap the rate was {rate}: the cap of 60 still held")
+        passed = false
+      } else if fastest > 80 and rate < 80.0 and acquireShare < 0.5 {
+        log(
+          "FAIL: with no cap on a {fastest} Hz screen the rate was {rate}, and the frames' own work held it"
+        )
+        passed = false
+      } else if fastest > 80 and rate < 80.0 {
+        log("  under {fastest} Hz: the system handed out drawables at that rate (not Rae's frames)")
+      }
     }
   }
   Gpu2d.setMaxFrameRate(fps: 0)
