@@ -1,0 +1,384 @@
+# ui/UiLayers: a UI world's contribution to the layer stack, its roots and raised nodes per layer
+# sorted by z (docs/ui-layers-design.md §4, §6).
+import ui/Components
+open ecs/Entity
+open ecs/ComponentTable
+open ui/Ecs
+open ui/Layer
+open ui/UiSystems
+open ui/ZOrder
+
+# ----- a world's contribution ------------------------------------------------------
+# One root (or raised node) of a world in a layer
+type LayerEntry {
+  layer: Int
+  # The layer's place in the stack when the entry was made (the sort's first key)
+  layerPosition: Int
+  z: Int
+  # The order the world listed it in (its mount order)
+  seq: Int
+  entityId: EntityId
+  # It shows anything (sceneRootShown), as of the last refresh
+  shown: Bool = true
+}
+
+type LayerContribution {
+  worldKey: Int
+  # Sorted by (layerPosition, z, seq)
+  entries: List(LayerEntry)
+  # This refresh's roots, reused
+  scratch: List(EntityId)
+  stackGeneration: Int = -1
+  # The world's layerTags generation at the last refresh (a tag changed: its entries checked)
+  tagsGeneration: Int = -1
+  # How many times the entries were made again (a z change does not count)
+  rebuilds: Int = 0
+  # Roots whose layer name the stack does not have (they go in hud)
+  unknownLayers: Int = 0
+  # The CustomPaint nodes, grouped by their root, each root's in paint order (every refresh)
+  customs: List(LayerCustom)
+  # This refresh's roots that hold a CustomPaint node, reused
+  customRoots: List(EntityId)
+}
+
+# A CustomPaint node and the root (or raised node) it is painted with
+type LayerCustom {
+  root: EntityId
+  node: EntityId
+  kind: Int
+  hit: Bool
+}
+
+func createLayerContribution(worldKey: view Int) ret LayerContribution {
+  ret LayerContribution {
+    worldKey: worldKey
+    entries: {}
+    scratch: {}
+    customs: {}
+    customRoots: {}
+  }
+}
+
+func entryBefore(a: view LayerEntry, b: view LayerEntry) ret Bool {
+  if a.layerPosition is not b.layerPosition {
+    ret a.layerPosition < b.layerPosition
+  }
+  if a.z is not b.z {
+    ret a.z < b.z
+  }
+  ret a.seq < b.seq
+}
+
+# The z a node asks for (its LayerTag's), 0 without one
+func nodeLayerZ(world: view UiWorld, entityId: view EntityId) ret Int {
+  if componentHas(this: world.layerTags, entityId: entityId) {
+    ret componentView(this: world.layerTags, entityId: entityId).z
+  }
+  ret 0
+}
+
+# The layer a root or a raised node is in: its LayerTag's name, else hud; -1 when the stack has
+# no such layer
+func nodeLayerId(stack: view LayerStack, world: view UiWorld, entityId: view EntityId) ret Int {
+  if tagNamesLayer(world: world, entityId: entityId) {
+    if let id: Int = layerIdNamed(
+      stack: stack
+      name: componentView(this: world.layerTags, entityId: entityId).id
+    ) {
+      ret id
+    }
+    ret -1
+  }
+  if let id: Int = layerIdNamed(stack: stack, name: "hud") {
+    ret id
+  }
+  ret -1
+}
+
+# Does every entry still name the layer and z its node's LayerTag does? (Asked only after a tag
+# changed: a tag moved to another layer makes the contribution again.)
+func entriesMatchTags(
+  contribution: view LayerContribution
+  stack: view LayerStack
+  world: view UiWorld
+) ret Bool {
+  loop let entry: view LayerEntry in contribution.entries {
+    let layer: Int = nodeLayerId(stack: stack, world: world, entityId: entry.entityId)
+    if layer >= 0 and layer is not entry.layer {
+      ret false
+    }
+    if nodeLayerZ(world: world, entityId: entry.entityId) is not entry.z {
+      ret false
+    }
+  }
+  ret true
+}
+
+# Is `entityId` among the contribution's entries?
+func contributionHolds(contribution: view LayerContribution, entityId: view EntityId) ret Bool {
+  loop let entry: view LayerEntry in contribution.entries {
+    if entry.entityId is entityId {
+      ret true
+    }
+  }
+  ret false
+}
+
+# The world's roots and raised nodes now (the roots in the order the world lists them, then the
+# raised nodes), into the contribution's scratch list
+func gatherLayerRoots(
+  contribution: mod LayerContribution
+  world: view UiWorld
+  uiSystems: view UiSystems
+) {
+  contribution.scratch.clear()
+  loop let entityId: view EntityId in world.allocator.alive {
+    if componentHas(this: uiSystems.hierarchy.parents, entityId: entityId) is false and componentHas(
+      this: uiSystems.transform2d.worldTransforms
+      entityId: entityId
+    ) {
+      contribution.scratch.add(value: entityId)
+    }
+  }
+  loop var r: Int = 0, r < componentCount(this: world.layerTags), ++r {
+    let raised: EntityId = componentEntityAt(this: world.layerTags, i: r)
+    if isRaisedNode(world: world, uiSystems: uiSystems, entityId: raised) and componentHas(
+      this: uiSystems.transform2d.worldTransforms
+      entityId: raised
+    ) {
+      contribution.scratch.add(value: raised)
+    }
+  }
+}
+
+# Bring the contribution up to date with its world: made again only when the stack
+# changed or the world's roots are not the ones it holds; a z change (setRootZ) keeps it
+func refreshLayerContribution(
+  contribution: mod LayerContribution
+  stack: view LayerStack
+  world: view UiWorld
+  uiSystems: view UiSystems
+) {
+  gatherLayerRoots(contribution: contribution, world: world, uiSystems: uiSystems)
+  var same: Bool = contribution.stackGeneration is stack.generation and contribution.scratch.length is contribution.entries.length
+  if same {
+    loop let entityId: view EntityId in contribution.scratch {
+      if not contributionHolds(contribution: contribution, entityId: entityId) {
+        same = false
+        break
+      }
+    }
+  }
+  let tagsGeneration: Int = componentTableGeneration(this: world.layerTags)
+  if same and contribution.tagsGeneration is not tagsGeneration {
+    same = entriesMatchTags(contribution: contribution, stack: stack, world: world)
+  }
+  contribution.tagsGeneration = tagsGeneration
+  if same {
+    updateEntriesShown(contribution: contribution, world: world, uiSystems: uiSystems)
+    ret
+  }
+  contribution.entries.clear()
+  contribution.unknownLayers = 0
+  var hud: Int = -1
+  if let id: Int = layerIdNamed(stack: stack, name: "hud") {
+    hud = id
+  }
+  loop var seq: Int = 0, seq < contribution.scratch.length, ++seq {
+    let entityId: EntityId = contribution.scratch.copyAtFallback(index: seq, fallback: noEntity())
+    var layer: Int = nodeLayerId(stack: stack, world: world, entityId: entityId)
+    if layer < 0 {
+      contribution.unknownLayers = contribution.unknownLayers + 1
+      layer = hud
+    }
+    let entry: LayerEntry = {
+      layer: layer
+      layerPosition: layerPosition(stack: stack, id: layer)
+      z: nodeLayerZ(world: world, entityId: entityId)
+      seq: seq
+      entityId: entityId
+    }
+    var at: Int = contribution.entries.length
+    loop at > 0 and entryBefore(
+      a: entry
+      b: contribution.entries.copyAtFallback(index: at - 1, fallback: entry)
+    ) {
+      at = at - 1
+    }
+    contribution.entries.insert(index: at, value: entry)
+  }
+  contribution.stackGeneration = stack.generation
+  contribution.rebuilds = contribution.rebuilds + 1
+  updateEntriesShown(contribution: contribution, world: world, uiSystems: uiSystems)
+}
+
+# The root `node` is painted with: its first raised ancestor (itself included), else its top
+func paintRootOf(world: view UiWorld, uiSystems: view UiSystems, node: view EntityId) ret EntityId {
+  var at: EntityId = node
+  loop var depth: Int = 0, depth < 256, ++depth {
+    if isRaisedNode(world: world, uiSystems: uiSystems, entityId: at) {
+      ret at
+    }
+    if not componentHas(this: uiSystems.hierarchy.parents, entityId: at) {
+      ret at
+    }
+    at = componentView(this: uiSystems.hierarchy.parents, entityId: at).parent
+  }
+  ret at
+}
+
+# `entityId`'s subtree in paint order (children by ZIndex order, raised children left to their
+# own root), adding each CustomPaint node to the customs (its own subtree is the program's)
+func collectCustomsUnder(
+  contribution: mod LayerContribution
+  world: view UiWorld
+  uiSystems: view UiSystems
+  root: view EntityId
+  entityId: view EntityId
+) {
+  if componentHas(this: world.customPaints, entityId: entityId) {
+    let custom: view CustomPaint = componentView(this: world.customPaints, entityId: entityId)
+    contribution.customs.add(
+      value: LayerCustom { root: root, node: entityId, kind: custom.kind, hit: custom.hit }
+    )
+    ret
+  }
+  if not componentHas(this: world.childrens, entityId: entityId) {
+    ret
+  }
+  let children: view Children = componentView(this: world.childrens, entityId: entityId)
+  loop var i: Int = 0, i < children.ids.length, ++i {
+    let child: EntityId = orderedChildAt(
+      world: world
+      parentEntityId: entityId
+      children: children
+      i: i
+    )
+    if not isRaisedNode(world: world, uiSystems: uiSystems, entityId: child) {
+      collectCustomsUnder(
+        contribution: contribution
+        world: world
+        uiSystems: uiSystems
+        root: root
+        entityId: child
+      )
+    }
+  }
+}
+
+# The world's CustomPaint nodes now, grouped by the root they are painted with, in paint order:
+# only the roots that hold one are walked
+func updateLayerCustoms(
+  contribution: mod LayerContribution
+  world: view UiWorld
+  uiSystems: view UiSystems
+) {
+  contribution.customs.clear()
+  contribution.customRoots.clear()
+  if componentCount(this: world.customPaints) is 0 {
+    ret
+  }
+  loop var i: Int = 0, i < componentCount(this: world.customPaints), ++i {
+    let root: EntityId = paintRootOf(
+      world: world
+      uiSystems: uiSystems
+      node: componentEntityAt(this: world.customPaints, i: i)
+    )
+    var known: Bool = false
+    loop let seen: view EntityId in contribution.customRoots {
+      if seen is root {
+        known = true
+      }
+    }
+    if not known {
+      contribution.customRoots.add(value: root)
+    }
+  }
+  loop var r: Int = 0, r < contribution.customRoots.length, ++r {
+    let root: EntityId = contribution.customRoots.copyAtFallback(index: r, fallback: noEntity())
+    collectCustomsUnder(
+      contribution: contribution
+      world: world
+      uiSystems: uiSystems
+      root: root
+      entityId: root
+    )
+  }
+}
+
+# Each entry's root shows anything now (every refresh: a page shown or hidden is no rebuild)
+func updateEntriesShown(
+  contribution: mod LayerContribution
+  world: view UiWorld
+  uiSystems: view UiSystems
+) {
+  loop var i: Int = 0, i < contribution.entries.length, ++i {
+    if let entry: mod LayerEntry = contribution.entries.modAt(index: i) {
+      entry.shown = sceneRootShown(world: world, uiSystems: uiSystems, root: entry.entityId)
+    }
+  }
+  updateLayerCustoms(contribution: contribution, world: world, uiSystems: uiSystems)
+}
+
+# Make the contribution again on its next refresh. Call it after a root already in the
+# world moved to another layer in a way its LayerTag does not show (the refresh notices roots
+# coming and going and a changed LayerTag).
+func markLayerContributionStale(contribution: mod LayerContribution) {
+  contribution.stackGeneration = -1
+}
+
+# Set the root (or raised node) `entityId`'s z: on its LayerTag (made with no layer
+# name of its own when it has none), and its entry moved to its new place among its
+# layer's entries, in place: no rebuild, no allocation
+func setRootZ(
+  contribution: mod LayerContribution
+  world: mod UiWorld
+  entityId: view EntityId
+  z: view Int
+) {
+  if componentHas(this: world.layerTags, entityId: entityId) {
+    componentMod(this: world.layerTags, entityId: entityId).z = z
+  } else {
+    componentSet(this: world.layerTags, entityId: entityId, data: LayerTag { id: "", z: z })
+  }
+  var at: Int = -1
+  loop var i: Int = 0, i < contribution.entries.length and at < 0, ++i {
+    if let entry: view LayerEntry = contribution.entries.viewAt(index: i) {
+      if entry.entityId is entityId {
+        at = i
+      }
+    }
+  }
+  if at < 0 {
+    ret
+  }
+  if let entry: mod LayerEntry = contribution.entries.modAt(index: at) {
+    entry.z = z
+  }
+  # toward the front while it belongs before the one in front of it, else toward the back
+  loop at > 0 and entryBefore(
+    a: contribution.entries.copyAtFallback(index: at, fallback: emptyLayerEntry())
+    b: contribution.entries.copyAtFallback(index: at - 1, fallback: emptyLayerEntry())
+  ) {
+    contribution.entries.swap(i: at, j: at - 1)
+    at = at - 1
+  }
+  loop at + 1 < contribution.entries.length and entryBefore(
+    a: contribution.entries.copyAtFallback(index: at + 1, fallback: emptyLayerEntry())
+    b: contribution.entries.copyAtFallback(index: at, fallback: emptyLayerEntry())
+  ) {
+    contribution.entries.swap(i: at, j: at + 1)
+    at = at + 1
+  }
+}
+
+func emptyLayerEntry() ret LayerEntry {
+  ret LayerEntry {
+    layer: -1
+    layerPosition: -1
+    z: 0
+    seq: 0
+    entityId: noEntity()
+    shown: false
+  }
+}

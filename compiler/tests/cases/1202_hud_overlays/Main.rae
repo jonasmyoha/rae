@@ -45,10 +45,7 @@ func planText(paint: view HudLayerPaint, world: view UiWorld) ret String {
     } else if step.kind is PaintStepKind.worldAnchor {
       text = "{text} anchor"
     } else if step.kind is PaintStepKind.draw {
-      let draw: LayerDraw = paint.stack.draws.copyAtFallback(
-        index: step.draw
-        fallback: LayerDraw { layer: -1, kind: LayerDrawKind.app }
-      )
+      let draw: LayerDraw = layerDrawOf(stack: paint.stack, index: step.draw)
       if draw.kind is LayerDrawKind.app {
         text = "{text} app {draw.appKind}"
       } else {

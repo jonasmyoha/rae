@@ -222,7 +222,7 @@ func endCustomPaintG(canvas: mod Gpu2dCanvas, frame: view CustomPaintFrame) {
 # popped (ui/UiLayers; Gpu2dCanvas canvasPushLayer). Other steps do nothing here.
 func paintLayerEdgeG(step: view PaintStep, stack: view LayerStack, canvas: mod Gpu2dCanvas) {
   if step.kind is PaintStepKind.layerBegin {
-    let layer: UiLayer = layerOf(stack: stack, id: step.layer)
+    let layer: view UiLayer = layerOf(stack: stack, id: step.layer)
     # a BackdropBlur in this layer sees every layer drawn under it, one copy for the layer
     canvasBackdropLayer(canvas: canvas)
     if layer.isolated {
@@ -266,7 +266,7 @@ func paintLayerEdgeG(step: view PaintStep, stack: view LayerStack, canvas: mod G
     if layerClips(stack: stack, id: step.layer) {
       Gpu2d.popClipRect(canvas: canvas)
     }
-    let layer: UiLayer = layerOf(stack: stack, id: step.layer)
+    let layer: view UiLayer = layerOf(stack: stack, id: step.layer)
     if layer.isolated and canvas.caches.capturing >= 0 and canvas.caches.capturing is canvasCacheFind(
       canvas: canvas
       key: isolatedLayerKey(id: step.layer)
@@ -312,7 +312,7 @@ func beginLayerDrawG(
   if step.kind is not PaintStepKind.draw {
     ret false
   }
-  if let draw: view LayerDraw = stack.draws.viewAt(index: step.draw) {
+  if let draw: view LayerDraw = layerDrawAt(stack: stack, index: step.draw) {
     if draw.areaW > 0.0 and draw.areaH > 0.0 {
       Gpu2d.pushClipRect(
         canvas: canvas

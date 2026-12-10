@@ -121,3 +121,20 @@ builds a match list: it walks the first smallest table with a counter and probes
   part of `[ecs: measure every example again, the before-and-after comparison]`. Each of these
   examples has three join loops, a small share of its frame. The change removes their per-frame
   match-list allocations; the micro-benchmark above shows what a loop gains.
+
+### [ecs: UI layers and pointer captures as components] (2026-12-10)
+
+`lib/ui/UiLayers` (now a module folder: `Stack.rae`, `Contribution.rae`, `Plan.rae`) keeps each
+layer, draw and layer motion as a component in the LayerStack's tables, and `lib/ui/LayerCapture`
+keeps each held press and world pointer as a component of the pointer's entity. `layerOf` lends
+the layer instead of copying it and its name (docs/ui-layers-design.md, "Layers, draws, motions
+and captures are components").
+
+- **Allocations:** a steady frame of the stack (a layer motion stepped, the paint plan built, the
+  captures' frame begun, a world pointer stepped, a layer looked up, the UI asked about the
+  pointer) allocated 13 times a frame before and 0 after; case 1749 holds it at 0. Most of the 13
+  were the paint plan copying each of the 11 standard layers (and its name) every frame.
+- **Examples (106, 134, 136, 137, 143, 148, 121):** not measured again in windows in this task,
+  for the same reason as the query loops: the display setup changed after the baseline and the
+  windows opened half off-screen. Their before-and-after, and 121's scripted input, are in
+  `[ecs: measure every example again, the before-and-after comparison]`.

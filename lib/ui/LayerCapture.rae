@@ -26,6 +26,9 @@
 # one on open ground stays the world's until it is let go, or until a modal opens over it (then
 # it ends, `canceled`).
 open ecs/Entity
+open ecs/World
+open ecs/Query
+open collections/IntMap
 open ui/LayerHit
 open ui/UiLayers
 open ui/Ecs
@@ -77,9 +80,14 @@ type WorldPointer {
 }
 
 type UiCaptures {
-  captures: List(PointerCapture)
-  # The world's view of each pointer seen (worldPointerStep)
-  worldPointers: List(WorldPointer) = {}
+  # Each pointer is an entity while it is held or seen by the world: its id (any Int, a finger's
+  # from the platform) to its entity, and the allocator they come from
+  pointerEntities: IntMap(EntityId)
+  pointerAllocator: EntityAllocator
+  # The held presses, keyed by the pointer's entity
+  captures: ComponentTable(PointerCapture)
+  # The world's view of each pointer seen (worldPointerStep), keyed by the pointer's entity
+  worldPointers: ComponentTable(WorldPointer)
   # this frame's events
   canceled: List(PointerCanceled)
   tappedOutside: List(LayerTappedOutside)
@@ -90,7 +98,46 @@ type UiCaptures {
 }
 
 func createUiCaptures() ret UiCaptures {
-  ret UiCaptures { captures: {}, canceled: {}, tappedOutside: {} }
+  ret UiCaptures {
+    pointerEntities: createIntMap(EntityId, cap: 16)
+    pointerAllocator: createEntityAllocator()
+    captures: ComponentTable.create(PointerCapture)
+    worldPointers: ComponentTable.create(WorldPointer)
+    canceled: {}
+    tappedOutside: {}
+  }
+}
+
+# The entity of the pointer `pointerId`, if it has one
+func pointerEntityId(captures: view UiCaptures, pointerId: view Int) ret opt EntityId {
+  if let entityId: view EntityId = viewGet(this: captures.pointerEntities, key: pointerId) {
+    ret entityId
+  }
+  ret none
+}
+
+# The entity of the pointer `pointerId`, made when it has none
+func pointerEntityFor(captures: mod UiCaptures, pointerId: view Int) ret EntityId {
+  if let entityId: EntityId = pointerEntityId(captures: captures, pointerId: pointerId) {
+    ret entityId
+  }
+  let entityId: EntityId = allocEntity(this: captures.pointerAllocator)
+  set(this: captures.pointerEntities, k: pointerId, value: entityId)
+  ret entityId
+}
+
+# The pointer `pointerId` is let go of when it is neither held nor seen by the world
+func dropPointerEntity(captures: mod UiCaptures, pointerId: view Int) {
+  if let entityId: EntityId = pointerEntityId(captures: captures, pointerId: pointerId) {
+    if componentHas(this: captures.captures, entityId: entityId) or componentHas(
+      this: captures.worldPointers
+      entityId: entityId
+    ) {
+      ret
+    }
+    remove(this: captures.pointerEntities, k: pointerId)
+    freeEntity(this: captures.pointerAllocator, entityId: entityId)
+  }
 }
 
 # Does the contribution's root `entityId` show anything (as of its last refresh)?
@@ -119,7 +166,7 @@ func planModalPosition(
       continue
     }
     if step.kind is PaintStepKind.draw {
-      if let draw: view LayerDraw = stack.draws.viewAt(index: step.draw) {
+      if let draw: view LayerDraw = layerDrawAt(stack: stack, index: step.draw) {
         if draw.modal and draw.active {
           top = position
         } else if draw.active and layerOf(stack: stack, id: step.layer).modal {
@@ -152,14 +199,26 @@ func capturesFrameBegin(
   if captures.modalPosition < 0 {
     ret
   }
-  loop var i: Int = captures.captures.length - 1, i >= 0, --i {
-    if let capture: view PointerCapture = captures.captures.viewAt(index: i) {
+  # back to front: an ended capture is removed by moving the last one into its place
+  loop var i: Int = componentCount(this: captures.captures) - 1, i >= 0, --i {
+    var ended: Int = 0
+    var endedPointerId: Int = 0
+    if true {
+      let capture: view PointerCapture = queryViewAt(table: captures.captures, denseIndex: i)
       if layerPosition(stack: stack, id: capture.hit.layer) < captures.modalPosition and not capture.hit.blockedByModal {
         captures.canceled.add(
           value: PointerCanceled { pointerId: capture.pointerId, hit: capture.hit }
         )
-        captures.captures.removeAt(index: i)
+        ended = 1
+        endedPointerId = capture.pointerId
       }
+    }
+    if ended is 1 {
+      componentRemove(
+        this: captures.captures
+        entityId: componentEntityAt(this: captures.captures, i: i)
+      )
+      dropPointerEntity(captures: captures, pointerId: endedPointerId)
     }
   }
 }
@@ -169,8 +228,10 @@ func capturesFrameBegin(
 func capturePress(captures: mod UiCaptures, pointerId: view Int, walk: view UiHitWalk) ret UiHit {
   captureRelease(captures: captures, pointerId: pointerId)
   let claimed: Bool = walk.hit.blockedByModal or not uiHitIsNothing(hit: walk.hit)
-  captures.captures.add(
-    value: PointerCapture { pointerId: pointerId, hit: walk.hit, claimed: claimed }
+  componentSet(
+    this: captures.captures
+    entityId: pointerEntityFor(captures: captures, pointerId: pointerId)
+    data: PointerCapture { pointerId: pointerId, hit: walk.hit, claimed: claimed }
   )
   loop let layer: view Int in walk.outside {
     captures.tappedOutside.add(value: LayerTappedOutside { layer: layer, pointerId: pointerId })
@@ -180,21 +241,26 @@ func capturePress(captures: mod UiCaptures, pointerId: view Int, walk: view UiHi
 
 # The press of `pointerId` was let go
 func captureRelease(captures: mod UiCaptures, pointerId: view Int) {
-  loop var i: Int = captures.captures.length - 1, i >= 0, --i {
-    if let capture: view PointerCapture = captures.captures.viewAt(index: i) {
-      if capture.pointerId is pointerId {
-        captures.captures.removeAt(index: i)
-      }
+  if let entityId: EntityId = pointerEntityId(captures: captures, pointerId: pointerId) {
+    componentRemove(this: captures.captures, entityId: entityId)
+    dropPointerEntity(captures: captures, pointerId: pointerId)
+  }
+}
+
+# The held press of `pointerId`, lent, if it is held
+func heldCapture(captures: view UiCaptures, pointerId: view Int) ret opt view PointerCapture {
+  if let entityId: EntityId = pointerEntityId(captures: captures, pointerId: pointerId) {
+    if componentHas(this: captures.captures, entityId: entityId) {
+      ret componentView(this: captures.captures, entityId: entityId)
     }
   }
+  ret none
 }
 
 # Where the held press of `pointerId` goes (a drag), if it is held
 func captureOf(captures: view UiCaptures, pointerId: view Int) ret opt PointerCapture {
-  loop let capture: view PointerCapture in captures.captures {
-    if capture.pointerId is pointerId {
-      ret capture
-    }
+  if let capture: view PointerCapture = heldCapture(captures: captures, pointerId: pointerId) {
+    ret capture
   }
   ret none
 }
@@ -202,7 +268,7 @@ func captureOf(captures: view UiCaptures, pointerId: view Int) ret opt PointerCa
 # The UI took the press of `pointerId` (it began on the UI or under a modal): the camera, the
 # touch stick, a game's gestures leave it alone
 func uiClaimsTouch(captures: view UiCaptures, touchId: view Int) ret Bool {
-  if let capture: PointerCapture = captureOf(captures: captures, pointerId: touchId) {
+  if let capture: view PointerCapture = heldCapture(captures: captures, pointerId: touchId) {
     ret capture.claimed
   }
   ret false
@@ -240,7 +306,7 @@ func feedUiTextFocus(captures: mod UiCaptures, world: view UiWorld) {
 # The fingers (and -1 the mouse) the UI holds this frame
 func claimedPointerIds(captures: view UiCaptures) ret List(Int) {
   var ids: List(Int) = {}
-  loop let capture: view PointerCapture in captures.captures {
+  loop let capture: view PointerCapture in query(table: captures.captures) {
     if capture.claimed {
       ids.add(value: capture.pointerId)
     }
@@ -257,24 +323,21 @@ func worldPointerStep(
   y: view Float
   deviceDown: view Bool
 ) {
-  var index: Int = -1
-  loop var i: Int = 0, i < captures.worldPointers.length, ++i {
-    if let pointer: view WorldPointer = captures.worldPointers.viewAt(index: i) {
-      if pointer.pointerId is pointerId {
-        index = i
-      }
-    }
-  }
-  if index < 0 {
-    captures.worldPointers.add(value: WorldPointer { pointerId: pointerId })
-    index = captures.worldPointers.length - 1
+  let entityId: EntityId = pointerEntityFor(captures: captures, pointerId: pointerId)
+  if componentHas(this: captures.worldPointers, entityId: entityId) is false {
+    componentSet(
+      this: captures.worldPointers
+      entityId: entityId
+      data: WorldPointer { pointerId: pointerId }
+    )
   }
   # the press now: the world's when the walk found nothing of the UI's under it
   var mine: Bool = false
-  if let capture: PointerCapture = captureOf(captures: captures, pointerId: pointerId) {
+  if let capture: view PointerCapture = heldCapture(captures: captures, pointerId: pointerId) {
     mine = not capture.claimed
   }
-  if let pointer: mod WorldPointer = captures.worldPointers.modAt(index: index) {
+  if true {
+    let pointer: mod WorldPointer = componentMod(this: captures.worldPointers, entityId: entityId)
     let pressedNow: Bool = deviceDown and not pointer.deviceDown
     pointer.pressed = false
     pointer.released = false
@@ -299,30 +362,37 @@ func worldPointerStep(
 
 # A finger that is gone: the world lets go of it (this frame's `released` when it held it)
 func worldPointerGone(captures: mod UiCaptures, pointerId: view Int) {
-  loop var i: Int = captures.worldPointers.length - 1, i >= 0, --i {
+  if let entityId: EntityId = pointerEntityId(captures: captures, pointerId: pointerId) {
+    if componentHas(this: captures.worldPointers, entityId: entityId) is false {
+      ret
+    }
     var drop: Bool = false
-    if let pointer: mod WorldPointer = captures.worldPointers.modAt(index: i) {
-      if pointer.pointerId is pointerId {
-        if pointer.deviceDown or pointer.down or pointer.released {
-          pointer.released = pointer.down
-          pointer.pressed = false
-          pointer.down = false
-          pointer.deviceDown = false
-        } else {
-          drop = true
-        }
+    if true {
+      let pointer: mod WorldPointer = componentMod(this: captures.worldPointers, entityId: entityId)
+      if pointer.deviceDown or pointer.down or pointer.released {
+        pointer.released = pointer.down
+        pointer.pressed = false
+        pointer.down = false
+        pointer.deviceDown = false
+      } else {
+        drop = true
       }
     }
     if drop {
-      captures.worldPointers.removeAt(index: i)
+      componentRemove(this: captures.worldPointers, entityId: entityId)
+      dropPointerEntity(captures: captures, pointerId: pointerId)
     }
   }
 }
 
 # The pointer `pointerId` as the world sees it this frame (up and nowhere when never seen)
 func worldPointer(captures: view UiCaptures, pointerId: view Int) ret WorldPointer {
-  loop let pointer: view WorldPointer in captures.worldPointers {
-    if pointer.pointerId is pointerId {
+  if let entityId: EntityId = pointerEntityId(captures: captures, pointerId: pointerId) {
+    if componentHas(this: captures.worldPointers, entityId: entityId) {
+      let pointer: view WorldPointer = componentView(
+        this: captures.worldPointers
+        entityId: entityId
+      )
       ret pointer
     }
   }

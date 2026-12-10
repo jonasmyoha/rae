@@ -1,6 +1,10 @@
 # ui/LayerMotion — a layer's opacity and offsets eased to a value over time
-# (docs/ui-layers-design.md §9). The motions live on the LayerStack (ui/UiLayers), as a layer is
-# not an entity: animateLayer starts one, layerMotionStep moves them each frame.
+# (docs/ui-layers-design.md §9). A motion is a component of the layer's entity in the
+# LayerStack (ui/UiLayers), one table a property (opacityMotions, offsetXMotions,
+# offsetYMotions): animateLayer starts one, layerMotionStep moves them each frame.
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Query
 open ui/UiLayers
 
 # ----- motion (docs/ui-layers-design.md §9) ----------------------------------------------
@@ -20,19 +24,31 @@ func setLayerProperty(
   property: view LayerMotionProperty
   value: view Float
 ) {
-  loop var i: Int = 0, i < stack.layers.length, ++i {
-    if let layer: mod UiLayer = stack.layers.modAt(index: i) {
-      if layer.id is id {
-        if property is LayerMotionProperty.opacity {
-          layer.opacity = value
-        } else if property is LayerMotionProperty.offsetX {
-          layer.offsetX = value
-        } else {
-          layer.offsetY = value
-        }
-      }
-    }
+  if hasLayer(stack: stack, id: id) is false {
+    ret
   }
+  let layer: mod UiLayer = componentMod(this: stack.layers, entityId: layerEntityId(id: id))
+  if property is LayerMotionProperty.opacity {
+    layer.opacity = value
+  } else if property is LayerMotionProperty.offsetX {
+    layer.offsetX = value
+  } else {
+    layer.offsetY = value
+  }
+}
+
+# The table of the motions of `property`
+func layerMotionTable(
+  stack: mod LayerStack
+  property: view LayerMotionProperty
+) ret mod ComponentTable(LayerMotion) {
+  if property is LayerMotionProperty.opacity {
+    ret mod stack.opacityMotions
+  }
+  if property is LayerMotionProperty.offsetX {
+    ret mod stack.offsetXMotions
+  }
+  ret mod stack.offsetYMotions
 }
 
 # Ease the layer `id`'s `property` from where it is to `to` over `seconds` (0: at once); a motion
@@ -45,14 +61,9 @@ func animateLayer(
   seconds: view Float
 ) {
   let from: Float = layerPropertyValue(layer: layerOf(stack: stack, id: id), property: property)
-  loop var i: Int = stack.motions.length - 1, i >= 0, --i {
-    if let motion: view LayerMotion = stack.motions.viewAt(index: i) {
-      if motion.layer is id and motion.property is property {
-        stack.motions.removeAt(index: i)
-      }
-    }
-  }
+  let motions: mod ComponentTable(LayerMotion) = layerMotionTable(stack: stack, property: property)
   if seconds <= 0.0 {
+    componentRemove(this: motions, entityId: layerEntityId(id: id))
     setLayerProperty(
       stack: stack
       id: id
@@ -61,13 +72,17 @@ func animateLayer(
     )
     ret
   }
-  stack.motions.add(value: LayerMotion {
-    layer: id
-    property: property
-    from: from
-    to: to
-    seconds: seconds
-  })
+  componentSet(
+    this: motions
+    entityId: layerEntityId(id: id)
+    data: LayerMotion {
+      layer: id
+      property: property
+      from: from
+      to: to
+      seconds: seconds
+    }
+  )
 }
 
 # The share of a motion done at `progress` (0..1): a cubic ease-out, fast at first and settling
@@ -82,34 +97,68 @@ func layerMotionEase(progress: view Float) ret Float {
   ret 1.0 - left * left * left
 }
 
+# One motion moved on: its layer, the property's value now, and whether it finished
+type LayerMotionAdvance {
+  layer: Int
+  value: Float
+  finished: Bool
+}
+
+# The motion at `denseIndex` of `motions` moved on by `deltaTime` (s)
+func advanceLayerMotion(
+  motions: mod ComponentTable(LayerMotion)
+  denseIndex: view Int
+  deltaTime: view Float
+) ret LayerMotionAdvance {
+  let motion: mod LayerMotion = queryModAt(table: motions, denseIndex: denseIndex)
+  motion.elapsed = motion.elapsed + deltaTime
+  if motion.elapsed >= motion.seconds {
+    ret LayerMotionAdvance { layer: motion.layer, value: motion.to, finished: true }
+  }
+  let share: Float = layerMotionEase(progress: motion.elapsed / motion.seconds)
+  ret LayerMotionAdvance {
+    layer: motion.layer
+    value: motion.from + (motion.to - motion.from) * share
+    finished: false
+  }
+}
+
+# The motions of one property moved on by `deltaTime` (s), the finished ones at their end and
+# removed
+func stepLayerMotions(
+  stack: mod LayerStack
+  property: view LayerMotionProperty
+  deltaTime: view Float
+) {
+  # back to front: a finished motion is removed by moving the last one into its place
+  loop var i: Int = componentCount(this: layerMotionTable(stack: stack, property: property)) - 1, i >= 0, --i {
+    let advance: LayerMotionAdvance = advanceLayerMotion(
+      motions: layerMotionTable(stack: stack, property: property)
+      denseIndex: i
+      deltaTime: deltaTime
+    )
+    setLayerProperty(
+      stack: stack
+      id: advance.layer
+      property: property
+      value: advance.value
+    )
+    if advance.finished {
+      componentRemove(
+        this: layerMotionTable(stack: stack, property: property)
+        entityId: layerEntityId(id: advance.layer)
+      )
+    }
+  }
+}
+
 # Every layer motion moved on by `deltaTime` (s), the finished ones at their end and removed;
 # true while any is still running (the program keeps drawing frames)
 func layerMotionStep(stack: mod LayerStack, deltaTime: view Float) ret Bool {
-  loop var i: Int = stack.motions.length - 1, i >= 0, --i {
-    var finished: Bool = false
-    var id: Int = -1
-    var property: LayerMotionProperty = LayerMotionProperty.opacity
-    var value: Float = 0.0
-    if let motion: mod LayerMotion = stack.motions.modAt(index: i) {
-      motion.elapsed = motion.elapsed + deltaTime
-      let share: Float = layerMotionEase(progress: motion.elapsed / motion.seconds)
-      id = motion.layer
-      property = motion.property
-      value = motion.from + (motion.to - motion.from) * share
-      finished = motion.elapsed >= motion.seconds
-      if finished {
-        value = motion.to
-      }
-    }
-    setLayerProperty(
-      stack: stack
-      id: id
-      property: property
-      value: value
-    )
-    if finished {
-      stack.motions.removeAt(index: i)
-    }
-  }
-  ret stack.motions.length > 0
+  stepLayerMotions(stack: stack, property: LayerMotionProperty.opacity, deltaTime: deltaTime)
+  stepLayerMotions(stack: stack, property: LayerMotionProperty.offsetX, deltaTime: deltaTime)
+  stepLayerMotions(stack: stack, property: LayerMotionProperty.offsetY, deltaTime: deltaTime)
+  ret componentCount(this: stack.opacityMotions) + componentCount(this: stack.offsetXMotions) + componentCount(
+    this: stack.offsetYMotions
+  ) > 0
 }

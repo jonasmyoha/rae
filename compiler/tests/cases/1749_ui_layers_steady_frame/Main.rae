@@ -1,0 +1,83 @@
+# A steady frame of a window's layer stack allocates nothing (docs/ui-layers-design.md, 'Layers,
+# draws,
+# motions and captures are components'): a layer motion stepped, the paint plan built, the
+# captures' frame begun, a world pointer stepped, a layer looked up by id and the UI asked about
+# the pointer, 100 times. Before the stack kept them in component tables this was 13 a frame.
+import Sys
+open ecs/Entity
+open ui/UiLayers
+open ui/LayerMotion
+open ui/LayerCapture
+open ui/LayerHit
+
+func main() {
+  var stack: LayerStack = createStandardLayerStack()
+  layerStackAddWorld(stack: stack, worldKey: 0)
+  let hud: Int = layerIdOf(stack: stack, name: "hud")
+  let unusedDraw: Int = addLayerDraw(
+    stack: stack
+    draw: LayerDraw { layer: hud, kind: LayerDrawKind.app, appKind: 1 }
+  )
+  var contributions: List(LayerContribution) = {}
+  contributions.add(value: createLayerContribution(worldKey: 0))
+  var plan: LayerPaintPlan = createLayerPaintPlan()
+  var captures: UiCaptures = createUiCaptures()
+  # warm up: the lists reach their size
+  loop var frame: Int = 0, frame < 10, ++frame {
+    buildLayerPaintPlan(
+      plan: plan
+      stack: stack
+      contributions: contributions
+      editor: false
+    )
+    capturesFrameBegin(
+      captures: captures
+      plan: plan
+      stack: stack
+      contributions: contributions
+    )
+    worldPointerStep(
+      captures: captures
+      pointerId: -1
+      x: 1.0
+      y: 2.0
+      deviceDown: false
+    )
+  }
+  animateLayer(
+    stack: stack
+    id: hud
+    property: LayerMotionProperty.opacity
+    to: 0.5
+    seconds: 100.0
+  )
+  let before: Int = Sys.allocationCount()
+  var opacity: Float = 0.0
+  loop var frame: Int = 0, frame < 100, ++frame {
+    let unusedMoving: Bool = layerMotionStep(stack: stack, deltaTime: 0.016)
+    buildLayerPaintPlan(
+      plan: plan
+      stack: stack
+      contributions: contributions
+      editor: false
+    )
+    capturesFrameBegin(
+      captures: captures
+      plan: plan
+      stack: stack
+      contributions: contributions
+    )
+    worldPointerStep(
+      captures: captures
+      pointerId: -1
+      x: 1.0
+      y: 2.0
+      deviceDown: false
+    )
+    opacity = opacity + layerOf(stack: stack, id: hud).opacity
+    let unusedClaims: Bool = uiClaimsPointer(captures: captures)
+  }
+  log(
+    "allocations in 100 frames: {Sys.allocationCount() - before} (steps {plan.steps.length}, opacity sum {opacity})"
+  )
+}

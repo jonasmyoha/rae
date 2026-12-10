@@ -77,7 +77,8 @@ So the stack is a resource of the window, held by the program next to its canvas
 
 ```
 type LayerStack {                   # one per window (a resource on the App)
-  layers: List(UiLayer)             # sorted by order
+  layers: ComponentTable(UiLayer)   # each layer an entity, its id the entity's index
+  layerOrder: List(Int)             # the layers' ids, sorted by order (layerAt, layerCount)
   generation: Int                   # a layer added or removed
 }
 
@@ -613,7 +614,8 @@ missed 109 frames each. A build of "after" with the transparent pass's shader of
   layer's `opacity`, `offsetX` or `offsetY` from where it is (a cubic ease-out, `layerMotionEase`),
   replacing a running motion of the same property; `layerMotionStep(stack, deltaTime)` moves them
   and says whether any still runs, so the program keeps drawing frames. They are not the node
-  animation system's tracks: a layer is not an entity.
+  animation system's tracks: a motion is a component of the layer's entity in the stack's own
+  tables (one a property, since 0.4.237), not of a UI world's node.
 - A toast under an open dialog needs nothing new: the toast layer is under the dialog layer.
 - Not yet (queued as 5b): the blur per layer, isolated layers, page transitions on the plan, z at
   a motion's keys through the tracks, and the GPU check frame.
@@ -880,3 +882,18 @@ walkers, 91, 94) and 147 among them. What changed because of it:
   3D view at a projected point.
 - A depth-tested 2D: §3, D.
 - Several windows: each window has its own stack, and nothing is shared between them.
+
+## Layers, draws, motions and captures are components (0.4.237)
+
+The stack keeps each layer, draw and layer motion as a component of an entity in its own
+tables (AGENTS.md: per-thing data is components in ComponentTables on the owning system): a
+layer's id is its entity's index, a draw's index is its entity's index (neither is ever removed),
+and the motions are one table a property keyed by the layer. `layerOf` lends the layer (`view`;
+the stack's `missingLayer` for an unknown id) instead of copying it and its name; `layerAt` and
+`layerCount` walk the layers bottom first, `layerDrawAt` / `layerDrawOf` read a draw. UiCaptures
+keeps each held press and each world pointer as a component of the pointer's entity: the
+pointer's id (any Int, a finger's from the platform) is mapped to its entity, which is freed when
+the pointer is neither held nor seen by the world. What stays a list: the frame's anchors, the
+contributions' sorted entries, the plan's steps, and the frame's canceled / tappedOutside events
+(cleared at capturesFrameBegin). A steady frame of the stack (motions, the plan, the captures'
+frame, a world pointer, a layer looked up) allocated 13 times before and 0 times after.

@@ -11,6 +11,8 @@
 import Gpu2d
 import Sdl3
 open ui/LayerCapture
+open ecs/ComponentTable
+open ecs/Query
 
 # This frame's mouse and fingers for the world
 func feedWorldInput(captures: mod UiCaptures) {
@@ -45,11 +47,9 @@ func feedWorldInput(captures: mod UiCaptures) {
     )
   }
   # fingers lifted since the last frame
-  loop var w: Int = captures.worldPointers.length - 1, w >= 0, --w {
-    let pointerId: Int = captures.worldPointers.copyAtFallback(
-      index: w
-      fallback: WorldPointer { pointerId: -1 }
-    ).pointerId
+  # back to front: a pointer let go of is removed by moving the last one into its place
+  loop var w: Int = componentCount(this: captures.worldPointers) - 1, w >= 0, --w {
+    let pointerId: Int = queryViewAt(table: captures.worldPointers, denseIndex: w).pointerId
     if pointerId >= 0 {
       var held: Bool = false
       loop var i: Int = 0, i < Gpu2d.touchCount(), ++i {

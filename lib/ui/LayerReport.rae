@@ -102,14 +102,13 @@ func layerReportRows(
   var rows: List(LayerReportRow) = {}
   rows.add(
     value: LayerReportRow {
-      text: "layers, bottom first ({stack.layers.length}, {stack.worlds.length} worlds, {stack.draws.length} draws, generation {stack.generation}):"
+      text: "layers, bottom first ({layerCount(stack: stack)}, {stack.worlds.length} worlds, {layerDrawCount(
+        stack: stack
+      )} draws, generation {stack.generation}):"
     }
   )
-  loop var position: Int = 0, position < stack.layers.length, ++position {
-    let layer: UiLayer = stack.layers.copyAtFallback(
-      index: position
-      fallback: UiLayer { name: "", order: 0 }
-    )
+  loop var position: Int = 0, position < layerCount(stack: stack), ++position {
+    let layer: view UiLayer = layerAt(stack: stack, position: position)
     let flags: String = layerFlagsText(layer: layer)
     var line: String = "{layer.order} {layer.name}"
     if flags.length() > 0 {
@@ -119,7 +118,7 @@ func layerReportRows(
     rows.add(value: LayerReportRow { text: line, layer: layer.id, isLayer: true })
     var items: Int = 0
     loop let index: view Int in stack.drawOrder {
-      if let draw: view LayerDraw = stack.draws.viewAt(index: index) {
+      if let draw: view LayerDraw = layerDrawAt(stack: stack, index: index) {
         if draw.layer is layer.id {
           rows.add(
             value: LayerReportRow {

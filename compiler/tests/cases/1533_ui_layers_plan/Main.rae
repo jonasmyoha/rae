@@ -93,7 +93,7 @@ func main() {
   let minimapOrder: Int = layerOrderAbove(stack: stack, name: "hud")
   let minimap: Int = addLayer(stack: stack, name: "minimap", order: minimapOrder)
   log(
-    "the stack: {stack.layers.length} layers; a program layer in the gap above hud at order {minimapOrder}"
+    "the stack: {layerCount(stack: stack)} layers; a program layer in the gap above hud at order {minimapOrder}"
   )
   layerStackAddWorld(stack: stack, worldKey: 1)
   layerStackAddWorld(stack: stack, worldKey: 0)

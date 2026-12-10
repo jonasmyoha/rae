@@ -107,7 +107,8 @@ func main() {
   let rulerLayer: Int = addLayer(stack: stack, name: "rulers", order: 450)
   layerStackAddWorld(stack: stack, worldKey: 0)
   var layers: String = ""
-  loop let layer: view UiLayer in stack.layers {
+  loop var position: Int = 0, position < layerCount(stack: stack), ++position {
+    let layer: view UiLayer = layerAt(stack: stack, position: position)
     if layer.order <= 700 {
       layers = "{layers} {layer.name} {layer.order},"
     }

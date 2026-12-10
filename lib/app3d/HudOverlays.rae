@@ -31,6 +31,7 @@ open ui/WorldInput
 open ui/DebugLayers
 open ecs/Entity
 open ecs/ComponentTable
+open ecs/Query
 open ecs/Transform
 open Scene3d
 open app3d/WorldLabel
@@ -207,10 +208,7 @@ func drawHudLayers(
       canvas: canvas
     ) and step.kind is PaintStepKind.draw {
       let clipped: Bool = beginLayerDrawG(step: step, stack: paint.stack, canvas: canvas)
-      let draw: LayerDraw = paint.stack.draws.copyAtFallback(
-        index: step.draw
-        fallback: LayerDraw { layer: -1, kind: LayerDrawKind.app }
-      )
+      let draw: LayerDraw = layerDrawOf(stack: paint.stack, index: step.draw)
       if draw.kind is LayerDrawKind.worldLabels {
         drawWorldLabels(
           labels: labels
@@ -346,11 +344,9 @@ func hudCapturesStep(
     pointerId: pointerIdSecondary
   )
   # fingers that are gone let go of their captures
-  loop var c: Int = captures.captures.length - 1, c >= 0, --c {
-    let pointerId: Int = captures.captures.copyAtFallback(
-      index: c
-      fallback: PointerCapture { pointerId: -1, hit: UiHit {}, claimed: false }
-    ).pointerId
+  # back to front: a released capture is removed by moving the last one into its place
+  loop var c: Int = componentCount(this: captures.captures) - 1, c >= 0, --c {
+    let pointerId: Int = queryViewAt(table: captures.captures, denseIndex: c).pointerId
     if pointerId >= 0 {
       var down: Bool = false
       loop var i: Int = 0, i < Gpu2d.touchCount(), ++i {
@@ -444,7 +440,7 @@ func cameraRigInputFrom(captures: view UiCaptures, ui: view UiInput) ret CameraR
 
 # The fingers the UI holds this frame do not start a camera drag (after setCameraTouch)
 func blockClaimedCameraFingers(rig: mod CameraRig, captures: view UiCaptures) {
-  loop let capture: view PointerCapture in captures.captures {
+  loop let capture: view PointerCapture in query(table: captures.captures) {
     if capture.pointerId >= 0 and capture.claimed {
       blockCameraFinger(rig: rig, id: capture.pointerId)
     }
@@ -485,10 +481,7 @@ func drawPanelLayers(
       res: gpuUi
       canvas: canvas
     ) and step.kind is PaintStepKind.draw {
-      let draw: LayerDraw = paint.stack.draws.copyAtFallback(
-        index: step.draw
-        fallback: LayerDraw { layer: -1, kind: LayerDrawKind.app }
-      )
+      let draw: LayerDraw = layerDrawOf(stack: paint.stack, index: step.draw)
       if draw.kind is LayerDrawKind.debugReadout {
         feedDebugLayers(debugOverlay: dbg, stack: paint.stack, contributions: paint.contributions)
         drawDebugOverlay(

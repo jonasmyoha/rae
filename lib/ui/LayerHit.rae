@@ -101,10 +101,7 @@ func uiHitWalkNext(
       # going down, a layer starts at its end
       walk.layerShown = false
     } else if step.kind is PaintStepKind.draw {
-      let draw: LayerDraw = stack.draws.copyAtFallback(
-        index: step.draw
-        fallback: LayerDraw { layer: -1, kind: LayerDrawKind.app, active: false }
-      )
+      let draw: LayerDraw = layerDrawOf(stack: stack, index: step.draw)
       if draw.active {
         walk.layerShown = true
         if draw.hit and layerDrawContains(draw: draw, x: walk.x, y: walk.y) {
@@ -118,7 +115,7 @@ func uiHitWalkNext(
     } else if step.kind is PaintStepKind.layerBegin {
       # the layer's bottom: it showed something and nothing in it took the press
       if walk.layerShown {
-        let layer: UiLayer = layerOf(stack: stack, id: step.layer)
+        let layer: view UiLayer = layerOf(stack: stack, id: step.layer)
         if layer.dismissOnOutsideTap {
           walk.outside.add(value: layer.id)
         }

@@ -1,0 +1,409 @@
+# ui/UiLayers — one stack of layers per window, and the paint plan made from it
+# (docs/ui-layers-design.md §4, §6).
+#
+# A window has one LayerStack (a resource the program keeps next to its canvas). Its
+# layers are named and ordered; a program adds its own in a gap. Every UI world that
+# draws in the window joins the stack with a key, and keeps a LayerContribution: its
+# roots (and raised nodes) per layer, sorted by z, then by the order the world lists
+# them. Things drawn that are not nodes (world labels, the log strip, a program's
+# compass) are LayerDraws in the stack. Each frame buildLayerPaintPlan merges the
+# contributions and the draws into one list of steps in paint order; Rae draws its
+# steps and a program's steps come back to it (step 2 of the design paints by it).
+#
+#   var stack: LayerStack = createStandardLayerStack()
+#   layerStackAddWorld(stack: stack, worldKey: 0)
+#   var contribution: LayerContribution = createLayerContribution(worldKey: 0)
+#   var plan: LayerPaintPlan = createLayerPaintPlan()
+#   ...each frame:
+#   refreshLayerContribution(contribution: contribution, stack: stack, world: world, uiSystems:
+#   uiSystems)
+#   buildLayerPaintPlan(plan: plan, stack: stack, contributions: contributions, editor: false)
+#
+# Nothing allocates in a steady frame: the contribution is rebuilt only when its world's
+# roots or the stack changed, a z change moves one entry in place (setRootZ), and the
+# plan refills its own list.
+#
+# A node's layer is its LayerTag's name (ui/Layer), looked up in this stack; a root
+# without one is in hud.
+import ui/Components
+open ecs/Entity
+open ecs/ComponentTable
+open ui/Ecs
+open ui/Layer
+open ui/UiSystems
+open ui/ZOrder
+open ecs/Query
+
+# In which of the game / editor modes a layer is painted
+enum LayerShows { always, gameMode, editorMode }
+
+type UiLayer {
+  # Given by the stack when the layer is added (stable while the stack lives)
+  id: Int = 0
+  name: String
+  # Lower paints first
+  order: Int
+  # While it shows anything, input below it is blocked
+  modal: Bool = false
+  # A press outside what it shows is reported (LayerTappedOutside)
+  dismissOnOutsideTap: Bool = false
+  # While it shows anything, the layers under it are not painted
+  hidesBelow: Bool = false
+  shows: LayerShows = LayerShows.always
+  opacity: Float = 1.0
+  offsetX: Float = 0.0
+  offsetY: Float = 0.0
+  # Its clip and full-screen roots keep inside the safe area
+  safeArea: Bool = false
+  # Drawn to an offscreen target and composited once
+  isolated: Bool = false
+}
+
+# The standard layers' orders (docs/ui-layers-design.md §4.3)
+const layerOrderWorld: Int = 100
+
+const layerOrderHud: Int = 200
+
+const layerOrderHudOver: Int = 300
+
+const layerOrderDock: Int = 400
+
+const layerOrderPopover: Int = 500
+
+const layerOrderToast: Int = 600
+
+const layerOrderDialog: Int = 700
+
+const layerOrderCover: Int = 750
+
+const layerOrderNotification: Int = 800
+
+const layerOrderLog: Int = 850
+
+const layerOrderDebug: Int = 900
+
+# What a LayerDraw draws: Rae's own kinds, or the program's (`appKind` tells them apart)
+enum LayerDrawKind { worldLabels, logStrip, debugReadout, app }
+
+# Something drawn in a layer that is not a node. `areaW` 0 or less: the whole layer.
+type LayerDraw {
+  layer: Int
+  kind: LayerDrawKind
+  z: Int = 0
+  appKind: Int = 0
+  # It also hit-tests, as a surface, inside its area
+  hit: Bool = false
+  areaX: Float = 0.0
+  areaY: Float = 0.0
+  areaW: Float = 0.0
+  areaH: Float = 0.0
+  # It blocks input under it while active (a full-screen map)
+  modal: Bool = false
+  active: Bool = true
+}
+
+type LayerStack {
+  # Every layer, keyed by its id (layerEntityId: the id is the entity's index; a layer stays as
+  # long as the stack)
+  layers: ComponentTable(UiLayer)
+  # The layers' ids bottom first: sorted by order, equal orders in the order they were added
+  layerOrder: List(Int)
+  # Every draw, keyed by its index (drawEntityId; a draw stays, only `active` changes)
+  draws: ComponentTable(LayerDraw)
+  # The draws' indexes sorted by z, equal z in the order they were added
+  drawOrder: List(Int)
+  # The keys of the UI worlds that draw here, ascending
+  worlds: List(Int)
+  nextLayerId: Int = 1
+  # Changes when a layer, a draw or a world is added: contributions rebuild
+  generation: Int = 0
+  # Layers' opacity and offsets on their way to a value (animateLayer, ui/LayerMotion), one
+  # table a property, keyed by the layer
+  opacityMotions: ComponentTable(LayerMotion)
+  offsetXMotions: ComponentTable(LayerMotion)
+  offsetYMotions: ComponentTable(LayerMotion)
+  # What layerOf lends for an id the stack has no layer of (a plain layer of order 0 named "")
+  missingLayer: UiLayer
+  # The window this frame (design units) and its safe insets, the host's reserved band
+  # included (ui/LayerFrame setLayerStackFrame); 0 wide: not set, layers are not clipped
+  frameW: Float = 0.0
+  frameH: Float = 0.0
+  safeLeft: Float = 0.0
+  safeTop: Float = 0.0
+  safeRight: Float = 0.0
+  safeBottom: Float = 0.0
+  # This frame's world anchors, far to near once sorted (ui/LayerFrame worldAnchorDraw)
+  anchors: List(WorldAnchor)
+}
+
+# A point in the 3D world something is drawn at in the world layer: Rae's world labels and a
+# program's own (a health bar, a name), all sorted together far to near
+type WorldAnchor {
+  x: Float
+  y: Float
+  z: Float
+  # whose it is and which (Rae's labels: worldLabelAnchorKind and the label's index)
+  appKind: Int
+  id: Int
+  # its distance from the camera, once sorted
+  distance: Float = 0.0
+}
+
+# What of a layer a motion moves
+enum LayerMotionProperty { opacity, offsetX, offsetY }
+
+# A layer's property easing from `from` to `to` over `seconds` (layerMotionStep moves it)
+type LayerMotion {
+  layer: Int
+  property: LayerMotionProperty
+  from: Float
+  to: Float
+  seconds: Float
+  elapsed: Float = 0.0
+}
+
+func createLayerStack() ret LayerStack {
+  ret LayerStack {
+    layers: ComponentTable.create(UiLayer)
+    layerOrder: {}
+    draws: ComponentTable.create(LayerDraw)
+    drawOrder: {}
+    worlds: {}
+    opacityMotions: ComponentTable.create(LayerMotion)
+    offsetXMotions: ComponentTable.create(LayerMotion)
+    offsetYMotions: ComponentTable.create(LayerMotion)
+    missingLayer: UiLayer { name: "", order: 0 }
+    anchors: {}
+  }
+}
+
+# The entity a layer's components are on: its id is the entity's index
+func layerEntityId(id: view Int) ret EntityId {
+  ret EntityId { index: id, generation: 0 }
+}
+
+# The entity a draw is on: its index is the entity's index
+func drawEntityId(index: view Int) ret EntityId {
+  ret EntityId { index: index, generation: 0 }
+}
+
+# Does the stack have the layer `id`?
+func hasLayer(stack: view LayerStack, id: view Int) ret Bool {
+  ret id >= 0 and componentHas(this: stack.layers, entityId: layerEntityId(id: id))
+}
+
+# The layer `id`, lent (the stack's missing layer, a plain layer of order 0 named "", when it has
+# no such layer)
+func layerOf(stack: view LayerStack, id: view Int) ret view UiLayer {
+  if hasLayer(stack: stack, id: id) {
+    ret componentView(this: stack.layers, entityId: layerEntityId(id: id))
+  }
+  ret view stack.missingLayer
+}
+
+# How many layers the stack has
+func layerCount(stack: view LayerStack) ret Int {
+  ret stack.layerOrder.length
+}
+
+# The layer at `position` in the stack's order, bottom first, lent (the missing layer past the
+# ends)
+func layerAt(stack: view LayerStack, position: view Int) ret view UiLayer {
+  ret layerOf(stack: stack, id: stack.layerOrder.copyAtFallback(index: position, fallback: -1))
+}
+
+# How many draws the stack has (their indexes are 0 to this)
+func layerDrawCount(stack: view LayerStack) ret Int {
+  ret componentCount(this: stack.draws)
+}
+
+# The draw `index` (a copy: a draw holds no text), or an inactive draw in no layer when the stack
+# has none
+func layerDrawOf(stack: view LayerStack, index: view Int) ret LayerDraw {
+  if let draw: view LayerDraw = layerDrawAt(stack: stack, index: index) {
+    ret draw
+  }
+  ret LayerDraw { layer: -1, kind: LayerDrawKind.app, active: false }
+}
+
+# The draw `index`, lent, if the stack has it
+func layerDrawAt(stack: view LayerStack, index: view Int) ret opt view LayerDraw {
+  if index >= 0 and componentHas(this: stack.draws, entityId: drawEntityId(index: index)) {
+    ret componentView(this: stack.draws, entityId: drawEntityId(index: index))
+  }
+  ret none
+}
+
+# Add `layer` (its id is given here) after every layer of an order not above its own;
+# returns its id
+func addUiLayer(stack: mod LayerStack, layer: view UiLayer) ret Int {
+  var added: UiLayer = layer
+  added.id = stack.nextLayerId
+  stack.nextLayerId = stack.nextLayerId + 1
+  let id: Int = added.id
+  var at: Int = stack.layerOrder.length
+  loop at > 0 and layerAt(stack: stack, position: at - 1).order > added.order {
+    at = at - 1
+  }
+  componentSet(this: stack.layers, entityId: layerEntityId(id: id), data: own added)
+  stack.layerOrder.insert(index: at, value: id)
+  stack.generation = stack.generation + 1
+  ret id
+}
+
+# Add a plain layer named `name` at `order`; returns its id
+func addLayer(stack: mod LayerStack, name: view String, order: view Int) ret Int {
+  ret addUiLayer(stack: stack, layer: UiLayer { name: "{name}", order: order })
+}
+
+# The standard stack (docs/ui-layers-design.md §4.3)
+func createStandardLayerStack() ret LayerStack {
+  var stack: LayerStack = createLayerStack()
+  let unusedWorld: Int = addLayer(stack: stack, name: "world", order: layerOrderWorld)
+  let unusedHud: Int = addLayer(stack: stack, name: "hud", order: layerOrderHud)
+  let unusedHudOver: Int = addLayer(stack: stack, name: "hudOver", order: layerOrderHudOver)
+  let unusedDock: Int = addUiLayer(
+    stack: stack
+    layer: UiLayer { name: "dock", order: layerOrderDock, safeArea: true }
+  )
+  let unusedPopover: Int = addUiLayer(
+    stack: stack
+    layer: UiLayer { name: "popover", order: layerOrderPopover, dismissOnOutsideTap: true }
+  )
+  let unusedToast: Int = addUiLayer(
+    stack: stack
+    layer: UiLayer { name: "toast", order: layerOrderToast, safeArea: true }
+  )
+  let unusedDialog: Int = addUiLayer(
+    stack: stack
+    layer: UiLayer {
+      name: "dialog"
+      order: layerOrderDialog
+      modal: true
+      dismissOnOutsideTap: true
+    }
+  )
+  let unusedCover: Int = addUiLayer(
+    stack: stack
+    layer: UiLayer { name: "cover", order: layerOrderCover, modal: true, hidesBelow: true }
+  )
+  let unusedNotification: Int = addUiLayer(
+    stack: stack
+    layer: UiLayer { name: "notification", order: layerOrderNotification, safeArea: true }
+  )
+  let unusedLog: Int = addUiLayer(
+    stack: stack
+    layer: UiLayer { name: "log", order: layerOrderLog, shows: LayerShows.editorMode }
+  )
+  let unusedDebug: Int = addLayer(stack: stack, name: "debug", order: layerOrderDebug)
+  ret stack
+}
+
+# Paint the layer named `name` only in that mode (a program's choice: the walkers show world
+# labels in game mode only)
+func setLayerShows(stack: mod LayerStack, name: view String, shows: view LayerShows) {
+  loop let layer: mod UiLayer in query(table: stack.layers) {
+    if layer.name is name {
+      layer.shows = shows
+    }
+  }
+}
+
+# The id of the layer named `name`, if there is one
+func layerIdNamed(stack: view LayerStack, name: view String) ret opt Int {
+  loop let layer: view UiLayer in query(table: stack.layers) {
+    if layer.name is name {
+      ret layer.id
+    }
+  }
+  ret none
+}
+
+# The id of the layer named `name`, -1 when there is none
+func layerIdOf(stack: view LayerStack, name: view String) ret Int {
+  if let id: Int = layerIdNamed(stack: stack, name: name) {
+    ret id
+  }
+  ret -1
+}
+
+# Where the layer `id` is in the stack's order (-1: no such layer)
+func layerPosition(stack: view LayerStack, id: view Int) ret Int {
+  loop var i: Int = 0, i < stack.layerOrder.length, ++i {
+    if stack.layerOrder.copyAtFallback(index: i, fallback: -1) is id {
+      ret i
+    }
+  }
+  ret -1
+}
+
+func layerNameOf(stack: view LayerStack, id: view Int) ret String {
+  if hasLayer(stack: stack, id: id) {
+    ret "{layerOf(stack: stack, id: id).name}"
+  }
+  ret "?"
+}
+
+# An order in the gap just above the layer `name` (halfway to the next layer, or 50
+# above the top one); the layer's own order when there is no gap; 0 for no such layer
+func layerOrderAbove(stack: view LayerStack, name: view String) ret Int {
+  loop var i: Int = 0, i < stack.layerOrder.length, ++i {
+    let layer: view UiLayer = layerAt(stack: stack, position: i)
+    if layer.name is name {
+      if i + 1 < stack.layerOrder.length {
+        ret layer.order + (layerAt(stack: stack, position: i + 1).order - layer.order) / 2
+      }
+      ret layer.order + 50
+    }
+  }
+  ret 0
+}
+
+# The UI world `worldKey` draws in this window; worlds sharing a layer paint in key
+# order (the outgoing screen of a page transition under the incoming one)
+func layerStackAddWorld(stack: mod LayerStack, worldKey: view Int) {
+  var at: Int = stack.worlds.length
+  loop at > 0 and stack.worlds.copyAtFallback(index: at - 1, fallback: 0) > worldKey {
+    at = at - 1
+  }
+  if at > 0 and stack.worlds.copyAtFallback(index: at - 1, fallback: 0) is worldKey {
+    ret
+  }
+  stack.worlds.insert(index: at, value: worldKey)
+  stack.generation = stack.generation + 1
+}
+
+# Add a draw; returns its index, which stays its own
+func addLayerDraw(stack: mod LayerStack, draw: view LayerDraw) ret Int {
+  let index: Int = componentCount(this: stack.draws)
+  var added: LayerDraw = draw
+  componentSet(this: stack.draws, entityId: drawEntityId(index: index), data: own added)
+  var at: Int = stack.drawOrder.length
+  loop at > 0 and componentView(
+    this: stack.draws
+    entityId: drawEntityId(index: stack.drawOrder.copyAtFallback(index: at - 1, fallback: 0))
+  ).z > draw.z {
+    at = at - 1
+  }
+  stack.drawOrder.insert(index: at, value: index)
+  stack.generation = stack.generation + 1
+  ret index
+}
+
+# Show or hide the draw `index` (no rebuild)
+func setLayerDrawActive(stack: mod LayerStack, index: view Int, active: view Bool) {
+  if index >= 0 and componentHas(this: stack.draws, entityId: drawEntityId(index: index)) {
+    let draw: mod LayerDraw = componentMod(this: stack.draws, entityId: drawEntityId(index: index))
+    draw.active = active
+  }
+}
+
+func layerShowsIn(layer: view UiLayer, editor: view Bool) ret Bool {
+  if layer.shows is LayerShows.gameMode {
+    ret editor is false
+  }
+  if layer.shows is LayerShows.editorMode {
+    ret editor
+  }
+  ret true
+}

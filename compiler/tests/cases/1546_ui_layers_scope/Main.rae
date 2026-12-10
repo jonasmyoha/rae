@@ -137,7 +137,8 @@ func main() {
   let added: Int = addSceneLayers(stack: stack, scene: panelScene)
   let again: Int = addSceneLayers(stack: stack, scene: panelScene)
   var around: String = ""
-  loop let layer: view UiLayer in stack.layers {
+  loop var position: Int = 0, position < layerCount(stack: stack), ++position {
+    let layer: view UiLayer = layerAt(stack: stack, position: position)
     if layer.order >= 200 and layer.order <= 300 {
       around = "{around} {layer.name} {layer.order}"
     }
