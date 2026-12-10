@@ -15,6 +15,7 @@ open gpu/GpuRemake
 open Gpu2dCanvas
 open Gpu2dCanvasImage
 open Gpu2dCanvasCache
+open ecs/ComponentTable
 open ImageScale
 
 # At a frame's start: on a new device, everything made again (once per device)
@@ -47,12 +48,16 @@ func canvasRemakeIfNeeded(canvas: mod Gpu2dCanvas) {
     }
   }
   let atlases: Int = atlasesAgain(canvas: canvas)
-  loop var slot: Int = 0, slot < canvas.caches.slots.length, ++slot {
-    if let held: mod Gpu2dCacheSlot = canvas.caches.slots.modAt(index: slot) {
+  loop var slot: Int = 0, slot < cacheSlotCount(canvas: canvas), ++slot {
+    if cacheSlotHas(canvas: canvas, slot: slot) {
+      let held: mod Gpu2dCacheSlot = componentMod(
+        this: canvas.caches.slots
+        entityId: cacheSlotEntityId(slot: slot)
+      )
       held.ready = false
       held.signature = -1
     }
-    var held: Gpu2dCacheSlot = canvas.caches.slots.copyAtDefault(index: slot)
+    var held: Gpu2dCacheSlot = cacheSlotAt(canvas: canvas, slot: slot)
     if held.sized {
       if let resources: mod GpuResources = canvas.gpuResources {
         if not writeSlotViewport(
@@ -67,7 +72,9 @@ func canvasRemakeIfNeeded(canvas: mod Gpu2dCanvas) {
     }
   }
   log(
-    "[gpu2d] the canvas on the new device: {images} images and {atlases} font atlases written again, {failed} images failed, {canvas.caches.slots.length} cached drawings to draw again"
+    "[gpu2d] the canvas on the new device: {images} images and {atlases} font atlases written again, {failed} images failed, {cacheSlotCount(
+      canvas: canvas
+    )} cached drawings to draw again"
   )
 }
 

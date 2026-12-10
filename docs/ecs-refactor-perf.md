@@ -275,3 +275,30 @@ kinds, menuItems, the thread answers, waiting/asked, ColumnEntries.entries, foun
   build; 155 ran in a window listing a folder, no error.
 - **Examples:** 121 is not measured yet (it waits for a scripted input, see the final comparison
   task); 155 is the small file manager and is not measured.
+
+### [ecs: the 2D canvas cache slots and the image registry] (2026-12-10)
+
+| list | now | found by |
+|---|---|---|
+| `Gpu2dCaches.slots` (Gpu2dCacheSlot) | `ComponentTable(Gpu2dCacheSlot)`, a slot's number its entity index (the handle callers keep; a slot stays) | key through `slotEntities: IntMap(EntityId)` (`canvasCacheFind`); `cacheSlotAt`, `cacheSlotHas`, `cacheSlotCount` |
+| `ImageRegistry.items` (ImageResource) | `ComponentTable(ImageResource)`, an image's index its entity index (an image stays) | key through `keyEntities: StringMap(EntityId)` (`index`); a known image is updated in place (componentMod) |
+
+Not changed (the task's notes): the handle tables whose handle is the index and that nothing
+searches (`Gpu2dCanvas.images` and `textAtlases`, `MeshStore.entries`, GpuResources' kept lists,
+`Gpu2dBindCache.keys`, SurfaceImages' tiles) stay lists. They are not found by an id: a handle is
+the place itself, as a table's dense index would be, and turning them into entities only makes
+sense if GPU resources become entities, which is not this refactor.
+
+- **Allocations:** none added a frame (a slot copy holds only numbers and ids).
+- **Checks:** ImageRegistry (547) passes; 106, 121, 134, 136 and 143 build; the 13 gpu2d hardware
+  checks ran in windows: 12 pass, gpu2dFrameRate fails (about 72 frames a second with no cap on
+  the 120 Hz screen); it fails the same way at the commit before this change (built in a
+  worktree), so it is not this change: queued as its own task.
+- **The full suite:** 1453 passed, 1 failed: `tools/wasm_relay_smoke.sh`, whose
+  `tools/relayPeer` programs still read the relay host's peers as a list. That was the network
+  task before this one (its search had left out `tools/` and `checks/`); fixed here, with
+  `tools/walkerBot` and `checks/webRelay`, which had the same, and `checks/uiFileOperations`
+  for this task's operation jobs. Every program under `checks/` and `tools/` (97) builds, the
+  relay smoke passes again, and uiFileOperations passes.
+- **Examples (106, 134, the walkers):** not measured in windows in this task (the display setup
+  changed after the baseline); their before-and-after is in the final comparison task.

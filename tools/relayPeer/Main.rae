@@ -23,6 +23,8 @@
 # over WebSocket on that port (as a browser would), not UDP.
 #       measures round trips through the relay and directly, then the
 #       relay's throughput with 64 round trips in flight
+open ecs/Query
+open ecs/ComponentTable
 open net/Tcp
 open net/Udp
 open net/Poller
@@ -118,8 +120,9 @@ func runHost() ret Int {
       log("token {relayTokenText(token: host.client.token)}")
       printedToken = true
     }
-    loop var i: Int = 0, i < host.peers.length, ++i {
-      if let peer: mod HostPeer = host.peers.modAt(index: i) {
+    loop var i: Int = 0, i < componentCount(this: host.peers), ++i {
+      if i >= 0 and i < componentCount(this: host.peers) {
+        let peer: mod HostPeer = queryModAt(table: host.peers, denseIndex: i)
         loop connectionReceive(connection: peer.connection, message: message) is MessageChannel.reliable {
           received = received + 1
           let echoed: Bool = connectionSendReliable(
@@ -133,12 +136,14 @@ func runHost() ret Int {
     }
     relayHostSend(host: host, nowMs: now)
     left = left + host.peersLeft.length
-    if host.peers.length > mostPlayers {
-      mostPlayers = host.peers.length
+    if componentCount(this: host.peers) > mostPlayers {
+      mostPlayers = componentCount(this: host.peers)
     }
   }
   log(
-    "host: received {received} messages, at most {mostPlayers} players at once, told of {left} leaving, {host.peers.length} still here"
+    "host: received {received} messages, at most {mostPlayers} players at once, told of {left} leaving, {componentCount(
+      this: host.peers
+    )} still here"
   )
   ret 0
 }

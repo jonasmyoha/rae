@@ -34,6 +34,9 @@ open gpu/GpuIds
 open Gpu2dCanvas
 open Gpu2dCanvasFrame
 open Gpu2dCanvasImage
+open ecs/Entity
+open ecs/ComponentTable
+open collections/IntMap
 
 type Gpu2dCacheSlot {
   key: Int
@@ -61,7 +64,10 @@ type Gpu2dCacheSlot {
 }
 
 type Gpu2dCaches {
-  slots: List(Gpu2dCacheSlot)
+  # Each slot an entity whose index is the slot's number (the handle callers keep; a slot stays as
+  # long as the canvas), found by its key through `slotEntities`
+  slots: ComponentTable(Gpu2dCacheSlot)
+  slotEntities: IntMap(EntityId)
   # the slot a capture is drawing into (-1: the frame)
   capturing: Int = -1
   # captures made so far (a check reads it)
@@ -74,15 +80,43 @@ type Gpu2dCaches {
 }
 
 func createGpu2dCaches() ret Gpu2dCaches {
-  ret Gpu2dCaches { slots: {} }
+  ret Gpu2dCaches {
+    slots: ComponentTable.create(Gpu2dCacheSlot)
+    slotEntities: createIntMap(EntityId, cap: 16)
+  }
+}
+
+# The entity of slot `slot`: the slot's number is its index
+func cacheSlotEntityId(slot: view Int) ret EntityId {
+  ret EntityId { index: slot, generation: 0 }
+}
+
+# How many slots the canvas keeps (their numbers are 0 to this)
+func cacheSlotCount(canvas: view Gpu2dCanvas) ret Int {
+  ret componentCount(this: canvas.caches.slots)
+}
+
+# Is there a slot `slot`?
+func cacheSlotHas(canvas: view Gpu2dCanvas, slot: view Int) ret Bool {
+  ret slot >= 0 and componentHas(this: canvas.caches.slots, entityId: cacheSlotEntityId(slot: slot))
+}
+
+# Slot `slot` (a copy: a slot holds only numbers and ids), a slot of key 0 when there is none
+func cacheSlotAt(canvas: view Gpu2dCanvas, slot: view Int) ret Gpu2dCacheSlot {
+  if cacheSlotHas(canvas: canvas, slot: slot) {
+    let held: view Gpu2dCacheSlot = componentView(
+      this: canvas.caches.slots
+      entityId: cacheSlotEntityId(slot: slot)
+    )
+    ret held
+  }
+  ret Gpu2dCacheSlot { key: 0 }
 }
 
 # The slot kept for `key`, or -1
 func canvasCacheFind(canvas: view Gpu2dCanvas, key: view Int) ret Int {
-  loop var i: Int = 0, i < canvas.caches.slots.length, ++i {
-    if canvas.caches.slots.copyAtDefault(index: i).key is key {
-      ret i
-    }
+  if let entityId: view EntityId = viewGet(this: canvas.caches.slotEntities, key: key) {
+    ret entityId.index
   }
   ret -1
 }
@@ -163,13 +197,18 @@ func cacheSlotOfSize(
 ) ret Int {
   var slot: Int = canvasCacheFind(canvas: canvas, key: key)
   if slot < 0 {
-    canvas.caches.slots.add(value: Gpu2dCacheSlot { key: key })
-    slot = canvas.caches.slots.length - 1
+    slot = componentCount(this: canvas.caches.slots)
+    set(this: canvas.caches.slotEntities, k: key, value: cacheSlotEntityId(slot: slot))
+    componentSet(
+      this: canvas.caches.slots
+      entityId: cacheSlotEntityId(slot: slot)
+      data: Gpu2dCacheSlot { key: key }
+    )
   }
   if width <= 0 or height <= 0 {
     ret -1
   }
-  let known: Gpu2dCacheSlot = canvas.caches.slots.copyAtDefault(index: slot)
+  let known: Gpu2dCacheSlot = cacheSlotAt(canvas: canvas, slot: slot)
   if known.width is width and known.height is height and known.handle > 0 and known.sized is sized {
     ret slot
   }
@@ -234,7 +273,7 @@ func cacheSlotOfSize(
       }
     }
   }
-  canvas.caches.slots.set(index: slot, value: made)
+  componentSet(this: canvas.caches.slots, entityId: cacheSlotEntityId(slot: slot), data: made)
   ret slot
 }
 
@@ -292,7 +331,7 @@ func cacheCaptureOpen(canvas: mod Gpu2dCanvas, slot: view Int) ret Int {
     ret -1
   }
   canvasFlush(canvas: canvas)
-  let held: Gpu2dCacheSlot = canvas.caches.slots.copyAtDefault(index: slot)
+  let held: Gpu2dCacheSlot = cacheSlotAt(canvas: canvas, slot: slot)
   var opened: Bool = false
   if let resources: mod GpuResources = canvas.gpuResources {
     if let recording: mod Recording = canvas.recording {
@@ -343,12 +382,12 @@ func cacheCaptureOpen(canvas: mod Gpu2dCanvas, slot: view Int) ret Int {
 # The texture view of `slot` (a sized slot's drawing, for the caller's own render or compute pass;
 # it holds premultiplied color in the frame's format)
 func canvasCacheTextureView(canvas: view Gpu2dCanvas, slot: view Int) ret TextureViewId {
-  ret canvas.caches.slots.copyAtDefault(index: slot).textureView
+  ret cacheSlotAt(canvas: canvas, slot: slot).textureView
 }
 
 # Its texture (to copy or read back)
 func canvasCacheTexture(canvas: view Gpu2dCanvas, slot: view Int) ret TextureId {
-  ret canvas.caches.slots.copyAtDefault(index: slot).texture
+  ret cacheSlotAt(canvas: canvas, slot: slot).texture
 }
 
 # The transform of this flush into canvas.xform: a sized capture's (its size, scale 1, no
@@ -439,7 +478,11 @@ func canvasCacheEnd(canvas: mod Gpu2dCanvas) {
   canvas.caches.capturing = -1
   canvas.caches.captureWidth = 0
   canvas.caches.captureHeight = 0
-  if let held: mod Gpu2dCacheSlot = canvas.caches.slots.modAt(index: slot) {
+  if cacheSlotHas(canvas: canvas, slot: slot) {
+    let held: mod Gpu2dCacheSlot = componentMod(
+      this: canvas.caches.slots
+      entityId: cacheSlotEntityId(slot: slot)
+    )
     held.ready = true
   }
 }
@@ -458,7 +501,7 @@ func canvasDrawCache(
   w: view Float
   h: view Float
 ) {
-  let held: Gpu2dCacheSlot = canvas.caches.slots.copyAtDefault(index: slot)
+  let held: Gpu2dCacheSlot = cacheSlotAt(canvas: canvas, slot: slot)
   if not held.ready or held.handle is 0 {
     ret
   }
@@ -496,7 +539,11 @@ func canvasDrawCache(
 # Forget `key`'s drawing (its texture stays for the next capture)
 func canvasCacheForget(canvas: mod Gpu2dCanvas, key: view Int) {
   let slot: Int = canvasCacheFind(canvas: canvas, key: key)
-  if let held: mod Gpu2dCacheSlot = canvas.caches.slots.modAt(index: slot) {
+  if cacheSlotHas(canvas: canvas, slot: slot) {
+    let held: mod Gpu2dCacheSlot = componentMod(
+      this: canvas.caches.slots
+      entityId: cacheSlotEntityId(slot: slot)
+    )
     held.ready = false
   }
 }

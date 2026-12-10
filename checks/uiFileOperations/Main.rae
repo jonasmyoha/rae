@@ -7,6 +7,7 @@
 #
 # RAE_CHECK_QUESTION=off leaves the question out. The behavior is checked in
 # compiler/tests/cases/1598_file_browser_operations. Exit 0 when it drew.
+open ecs/Query
 import Files
 import Gpu2d
 import Sys
@@ -49,7 +50,7 @@ func addJob(files: mod FileBrowserSystems, browser: view EntityId, job: own Oper
   var added: OperationJob = own job
   added.number = files.operations.lastNumber
   added.browser = browser
-  files.operations.jobs.add(value: own added)
+  let unusedRow: Int = addOperationJob(systems: files, job: own added)
 }
 
 func emptyJob(
@@ -228,7 +229,7 @@ func main() ret Int {
   }
   let editing: Int = componentCount(this: files.renames)
   # no thread runs the jobs
-  loop files.operations.jobs.length > 0 {
+  loop componentCount(this: files.operations.jobs) > 0 {
     dropJob(systems: files, index: 0)
   }
   let ended: Bool = closeFileBrowsers(systems: files, world: world, uiSystems: uiSystems)

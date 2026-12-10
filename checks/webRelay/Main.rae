@@ -7,6 +7,7 @@
 # itself. The player joins, sends 100 numbered reliable messages through
 # lib/net/Connection (encrypted) and checks each comes back in order. Logs
 # "RELAY OK" or "RELAY FAIL" and exits 0 only on OK.
+open ecs/Query
 open ecs/ComponentTable
 open net/Tcp
 open net/Udp
@@ -62,8 +63,9 @@ func webSocketPlayer(port: view Int) ret RelayPlayer {
 # The echo host: every reliable message back to its sender
 func stepHost(host: mod RelayHost, message: mod List(UInt8), nowMs: view Int) {
   relayHostReceive(host: host, nowMs: nowMs)
-  loop var i: Int = 0, i < host.peers.length, ++i {
-    if let peer: mod HostPeer = host.peers.modAt(index: i) {
+  loop var i: Int = 0, i < componentCount(this: host.peers), ++i {
+    if i >= 0 and i < componentCount(this: host.peers) {
+      let peer: mod HostPeer = queryModAt(table: host.peers, denseIndex: i)
       loop connectionReceive(connection: peer.connection, message: message) is MessageChannel.reliable {
         let echoed: Bool = connectionSendReliable(
           connection: peer.connection

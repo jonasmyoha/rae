@@ -168,7 +168,7 @@ func paintChildrenChoose(
   var slot: Int = canvasCacheFind(canvas: canvas, key: key)
   var held: Gpu2dCacheSlot = { key: key }
   if slot >= 0 {
-    held = canvas.caches.slots.copyAtDefault(index: slot)
+    held = cacheSlotAt(canvas: canvas, slot: slot)
   }
   # the content's box in the node's units: measured again when the content changed
   var box: List(Float) = { held.left, held.top, held.right, held.bottom }
@@ -212,7 +212,11 @@ func paintChildrenChoose(
   if slot < 0 {
     ret PaintChildren.walk
   }
-  if let captured: mod Gpu2dCacheSlot = canvas.caches.slots.modAt(index: slot) {
+  if cacheSlotHas(canvas: canvas, slot: slot) {
+    let captured: mod Gpu2dCacheSlot = componentMod(
+      this: canvas.caches.slots
+      entityId: cacheSlotEntityId(slot: slot)
+    )
     captured.signature = signature
     captured.left = box.copyAtDefault(index: 0)
     captured.top = box.copyAtDefault(index: 1)
@@ -232,7 +236,7 @@ func paintCaptureFinish(canvas: mod Gpu2dCanvas) {
   if slot < 0 {
     ret
   }
-  let held: Gpu2dCacheSlot = canvas.caches.slots.copyAtDefault(index: slot)
+  let held: Gpu2dCacheSlot = cacheSlotAt(canvas: canvas, slot: slot)
   let x: Float = held.captureX + held.left * held.scale
   let y: Float = held.captureY + held.top * held.scale
   let w: Float = (held.right - held.left) * held.scale

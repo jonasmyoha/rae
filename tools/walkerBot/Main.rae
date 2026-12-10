@@ -12,6 +12,7 @@
 #
 # The walk: a circle of 4-12 m around a point of its own, a jump every 3 s
 # (airborne for 0.6 s, a parabola), a fall every 15 s (knocked down for 1 s).
+open ecs/Query
 open net/Tcp
 open net/Udp
 open Sys
@@ -117,10 +118,12 @@ func runHost() ret Int {
     let ready: Bool = socketWaitReadable(socketId: walkerNetSocketId(net: net), timeoutMs: 5)
     let now: Int = nowMs() - startMs
     walkerNetFrame(net: net, localPose: botPose(seed: 0, timeMs: now, home: origin), nowMs: now)
-    if walkerNetRemoteCount(net: net) > steady or net.seats.length > steady {
+    if walkerNetRemoteCount(net: net) > steady or componentCount(this: net.seats) > steady {
       lastBusyMs = now
       quietLogged = false
-    } else if not quietLogged and now - lastBusyMs > 1000 and walkerNetRemoteCount(net: net) is steady and net.seats.length is steady {
+    } else if not quietLogged and now - lastBusyMs > 1000 and walkerNetRemoteCount(net: net) is steady and componentCount(
+      this: net.seats
+    ) is steady {
       var strings: Int = 0
       var buffers: Int = 0
       unsafe {

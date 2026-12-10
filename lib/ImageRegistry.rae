@@ -5,6 +5,9 @@
 # Gpu2dCanvas (#908), so every entry that touches an image takes the canvas.
 import Gpu2d
 open Gpu2dCanvas
+open ecs/Entity
+open ecs/ComponentTable
+open collections/StringMap
 
 enum ImageLoadStatus { none, pending, loaded, failed }
 
@@ -17,7 +20,10 @@ type ImageResource {
 }
 
 type ImageRegistry {
-  items: List(ImageResource)
+  # Each image an entity whose index is the order it was added (an image stays), found by its key
+  # through `keyEntities`
+  items: ComponentTable(ImageResource)
+  keyEntities: StringMap(EntityId)
   failedPaths: String
   firedPaths: String
   revision: Int
@@ -25,7 +31,8 @@ type ImageRegistry {
 
 func createImageRegistry() pub ret ImageRegistry {
   ret ImageRegistry {
-    items: List.create(ImageResource, cap: 32)
+    items: ComponentTable.create(ImageResource)
+    keyEntities: createStringMap(EntityId, cap: 32)
     failedPaths: "|"
     firedPaths: "|"
     revision: 0
@@ -44,18 +51,30 @@ func appendPath(haystack: view String, path: view String) ret String {
   ret haystack.concat(other: path).concat(other: "|")
 }
 
+# The entity index of the image `key`, if the registry has it
 func index(reg: view ImageRegistry, key: view String) ret opt Int {
-  unsafe {
-    var i: Int = 0
-    loop i < reg.items.length {
-      let item: ImageResource = rae_ext_rae_buf_get(buf: reg.items.data, index: i)
-      if item.key is key {
-        ret i
-      }
-      i = i + 1
-    }
-    ret none
+  if let entityId: view EntityId = reg.keyEntities.viewGet(key: key) {
+    ret entityId.index
   }
+  ret none
+}
+
+# The entity of the image at `idx`
+func imageEntityId(idx: view Int) ret EntityId {
+  ret EntityId { index: idx, generation: 0 }
+}
+
+# How many images the registry knows
+func imageRegistryCount(reg: view ImageRegistry) ret Int {
+  ret componentCount(this: reg.items)
+}
+
+# A new image; its index
+func addImageResource(reg: mod ImageRegistry, resource: own ImageResource) ret Int {
+  let idx: Int = componentCount(this: reg.items)
+  reg.keyEntities.set(k: resource.key, value: imageEntityId(idx: idx))
+  componentSet(this: reg.items, entityId: imageEntityId(idx: idx), data: own resource)
+  ret idx
 }
 
 func imageRegistryHas(
@@ -65,7 +84,10 @@ func imageRegistryHas(
 ) pub ret Bool {
   unsafe {
     if let idx: Int = index(reg: reg, key: key) {
-      let item: ImageResource = rae_ext_rae_buf_get(buf: reg.items.data, index: idx)
+      let item: view ImageResource = componentView(
+        this: reg.items
+        entityId: imageEntityId(idx: idx)
+      )
       if item.status is ImageLoadStatus.loaded {
         ret true
       }
@@ -103,15 +125,9 @@ func markFired(reg: mod ImageRegistry, path: view String) pub {
 func markPending(reg: mod ImageRegistry, key: view String, path: view String) pub {
   unsafe {
     if let idx: Int = index(reg: reg, key: key) {
-      let item: ImageResource = rae_ext_rae_buf_get(buf: reg.items.data, index: idx)
-      let updated: ImageResource = {
-        key: "{item.key}"
-        path: "{path}"
-        status: ImageLoadStatus.pending
-        handle: item.handle
-        attempts: item.attempts
-      }
-      reg.items.set(index: idx, value: own updated)
+      let item: mod ImageResource = componentMod(this: reg.items, entityId: imageEntityId(idx: idx))
+      item.path = "{path}"
+      item.status = ImageLoadStatus.pending
       reg.revision = reg.revision + 1
       ret
     }
@@ -122,7 +138,7 @@ func markPending(reg: mod ImageRegistry, key: view String, path: view String) pu
       handle: 0
       attempts: 0
     }
-    reg.items.add(value: own res)
+    let unusedIdx: Int = addImageResource(reg: reg, resource: own res)
     reg.revision = reg.revision + 1
   }
 }
@@ -139,19 +155,13 @@ func upsertResult(
       status = ImageLoadStatus.loaded
     }
     if let idx: Int = index(reg: reg, key: key) {
-      let item: ImageResource = rae_ext_rae_buf_get(buf: reg.items.data, index: idx)
-      var attempts: Int = item.attempts
+      let item: mod ImageResource = componentMod(this: reg.items, entityId: imageEntityId(idx: idx))
+      item.path = "{path}"
+      item.status = status
+      item.handle = handle
       if handle <= 0 {
-        attempts = attempts + 1
+        item.attempts = item.attempts + 1
       }
-      let updated: ImageResource = {
-        key: "{key}"
-        path: "{path}"
-        status: status
-        handle: handle
-        attempts: attempts
-      }
-      reg.items.set(index: idx, value: own updated)
     } else {
       var attempts: Int = 0
       if handle <= 0 {
@@ -164,7 +174,7 @@ func upsertResult(
         handle: handle
         attempts: attempts
       }
-      reg.items.add(value: own res)
+      let unusedIdx: Int = addImageResource(reg: reg, resource: own res)
     }
     if handle <= 0 {
       markFailedPath(reg: reg, path: path)
@@ -183,7 +193,10 @@ func load(
   unsafe {
     if imageRegistryHas(reg: reg, canvas: canvas, key: key) {
       if let idx: Int = index(reg: reg, key: key) {
-        let item: ImageResource = rae_ext_rae_buf_get(buf: reg.items.data, index: idx)
+        let item: view ImageResource = componentView(
+          this: reg.items
+          entityId: imageEntityId(idx: idx)
+        )
         ret item.handle
       }
       ret 1
