@@ -719,6 +719,11 @@ style configuration. The policy (full design: `docs/rae-format-design.md`):
   place); `--check-format` / `RAE_FORMAT=check` refuse to write and fail instead
   (what the test suite and the example gate use). A file whose canonical form
   would exceed 1,000 lines is an error to split, never a rewrite.
+- **Formatting and the line cap never decide what code does.** A function's parameters, names,
+  conditions and structure follow its job, never the line count: do not pass a whole owner instead
+  of what a function needs, shorten or merge code, or move logic to keep a call on one line or a file
+  under the cap. When the canonical form would exceed 1,000 lines, split the file along a domain
+  seam (for a module, a module folder of the same name) and keep the code as its job wants it.
 - Clarifications settled by #916 (the formatter implements exactly these): a
   `type` declaration is ALWAYS one field per line (the compact `{ a, b }` form
   is for literals); a lone argument/field/value that is itself a vertical list
