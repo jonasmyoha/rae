@@ -16,6 +16,7 @@ open RendererDeferredShadow
 open GbufferSprite
 open app3d/PropFade
 open app3d/PropField
+open ecs/ComponentTable
 open app3d/PropSeason
 open ImpostorAtlas
 
@@ -86,13 +87,13 @@ func gatherPropField(
     }
   }
   # Each group's cells in reach: its window of the grid, cut to the reach
-  loop var g: Int = 0, g < field.groups.length, ++g {
+  loop var g: Int = 0, g < field.groupSlots, ++g {
     var used: Bool = false
     var groupColumn: Int = 0
     var groupRow: Int = 0
     var groupColumns: Int = 0
     var groupRows: Int = 0
-    if let held: view PropGroup = field.groups.viewAt(index: g) {
+    if let held: view PropGroup = propGroupAt(field: field, group: g) {
       used = held.used
       groupColumn = held.firstColumn
       groupRow = held.firstRow
@@ -336,7 +337,7 @@ func nextPropFieldLod(
   distance: view Float
 ) ret PropLodStep {
   if group >= 0 {
-    if let held: view PropGroup = field.groups.viewAt(index: group) {
+    if let held: view PropGroup = propGroupAt(field: field, group: group) {
       ret nextPropLod(
         states: held.lodStates
         index: index
@@ -366,7 +367,11 @@ func storePropFieldLod(
 ) {
   let frame: Int = field.lodFrame
   if group >= 0 {
-    if let held: mod PropGroup = field.groups.modAt(index: group) {
+    if componentHas(this: field.groups, entityId: propGroupEntityId(group: group)) {
+      let held: mod PropGroup = componentMod(
+        this: field.groups
+        entityId: propGroupEntityId(group: group)
+      )
       storePropLod(
         states: held.lodStates
         index: index

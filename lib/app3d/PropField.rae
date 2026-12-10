@@ -46,6 +46,9 @@ open gpu/GpuResources
 open RendererDeferred
 open GbufferSprite
 open app3d/PropFade
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Query
 
 # One mesh of a level of detail, in its material
 type PropPart {
@@ -190,7 +193,11 @@ type PropField {
   cellsVisited: Int
   # The field's own props of each kind (finishPropField), and the groups
   kindCounts: List(Int)
-  groups: List(PropGroup)
+  # Each group (a streamed tile's props) an entity whose index is the group's number; a group
+  # that holds nothing has no component. groupSlots is one past the highest group set, so a walk
+  # in group order is 0 to it.
+  groups: ComponentTable(PropGroup)
+  groupSlots: Int = 0
   # Each own placement's level of detail and fade (app3d/PropFade), and the
   # gather's frame count (a prop not drawn in the frame before takes its
   # level at once)
@@ -243,8 +250,21 @@ func createPropField(
     visibleCount: 0
     cellsVisited: 0
     kindCounts: List.create(Int, cap: 8)
-    groups: List.create(PropGroup, cap: 0)
+    groups: ComponentTable.create(PropGroup)
   }
+}
+
+# The entity of group `group`: the group's number is its index
+func propGroupEntityId(group: view Int) ret EntityId {
+  ret EntityId { index: group, generation: 0 }
+}
+
+# Group `group`, lent, if it holds anything
+func propGroupAt(field: view PropField, group: view Int) ret opt view PropGroup {
+  if group >= 0 and componentHas(this: field.groups, entityId: propGroupEntityId(group: group)) {
+    ret componentView(this: field.groups, entityId: propGroupEntityId(group: group))
+  }
+  ret none
 }
 
 # Add a kind; returns its index for placements.
@@ -525,7 +545,7 @@ func finishPropField(field: mod PropField) {
 # and every group's, at most batchLimit when it is set
 func propBatchSize(field: view PropField, kind: view Int) ret Int {
   var count: Int = field.kindCounts.copyAtFallback(index: kind, fallback: 0)
-  loop let held: view PropGroup in field.groups {
+  loop let held: view PropGroup in query(table: field.groups) {
     if held.used {
       count = count + held.kindCounts.copyAtFallback(index: kind, fallback: 0)
     }
@@ -539,7 +559,7 @@ func propBatchSize(field: view PropField, kind: view Int) ret Int {
 # Every placement the field holds: its own and its groups'
 func propFieldPlacementCount(field: view PropField) ret Int {
   var count: Int = field.placements.length
-  loop let held: view PropGroup in field.groups {
+  loop let held: view PropGroup in query(table: field.groups) {
     if held.used {
       count = count + held.placements.length
     }
@@ -570,12 +590,12 @@ func setPropGroup(field: mod PropField, group: view Int, placements: view List(P
   if group < 0 {
     ret
   }
-  loop field.groups.length <= group {
-    field.groups.add(value: emptyPropGroup())
-  }
   if placements.length is 0 {
-    field.groups.set(index: group, value: emptyPropGroup())
+    clearPropGroup(field: field, group: group)
     ret
+  }
+  if group >= field.groupSlots {
+    field.groupSlots = group + 1
   }
   # The window of cells the props stand in
   var firstColumn: Int = field.columns
@@ -599,7 +619,7 @@ func setPropGroup(field: mod PropField, group: view Int, placements: view List(P
       lastRow = row
     }
   }
-  let sorted: PropGroup = sortPropsIntoCells(
+  var sorted: PropGroup = sortPropsIntoCells(
     field: field
     placements: placements
     firstColumn: firstColumn
@@ -607,14 +627,14 @@ func setPropGroup(field: mod PropField, group: view Int, placements: view List(P
     columns: lastColumn - firstColumn + 1
     rows: lastRow - firstRow + 1
   )
-  field.groups.set(index: group, value: sorted)
+  componentSet(this: field.groups, entityId: propGroupEntityId(group: group), data: own sorted)
   growPropBatches(field: field)
 }
 
 # Group `group` holds nothing from now on.
 func clearPropGroup(field: mod PropField, group: view Int) {
-  if group >= 0 and group < field.groups.length {
-    field.groups.set(index: group, value: emptyPropGroup())
+  if group >= 0 {
+    componentRemove(this: field.groups, entityId: propGroupEntityId(group: group))
   }
 }
 
@@ -727,7 +747,7 @@ func propCellRange(field: view PropField, group: view Int, cell: view Int) ret P
       radius: field.cellRadius.copyAtFallback(index: cell, fallback: 0.0)
     }
   }
-  if let held: view PropGroup = field.groups.viewAt(index: group) {
+  if let held: view PropGroup = propGroupAt(field: field, group: group) {
     ret PropCellRange {
       start: held.cellStart.copyAtFallback(index: cell, fallback: 0)
       end: held.cellStart.copyAtFallback(index: cell + 1, fallback: 0)
@@ -742,7 +762,7 @@ func propCellRange(field: view PropField, group: view Int, cell: view Int) ret P
 # model matrix
 func propPlacementAt(field: view PropField, group: view Int, index: view Int) ret PropPlacement {
   if group >= 0 {
-    if let held: view PropGroup = field.groups.viewAt(index: group) {
+    if let held: view PropGroup = propGroupAt(field: field, group: group) {
       ret held.placements.copyAtDefault(index: index)
     }
   }
@@ -751,7 +771,7 @@ func propPlacementAt(field: view PropField, group: view Int, index: view Int) re
 
 func propModelAt(field: view PropField, group: view Int, index: view Int) ret Mat4 {
   if group >= 0 {
-    if let held: view PropGroup = field.groups.viewAt(index: group) {
+    if let held: view PropGroup = propGroupAt(field: field, group: group) {
       ret held.models.copyAtDefault(index: index)
     }
   }

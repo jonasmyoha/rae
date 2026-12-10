@@ -155,3 +155,22 @@ requests) stays a list, and the vertices and indices stay inside the tile's mesh
   ran in a window, both drawing their ground with no gap and no error.
 - **Examples (136, 137, 143, 145, 148):** not measured in windows in this task (the display
   setup changed after the baseline); their before-and-after is in the final comparison task.
+
+### [ecs: prop tiles and far-sprite blocks as entities] (2026-12-10)
+
+`lib/app3d/PropField` keeps each group (a streamed tile's props) as a `PropGroup` component, and
+`lib/app3d/FarSprites` each block (a tile's billboards) as a `FarSpriteBlock` component, in a
+table on the field. A group's or block's entity index is its number, so it is still found in O(1)
+(`propGroupAt`, `farSpriteBlockAt`); a group or block that holds nothing has no component (it was
+an empty element with `used` false), and `groupSlots` / `blockSlots` keep the walks in number order
+(the far billboards' nearest-first sort keeps its order on equal distances). What stays a list:
+the kinds, their levels and parts (config), the placements and sprites inside a group or block
+(instances), the batches and drawn props (draws), `PropTiles.tiles` (the whole world's placements
+per tile, made once: config) and `farSpritesOf`'s result.
+
+- **Allocations:** none added a frame; the frame reads groups and blocks in place as before.
+- **Checks:** the PropField (8), PropTiles, FarSprites, FarCanopy and app3d/ (138) cases pass;
+  136, 137, 138, 143 and 148 build; 143 (walking 14 s, 31,090 far trees in 361 blocks) and 138
+  ran in a window, their props and trees drawn, no error.
+- **Examples (136, 137, 138, 143, 148):** not measured in windows in this task (the display setup
+  changed after the baseline); their before-and-after is in the final comparison task.

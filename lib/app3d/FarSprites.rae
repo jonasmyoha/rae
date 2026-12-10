@@ -39,6 +39,8 @@ open GbufferSprite
 open app3d/PropField
 open app3d/PropFade
 open GbufferRecord
+open ecs/Entity
+open ecs/ComponentTable
 
 # One far billboard: its foot, how high over it its view center is (what its
 # distance is measured from), its height in the world and its picture's layer;
@@ -93,7 +95,11 @@ type FarSpriteBlock {
 
 type FarSprites {
   settings: FarSpriteSettings
-  blocks: List(FarSpriteBlock)
+  # Each block (a tile's billboards) an entity whose index is the block's number; a block that
+  # holds nothing has no component. blockSlots is one past the highest block set, so a walk in
+  # block order is 0 to it.
+  blocks: ComponentTable(FarSpriteBlock)
+  blockSlots: Int = 0
   # This frame's billboards
   batch: InstanceBatch
   # The last gather: billboards drawn, blocks looked into, the farthest drawn
@@ -120,7 +126,7 @@ func defaultFarSpriteSettings() ret FarSpriteSettings {
 func createFarSprites(settings: view FarSpriteSettings) ret FarSprites {
   ret FarSprites {
     settings: settings
-    blocks: List.create(FarSpriteBlock, cap: 16)
+    blocks: ComponentTable.create(FarSpriteBlock)
     batch: createInstanceBatch(mesh: meshHandleNone(), capacity: settings.limit)
     drawn: 0
     blocksVisited: 0
@@ -195,8 +201,15 @@ func emptyFarSpriteBlock() ret FarSpriteBlock {
 
 # Block `block`'s billboards are `sprites` (the blocks grow to hold it)
 func setFarSpriteBlock(farSprites: mod FarSprites, block: view Int, sprites: view List(FarSprite)) {
-  loop farSprites.blocks.length <= block {
-    farSprites.blocks.add(value: emptyFarSpriteBlock())
+  if block < 0 {
+    ret
+  }
+  if sprites.length is 0 {
+    clearFarSpriteBlock(farSprites: farSprites, block: block)
+    ret
+  }
+  if block >= farSprites.blockSlots {
+    farSprites.blockSlots = block + 1
   }
   var held: FarSpriteBlock = {
     used: true
@@ -236,18 +249,37 @@ func setFarSpriteBlock(farSprites: mod FarSprites, block: view Int, sprites: vie
   let halfY: Float = (held.maxY - held.minY) * 0.5 + tallest
   let halfZ: Float = (highZ - lowZ) * 0.5 + tallest
   held.radius = Math.sqrt(x: halfX * halfX + halfY * halfY + halfZ * halfZ)
-  held.used = sprites.length > 0
-  farSprites.blocks.set(index: block, value: held)
+  componentSet(
+    this: farSprites.blocks
+    entityId: farSpriteBlockEntityId(block: block)
+    data: own held
+  )
+}
+
+# The entity of block `block`: the block's number is its index
+func farSpriteBlockEntityId(block: view Int) ret EntityId {
+  ret EntityId { index: block, generation: 0 }
+}
+
+# Block `block`, lent, if it holds billboards
+func farSpriteBlockAt(farSprites: view FarSprites, block: view Int) ret opt view FarSpriteBlock {
+  if block >= 0 and componentHas(
+    this: farSprites.blocks
+    entityId: farSpriteBlockEntityId(block: block)
+  ) {
+    ret componentView(this: farSprites.blocks, entityId: farSpriteBlockEntityId(block: block))
+  }
+  ret none
 }
 
 func clearFarSpriteBlock(farSprites: mod FarSprites, block: view Int) {
-  if block < farSprites.blocks.length {
-    farSprites.blocks.set(index: block, value: emptyFarSpriteBlock())
+  if block >= 0 {
+    componentRemove(this: farSprites.blocks, entityId: farSpriteBlockEntityId(block: block))
   }
 }
 
 func farSpriteBlockSet(farSprites: view FarSprites, block: view Int) ret Bool {
-  if let held: view FarSpriteBlock = farSprites.blocks.viewAt(index: block) {
+  if let held: view FarSpriteBlock = farSpriteBlockAt(farSprites: farSprites, block: block) {
     ret held.used
   }
   ret false
@@ -289,7 +321,7 @@ func addFarSpritesInCells(
   var added: Int = 0
   loop let cell: view List(FarSprite) in cells {
     if cell.length > 0 {
-      setFarSpriteBlock(farSprites: farSprites, block: farSprites.blocks.length, sprites: cell)
+      setFarSpriteBlock(farSprites: farSprites, block: farSprites.blockSlots, sprites: cell)
       added = added + 1
     }
   }
@@ -326,8 +358,8 @@ func gatherFarSprites(
   # a few hundred blocks)
   farSprites.order.clear()
   farSprites.orderDistances.clear()
-  loop var b: Int = 0, b < farSprites.blocks.length, ++b {
-    if let held: view FarSpriteBlock = farSprites.blocks.viewAt(index: b) {
+  loop var b: Int = 0, b < farSprites.blockSlots, ++b {
+    if let held: view FarSpriteBlock = farSpriteBlockAt(farSprites: farSprites, block: b) {
       if held.used is false {
         continue
       }
@@ -371,7 +403,7 @@ func gatherFarSprites(
     }
     let b: Int = farSprites.order.copyAtFallback(index: o, fallback: 0)
     farSprites.blocksVisited = farSprites.blocksVisited + 1
-    if let held: view FarSpriteBlock = farSprites.blocks.viewAt(index: b) {
+    if let held: view FarSpriteBlock = farSpriteBlockAt(farSprites: farSprites, block: b) {
       loop let sprite: view FarSprite in held.sprites {
         if farSprites.drawn >= settings.limit {
           ret
