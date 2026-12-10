@@ -9,7 +9,8 @@ with " / ": the frame time median and p95, the main thread's work a frame (media
 time a frame, the allocations a frame (median); then the top three main-thread zones and the top
 three allocation sites of the first run. With --after, a second table compares the medians of the
 runs: before, after and the change in percent, the allocations in absolute numbers too. Without
-examples, every example with a capture in <captures>."""
+examples, every example with a capture in <captures>. `--frame-zone 121_ui_editor=render` counts an
+example's frames from that zone (an event-driven loop whose passes are not all frames)."""
 import argparse
 import os
 import re
@@ -20,9 +21,15 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+FRAME_ZONES = {}
+
+
 def summarize(path):
     """perf-frames.py's numbers for one capture, or None when it has too few frames"""
     command = [sys.executable, os.path.join(HERE, "perf-frames.py"), path]
+    example = re.sub(r"-\d+\.json$", "", os.path.basename(path))
+    if example in FRAME_ZONES:
+        command += ["--frame-zone", FRAME_ZONES[example]]
     if os.path.exists(path + ".allocs.txt"):
         command += ["--allocs", path + ".allocs.txt"]
     result = subprocess.run(command, capture_output=True, text=True)
@@ -124,8 +131,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("captures")
     parser.add_argument("--after", default="")
+    parser.add_argument("--frame-zone", action="append", default=[])
     parser.add_argument("examples", nargs="*")
     args = parser.parse_args()
+    for pair in args.frame_zone:
+        example, _, zone = pair.partition("=")
+        FRAME_ZONES[example] = zone
     examples = args.examples or examplesIn(args.captures)
     if args.after:
         comparison(args.captures, args.after, examples)

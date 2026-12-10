@@ -952,6 +952,9 @@ rae_Bool rae_ext_Gpu2d_waitEvents(float timeoutSec){
         ms = RAE_HEADLESS_WAIT_EVENTS_CAP_MS;
     }
     if (g_g2d_live_frame_depth > 0) return 1;
+    /* RAE_GPU2D_TEST_POINTER: the scripted pointer moves on every poll, as a real one sends a move
+     * event; an event-driven loop would otherwise sleep through it and never see it move */
+    if (rae_g2d_test_pointer_on()) return 1;
     g_g2d_at_frame_boundary = 1;
     bool woke = SDL_WaitEventTimeout(NULL, ms);
     g_g2d_at_frame_boundary = 0;
