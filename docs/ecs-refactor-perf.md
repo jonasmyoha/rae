@@ -174,3 +174,24 @@ per tile, made once: config) and `farSpritesOf`'s result.
   ran in a window, their props and trees drawn, no error.
 - **Examples (136, 137, 138, 143, 148):** not measured in windows in this task (the display setup
   changed after the baseline); their before-and-after is in the final comparison task.
+
+### [ecs: grass blocks as entities] (2026-12-10)
+
+`lib/GrassBlockField` keeps each made block as a `GrassBlock` component (its values waiting for
+the next flush) in a table on the field, the block's number being its entity index; a block not
+made yet has no component (`made: List(Bool)` is gone), and `queued: List(Int)` is the frame's
+uploads (was `pending: List(GrassBlockPending)`). A flushed block stays made and lets its values
+go. `writeQueuedGrassBlocks` is the flush without the GPU, into a CPU field (case 1750: queued,
+flushed, read back at their place, queued again). No example uses GrassBlockField, so the
+measure is a timed program instead of example rows: 1000 frames of 6 blocks of 16 x 16 values
+queued (the caller makes each values list) and drained without the GPU, release build, 3-4 runs
+each, minutes apart on the same machine:
+
+| | before | after |
+|---|---|---|
+| time a frame | 804-815 ns | 863-905 ns (about +8%) |
+| allocations a frame | 6 (the six values lists) | 6 |
+
+**Worse:** about 10 ns more per block uploaded (a table set and a table mod in place of a list
+add), 0.07 us a frame at 6 blocks. Queued as its own task: `[perf: GrassBlockField's queue costs
+about 10 ns more a block since its blocks are components]`.

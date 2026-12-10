@@ -8,18 +8,22 @@
 # part (groundFieldAt); grassFieldConstants gives that shader its layout.
 import Math
 open core/Core
+open ecs/Entity
+open ecs/ComponentTable
 open gpu/GpuResources
 open GrassCompute
 
-# A tile's block, made, waiting to go to the GPU
-type GrassBlockPending {
-  block: Int
+# A tile's block, once made: its cells' values waiting for the next flush (empty once they went
+# to the GPU)
+type GrassBlock {
   values: List(Float)
 }
 
 # The blocks' grid: where it starts (its first tile's south-west corner), its
-# cells (m) and how many a tile has along each side, its tiles; which blocks
-# are made, and those waiting
+# cells (m) and how many a tile has along each side, its tiles. Each made block is an entity
+# whose index is the block's number (grassBlockIndex), its GrassBlock in `blocks`; a block not
+# made yet has none. `queued` is this frame's uploads: the blocks made since the last flush, in
+# the order they were made.
 type GrassBlockField {
   originX: Float
   originY: Float
@@ -27,8 +31,8 @@ type GrassBlockField {
   tileCells: Int
   tileColumns: Int
   tileRows: Int
-  made: List(Bool)
-  pending: List(GrassBlockPending)
+  blocks: ComponentTable(GrassBlock)
+  queued: List(Int)
 }
 
 # No grass in a cell (as app3d/SurfaceMap's grassFieldNone)
@@ -42,10 +46,6 @@ func createGrassBlockField(
   tileColumns: view Int
   tileRows: view Int
 ) ret GrassBlockField {
-  var made: List(Bool) = List.create(Bool, cap: tileColumns * tileRows)
-  loop var i: Int = 0, i < tileColumns * tileRows, ++i {
-    made.add(value: false)
-  }
   ret GrassBlockField {
     originX: originX
     originY: originY
@@ -53,9 +53,14 @@ func createGrassBlockField(
     tileCells: tileCells
     tileColumns: tileColumns
     tileRows: tileRows
-    made: own made
-    pending: List.create(GrassBlockPending, cap: 4)
+    blocks: ComponentTable.create(GrassBlock)
+    queued: List.create(Int, cap: 4)
   }
+}
+
+# The entity of block `block`: the block's number is its index
+func grassBlockEntityId(block: view Int) ret EntityId {
+  ret EntityId { index: block, generation: 0 }
 }
 
 # How many values the blocks take, every tile
@@ -72,16 +77,68 @@ func grassBlockIndex(blocks: view GrassBlockField, column: view Int, row: view I
   ret row * blocks.tileColumns + column
 }
 
-# Has `block` been made?
+# Has `block` been made? (a block outside the grid counts as made: nothing is to be made there)
 func grassBlockMade(blocks: view GrassBlockField, block: view Int) ret Bool {
-  ret blocks.made.copyAtFallback(index: block, fallback: true)
+  if block < 0 or block >= blocks.tileColumns * blocks.tileRows {
+    ret true
+  }
+  ret componentHas(this: blocks.blocks, entityId: grassBlockEntityId(block: block))
 }
 
 # `block`'s cells (row by row, `tileCells` x `tileCells`), made: to the GPU in
 # the next flush
 func queueGrassBlock(blocks: mod GrassBlockField, block: view Int, values: own List(Float)) {
-  blocks.made.set(index: block, value: true)
-  blocks.pending.add(value: GrassBlockPending { block: block, values: own values })
+  if block < 0 or block >= blocks.tileColumns * blocks.tileRows {
+    ret
+  }
+  componentSet(
+    this: blocks.blocks
+    entityId: grassBlockEntityId(block: block)
+    data: GrassBlock { values: own values }
+  )
+  blocks.queued.add(value: block)
+}
+
+# The values `block` waits to upload (empty when it is not made or already went to the GPU)
+func grassBlockValues(blocks: view GrassBlockField, block: view Int) ret view List(Float) {
+  ret componentView(this: blocks.blocks, entityId: grassBlockEntityId(block: block)).values
+}
+
+# Where `block` starts in a surface field of `fieldLength` values (the blocks are its end)
+func grassBlockOffset(
+  blocks: view GrassBlockField
+  fieldLength: view Int
+  block: view Int
+) ret Int {
+  ret fieldLength - grassBlocksLength(blocks: blocks) + block * blocks.tileCells * blocks.tileCells
+}
+
+# The queue emptied: each queued block's values let go (they went to the field)
+func clearQueuedGrassBlocks(blocks: mod GrassBlockField) {
+  # a queued block always has its component (queueGrassBlock set it)
+  loop let block: view Int in blocks.queued {
+    let held: mod GrassBlock = componentMod(
+      this: blocks.blocks
+      entityId: grassBlockEntityId(block: block)
+    )
+    held.values = List.create(Float, cap: 0)
+  }
+  blocks.queued.clear()
+}
+
+# The queued blocks written into `field` (a surface field on the CPU, the blocks at its end) and
+# the queue emptied: flushGrassBlocks without the GPU
+func writeQueuedGrassBlocks(blocks: mod GrassBlockField, field: mod List(Float)) {
+  loop let block: view Int in blocks.queued {
+    let offset: Int = grassBlockOffset(blocks: blocks, fieldLength: field.length, block: block)
+    let values: view List(Float) = grassBlockValues(blocks: blocks, block: block)
+    loop var i: Int = 0, i < values.length, ++i {
+      if offset + i >= 0 and offset + i < field.length {
+        field.set(index: offset + i, value: values.copyAtDefault(index: i))
+      }
+    }
+  }
+  clearQueuedGrassBlocks(blocks: blocks)
 }
 
 # The whole surface field: the base field, then every block with no grass yet
@@ -99,16 +156,15 @@ func flushGrassBlocks(
   grass: mod GrassCompute
   resources: mod GpuResources
 ) {
-  let offset: Int = grass.surfaceField.length - grassBlocksLength(blocks: blocks)
-  loop let pending: view GrassBlockPending in blocks.pending {
+  loop let block: view Int in blocks.queued {
     grassUpdateSurfaceField(
       grass: grass
       resources: resources
-      offset: offset + pending.block * blocks.tileCells * blocks.tileCells
-      values: pending.values
+      offset: grassBlockOffset(blocks: blocks, fieldLength: grass.surfaceField.length, block: block)
+      values: grassBlockValues(blocks: blocks, block: block)
     )
   }
-  blocks.pending.clear()
+  clearQueuedGrassBlocks(blocks: blocks)
 }
 
 # lib/grass_surface_field.wgsl's layout: the base field (from (`baseOriginX`,

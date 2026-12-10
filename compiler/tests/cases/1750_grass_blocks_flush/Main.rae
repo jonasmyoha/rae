@@ -1,0 +1,55 @@
+# GrassBlockField's blocks are entities (a made block has a GrassBlock component in the field's
+# table; `queued` is the frame's uploads): blocks queued, flushed into a surface field on the CPU
+# (writeQueuedGrassBlocks, flushGrassBlocks without the GPU) and read back at their place after the
+# base field; a flushed block stays made and lets its values go; one queued again replaces them.
+open GrassBlockField
+
+func filled(count: view Int, value: view Float) ret List(Float) {
+  var values: List(Float) = List.create(Float, cap: count)
+  loop var i: Int = 0, i < count, ++i {
+    values.add(value: value + i.toFloat())
+  }
+  ret values
+}
+
+func main() {
+  # 3 x 2 tiles of 2 x 2 cells: 6 blocks of 4 values after a base field of 5
+  var blocks: GrassBlockField = createGrassBlockField(
+    originX: 0.0
+    originY: 0.0
+    cellSize: 1.0
+    tileCells: 2
+    tileColumns: 3
+    tileRows: 2
+  )
+  var field: List(Float) = grassFieldWithBlocks(blocks: blocks, base: filled(count: 5, value: 1.0))
+  log("field {field.length} values, block 4 made: {grassBlockMade(blocks: blocks, block: 4)}")
+  queueGrassBlock(blocks: blocks, block: 4, values: filled(count: 4, value: 40.0))
+  queueGrassBlock(blocks: blocks, block: 0, values: filled(count: 4, value: 10.0))
+  log(
+    "queued {blocks.queued.length}: block 4 made {grassBlockMade(blocks: blocks, block: 4)}, block 1 made {grassBlockMade(
+      blocks: blocks
+      block: 1
+    )}, outside made {grassBlockMade(blocks: blocks, block: 6)}"
+  )
+  log("block 4 waits with {grassBlockValues(blocks: blocks, block: 4).length} values")
+  writeQueuedGrassBlocks(blocks: blocks, field: field)
+  var text: String = ""
+  loop let value: view Float in field {
+    text = "{text} {value.toInt()}"
+  }
+  log("flushed:{text}")
+  log(
+    "after the flush: queued {blocks.queued.length}, block 4 made {grassBlockMade(
+      blocks: blocks
+      block: 4
+    )}, its values let go {grassBlockValues(blocks: blocks, block: 4).length is 0}"
+  )
+  queueGrassBlock(blocks: blocks, block: 4, values: filled(count: 4, value: 70.0))
+  writeQueuedGrassBlocks(blocks: blocks, field: field)
+  log(
+    "block 4 again: {field.copyAtDefault(index: 21).toInt()} {field.copyAtDefault(index: 24).toInt()}"
+  )
+  queueGrassBlock(blocks: blocks, block: -1, values: filled(count: 4, value: 1.0))
+  log("a block outside the grid is not queued: {blocks.queued.length}")
+}

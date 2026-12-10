@@ -63,7 +63,7 @@ func main() {
   queueGrassBlock(blocks: blocks, block: corner, values: own values)
   check(
     label: "a block is made once, and waits for the flush"
-    ok: grassBlockMade(blocks: blocks, block: corner) and grassBlockMade(blocks: blocks, block: 0) is false and blocks.pending.length is 1
+    ok: grassBlockMade(blocks: blocks, block: corner) and grassBlockMade(blocks: blocks, block: 0) is false and blocks.queued.length is 1
   )
   let constants: List(ShaderConstant) = grassFieldConstants(
     blocks: blocks
