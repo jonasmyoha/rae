@@ -364,3 +364,21 @@ display is not the baseline's). The top allocation site now is `core_List_copyAt
 
 - **Checks:** SettingsDialog (7), Cities (2) and app3d/ (138) cases pass; 134, 136 and 146 build,
   and every program under checks/ and tools/.
+
+### [perf: GrassBlockField's queue costs about 10 ns more a block since its blocks are components] (2026-12-10)
+
+Measured again with the timed program, this time the old code (the lists, as of 4311bb7b4~1, built
+as the program's own module) and the new one in the same session, built once (release) and run
+alternately, 6 runs each of 5000 frames of 6 blocks queued and drained:
+
+| | ns a frame (6 runs) | median |
+|---|---|---|
+| old: `made: List(Bool)`, `pending: List(GrassBlockPending)` | 879, 879, 881, 884, 889, 889 | 883 |
+| now: values in the `GrassBlock` component | 876, 886, 888, 894, 918, 926 | 891 (+1%) |
+| tried: values in the frame's upload list, `GrassBlock` a marker | 891, 895, 900, 901, 901, 902 | 901 (+2%) |
+
+The "+8%" of the grass task came from runs minutes apart, when the machine's load differed; side
+by side the component version costs about 1% (some 1-2 ns a block: a table's check is a read of
+its sparse slot and of the dense back-reference where the list was one read), inside the runs'
+spread (876-926). The variant that kept the values in the upload list was not faster and was put
+back. It stays as it is: no change to lib/GrassBlockField.
