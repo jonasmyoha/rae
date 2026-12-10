@@ -271,3 +271,41 @@ func rootsInPaintOrder(world: view UiWorld, uiSystems: view UiSystems) ret List(
   }
   ret roots
 }
+
+# Does the kept order (uiSystems.hitIndex.rootOrder) still hold: the world's roots and raised
+# nodes are the ones it has, and no LayerTag changed since (a tag gives the layer and z)? The same
+# test refreshLayerContribution keeps a contribution by, made without allocating.
+func rootOrderHolds(world: view UiWorld, uiSystems: view UiSystems) ret Bool {
+  let order: view List(EntityId) = uiSystems.hitIndex.rootOrder
+  if uiSystems.hitIndex.rootOrderTags is not componentTableGeneration(this: world.layerTags) {
+    ret false
+  }
+  var count: Int = 0
+  loop let entityId: view EntityId in world.allocator.alive {
+    if isLayerRoot(uiSystems: uiSystems, entityId: entityId) {
+      if not order.contains(value: entityId) {
+        ret false
+      }
+      count = count + 1
+    }
+  }
+  loop var r: Int = 0, r < componentCount(this: world.layerTags), ++r {
+    let raised: EntityId = componentEntityAt(this: world.layerTags, i: r)
+    if isLayerRaised(world: world, uiSystems: uiSystems, entityId: raised) {
+      if not order.contains(value: raised) {
+        ret false
+      }
+      count = count + 1
+    }
+  }
+  ret count is order.length
+}
+
+# Make the kept order current when it no longer holds (the roots or the tags changed)
+func syncRootOrder(world: view UiWorld, uiSystems: mod UiSystems) {
+  if rootOrderHolds(world: world, uiSystems: uiSystems) {
+    ret
+  }
+  uiSystems.hitIndex.rootOrder = rootsInPaintOrder(world: world, uiSystems: uiSystems)
+  uiSystems.hitIndex.rootOrderTags = componentTableGeneration(this: world.layerTags)
+}

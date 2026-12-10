@@ -45,10 +45,21 @@ type HitIndex {
   # for a check: the cell lists the last sync changed, and how many syncs built everything again
   cellUpdates: Int = 0
   rebuilds: Int = 0
+  # The roots and raised nodes in paint order, bottom first, kept by hitIndexSync for the hit
+  # tests (ui/UiLayers rootOrderHolds), and the world's layerTags generation they were made for
+  # (-1: never made)
+  rootOrder: List(EntityId)
+  rootOrderTags: Int = -1
 }
 
 func emptyHitIndex() ret HitIndex {
-  ret HitIndex { entries: {}, spaces: {}, loose: {}, key: {} }
+  ret HitIndex {
+    entries: {}
+    spaces: {}
+    loose: {}
+    key: {}
+    rootOrder: {}
+  }
 }
 
 # One Int for a cell: the column in the high bits, and in the low bits the row mixed with the

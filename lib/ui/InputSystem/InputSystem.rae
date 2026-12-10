@@ -375,7 +375,8 @@ func uiHitTest(
   ret dialogLayerHolds(world: world, uiSystems: uiSystems, hit: hit)
 }
 
-# The hit test by walking every root's tree in reverse paint order
+# The hit test by walking every root's tree in reverse paint order (the order hitIndexSync keeps,
+# when it still holds)
 func uiHitTestWalk(
   world: view UiWorld
   uiSystems: view UiSystems
@@ -383,8 +384,37 @@ func uiHitTestWalk(
   y: view Float
   targetSize: view Float
 ) ret EntityId {
+  if rootOrderHolds(world: world, uiSystems: uiSystems) {
+    ret uiHitTestRoots(
+      world: world
+      uiSystems: uiSystems
+      roots: uiSystems.hitIndex.rootOrder
+      x: x
+      y: y
+      targetSize: targetSize
+    )
+  }
+  let roots: List(EntityId) = rootsInPaintOrder(world: world, uiSystems: uiSystems)
+  ret uiHitTestRoots(
+    world: world
+    uiSystems: uiSystems
+    roots: roots
+    x: x
+    y: y
+    targetSize: targetSize
+  )
+}
+
+# The hit test over `roots`, in paint order bottom first, walked from the top
+func uiHitTestRoots(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  roots: view List(EntityId)
+  x: view Float
+  y: view Float
+  targetSize: view Float
+) ret EntityId {
   unsafe {
-    let roots: List(EntityId) = rootsInPaintOrder(world: world, uiSystems: uiSystems)
     var i: Int = roots.length - 1
     loop i >= 0 {
       let root: EntityId = rae_ext_rae_buf_get(buf: roots.data, index: i)

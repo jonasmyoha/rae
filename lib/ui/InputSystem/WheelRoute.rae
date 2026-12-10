@@ -278,8 +278,37 @@ func uiRouteAt(
   y: view Float
   want: view UiRouteWant
 ) ret UiWheelRoute {
+  if rootOrderHolds(world: world, uiSystems: uiSystems) {
+    ret uiRouteRoots(
+      world: world
+      uiSystems: uiSystems
+      roots: uiSystems.hitIndex.rootOrder
+      x: x
+      y: y
+      want: want
+    )
+  }
+  let roots: List(EntityId) = rootsInPaintOrder(world: world, uiSystems: uiSystems)
+  ret uiRouteRoots(
+    world: world
+    uiSystems: uiSystems
+    roots: roots
+    x: x
+    y: y
+    want: want
+  )
+}
+
+# uiRouteAt over `roots`, in paint order bottom first, walked from the top
+func uiRouteRoots(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  roots: view List(EntityId)
+  x: view Float
+  y: view Float
+  want: view UiRouteWant
+) ret UiWheelRoute {
   unsafe {
-    let roots: List(EntityId) = rootsInPaintOrder(world: world, uiSystems: uiSystems)
     var i: Int = roots.length - 1
     loop i >= 0 {
       let root: EntityId = rae_ext_rae_buf_get(buf: roots.data, index: i)

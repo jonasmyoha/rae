@@ -154,10 +154,21 @@ func hitCollect(
   }
 }
 
-# uiHitTest's roots, walked
+# uiHitTest's roots, walked (the kept order: hitIndexSync makes it current first)
 func hitCollectAll(world: view UiWorld, uiSystems: view UiSystems) ret List(HitFound) {
-  var found: List(HitFound) = {}
+  if rootOrderHolds(world: world, uiSystems: uiSystems) {
+    ret hitCollectRoots(world: world, uiSystems: uiSystems, roots: uiSystems.hitIndex.rootOrder)
+  }
   let roots: List(EntityId) = rootsInPaintOrder(world: world, uiSystems: uiSystems)
+  ret hitCollectRoots(world: world, uiSystems: uiSystems, roots: roots)
+}
+
+func hitCollectRoots(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  roots: view List(EntityId)
+) ret List(HitFound) {
+  var found: List(HitFound) = {}
   loop var i: Int = roots.length - 1, i >= 0, --i {
     let root: EntityId = roots.copyAtDefault(index: i)
     let shown: Bool = isRaisedNode(world: world, uiSystems: uiSystems, entityId: root) is false or raisedNodeShown(
@@ -385,6 +396,7 @@ func hitIndexSameNodes(index: view HitIndex, found: view List(HitFound)) ret Boo
 # The index made current: nothing when no table it reads changed, the moved entries' cells when
 # the nodes are the same, otherwise built again
 func hitIndexSync(world: view UiWorld, uiSystems: mod UiSystems) {
+  syncRootOrder(world: world, uiSystems: uiSystems)
   let key: List(Int) = hitIndexKey(world: world, uiSystems: uiSystems)
   if hitIndexCurrent(world: world, uiSystems: uiSystems) {
     uiSystems.hitIndex.cellUpdates = 0

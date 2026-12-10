@@ -470,3 +470,25 @@ on each call from the input system (`stepUiInput`, the wheel route and the hit i
 count did not move. The timings of these runs are not comparable: another program kept the load
 average near 30 during them (the second run of each drew 666 frames where the first drew 879), and
 the GPU busy time rose in both apps although nothing on the GPU side changed.
+
+### [ui: the input system's hit order without a standard stack each call] (2026-12-10)
+
+`rootsInPaintOrder` builds a standard stack, a contribution and a list on every call, and the hit
+test walk, the wheel route and the hit index's collection called it each time. Now `hitIndexSync`
+(which `stepUiInput` runs at the start of each input step) keeps the order on the hit index
+(`uiSystems.hitIndex.rootOrder`, made again only when it no longer holds), and the three walk it
+while `rootOrderHolds`: the world's roots and raised nodes are the ones it has and no `LayerTag`
+changed since (the test `refreshLayerContribution` keeps a contribution by, made with no
+allocation). When it does not hold, they build the order as before, so a root mounted or a tag
+changed after the sync is never missed (case 1751).
+
+121, two visible runs (`tools/perf-examples.sh <captures> 121_ui_editor`):
+
+| | `UiLayers` in the sampled allocation stacks | allocations a frame |
+|---|---|---|
+| before (the kept-layers captures) | 50 / 48 | 30 / 30 |
+| after | 0 / 0 | 30 / 30 |
+
+The median count a frame did not move: the stacks were built on some input steps, not most frames.
+Run 1 ran under a load average near 37 from another program (543 frames, 12.8 ms a frame); run 2
+drew 917 frames at 7.3 ms.

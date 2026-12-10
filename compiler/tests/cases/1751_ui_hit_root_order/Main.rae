@@ -1,0 +1,119 @@
+# The input system's kept root order (uiSystems.hitIndex.rootOrder, ui/UiLayers rootOrderHolds),
+# headless: hitIndexSync keeps the roots in paint order, and a hit test walks that list while it
+# holds. It must never walk a stale one:
+#   A. synced: it holds, and a tap at the right lands on the later scene's cover;
+#   B. the first scene's menu raised onto the dialog layer, not synced: a tag changed, so it does
+#      not hold, and a tap on the menu lands on the menu; synced again it holds;
+#   C. a third scene mounted, not synced: a new root, so it does not hold, and a tap at the
+#      right lands on the new scene's badge; synced again it holds with three roots and the menu.
+import ui/Components
+open ui/Ecs
+open ui/Layer
+open ui/UiLayers
+open ui/Scene
+open ui/SceneLoader
+open ui/InputSystem
+open ui/LayoutSystem
+open ui/Transform
+open ecs/Entity
+open ui/UiSystems
+
+func hudScene() ret String {
+  ret "\{\"type\":\"Scene\",\"version\":2,\"root\":\"Hud\",\"nodes\":\{\"Hud\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":400,\"h\":400\},\"Size\":\{\"w\":\{\"mode\":\"Fill\"\},\"h\":\{\"mode\":\"Fill\"\}\},\"Layout\":\{\"type\":\"Vertical\",\"gap\":0\},\"Children\":[\"Menu\"]\},\"Menu\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":200,\"h\":100\},\"OnClick\":\{\"actionId\":\"menu.item\",\"label\":\"Item\"\}\}\}\}"
+}
+
+func laterScene() ret String {
+  ret "\{\"type\":\"Scene\",\"version\":2,\"root\":\"Later\",\"nodes\":\{\"Later\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":400,\"h\":400\},\"Size\":\{\"w\":\{\"mode\":\"Fill\"\},\"h\":\{\"mode\":\"Fill\"\}\},\"Layout\":\{\"type\":\"Vertical\",\"gap\":0\},\"Children\":[\"Cover\"]\},\"Cover\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":400,\"h\":100\},\"OnClick\":\{\"actionId\":\"cover\",\"label\":\"Cover\"\}\}\}\}"
+}
+
+func topScene() ret String {
+  ret "\{\"type\":\"Scene\",\"version\":2,\"root\":\"Top\",\"nodes\":\{\"Top\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":400,\"h\":400\},\"Size\":\{\"w\":\{\"mode\":\"Fill\"\},\"h\":\{\"mode\":\"Fill\"\}\},\"Layout\":\{\"type\":\"Vertical\",\"gap\":0\},\"Children\":[\"Badge\"]\},\"Badge\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":400,\"h\":100\},\"OnClick\":\{\"actionId\":\"badge\",\"label\":\"Badge\"\}\}\}\}"
+}
+
+func layOut(world: mod UiWorld, uiSystems: mod UiSystems) {
+  layoutSystem(world: world, uiSystems: uiSystems)
+  transformSystem(world: world, uiSystems: uiSystems)
+}
+
+func nodeOf(world: view UiWorld, nodeId: view String) ret EntityId {
+  if let index: Int = world.nodeIds.get(k: nodeId) {
+    ret nodeEntityId(world: world, index: index)
+  }
+  ret noEntity()
+}
+
+func nameOf(world: view UiWorld, entityId: view EntityId) ret String {
+  loop let id: view String in List(String) { "Menu", "Cover", "Badge" } {
+    if nodeOf(world: world, nodeId: id) is entityId {
+      ret id
+    }
+  }
+  ret "nothing"
+}
+
+func tapAt(world: view UiWorld, uiSystems: view UiSystems, x: view Float) ret String {
+  ret nameOf(
+    world: world
+    entityId: uiHitTestWalk(
+      world: world
+      uiSystems: uiSystems
+      x: x
+      y: 50.0
+      targetSize: 0.0
+    )
+  )
+}
+
+func report(label: view String, world: view UiWorld, uiSystems: view UiSystems) {
+  log(
+    "{label}: holds {rootOrderHolds(world: world, uiSystems: uiSystems)}, a tap on the menu lands on {tapAt(
+      world: world
+      uiSystems: uiSystems
+      x: 50.0
+    )}, a tap at the right on {tapAt(world: world, uiSystems: uiSystems, x: 300.0)}"
+  )
+}
+
+func main() {
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  world.layoutW = 400.0
+  world.layoutH = 400.0
+  let hud: EntityId = loadScene(
+    world: world
+    uiSystems: uiSystems
+    scene: parseScene(source: hudScene())
+  )
+  let later: EntityId = loadScene(
+    world: world
+    uiSystems: uiSystems
+    scene: parseScene(source: laterScene())
+  )
+  layOut(world: world, uiSystems: uiSystems)
+  log("before any sync: holds {rootOrderHolds(world: world, uiSystems: uiSystems)}")
+  hitIndexSync(world: world, uiSystems: uiSystems)
+  report(label: "A. synced", world: world, uiSystems: uiSystems)
+  raiseNodeToLayer(
+    world: world
+    entityId: nodeOf(world: world, nodeId: "Menu")
+    layerId: layerDialogId
+  )
+  layOut(world: world, uiSystems: uiSystems)
+  report(label: "B. menu raised, not synced", world: world, uiSystems: uiSystems)
+  hitIndexSync(world: world, uiSystems: uiSystems)
+  report(label: "B. synced", world: world, uiSystems: uiSystems)
+  let top: EntityId = loadScene(
+    world: world
+    uiSystems: uiSystems
+    scene: parseScene(source: topScene())
+  )
+  layOut(world: world, uiSystems: uiSystems)
+  report(label: "C. third scene, not synced", world: world, uiSystems: uiSystems)
+  hitIndexSync(world: world, uiSystems: uiSystems)
+  report(label: "C. synced", world: world, uiSystems: uiSystems)
+  log(
+    "kept order: {uiSystems.hitIndex.rootOrder.length} roots and raised nodes; scenes kept: {isNone(
+      this: hud
+    ) is false and isNone(this: later) is false and isNone(this: top) is false}"
+  )
+}

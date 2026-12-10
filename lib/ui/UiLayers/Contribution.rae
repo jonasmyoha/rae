@@ -133,22 +133,36 @@ func gatherLayerRoots(
 ) {
   contribution.scratch.clear()
   loop let entityId: view EntityId in world.allocator.alive {
-    if componentHas(this: uiSystems.hierarchy.parents, entityId: entityId) is false and componentHas(
-      this: uiSystems.transform2d.worldTransforms
-      entityId: entityId
-    ) {
+    if isLayerRoot(uiSystems: uiSystems, entityId: entityId) {
       contribution.scratch.add(value: entityId)
     }
   }
   loop var r: Int = 0, r < componentCount(this: world.layerTags), ++r {
     let raised: EntityId = componentEntityAt(this: world.layerTags, i: r)
-    if isRaisedNode(world: world, uiSystems: uiSystems, entityId: raised) and componentHas(
-      this: uiSystems.transform2d.worldTransforms
-      entityId: raised
-    ) {
+    if isLayerRaised(world: world, uiSystems: uiSystems, entityId: raised) {
       contribution.scratch.add(value: raised)
     }
   }
+}
+
+# A root the layers paint: no parent, and placed by the transform pass
+func isLayerRoot(uiSystems: view UiSystems, entityId: view EntityId) ret Bool {
+  ret componentHas(this: uiSystems.hierarchy.parents, entityId: entityId) is false and componentHas(
+    this: uiSystems.transform2d.worldTransforms
+    entityId: entityId
+  )
+}
+
+# A raised node the layers paint on its own: raised (ui/Layer) and placed by the transform pass
+func isLayerRaised(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  entityId: view EntityId
+) ret Bool {
+  ret isRaisedNode(world: world, uiSystems: uiSystems, entityId: entityId) and componentHas(
+    this: uiSystems.transform2d.worldTransforms
+    entityId: entityId
+  )
 }
 
 # Bring the contribution up to date with its world: made again only when the stack
