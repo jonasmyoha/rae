@@ -2,6 +2,7 @@
 # with a ticket signed under it; a missing, wrong or expired one is refused with
 # its own reason. A session outlives its ticket, a join needs only the token, and
 # host migration needs no new ticket. A relay with no secret behaves as before.
+open ecs/Query
 open ecs/ComponentTable
 open net/Udp
 open net/Wire
@@ -129,8 +130,9 @@ type Echoer {
 
 func stepEchoer(echoer: mod Echoer, nowMs: view Int) {
   relayHostReceive(host: echoer.relayHost, nowMs: nowMs)
-  loop var i: Int = 0, i < echoer.relayHost.peers.length, ++i {
-    if let peer: mod HostPeer = echoer.relayHost.peers.modAt(index: i) {
+  loop var i: Int = 0, i < componentCount(this: echoer.relayHost.peers), ++i {
+    if i >= 0 and i < componentCount(this: echoer.relayHost.peers) {
+      let peer: mod HostPeer = queryModAt(table: echoer.relayHost.peers, denseIndex: i)
       loop connectionReceive(connection: peer.connection, message: echoer.message) is MessageChannel.reliable {
         let echoed: Bool = connectionSendReliable(
           connection: peer.connection

@@ -6,6 +6,7 @@
 # ways; a player leaves and the host is told; a player joins late; a wrong
 # token is refused; two sessions do not mix; a silent player and a silent
 # host time out.
+open ecs/Query
 open ecs/ComponentTable
 open net/Tcp
 open net/Udp
@@ -70,8 +71,9 @@ func createPlayer(relayAddress: view NetAddress) ret Player {
 
 func stepHost(host: mod Host, nowMs: view Int) {
   relayHostReceive(host: host.relayHost, nowMs: nowMs)
-  loop var i: Int = 0, i < host.relayHost.peers.length, ++i {
-    if let peer: mod HostPeer = host.relayHost.peers.modAt(index: i) {
+  loop var i: Int = 0, i < componentCount(this: host.relayHost.peers), ++i {
+    if i >= 0 and i < componentCount(this: host.relayHost.peers) {
+      let peer: mod HostPeer = queryModAt(table: host.relayHost.peers, denseIndex: i)
       loop connectionReceive(connection: peer.connection, message: host.message) is MessageChannel.reliable {
         host.received = host.received + 1
         let echoed: Bool = connectionSendReliable(
@@ -252,14 +254,18 @@ func main() ret Int {
     addPlayer(scene: scene, token: token, connectionId: 1001 + p)
   }
   let joinBy: Int = deadline(scene: scene)
-  loop nowSinceStart(scene: scene) < joinBy and (connectedCount(scene: scene) < 3 or scene.host.relayHost.peers.length < 3) {
+  loop nowSinceStart(scene: scene) < joinBy and (connectedCount(scene: scene) < 3 or componentCount(
+    this: scene.host.relayHost.peers
+  ) < 3) {
     round(scene: scene)
   }
   log(
     "joined: peer ids {peerIdOf(scene: scene, index: 0)} {peerIdOf(scene: scene, index: 1)} {peerIdOf(
       scene: scene
       index: 2
-    )}, connected {connectedCount(scene: scene)} of 3, host has {scene.host.relayHost.peers.length} connections"
+    )}, connected {connectedCount(scene: scene)} of 3, host has {componentCount(
+      this: scene.host.relayHost.peers
+    )} connections"
   )
 
   # Messages both ways: each player sends 20, the host echoes each back
@@ -300,13 +306,17 @@ func main() ret Int {
     round(scene: scene)
   }
   log(
-    "player 3 left: host told {scene.host.peersLeft} time(s), host has {scene.host.relayHost.peers.length} connections"
+    "player 3 left: host told {scene.host.peersLeft} time(s), host has {componentCount(
+      this: scene.host.relayHost.peers
+    )} connections"
   )
 
   # Player 4 joins late and talks; players 1 and 2 keep talking
   addPlayer(scene: scene, token: token, connectionId: 1004)
   let lateBy: Int = deadline(scene: scene)
-  loop nowSinceStart(scene: scene) < lateBy and (connectedCount(scene: scene) < 3 or scene.host.relayHost.peers.length < 3) {
+  loop nowSinceStart(scene: scene) < lateBy and (connectedCount(scene: scene) < 3 or componentCount(
+    this: scene.host.relayHost.peers
+  ) < 3) {
     round(scene: scene)
   }
   loop var p: Int = 0, p < 4, ++p {

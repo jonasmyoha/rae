@@ -1,5 +1,7 @@
 # A game's own messages through a walker session, for a game on the kit
 # (docs/walker-net.md): player to host, host to every player, reliable and in order.
+open ecs/Query
+open ecs/ComponentTable
 open net/Connection
 open net/relay/RelayConnections
 open app3d/walkerNetSystem/WalkerNetSystem
@@ -29,8 +31,9 @@ func walkerNetSendToPlayers(net: mod WalkerNet, bytes: view List(UInt8)) ret Boo
     ret false
   }
   let wire: List(UInt8) = gameMessageOnWire(bytes: bytes)
-  loop var i: Int = 0, i < net.relayHost.peers.length, ++i {
-    if let hostPeer: mod HostPeer = net.relayHost.peers.modAt(index: i) {
+  loop var i: Int = 0, i < componentCount(this: net.relayHost.peers), ++i {
+    if i >= 0 and i < componentCount(this: net.relayHost.peers) {
+      let hostPeer: mod HostPeer = queryModAt(table: net.relayHost.peers, denseIndex: i)
       if connectionIsConnected(connection: hostPeer.connection) {
         let queued: Bool = connectionSendReliable(
           connection: hostPeer.connection

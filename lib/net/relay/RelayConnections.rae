@@ -15,6 +15,11 @@ open net/Udp
 open net/Connection
 open net/relay/RelayWire
 open net/relay/RelayClient
+open ecs/Entity
+open ecs/World
+open ecs/ComponentTable
+open ecs/Query
+open collections/IntMap
 
 type HostPeer {
   peerId: Int
@@ -24,7 +29,12 @@ type HostPeer {
 type RelayHost {
   client: RelayClient
   connectionConfig: ConnectionConfig
-  peers: List(HostPeer)
+  # Each player an entity with its HostPeer (its connection) in `peers`; `peerEntities` maps a
+  # peer id to its entity, made from `peerAllocator`. A row's place in `peers` (hostPeerIndex) is
+  # valid until a player is dropped.
+  peers: ComponentTable(HostPeer)
+  peerEntities: IntMap(EntityId)
+  peerAllocator: EntityAllocator
   # The peer ids that left since the last relayHostReceive
   peersLeft: List(Int)
   packet: List(UInt8)
@@ -50,7 +60,9 @@ func createRelayHost(
   ret RelayHost {
     client: createRelayClient(relayAddress: relayAddress, config: clientConfig)
     connectionConfig: connectionConfig
-    peers: {}
+    peers: ComponentTable.create(HostPeer)
+    peerEntities: createIntMap(EntityId, cap: 16)
+    peerAllocator: createEntityAllocator()
     peersLeft: {}
     packet: List.create(UInt8, cap: relayDatagramBytes)
   }
@@ -79,7 +91,9 @@ func createRelayHostWith(
   ret RelayHost {
     client: own client
     connectionConfig: connectionConfig
-    peers: {}
+    peers: ComponentTable.create(HostPeer)
+    peerEntities: createIntMap(EntityId, cap: 16)
+    peerAllocator: createEntityAllocator()
     peersLeft: {}
     packet: List.create(UInt8, cap: relayDatagramBytes)
   }
@@ -98,23 +112,51 @@ func createRelayPlayerWith(
   }
 }
 
-# The index of player `peerId` in `host.peers`, -1 for none
+# The row of player `peerId` in `host.peers` (for queryModAt / queryViewAt), -1 for none
 func hostPeerIndex(host: view RelayHost, peerId: view Int) ret Int {
-  loop var i: Int = 0, i < host.peers.length, ++i {
-    if let peer: view HostPeer = host.peers.viewAt(index: i) {
-      if peer.peerId is peerId {
-        ret i
-      }
+  if let entityId: view EntityId = viewGet(this: host.peerEntities, key: peerId) {
+    if let row: Int = componentIndexOf(this: host.peers, entityId: entityId) {
+      ret row
     }
   }
   ret -1
 }
 
+# How many players the host has
+func hostPeerCount(host: view RelayHost) ret Int {
+  ret componentCount(this: host.peers)
+}
+
+# A new player `peerId` with `connection`; its row
+func addHostPeer(host: mod RelayHost, peerId: view Int, connection: own Connection) ret Int {
+  let entityId: EntityId = allocEntity(this: host.peerAllocator)
+  set(this: host.peerEntities, k: peerId, value: entityId)
+  componentSet(
+    this: host.peers
+    entityId: entityId
+    data: HostPeer { peerId: peerId, connection: own connection }
+  )
+  ret hostPeerIndex(host: host, peerId: peerId)
+}
+
+# The player at row `index` goes (its id told in peersLeft); the last row moves into its place
 func dropHostPeer(host: mod RelayHost, index: view Int) {
-  if let peer: view HostPeer = host.peers.viewAt(index: index) {
-    host.peersLeft.add(value: peer.peerId)
+  if index < 0 or index >= componentCount(this: host.peers) {
+    ret
   }
-  host.peers.remove(index: index)
+  let entityId: EntityId = componentEntityAt(this: host.peers, i: index)
+  let peerId: Int = queryViewAt(table: host.peers, denseIndex: index).peerId
+  host.peersLeft.add(value: peerId)
+  componentRemove(this: host.peers, entityId: entityId)
+  remove(this: host.peerEntities, k: peerId)
+  freeEntity(this: host.peerAllocator, entityId: entityId)
+}
+
+# Every player gone at once, none told in peersLeft (a host that stops being one)
+func clearHostPeers(host: mod RelayHost) {
+  host.peers = ComponentTable.create(HostPeer)
+  host.peerEntities = createIntMap(EntityId, cap: 16)
+  host.peerAllocator = createEntityAllocator()
 }
 
 # Take everything the relay has for the host: packets into their players'
@@ -142,10 +184,10 @@ func relayHostReceive(host: mod RelayHost, nowMs: view Int) {
       ) {
         var connection: Connection = createConnection(config: host.connectionConfig)
         connectionListen(connection: connection, nowMs: nowMs)
-        host.peers.add(value: HostPeer { peerId: incoming.peerId, connection: connection })
-        index = host.peers.length - 1
+        index = addHostPeer(host: host, peerId: incoming.peerId, connection: own connection)
       }
-      if let peer: mod HostPeer = host.peers.modAt(index: index) {
+      if index >= 0 {
+        let peer: mod HostPeer = queryModAt(table: host.peers, denseIndex: index)
         let taken: Bool = connectionReadPacket(
           connection: peer.connection
           packet: host.client.inbox
@@ -161,9 +203,11 @@ func relayHostReceive(host: mod RelayHost, nowMs: view Int) {
 # Send what every player's connection has; a closed or silent one goes
 func relayHostSend(host: mod RelayHost, nowMs: view Int) {
   var i: Int = 0
-  loop i < host.peers.length {
+  # a dropped player's row takes the last one: that one is sent next, at the same row
+  loop i < componentCount(this: host.peers) {
     var gone: Bool = false
-    if let peer: mod HostPeer = host.peers.modAt(index: i) {
+    if true {
+      let peer: mod HostPeer = queryModAt(table: host.peers, denseIndex: i)
       connectionUpdate(connection: peer.connection, nowMs: nowMs)
       loop connectionWritePacket(connection: peer.connection, packet: host.packet, nowMs: nowMs) {
         let sentBytes: Int = bytes,
@@ -263,7 +307,9 @@ func relayHostFromPlayer(
   ret RelayHost {
     client: player.client
     connectionConfig: connectionConfig
-    peers: {}
+    peers: ComponentTable.create(HostPeer)
+    peerEntities: createIntMap(EntityId, cap: 16)
+    peerAllocator: createEntityAllocator()
     peersLeft: {}
     packet: List.create(UInt8, cap: relayDatagramBytes)
   }

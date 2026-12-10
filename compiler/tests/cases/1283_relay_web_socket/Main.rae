@@ -9,6 +9,7 @@
 # back from its host in order. Then the WebSocket player drops its
 # connection without a goodbye, and its host is told it left. Plain HTTP on
 # the WebSocket port is answered 404.
+open ecs/Query
 open ecs/ComponentTable
 open net/Tcp
 open net/Udp
@@ -108,8 +109,9 @@ func webSocketPlayer(port: view Int) ret Player {
 # The host echoes every message back to its sender
 func stepHost(host: mod Host, nowMs: view Int) {
   relayHostReceive(host: host.relayHost, nowMs: nowMs)
-  loop var i: Int = 0, i < host.relayHost.peers.length, ++i {
-    if let peer: mod HostPeer = host.relayHost.peers.modAt(index: i) {
+  loop var i: Int = 0, i < componentCount(this: host.relayHost.peers), ++i {
+    if i >= 0 and i < componentCount(this: host.relayHost.peers) {
+      let peer: mod HostPeer = queryModAt(table: host.relayHost.peers, denseIndex: i)
       loop connectionReceive(connection: peer.connection, message: host.message) is MessageChannel.reliable {
         host.received = host.received + 1
         let echoed: Bool = connectionSendReliable(

@@ -11,6 +11,7 @@
 # playing again within 3 s of the kill, every player has its own entity
 # back, and the shared entities (wanderers, whose motion is replicated
 # state) go on.
+open ecs/Query
 open ecs/Entity
 open ecs/World
 open ecs/ComponentTable
@@ -214,9 +215,10 @@ func hostFrame(machine: mod Machine, nowMs: view Int) {
       machine.seats.remove(index: index)
     }
   }
-  loop var p: Int = 0, p < machine.relayHost.peers.length, ++p {
+  loop var p: Int = 0, p < componentCount(this: machine.relayHost.peers), ++p {
     var peerId: Int = -1
-    if let hostPeer: view HostPeer = machine.relayHost.peers.viewAt(index: p) {
+    if p >= 0 and p < componentCount(this: machine.relayHost.peers) {
+      let hostPeer: view HostPeer = queryViewAt(table: machine.relayHost.peers, denseIndex: p)
       peerId = hostPeer.peerId
     }
     var s: Int = seatIndex(machine: machine, peerId: peerId)
@@ -230,7 +232,8 @@ func hostFrame(machine: mod Machine, nowMs: view Int) {
       )
       s = machine.seats.length - 1
     }
-    if let hostPeer: mod HostPeer = machine.relayHost.peers.modAt(index: p) {
+    if p >= 0 and p < componentCount(this: machine.relayHost.peers) {
+      let hostPeer: mod HostPeer = queryModAt(table: machine.relayHost.peers, denseIndex: p)
       if let seat: mod Seat = machine.seats.modAt(index: s) {
         loop connectionReceive(connection: hostPeer.connection, message: machine.message) is not MessageChannel.none {
           if seat.slotId < 0 {
@@ -358,8 +361,9 @@ func hostFrame(machine: mod Machine, nowMs: view Int) {
       transforms: machine.world.transforms
       replicated: machine.world.replicated
     )
-    loop var p: Int = 0, p < machine.relayHost.peers.length, ++p {
-      if let hostPeer: mod HostPeer = machine.relayHost.peers.modAt(index: p) {
+    loop var p: Int = 0, p < componentCount(this: machine.relayHost.peers), ++p {
+      if p >= 0 and p < componentCount(this: machine.relayHost.peers) {
+        let hostPeer: mod HostPeer = queryModAt(table: machine.relayHost.peers, denseIndex: p)
         let s: Int = seatIndex(machine: machine, peerId: hostPeer.peerId)
         if let seat: mod Seat = machine.seats.modAt(index: s) {
           if seat.slotId >= 0 {

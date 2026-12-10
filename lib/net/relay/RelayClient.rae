@@ -38,6 +38,11 @@ open net/relay/RelayWire
 open net/BadNetwork
 open crypto/SecureRandom
 open webSocket/WebSocketClient
+open ecs/Entity
+open ecs/World
+open ecs/ComponentTable
+open ecs/Query
+open collections/IntMap
 
 enum RelayClientState {
   idle
@@ -142,7 +147,12 @@ type RelayClient {
   strangerPackets: Int
   # The time of the last packet to the relay (its keep-alives are due by it)
   lastRelaySendMs: Int
-  paths: List(DirectPath)
+  # Each peer this side has a direct path to an entity with its DirectPath in `paths`;
+  # `pathEntities` maps a peer id to its entity, made from `pathAllocator`. A row's place in `paths`
+  # (pathIndexOfPeer) is valid until a path is removed.
+  paths: ComponentTable(DirectPath)
+  pathEntities: IntMap(EntityId)
+  pathAllocator: EntityAllocator
   directNetwork: BadNetwork
   directPacketsSent: Int
   directPacketsReceived: Int
@@ -209,7 +219,9 @@ func createRelayClientOn(
     outbox: List.create(UInt8, cap: relayDatagramBytes)
     strangerPackets: 0
     lastRelaySendMs: 0
-    paths: {}
+    paths: ComponentTable.create(DirectPath)
+    pathEntities: createIntMap(EntityId, cap: 8)
+    pathAllocator: createEntityAllocator()
     directNetwork: noBadNetwork()
     directPacketsSent: 0
     directPacketsReceived: 0
@@ -306,7 +318,7 @@ func relayClientRejoin(client: mod RelayClient, nowMs: view Int) {
   client.state = RelayClientState.joining
   client.requestId = newRequestId()
   client.peerId = -1
-  client.paths.clear()
+  clearPaths(client: client)
   client.startMs = nowMs
   client.lastHeardMs = nowMs
   sendRequest(client: client, nowMs: nowMs)
@@ -400,11 +412,12 @@ func relayClientUpdate(client: mod RelayClient, nowMs: view Int) {
 # Punch the paths still punching; give up on the ones that took too long or
 # went silent; send what the direct network holds
 func updatePaths(client: mod RelayClient, nowMs: view Int) {
-  loop var i: Int = 0, i < client.paths.length, ++i {
+  loop var i: Int = 0, i < componentCount(this: client.paths), ++i {
     var punch: Bool = false
     var address: NetAddress = noNetAddress()
     var secret: Int = 0
-    if let path: mod DirectPath = client.paths.modAt(index: i) {
+    if true {
+      let path: mod DirectPath = queryModAt(table: client.paths, denseIndex: i)
       if path.state is DirectPathState.punching {
         if nowMs - path.startMs > client.config.punchTimeoutMs {
           path.state = DirectPathState.fallback
@@ -472,40 +485,57 @@ func sendPunch(
 
 # The index of the path to `peerId`, -1 for none
 func pathIndexOfPeer(client: view RelayClient, peerId: view Int) ret Int {
-  loop var i: Int = 0, i < client.paths.length, ++i {
-    if let path: view DirectPath = client.paths.viewAt(index: i) {
-      if path.peerId is peerId {
-        ret i
-      }
+  if let entityId: view EntityId = viewGet(this: client.pathEntities, key: peerId) {
+    if let row: Int = componentIndexOf(this: client.paths, entityId: entityId) {
+      ret row
     }
   }
   ret -1
 }
 
+# The row of the path from `address` (a datagram's sender), -1 for none: a walk of the few paths,
+# an address is not their key
 func pathIndexOfAddress(client: view RelayClient, address: view NetAddress) ret Int {
-  loop var i: Int = 0, i < client.paths.length, ++i {
-    if let path: view DirectPath = client.paths.viewAt(index: i) {
-      if netAddressEquals(first: path.address, second: address) {
-        ret i
-      }
+  loop var i: Int = 0, i < componentCount(this: client.paths), ++i {
+    if netAddressEquals(
+      first: queryViewAt(table: client.paths, denseIndex: i).address
+      second: address
+    ) {
+      ret i
     }
   }
   ret -1
+}
+
+# The path at row `index`, lent, if there is one
+func pathAt(client: view RelayClient, index: view Int) ret opt view DirectPath {
+  if index >= 0 and index < componentCount(this: client.paths) {
+    ret queryViewAt(table: client.paths, denseIndex: index)
+  }
+  ret none
+}
+
+# Every path forgotten (a new session, a closed one)
+func clearPaths(client: mod RelayClient) {
+  client.paths = ComponentTable.create(DirectPath)
+  client.pathEntities = createIntMap(EntityId, cap: 8)
+  client.pathAllocator = createEntityAllocator()
 }
 
 # The state of the path to `peerId` (fallback when there is none: the relay)
 func relayClientPathState(client: view RelayClient, peerId: view Int) ret DirectPathState {
   let index: Int = pathIndexOfPeer(client: client, peerId: peerId)
-  if let path: view DirectPath = client.paths.viewAt(index: index) {
+  if let path: view DirectPath = pathAt(client: client, index: index) {
     ret path.state
   }
   ret DirectPathState.fallback
 }
 
 func removePath(client: mod RelayClient, peerId: view Int) {
-  let index: Int = pathIndexOfPeer(client: client, peerId: peerId)
-  if index >= 0 {
-    client.paths.remove(index: index)
+  if let entityId: EntityId = get(this: client.pathEntities, k: peerId) {
+    componentRemove(this: client.paths, entityId: entityId)
+    remove(this: client.pathEntities, k: peerId)
+    freeEntity(this: client.pathAllocator, entityId: entityId)
   }
 }
 
@@ -528,9 +558,15 @@ func takeIntroduce(client: mod RelayClient, nowMs: view Int) {
   }
   let index: Int = pathIndexOfPeer(client: client, peerId: peerId)
   if index < 0 {
-    client.paths.add(value: path)
+    let entityId: EntityId = allocEntity(this: client.pathAllocator)
+    set(this: client.pathEntities, k: peerId, value: entityId)
+    componentSet(this: client.paths, entityId: entityId, data: path)
   } else if relayClientPathState(client: client, peerId: peerId) is DirectPathState.punching {
-    client.paths.set(index: index, value: path)
+    componentSet(
+      this: client.paths
+      entityId: componentEntityAt(this: client.paths, i: index)
+      data: path
+    )
   }
 }
 
@@ -544,7 +580,8 @@ func takeDirect(client: mod RelayClient, pathIndex: view Int, nowMs: view Int) r
   var address: NetAddress = noNetAddress()
   var secret: Int = 0
   var packetFrom: Int = -1
-  if let path: mod DirectPath = client.paths.modAt(index: pathIndex) {
+  if pathIndex >= 0 and pathIndex < componentCount(this: client.paths) {
+    let path: mod DirectPath = queryModAt(table: client.paths, denseIndex: pathIndex)
     let isPunch: Bool = kind is relayKindPunch or kind is relayKindPunchAck
     if isPunch and length >= punchBytes {
       if readU64(bytes: client.inbox, offset: 1) is path.secret and readU32(
@@ -602,7 +639,7 @@ func relayClientSend(
     ret bytes: 0, status: NetStatus.failed
   }
   let pathIndex: Int = pathIndexOfPeer(client: client, peerId: peerId)
-  if let path: view DirectPath = client.paths.viewAt(index: pathIndex) {
+  if let path: view DirectPath = pathAt(client: client, index: pathIndex) {
     if path.state is DirectPathState.direct {
       let address: NetAddress = path.address
       relayWriteKind(packet: client.outbox, kind: relayKindDirect)
@@ -726,7 +763,7 @@ func relayClientReceive(client: mod RelayClient, nowMs: view Int) ret RelayIncom
         removePath(client: client, peerId: hostPeerId)
         if formerPeerId is client.peerId {
           client.peerId = hostPeerId
-          client.paths.clear()
+          clearPaths(client: client)
         }
         ret RelayIncoming {
           kind: RelayIncomingKind.hostChanged
@@ -751,7 +788,7 @@ func relayClientReceive(client: mod RelayClient, nowMs: view Int) ret RelayIncom
       }
     } else if kind is relayKindClosed {
       client.state = RelayClientState.closed
-      client.paths.clear()
+      clearPaths(client: client)
       ret RelayIncoming {
         kind: RelayIncomingKind.sessionClosed
         peerId: hostPeerId

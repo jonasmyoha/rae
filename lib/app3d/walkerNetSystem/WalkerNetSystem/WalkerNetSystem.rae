@@ -12,6 +12,7 @@
 # sum of every replicated pose value at that snapshot. A player that applied
 # the snapshot sums its own copy and counts a desync when they differ
 # (`net.desyncs`, out of `net.checks`).
+open ecs/Query
 open ecs/Entity
 open ecs/World
 open ecs/ComponentTable
@@ -482,7 +483,7 @@ func walkerNetTakeOver(net: mod WalkerNet, localPose: view WalkerPose, nowMs: vi
 # hosts a new one (`hostAnew`).
 func hostLost(net: mod WalkerNet, localPose: view WalkerPose, nowMs: view Int) {
   net.relayPlayer.client = net.relayHost.client
-  net.relayHost.peers.clear()
+  clearHostPeers(host: net.relayHost)
   net.relayHost.peersLeft.clear()
   net.seats.clear()
   net.ownEntityId = noEntity()
@@ -511,7 +512,7 @@ func hostAnew(net: mod WalkerNet, localPose: view WalkerPose, nowMs: view Int) {
   log("[net] no session to go back to: hosting a new one")
   forgetPlayerSession(net: net)
   net.relayHost.client = net.relayPlayer.client
-  net.relayHost.peers.clear()
+  clearHostPeers(host: net.relayHost)
   net.relayHost.peersLeft.clear()
   net.replication = createReplicationHost(config: net.config)
   net.session = createWalkerSession()
@@ -537,9 +538,10 @@ func walkerNetHostFrame(net: mod WalkerNet, localPose: view WalkerPose, nowMs: v
   }
   takeLeavers(net: net, nowMs: nowMs)
 
-  loop var p: Int = 0, p < net.relayHost.peers.length, ++p {
+  loop var p: Int = 0, p < componentCount(this: net.relayHost.peers), ++p {
     var peerId: Int = -1
-    if let hostPeer: view HostPeer = net.relayHost.peers.viewAt(index: p) {
+    if p >= 0 and p < componentCount(this: net.relayHost.peers) {
+      let hostPeer: view HostPeer = queryViewAt(table: net.relayHost.peers, denseIndex: p)
       peerId = hostPeer.peerId
     }
     var s: Int = seatIndexOf(net: net, peerId: peerId)
@@ -553,7 +555,8 @@ func walkerNetHostFrame(net: mod WalkerNet, localPose: view WalkerPose, nowMs: v
       )
       s = net.seats.length - 1
     }
-    if let hostPeer: mod HostPeer = net.relayHost.peers.modAt(index: p) {
+    if p >= 0 and p < componentCount(this: net.relayHost.peers) {
+      let hostPeer: mod HostPeer = queryModAt(table: net.relayHost.peers, denseIndex: p)
       if let seat: mod WalkerSeat = net.seats.modAt(index: s) {
         loop connectionReceive(connection: hostPeer.connection, message: net.message) is not MessageChannel.none {
           if takeGameMessage(message: net.message, peerId: peerId, into: net.gameMessages) {
@@ -666,8 +669,9 @@ func walkerNetHostFrame(net: mod WalkerNet, localPose: view WalkerPose, nowMs: v
       replicated: net.world.replicated
       kind: kindCheck
     )
-    loop var p: Int = 0, p < net.relayHost.peers.length, ++p {
-      if let hostPeer: mod HostPeer = net.relayHost.peers.modAt(index: p) {
+    loop var p: Int = 0, p < componentCount(this: net.relayHost.peers), ++p {
+      if p >= 0 and p < componentCount(this: net.relayHost.peers) {
+        let hostPeer: mod HostPeer = queryModAt(table: net.relayHost.peers, denseIndex: p)
         let s: Int = seatIndexOf(net: net, peerId: hostPeer.peerId)
         if let seat: mod WalkerSeat = net.seats.modAt(index: s) {
           if seat.slotId >= 0 {

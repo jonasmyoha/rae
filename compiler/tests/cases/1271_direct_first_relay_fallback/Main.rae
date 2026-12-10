@@ -4,6 +4,8 @@
 # in for a NAT that will not let punches through, and forces the fallback.
 # Relay-only on either side means no introduction at all (the address stays
 # hidden). A direct path that dies later falls back to the relay too.
+open ecs/Query
+open ecs/ComponentTable
 open net/Tcp
 open net/Udp
 open net/Wire
@@ -63,8 +65,9 @@ func step(relay: mod RelayServer, pair: mod Pair, startMs: view Int) {
   let now: Int = nowMs() - startMs
   relayFrame(server: relay)
   relayHostReceive(host: pair.host, nowMs: now)
-  loop var i: Int = 0, i < pair.host.peers.length, ++i {
-    if let peer: mod HostPeer = pair.host.peers.modAt(index: i) {
+  loop var i: Int = 0, i < componentCount(this: pair.host.peers), ++i {
+    if i >= 0 and i < componentCount(this: pair.host.peers) {
+      let peer: mod HostPeer = queryModAt(table: pair.host.peers, denseIndex: i)
       loop connectionReceive(connection: peer.connection, message: pair.message) is MessageChannel.reliable {
         pair.hostReceived = pair.hostReceived + 1
         let echoed: Bool = connectionSendReliable(
@@ -101,7 +104,9 @@ func start(relay: mod RelayServer, pair: mod Pair, startMs: view Int) {
     connectionId: 4000 + pair.host.client.requestId bitand 1023
     nowMs: nowMs() - startMs
   )
-  loop nowMs() < limit and not (connectionIsConnected(connection: pair.player.connection) and pair.host.peers.length is 1) {
+  loop nowMs() < limit and not (connectionIsConnected(connection: pair.player.connection) and componentCount(
+    this: pair.host.peers
+  ) is 1) {
     step(relay: relay, pair: pair, startMs: startMs)
   }
 }
@@ -272,7 +277,9 @@ func main() ret Int {
     forwardedBefore: before
   )
   log(
-    "relay-only host: the player knows no host address {hiddenHost.player.client.paths.length is 0}, no introduction {relay.stats.introduced is introducedBefore}"
+    "relay-only host: the player knows no host address {componentCount(
+      this: hiddenHost.player.client.paths
+    ) is 0}, no introduction {relay.stats.introduced is introducedBefore}"
   )
 
   # A player that hides its address: the same
@@ -296,7 +303,9 @@ func main() ret Int {
     forwardedBefore: before
   )
   log(
-    "relay-only player: the host knows no player address {hiddenPlayer.host.client.paths.length is 0}, no introduction {relay.stats.introduced is introducedBefore}"
+    "relay-only player: the host knows no player address {componentCount(
+      this: hiddenPlayer.host.client.paths
+    ) is 0}, no introduction {relay.stats.introduced is introducedBefore}"
   )
 
   # The direct pair's path dies (the host's packets stop getting through):
