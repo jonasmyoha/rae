@@ -382,3 +382,65 @@ by side the component version costs about 1% (some 1-2 ns a block: a table's che
 its sparse slot and of the dense back-reference where the list was one read), inside the runs'
 spread (876-926). The variant that kept the values in the upload list was not faster and was put
 back. It stays as it is: no change to lib/GrassBlockField.
+
+## The full comparison (2026-12-10, commit c4a51fb84, Rae 0.4.248)
+
+All the `[ecs: ...]` tasks and the two `[perf: ...]` tasks above are in. The examples were measured
+again with `tools/perf-examples.sh`, two visible runs each, and compared with the baseline captures
+of 2026-12-09 (f117cf6af). The "before" was not measured again. What differs between the two:
+- **The windows:** in the baseline, some windows opened partly off the main screen. Since then
+  `tools/perf-examples.sh` puts each window at (40, 40) of the main screen, wholly on it (the
+  screenshots show every window in front and on the screen).
+- **The machine's load:** other apps ran in both, and the load differed (load average about 7 during
+  this run).
+- **The tree:** uncommitted edits by another task to `lib/water/WaterReadback.rae` and
+  `lib/gpu/FrameRegionReader.rae` were in the "after" build.
+
+So the allocations are the column to trust: they are counted, not timed, and the two runs of each
+example agree within a few allocations. The frame, main-thread and GPU times compare two different
+sessions. A change of about 10% or less in them is inside the run-to-run spread (136's main thread
+work, for example, was 4.7 / 8.0 ms in the two "after" runs).
+
+`tools/perf-table.py <baseline captures> --after <after captures>`:
+
+| example | frame median ms | frame p95 ms | main thread work ms | GPU busy ms | allocations a frame |
+|---|---|---|---|---|---|
+| 136_walker_character | 16.3 → 15.9 (-2%) | 26.7 → 29.5 (+10%) | 4.3 → 6.3 (+46%) | 15.4 → 15.2 (-1%) | 1918 → 1125 (-41%) |
+| 137_walker_forward | 16.6 → 16.8 (+2%) | 28.6 → 26.4 (-7%) | 8.7 → 8.5 (-2%) | 16.2 → 16.5 (+2%) | 1819 → 1024 (-44%) |
+| 143_walker_forest | 17.4 → 15.8 (-9%) | 33.1 → 27.1 (-18%) | 10.6 → 8.3 (-22%) | 16.4 → 14.7 (-11%) | 1925 → 1143 (-41%) |
+| 148_walker_game | 17.4 → 17.6 (+1%) | 32.3 → 29.1 (-10%) | 9.8 → 10.2 (+5%) | 16.4 → 16.6 (+2%) | 1940 → 1142 (-41%) |
+| 138_procgen_showcase | 7.1 → 8.0 (+12%) | 28.8 → 20.7 (-28%) | 7.0 → 7.9 (+12%) | 7.8 → 7.8 (+1%) | 335 → 315 (-6%) |
+| 140_water_lake | 8.5 → 7.5 (-11%) | 31.6 → 31.6 (+0%) | 8.4 → 7.5 (-10%) | 4.8 → 5.0 (+2%) | 151 → 151 (+0%) |
+| 141_ocean_fft | 7.0 → 8.8 (+26%) | 31.4 → 30.5 (-3%) | 6.9 → 8.5 (+23%) | 5.6 → 5.8 (+4%) | 190 → 192 (+1%) |
+| 145_tile_streaming | 8.8 → 7.5 (-14%) | 32.7 → 31.1 (-5%) | 8.7 → 7.5 (-13%) | - | 80 → 80 (+0%) |
+| 106_mobile_ui | 10.2 → 7.8 (-23%) | 33.0 → 32.9 (-0%) | 10.2 → 7.8 (-23%) | 0.3 → 0.3 (+0%) | 201 → 186 (-7%) |
+| 134_metaballs_deferred | 8.2 → 8.6 (+5%) | 30.9 → 32.6 (+6%) | 8.2 → 8.5 (+4%) | 7.3 → 7.5 (+3%) | 1652 → 862 (-48%) |
+
+121_ui_editor has no baseline: its loop could not be driven then. Since 0.4.248 the test pointer
+wakes it (`--frame-zone 121_ui_editor=render`, 892 / 892 frames): frame median 8.8 / 7.4 ms, p95
+30.3 / 30.6 ms, main thread work 8.7 / 7.1 ms (the `render` zone 8.2 ms), GPU busy 1.1 / 1.2 ms, 30
+allocations a frame. Its top allocation sites are `inspectorSystem_Panels_collectTreeRows` (21%),
+`ui_Ecs_pageScopedKey` (20%) and `ui_ListViewSystem_listViewRowPage` (13%). This is its baseline
+for later work.
+
+What it shows:
+- **The walkers and 134 make 41-48% fewer allocations a frame** (about 790 fewer in each). Almost
+  all of that is `[perf: the walkers' allocations in Cities]` (`Cities_cities_` was 39-46% of their
+  sampled allocations and is gone from the list). Their top sites are now `core_List_copyAtDefault`
+  (13% in the walkers, 24% in 134), `WalkerPhysics_walkerPhysicsTick` and
+  `SettingsDialog_settingsApplyToWorld`.
+- **106: 15 fewer allocations a frame (-7%)**, from the UI layer task. Its top site is still the
+  layer stack, now under `ui_UiLayers_createStandardLayerStack_` (19%; the baseline showed the same
+  stack building as `addUiLayer`, 17%). 106 paints through the one-call `renderSystemGpu2d`, which
+  builds the standard stack, its contribution and its paint plan on every call (queued as its own
+  task).
+- **138: 20 fewer (-6%).** 140, 141 and 145 are unchanged (151, 190-192, 80). The query loop
+  task's own gain is in its section above (`benchmarks/ecsQueryLoop`); in these examples it does not
+  show in the per-frame count.
+- **The GPU time is unchanged** (within about 2-4%, except 143's -11%, which falls in the session
+  difference). The walkers stay GPU-bound at 15-16.6 ms of GPU work a frame, so their frame times
+  did not change.
+- **No time got clearly worse.** The changes above 10% go both ways (141 +26%, 106 -23%, 145 -14%)
+  in examples whose GPU time and allocations did not change. They are the difference between the two
+  sessions, not the code. A same-session "before" (the baseline commit built in a worktree and run
+  alternately with the current one) would settle them and is queued as a postponed task.
