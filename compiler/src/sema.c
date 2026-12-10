@@ -1015,6 +1015,8 @@ static bool sema_stmt_mentions_ident(const AstStmt* s, Str name) {
 }
 
 static bool sema_is_pending_create(const AstExpr* e);
+static bool sema_resolve_create(CompilerContext* ctx, AstModule* module, SymbolTable* symbols,
+                                AstExpr* expr, TypeInfo* expected);
 static void sema_literal_takes_type_in(CompilerContext* ctx, AstModule* module, SymbolTable* symbols, TypeInfo* expected, AstExpr* value);
 static void sema_literal_takes_type(TypeInfo* expected, AstExpr* value);
 static bool sema_create_was_attempted(const AstExpr* e);
@@ -3668,6 +3670,12 @@ static void sema_analyze_decl_inner(CompilerContext* ctx, AstModule* module, Sym
             while (field) {
                 TypeInfo* field_type = field->type ? sema_resolve_type_internal(ctx, module, symbols, field->type) : NULL;
                 if (field->default_value) sema_analyze_expr(ctx, module, symbols, field->default_value, true);
+                /* a qualified `IntMap.create(V, cap: n)` (or a bare `create`) in a default is chosen by
+                 * the field's type, as a binding's or a struct literal's field is: left pending it was
+                 * taken for another module's `create` and its C named an instance nobody made */
+                if (field->default_value && field_type && sema_is_pending_create(field->default_value)
+                    && !decl->as.type_decl.generic_params && !decl->as.type_decl.generic_template)
+                    sema_resolve_create(ctx, module, symbols, field->default_value, field_type);
                 /* a default literal without a type of its own is of the field's type (not in a generic
                  * struct or one of its instances, whose defaults may share one node) */
                 if (field->default_value && field_type && !decl->as.type_decl.generic_params

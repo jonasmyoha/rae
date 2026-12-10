@@ -1,0 +1,21 @@
+# A field's default made by a module-qualified create (`IntMap.create(V, cap: n)`): chosen by the
+# field's type, as a binding's is. It was taken for another module's create, and the C named an
+# instance nobody made (internal: registered while the C was written).
+open ecs/Entity
+open collections/IntMap
+
+type Holder {
+  byNumber: IntMap(EntityId) = IntMap.create(EntityId, cap: 8)
+  points: List(Int) = List.create(Int, cap: 4)
+  count: Int = 0
+}
+
+func main() {
+  var holder: Holder = {}
+  set(this: holder.byNumber, k: 3, value: noEntity())
+  holder.points.add(value: 7)
+  log(
+    "the map has 3: {has(this: holder.byNumber, k: 3)}, has 4: {has(this: holder.byNumber, k: 4)}"
+  )
+  log("the list: {holder.points.length}")
+}
