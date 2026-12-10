@@ -1,0 +1,43 @@
+# app3d/walkerNetSystem/WalkerNetSystem: the host's seats, one a player (its replication peer and
+# slot), each an entity in `net.seats` found by the player's relay peer id
+open ecs/Entity
+open ecs/World
+open ecs/ComponentTable
+open collections/IntMap
+
+# The row of the seat of player `peerId` (for queryModAt / queryViewAt), -1 for none
+func seatIndexOf(net: view WalkerNet, peerId: view Int) ret Int {
+  if let entityId: view EntityId = viewGet(this: net.seatEntities, key: peerId) {
+    if let row: Int = componentIndexOf(this: net.seats, entityId: entityId) {
+      ret row
+    }
+  }
+  ret -1
+}
+
+# A seat for its player; its row
+func addSeat(net: mod WalkerNet, seat: own WalkerSeat) ret Int {
+  let peerId: Int = seat.peerId
+  let entityId: EntityId = allocEntity(this: net.seatAllocator)
+  set(this: net.seatEntities, k: peerId, value: entityId)
+  componentSet(this: net.seats, entityId: entityId, data: own seat)
+  ret seatIndexOf(net: net, peerId: peerId)
+}
+
+# The seat at row `index` goes (the last row moves into its place)
+func removeSeatAt(net: mod WalkerNet, index: view Int) {
+  if index < 0 or index >= componentCount(this: net.seats) {
+    ret
+  }
+  let entityId: EntityId = componentEntityAt(this: net.seats, i: index)
+  remove(this: net.seatEntities, k: componentView(this: net.seats, entityId: entityId).peerId)
+  componentRemove(this: net.seats, entityId: entityId)
+  freeEntity(this: net.seatAllocator, entityId: entityId)
+}
+
+# Every seat gone (a side that stops hosting, or takes over as the host)
+func clearSeats(net: mod WalkerNet) {
+  net.seats = ComponentTable.create(WalkerSeat)
+  net.seatEntities = createIntMap(EntityId, cap: 8)
+  net.seatAllocator = createEntityAllocator()
+}

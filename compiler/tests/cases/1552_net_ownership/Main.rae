@@ -47,8 +47,8 @@ func frame(peers: mod List(Peer), tick: view Int, records: mod List(Record)) {
           let state: List(Int) = ownedState(ownership: peer.ownership, netId: netId)
           var x: Int = state.copyAtFallback(index: 0, fallback: 0)
           var at: Int = 0
-          loop var i: Int = 0, i < peer.ownership.entities.length, ++i {
-            if let entity: view OwnedEntity = peer.ownership.entities.viewAt(index: i) {
+          loop var i: Int = 0, i < ownedCount(ownership: peer.ownership), ++i {
+            if let entity: view OwnedEntity = ownedAt(ownership: peer.ownership, index: i) {
               if entity.netId is netId {
                 at = entity.stateTick
               }

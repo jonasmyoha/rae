@@ -30,6 +30,10 @@
 # A state is the app's own numbers (List(Int); net/replication's ReplicaValues can make them).
 import Math
 open net/Wire
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Query
+open collections/IntMap
 
 enum OwnerMessageKind {
   request
@@ -87,7 +91,10 @@ type OwnerChange {
 type Ownership {
   self: Int
   host: Int
-  entities: List(OwnedEntity)
+  # Each replicated entity this peer knows the owner of, an entity of this table whose index is
+  # the order it was added (an owned entity stays), found by its net id through `netIdEntities`
+  entities: ComponentTable(OwnedEntity)
+  netIdEntities: IntMap(EntityId)
   outbox: List(OwnerMessage)
   # this frame: the states the host took (host only), and the owner changes
   taken: List(OwnerStateTaken)
@@ -100,7 +107,8 @@ func createOwnership(self: view Int, host: view Int) ret Ownership {
   ret Ownership {
     self: self
     host: host
-    entities: {}
+    entities: ComponentTable.create(OwnedEntity)
+    netIdEntities: createIntMap(EntityId, cap: 16)
     outbox: {}
     taken: {}
     changes: {}
@@ -111,20 +119,58 @@ func ownershipIsHost(ownership: view Ownership) ret Bool {
   ret ownership.self is ownership.host
 }
 
+# The row of the entity `netId` (-1: not known)
 func ownedIndex(ownership: view Ownership, netId: view Int) ret Int {
-  loop var i: Int = 0, i < ownership.entities.length, ++i {
-    if let entity: view OwnedEntity = ownership.entities.viewAt(index: i) {
-      if entity.netId is netId {
-        ret i
-      }
+  if let entityId: view EntityId = viewGet(this: ownership.netIdEntities, key: netId) {
+    if let row: Int = componentIndexOf(this: ownership.entities, entityId: entityId) {
+      ret row
     }
   }
   ret -1
 }
 
+# How many entities this peer knows the owner of
+func ownedCount(ownership: view Ownership) ret Int {
+  ret componentCount(this: ownership.entities)
+}
+
+# The entity at row `index`, lent, if there is one
+func ownedAt(ownership: view Ownership, index: view Int) ret opt view OwnedEntity {
+  if index >= 0 and index < componentCount(this: ownership.entities) {
+    ret queryViewAt(table: ownership.entities, denseIndex: index)
+  }
+  ret none
+}
+
+# The entity at row `index`, to change, if there is one
+func ownedModAt(ownership: mod Ownership, index: view Int) ret opt mod OwnedEntity {
+  if index >= 0 and index < componentCount(this: ownership.entities) {
+    ret queryModAt(table: ownership.entities, denseIndex: index)
+  }
+  ret none
+}
+
+# A copy of the entity at row `index`, if there is one
+func ownedCopyAt(ownership: view Ownership, index: view Int) ret opt OwnedEntity {
+  if let entity: view OwnedEntity = ownedAt(ownership: ownership, index: index) {
+    ret entity
+  }
+  ret none
+}
+
+# A newly known entity; its row
+func addOwned(ownership: mod Ownership, entity: own OwnedEntity) ret Int {
+  let netId: Int = entity.netId
+  let entityId: EntityId = { index: componentCount(this: ownership.entities), generation: 0 }
+  set(this: ownership.netIdEntities, k: netId, value: entityId)
+  componentSet(this: ownership.entities, entityId: entityId, data: own entity)
+  ret ownedIndex(ownership: ownership, netId: netId)
+}
+
 # The owner as this peer knows it (-1: not known)
 func ownerOf(ownership: view Ownership, netId: view Int) ret Int {
-  if let entity: view OwnedEntity = ownership.entities.viewAt(
+  if let entity: view OwnedEntity = ownedAt(
+    ownership: ownership
     index: ownedIndex(ownership: ownership, netId: netId)
   ) {
     ret entity.owner
@@ -134,7 +180,8 @@ func ownerOf(ownership: view Ownership, netId: view Int) ret Int {
 
 # Does this peer run the entity's simulation this frame: it owns it, or it is taking it over
 func ownershipSimulates(ownership: view Ownership, netId: view Int) ret Bool {
-  if let entity: view OwnedEntity = ownership.entities.viewAt(
+  if let entity: view OwnedEntity = ownedAt(
+    ownership: ownership
     index: ownedIndex(ownership: ownership, netId: netId)
   ) {
     ret entity.owner is ownership.self or entity.taking
@@ -144,7 +191,8 @@ func ownershipSimulates(ownership: view Ownership, netId: view Int) ret Bool {
 
 # The entity's newest state on this peer
 func ownedState(ownership: view Ownership, netId: view Int) ret List(Int) {
-  if let entity: view OwnedEntity = ownership.entities.viewAt(
+  if let entity: view OwnedEntity = ownedAt(
+    ownership: ownership
     index: ownedIndex(ownership: ownership, netId: netId)
   ) {
     ret entity.state
@@ -183,11 +231,12 @@ func ownershipAdd(
   if ownedIndex(ownership: ownership, netId: netId) >= 0 {
     ret
   }
-  ownership.entities.add(
-    value: OwnedEntity { netId: netId, owner: owner, state: state, stateTick: tick }
+  let row: Int = addOwned(
+    ownership: ownership
+    entity: OwnedEntity { netId: netId, owner: owner, state: state, stateTick: tick }
   )
   if ownershipIsHost(ownership: ownership) {
-    if let entity: OwnedEntity = ownership.entities.copyAt(index: ownership.entities.length - 1) {
+    if let entity: OwnedEntity = ownedCopyAt(ownership: ownership, index: row) {
       announceOwner(ownership: ownership, entity: entity)
     }
   }
@@ -200,7 +249,7 @@ func setOwner(
   owner: view Int
   epoch: view Int
 ) {
-  if let entity: mod OwnedEntity = ownership.entities.modAt(index: index) {
+  if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: index) {
     if entity.owner is not owner {
       ownership.changes.add(
         value: OwnerChange { netId: entity.netId, from: entity.owner, to: owner }
@@ -213,7 +262,7 @@ func setOwner(
     entity.taking = false
   }
   if ownershipIsHost(ownership: ownership) {
-    if let entity: OwnedEntity = ownership.entities.copyAt(index: index) {
+    if let entity: OwnedEntity = ownedCopyAt(ownership: ownership, index: index) {
       announceOwner(ownership: ownership, entity: entity)
     }
   }
@@ -221,7 +270,7 @@ func setOwner(
 
 # An offer of the entity at `index` (this peer owns it) to `to`, with its state now
 func offerEntity(ownership: mod Ownership, index: view Int, to: view Int) {
-  if let entity: OwnedEntity = ownership.entities.copyAt(index: index) {
+  if let entity: OwnedEntity = ownedCopyAt(ownership: ownership, index: index) {
     let offer: OwnerMessage = {
       kind: OwnerMessageKind.offer
       netId: entity.netId
@@ -248,7 +297,7 @@ func ownershipWant(ownership: mod Ownership, netId: view Int, owner: view Int) {
   let index: Int = ownedIndex(ownership: ownership, netId: netId)
   var current: Int = -1
   var pending: Int = -1
-  if let entity: view OwnedEntity = ownership.entities.viewAt(index: index) {
+  if let entity: view OwnedEntity = ownedAt(ownership: ownership, index: index) {
     current = entity.owner
     pending = entity.pending
   } else {
@@ -257,7 +306,7 @@ func ownershipWant(ownership: mod Ownership, netId: view Int, owner: view Int) {
   if current is owner or pending >= 0 {
     ret
   }
-  if let entity: mod OwnedEntity = ownership.entities.modAt(index: index) {
+  if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: index) {
     entity.pending = owner
   }
   if current is ownership.self {
@@ -288,7 +337,7 @@ func ownershipSetState(
 ) {
   let index: Int = ownedIndex(ownership: ownership, netId: netId)
   var owner: Int = -1
-  if let entity: mod OwnedEntity = ownership.entities.modAt(index: index) {
+  if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: index) {
     entity.state = state
     entity.stateTick = tick
     owner = entity.owner
@@ -339,10 +388,10 @@ func ownershipReceive(ownership: mod Ownership, message: view OwnerMessage) {
     if message.kind is not OwnerMessageKind.owner {
       ret
     }
-    ownership.entities.add(
-      value: OwnedEntity { netId: message.netId, owner: message.owner, epoch: 0 }
+    index = addOwned(
+      ownership: ownership
+      entity: OwnedEntity { netId: message.netId, owner: message.owner, epoch: 0 }
     )
-    index = ownership.entities.length - 1
   }
   if ownershipIsHost(ownership: ownership) {
     hostReceive(ownership: ownership, message: message, index: index)
@@ -355,7 +404,7 @@ func hostReceive(ownership: mod Ownership, message: view OwnerMessage, index: vi
   var owner: Int = -1
   var pending: Int = -1
   var epoch: Int = 0
-  if let entity: view OwnedEntity = ownership.entities.viewAt(index: index) {
+  if let entity: view OwnedEntity = ownedAt(ownership: ownership, index: index) {
     owner = entity.owner
     pending = entity.pending
     epoch = entity.epoch
@@ -365,12 +414,12 @@ func hostReceive(ownership: mod Ownership, message: view OwnerMessage, index: vi
     # owner's first can cross, and the newer tick wins
     var newer: Bool = false
     var previous: Int = -1
-    if let entity: view OwnedEntity = ownership.entities.viewAt(index: index) {
+    if let entity: view OwnedEntity = ownedAt(ownership: ownership, index: index) {
       newer = message.tick > entity.stateTick
       previous = entity.previousOwner
     }
     if (message.from is owner or message.from is previous) and newer {
-      if let entity: mod OwnedEntity = ownership.entities.modAt(index: index) {
+      if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: index) {
         entity.state = message.state
         entity.stateTick = message.tick
         # the new owner's first state ends the old one's say
@@ -407,7 +456,7 @@ func hostReceive(ownership: mod Ownership, message: view OwnerMessage, index: vi
     if pending is ownership.self {
       # the host takes it at once, from the newest state it has (the owner's last state can be
       # newer than its offer)
-      if let entity: mod OwnedEntity = ownership.entities.modAt(index: index) {
+      if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: index) {
         if message.tick > entity.stateTick {
           entity.state = message.state
           entity.stateTick = message.tick
@@ -441,14 +490,14 @@ func hostReceive(ownership: mod Ownership, message: view OwnerMessage, index: vi
 func playerReceive(ownership: mod Ownership, message: view OwnerMessage, index: view Int) {
   if message.kind is OwnerMessageKind.owner {
     var epoch: Int = 0
-    if let entity: view OwnedEntity = ownership.entities.viewAt(index: index) {
+    if let entity: view OwnedEntity = ownedAt(ownership: ownership, index: index) {
       epoch = entity.epoch
     }
     if message.epoch < epoch {
       ret
     }
     let mine: Bool = message.owner is ownership.self
-    if let entity: mod OwnedEntity = ownership.entities.modAt(index: index) {
+    if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: index) {
       if not mine and not entity.taking and entity.owner is not ownership.self {
         entity.state = message.state
         entity.stateTick = message.tick
@@ -467,7 +516,7 @@ func playerReceive(ownership: mod Ownership, message: view OwnerMessage, index: 
     }
   } else if message.kind is OwnerMessageKind.offer {
     # this peer takes the entity from the offered state: it simulates it from now, and says so
-    if let entity: mod OwnedEntity = ownership.entities.modAt(index: index) {
+    if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: index) {
       entity.state = message.state
       entity.stateTick = message.tick
       entity.taking = true
@@ -486,7 +535,7 @@ func playerReceive(ownership: mod Ownership, message: view OwnerMessage, index: 
   } else if message.kind is OwnerMessageKind.state {
     # the owner's state, to draw: not while this peer runs the entity itself
     if not ownershipSimulates(ownership: ownership, netId: message.netId) {
-      if let entity: mod OwnedEntity = ownership.entities.modAt(index: index) {
+      if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: index) {
         entity.state = message.state
         entity.stateTick = message.tick
       }
@@ -513,11 +562,11 @@ func ownershipPeerLeft(ownership: mod Ownership, peerId: view Int) {
   if not ownershipIsHost(ownership: ownership) {
     ret
   }
-  loop var i: Int = 0, i < ownership.entities.length, ++i {
+  loop var i: Int = 0, i < componentCount(this: ownership.entities), ++i {
     var owner: Int = -1
     var pending: Int = -1
     var epoch: Int = 0
-    if let entity: view OwnedEntity = ownership.entities.viewAt(index: i) {
+    if let entity: view OwnedEntity = ownedAt(ownership: ownership, index: i) {
       owner = entity.owner
       pending = entity.pending
       epoch = entity.epoch
@@ -530,7 +579,7 @@ func ownershipPeerLeft(ownership: mod Ownership, peerId: view Int) {
         epoch: epoch + 1
       )
     } else if pending is peerId {
-      if let entity: mod OwnedEntity = ownership.entities.modAt(index: i) {
+      if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: i) {
         entity.pending = -1
       }
     }
@@ -541,11 +590,11 @@ func ownershipPeerLeft(ownership: mod Ownership, peerId: view Int) {
 # own from the newest state it has; every peer is told every owner afresh
 func ownershipBecomeHost(ownership: mod Ownership, formerHost: view Int) {
   ownership.host = ownership.self
-  loop var i: Int = 0, i < ownership.entities.length, ++i {
+  loop var i: Int = 0, i < componentCount(this: ownership.entities), ++i {
     var owner: Int = -1
     var epoch: Int = 0
     var taking: Bool = false
-    if let entity: mod OwnedEntity = ownership.entities.modAt(index: i) {
+    if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: i) {
       owner = entity.owner
       epoch = entity.epoch
       taking = entity.taking
@@ -583,8 +632,8 @@ func ownershipRenamePeer(ownership: mod Ownership, from: view Int, to: view Int)
   if ownership.host is from {
     ownership.host = to
   }
-  loop var i: Int = 0, i < ownership.entities.length, ++i {
-    if let entity: mod OwnedEntity = ownership.entities.modAt(index: i) {
+  loop var i: Int = 0, i < componentCount(this: ownership.entities), ++i {
+    if let entity: mod OwnedEntity = ownedModAt(ownership: ownership, index: i) {
       if entity.owner is from {
         entity.owner = to
       }

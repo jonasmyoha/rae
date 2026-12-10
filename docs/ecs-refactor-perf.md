@@ -228,3 +228,29 @@ per-vertex ground, land and trample arrays stay packed lists inside each tile (i
   through deep snow with no error.
 - **Examples (136, 137, 143, 148):** not measured in windows in this task (the display setup
   changed after the baseline); their before-and-after is in the final comparison task.
+
+### [ecs: network peers, paths, session slots, remote walkers and seats as entities] (2026-12-10)
+
+Each per-thing list found by an id is now a table of components, an id finding its row in O(1):
+
+| list | now | found by |
+|---|---|---|
+| `RelayHost.peers` (HostPeer) | `ComponentTable(HostPeer)` | peer id through `peerEntities: IntMap(EntityId)` (`hostPeerIndex`) |
+| `RelayClient.paths` (DirectPath) | `ComponentTable(DirectPath)` | peer id through `pathEntities` (`pathIndexOfPeer`); by sender address still a walk of the few rows |
+| `SessionHost.slots` (PlayerSlot) | `ComponentTable(PlayerSlot)` | slot id through `slotEntities` (`sessionSlotIndex`); by token still a walk |
+| `RemoteWalkers.walkers` (RemoteWalker) | `ComponentTable(RemoteWalker)` keyed by the net world's entity | `componentIndexOf` (`walkerIndexOf`) |
+| `WalkerNet.seats` (WalkerSeat) | `ComponentTable(WalkerSeat)` | peer id through `seatEntities` (`seatIndexOf`, Seats.rae) |
+| `Ownership.entities` (OwnedEntity) | `ComponentTable(OwnedEntity)` (used by case 1552) | net id through `netIdEntities` (`ownedIndex`) |
+
+The functions keep returning a row, which callers pass to `queryModAt` / `queryViewAt` (valid until
+something is removed; a removed row takes the last one). Stay lists: Ownership's outbox, taken
+and changes, WalkerNet's gameMessages (events), the replication snapshots, peersLeft (the frame's
+leavers).
+
+- **Allocations:** none added a frame. Without a relay (how the walkers run here) the net systems
+  are idle: the tables stay empty.
+- **Checks:** net/ (72), walkerNetSystem (6), remoteWalkerSystem (2), app3d/ (138) and the relay,
+  session, replication and ownership cases pass; 136, 137, 143 and 148 build; 136 ran in a window
+  with no error.
+- **Examples (136, 137, 143, 148):** not measured in windows in this task (the display setup
+  changed after the baseline); their before-and-after is in the final comparison task.

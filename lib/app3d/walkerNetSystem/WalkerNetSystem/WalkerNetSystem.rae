@@ -17,6 +17,7 @@ open ecs/Entity
 open ecs/World
 open ecs/ComponentTable
 open ecs/Event
+open collections/IntMap
 open Vec3
 open Sys
 open String
@@ -103,7 +104,12 @@ type WalkerNet {
   relayHost: RelayHost
   replication: ReplicationHost
   session: SessionHost
-  seats: List(WalkerSeat)
+  # Each player with a seat an entity with its WalkerSeat in `seats`; `seatEntities` maps a peer id
+  # to its entity, made from `seatAllocator` (Seats.rae). A seat's row (seatIndexOf) is valid until
+  # a seat goes.
+  seats: ComponentTable(WalkerSeat)
+  seatEntities: IntMap(EntityId)
+  seatAllocator: EntityAllocator
   ownEntityId: EntityId
   checkEntityId: EntityId
   # Player side
@@ -195,7 +201,9 @@ func createWalkerNet(settings: view WalkerNetSettings) ret WalkerNet {
     )
     replication: createReplicationHost(config: config)
     session: createWalkerSession()
-    seats: {}
+    seats: ComponentTable.create(WalkerSeat)
+    seatEntities: createIntMap(EntityId, cap: 8)
+    seatAllocator: createEntityAllocator()
     ownEntityId: noEntity()
     checkEntityId: noEntity()
     relayPlayer: createRelayPlayer(
@@ -386,17 +394,6 @@ func walkerNetFrame(net: mod WalkerNet, localPose: view WalkerPose, nowMs: view 
   }
 }
 
-func seatIndexOf(net: view WalkerNet, peerId: view Int) ret Int {
-  loop var i: Int = 0, i < net.seats.length, ++i {
-    if let seat: view WalkerSeat = net.seats.viewAt(index: i) {
-      if seat.peerId is peerId {
-        ret i
-      }
-    }
-  }
-  ret -1
-}
-
 func slotEntityId(session: view SessionHost, slotId: view Int) ret EntityId {
   if let slot: view PlayerSlot = sessionSlotAt(
     host: session
@@ -410,7 +407,9 @@ func slotEntityId(session: view SessionHost, slotId: view Int) ret EntityId {
 # The players the relay said left, or whose connection ended: their slots
 # go at once (a player that comes back joins anew)
 func takeLeavers(net: mod WalkerNet, nowMs: view Int) {
-  loop let peerId: Int in net.relayHost.peersLeft {
+  # by index: removing a seat takes the whole `net`, which a loop over this list would borrow
+  loop var left: Int = 0, left < net.relayHost.peersLeft.length, ++left {
+    let peerId: Int = net.relayHost.peersLeft.copyAtFallback(index: left, fallback: -1)
     let index: Int = seatIndexOf(net: net, peerId: peerId)
     if index >= 0 {
       sessionConnectionLost(
@@ -419,7 +418,7 @@ func takeLeavers(net: mod WalkerNet, nowMs: view Int) {
         left: true
         nowMs: nowMs
       )
-      net.seats.remove(index: index)
+      removeSeatAt(net: net, index: index)
     }
   }
   net.relayHost.peersLeft.clear()
@@ -436,7 +435,7 @@ func walkerNetTakeOver(net: mod WalkerNet, localPose: view WalkerPose, nowMs: vi
   )
   net.replication = replicationHostTakeOver(config: net.config, replicated: net.world.replicated)
   net.session = createWalkerSession()
-  net.seats.clear()
+  clearSeats(net: net)
   net.ownEntityId = replicaEntityOf(player: net.replicationPlayer, netId: ownNetId)
   net.checkEntityId = noEntity()
   var leaving: List(EntityId) = {}
@@ -486,7 +485,7 @@ func hostLost(net: mod WalkerNet, localPose: view WalkerPose, nowMs: view Int) {
   net.relayPlayer.client = net.relayHost.client
   clearHostPeers(host: net.relayHost)
   net.relayHost.peersLeft.clear()
-  net.seats.clear()
+  clearSeats(net: net)
   net.ownEntityId = noEntity()
   net.checkEntityId = noEntity()
   net.lostHosting = true
@@ -517,7 +516,7 @@ func hostAnew(net: mod WalkerNet, localPose: view WalkerPose, nowMs: view Int) {
   net.relayHost.peersLeft.clear()
   net.replication = createReplicationHost(config: net.config)
   net.session = createWalkerSession()
-  net.seats.clear()
+  clearSeats(net: net)
   net.settings.mode = WalkerNetMode.host
   net.awaitingPlay = false
   sendRoleEvent(net: net, event: WalkerNetEvent.hostingNewSession)
@@ -547,18 +546,19 @@ func walkerNetHostFrame(net: mod WalkerNet, localPose: view WalkerPose, nowMs: v
     }
     var s: Int = seatIndexOf(net: net, peerId: peerId)
     if s < 0 {
-      net.seats.add(
-        value: WalkerSeat {
+      s = addSeat(
+        net: net
+        seat: WalkerSeat {
           peerId: peerId
           peer: createReplicaPeer(peerId: peerId, config: net.config)
           slotId: -1
         }
       )
-      s = net.seats.length - 1
     }
     if p >= 0 and p < componentCount(this: net.relayHost.peers) {
       let hostPeer: mod HostPeer = queryModAt(table: net.relayHost.peers, denseIndex: p)
-      if let seat: mod WalkerSeat = net.seats.modAt(index: s) {
+      if s >= 0 and s < componentCount(this: net.seats) {
+        let seat: mod WalkerSeat = queryModAt(table: net.seats, denseIndex: s)
         loop connectionReceive(connection: hostPeer.connection, message: net.message) is not MessageChannel.none {
           if takeGameMessage(message: net.message, peerId: peerId, into: net.gameMessages) {
             continue
@@ -677,7 +677,8 @@ func walkerNetHostFrame(net: mod WalkerNet, localPose: view WalkerPose, nowMs: v
       if p >= 0 and p < componentCount(this: net.relayHost.peers) {
         let hostPeer: mod HostPeer = queryModAt(table: net.relayHost.peers, denseIndex: p)
         let s: Int = seatIndexOf(net: net, peerId: hostPeer.peerId)
-        if let seat: mod WalkerSeat = net.seats.modAt(index: s) {
+        if s >= 0 and s < componentCount(this: net.seats) {
+          let seat: mod WalkerSeat = queryModAt(table: net.seats, denseIndex: s)
           if seat.slotId >= 0 {
             let bytes: Int = replicaSnapshotSystem(
               host: net.replication
