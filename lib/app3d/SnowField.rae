@@ -32,6 +32,9 @@ open WorldBiome
 open Gbuffer
 open gpu/GpuResources
 open app3d/GroundTouch
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Query
 
 const snowFieldSpacing: Float = 0.125
 
@@ -69,7 +72,10 @@ type SnowTile {
 }
 
 type SnowField {
-  tiles: List(SnowTile)
+  # Each tile of the window an entity whose index is its slot (snowTileEntityId): the window is a
+  # ring buffer, a tile (tileX, tileY) is in slot (tileY mod side) * side + (tileX mod side), found
+  # in O(1); a tile stays as long as the field
+  tiles: ComponentTable(SnowTile)
   groundZ: Float
   biome: BiomeConfig
   # the tile the window is centered on (none yet: far off)
@@ -92,7 +98,7 @@ func snowTileVertices() ret Int {
 # placed until then
 func createSnowField(groundZ: view Float, biome: view BiomeConfig) ret SnowField {
   let count: Int = snowTileVertices()
-  var tiles: List(SnowTile) = List.create(SnowTile, cap: snowFieldTiles * snowFieldTiles)
+  var tiles: ComponentTable(SnowTile) = ComponentTable.create(SnowTile)
   loop var i: Int = 0, i < snowFieldTiles * snowFieldTiles, ++i {
     var ground: List(Float) = List.create(Float, cap: count)
     var land: List(Float) = List.create(Float, cap: count)
@@ -102,14 +108,18 @@ func createSnowField(groundZ: view Float, biome: view BiomeConfig) ret SnowField
       land.add(value: 0.0)
       trample.add(value: 0.0)
     }
-    tiles.add(value: SnowTile {
-      meshId: 0
-      tileX: 1000000000
-      tileY: 1000000000
-      ground: own ground
-      land: own land
-      trample: own trample
-    })
+    componentSet(
+      this: tiles
+      entityId: snowTileEntityId(slot: i)
+      data: SnowTile {
+        meshId: 0
+        tileX: 1000000000
+        tileY: 1000000000
+        ground: own ground
+        land: own land
+        trample: own trample
+      }
+    )
   }
   var scratch: List(Float) = List.create(Float, cap: count * 8)
   loop var i: Int = 0, i < count * 8, ++i {
@@ -118,10 +128,15 @@ func createSnowField(groundZ: view Float, biome: view BiomeConfig) ret SnowField
   ret SnowField { tiles: own tiles, groundZ: groundZ, biome: biome, scratchVerts: own scratch }
 }
 
+# The entity of the window's tile in `slot`: the slot is its index
+func snowTileEntityId(slot: view Int) ret EntityId {
+  ret EntityId { index: slot, generation: 0 }
+}
+
 # Each tile's mesh, uploaded once (the first deep snow)
 func ensureSnowMeshes(field: mod SnowField, renderer: mod DeferredRenderer) {
   var missing: Bool = false
-  loop let tile: view SnowTile in field.tiles {
+  loop let tile: view SnowTile in query(table: field.tiles) {
     if tile.meshId < 1 {
       missing = true
     }
@@ -130,7 +145,7 @@ func ensureSnowMeshes(field: mod SnowField, renderer: mod DeferredRenderer) {
     ret
   }
   let plane: MeshData = makePlane(size: snowTileSize, segments: snowTileQuads)
-  loop let tile: mod SnowTile in field.tiles {
+  loop let tile: mod SnowTile in query(table: field.tiles) {
     if tile.meshId < 1 {
       let mesh: MeshHandle = RendererDeferred.uploadMesh(
         renderer: renderer
@@ -259,7 +274,8 @@ func placeSnowTile(
   }
   let side: Int = snowTileQuads + 1
   let per: Int = snowTileQuads / snowTerrainQuads
-  if let tile: mod SnowTile = field.tiles.modAt(index: slot) {
+  if true {
+    let tile: mod SnowTile = componentMod(this: field.tiles, entityId: snowTileEntityId(slot: slot))
     tile.tileX = tileX
     tile.tileY = tileY
     tile.dirty = true
@@ -343,7 +359,11 @@ func snowSurface(
 func buildSnowTile(field: mod SnowField, renderer: mod DeferredRenderer, slot: view Int) {
   let side: Int = snowTileQuads + 1
   var meshId: Int = 0
-  if let tile: view SnowTile = field.tiles.viewAt(index: slot) {
+  if true {
+    let tile: view SnowTile = componentView(
+      this: field.tiles
+      entityId: snowTileEntityId(slot: slot)
+    )
     meshId = tile.meshId
     let originX: Float = tile.tileX.toFloat() * snowTileSize
     let originY: Float = tile.tileY.toFloat() * snowTileSize
@@ -404,7 +424,8 @@ func buildSnowTile(field: mod SnowField, renderer: mod DeferredRenderer, slot: v
     verts: field.scratchVerts
     vertCount: side * side
   )
-  if let tile: mod SnowTile = field.tiles.modAt(index: slot) {
+  if true {
+    let tile: mod SnowTile = componentMod(this: field.tiles, entityId: snowTileEntityId(slot: slot))
     tile.dirty = false
     tile.builtDepth = field.depth
   }
@@ -431,7 +452,7 @@ func updateSnowField(
   # new snow fills the prints back (and melting snow lowers them with it)
   let fresh: Float = field.depth - before
   if fresh > 0.0 and before > 0.0 {
-    loop let tile: mod SnowTile in field.tiles {
+    loop let tile: mod SnowTile in query(table: field.tiles) {
       loop var i: Int = 0, i < tile.trample.length, ++i {
         let trample: Float = tile.trample.copyAtFallback(index: i, fallback: 0.0)
         if trample > 0.0 {
@@ -457,7 +478,11 @@ func updateSnowField(
           side: snowFieldTiles
         )
         var stale: Bool = false
-        if let tile: view SnowTile = field.tiles.viewAt(index: slot) {
+        if true {
+          let tile: view SnowTile = componentView(
+            this: field.tiles
+            entityId: snowTileEntityId(slot: slot)
+          )
           stale = tile.tileX is not wantX or tile.tileY is not wantY
         }
         if stale {
@@ -467,7 +492,11 @@ func updateSnowField(
             tileX: wantX
             tileY: wantY
           )
-        } else if let tile: mod SnowTile = field.tiles.modAt(index: slot) {
+        } else {
+          let tile: mod SnowTile = componentMod(
+            this: field.tiles
+            entityId: snowTileEntityId(slot: slot)
+          )
           # its edge drifts follow the window
           tile.dirty = true
         }
@@ -478,12 +507,16 @@ func updateSnowField(
     stampSnowPrint(field: field, touch: touch)
   }
   var built: Int = 0
-  loop var slot: Int = 0, slot < field.tiles.length, ++slot {
+  loop var slot: Int = 0, slot < componentCount(this: field.tiles), ++slot {
     if built >= snowRebuildsPerFrame {
       ret
     }
     var wanted: Bool = false
-    if let tile: view SnowTile = field.tiles.viewAt(index: slot) {
+    if true {
+      let tile: view SnowTile = componentView(
+        this: field.tiles
+        entityId: snowTileEntityId(slot: slot)
+      )
       wanted = tile.tileX is not 1000000000 and (tile.dirty or Math.abs(
         value: tile.builtDepth - field.depth
       ) >= 0.005)
@@ -516,7 +549,7 @@ func stampSnowPrint(field: mod SnowField, touch: view GroundTouch) {
   let reach: Float = halfLength * 1.6
   let side2: Int = snowTileQuads + 1
   field.stamped = field.stamped + 1
-  loop let tile: mod SnowTile in field.tiles {
+  loop let tile: mod SnowTile in query(table: field.tiles) {
     let originX: Float = tile.tileX.toFloat() * snowTileSize
     let originY: Float = tile.tileY.toFloat() * snowTileSize
     if centerX + reach < originX or centerX - reach > originX + snowTileSize or centerY + reach < originY or centerY - reach > originY + snowTileSize {
@@ -567,7 +600,7 @@ func drawSnowField(cache: mod GbufferCache, resources: mod GpuResources, field: 
   if field.active is false {
     ret
   }
-  loop let tile: view SnowTile in field.tiles {
+  loop let tile: view SnowTile in query(table: field.tiles) {
     if tile.tileX is 1000000000 or tile.builtDepth < 0.0 or tile.meshId < 1 {
       continue
     }

@@ -214,3 +214,17 @@ order). The body that owns the FFT cascades is a resource field naming its entit
   FFT ocean, 3 x 256 cascades), no error.
 - **Examples (136, 137, 140, 141, 143, 148):** not measured in windows in this task (the display
   setup changed after the baseline); their before-and-after is in the final comparison task.
+
+### [ecs: snow tiles as entities] (2026-12-10)
+
+`lib/app3d/SnowField` keeps each tile of its window as a `SnowTile` component in a table on the
+field, its entity index being its ring-buffer slot (`snowTileEntityId`), so a tile coordinate
+still finds its tile in O(1); the walks (meshes, new snow, prints, drawing) are query loops. The
+per-vertex ground, land and trample arrays stay packed lists inside each tile (instances).
+
+- **Allocations:** none added a frame; the frame reads and writes the tiles in place as before.
+- **Checks:** the app3d/SnowField, snow (9), Snow (5) and app3d/ (138) cases pass; 136, 137, 143
+  and 148 build; 143 in a winter window (RAE_WALKER_DAY=20, RAE_WALKER_WEATHER=snow) walked 14 s
+  through deep snow with no error.
+- **Examples (136, 137, 143, 148):** not measured in windows in this task (the display setup
+  changed after the baseline); their before-and-after is in the final comparison task.
