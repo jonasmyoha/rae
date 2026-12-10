@@ -333,3 +333,34 @@ key); `finished` stays a list (each result read once).
   the cache was put back. No case covers ArtworkFetch.
 - **Example (106):** not measured in windows in this task (the display setup changed after the
   baseline); its before-and-after is in the final comparison task.
+
+### [perf: the walkers' allocations in Cities] (2026-12-10)
+
+The per-frame caller was `app3d/SettingsDialog`'s `settingsApplyToWorld` (run each frame by
+`updateEditorSettings`): it wrote the settings panel's city line with `nearCityText`, which built
+the whole 381-city table (`lib/Cities.rae` `cities()`, two Strings a city) and searched it, every
+frame. `SettingsState` now keeps the line and the place it was worked out for (`cityText`,
+`cityTextLatitude`, `cityTextLongitude`); the table is searched again only when the latitude or
+longitude change (`settingsApplyToWorld` takes the state `mod` for it; every caller had it so).
+
+Measured after in visible windows (tools/perf-examples.sh, two runs each) and compared with the
+baseline captures (2026-12-09) by tools/perf-table.py --after:
+
+| example | allocations a frame | frame median ms | GPU busy ms |
+|---|---|---|---|
+| 136_walker_character | 1918 → 1130 (-41%) | 16.3 → 19.5 | 15.4 → 18.8 |
+| 137_walker_forward | 1819 → 1031 (-43%) | 16.6 → 20.2 | 16.2 → 19.9 |
+| 143_walker_forest | 1925 → 1146 (-40%) | 17.4 → 18.0 | 16.4 → 17.4 |
+| 148_walker_game | 1940 → 1153 (-41%) | 17.4 → 21.3 | 16.4 → 20.5 |
+| 134_metaballs_deferred | 1652 → 863 (-48%) | 8.2 → 10.7 | 7.3 → 8.9 |
+
+The allocations do not depend on the screen and are this change's number. The frame and GPU
+times do: the display setup changed after the baseline (another main screen, windows partly off
+it), and the GPU busy time rose as much as the frame time, which a CPU-only change cannot do, so
+those columns compare two setups and say nothing about this change. They are written as they are;
+the same-setup comparison is the final comparison task's (it takes the baseline again when the
+display is not the baseline's). The top allocation site now is `core_List_copyAtDefault`
+(13% in 136, 25% in 134), with `settingsApplyToWorld` still 9-13% (its other labels).
+
+- **Checks:** SettingsDialog (7), Cities (2) and app3d/ (138) cases pass; 134, 136 and 146 build,
+  and every program under checks/ and tools/.

@@ -127,6 +127,11 @@ const settingsHourMin: Float = 0.0
 const settingsHourMax: Float = 24.0
 
 type SettingsState {
+  # The place's nearest city as the panel shows it, and the place it was worked out for: the
+  # 381-city table (lib/Cities) is searched again only when the latitude or longitude change
+  cityText: String = ""
+  cityTextLatitude: Float = 1000.0
+  cityTextLongitude: Float = 1000.0
   # Play/pause. Shared because both examples had one and they had drifted to
   # different words for the same control — 110 said Resume, 113 said Play.
   playing: Bool
@@ -789,7 +794,7 @@ func applySettingsPanelOpen(world: mod UiWorld, open: view Bool) {
 # something changed; every write underneath is guarded against writing an
 # unchanged value.
 func settingsApplyToWorld(
-  settingsState: view SettingsState
+  settingsState: mod SettingsState
   world: mod UiWorld
   uiSystems: mod UiSystems
 ) {
@@ -835,12 +840,17 @@ func settingsApplyToWorld(
     nodeId: "SettingsLonLabel"
     value: "Longitude {formatLongitude(longitudeDeg: settingsState.longitude)}"
   )
-  # where on Earth that is: the nearest well-known city (lib/Cities)
-  setNodeText(
-    world: world
-    nodeId: "SettingsCityLabel"
-    value: nearCityText(latitude: settingsState.latitude, longitude: settingsState.longitude)
-  )
+  # where on Earth that is: the nearest well-known city (lib/Cities), searched for when the place
+  # changed (a search builds the whole table)
+  if settingsState.cityTextLatitude is not settingsState.latitude or settingsState.cityTextLongitude is not settingsState.longitude {
+    settingsState.cityText = nearCityText(
+      latitude: settingsState.latitude
+      longitude: settingsState.longitude
+    )
+    settingsState.cityTextLatitude = settingsState.latitude
+    settingsState.cityTextLongitude = settingsState.longitude
+  }
+  setNodeText(world: world, nodeId: "SettingsCityLabel", value: settingsState.cityText)
   setNodeText(
     world: world
     nodeId: "SettingsEclipseLabel"
