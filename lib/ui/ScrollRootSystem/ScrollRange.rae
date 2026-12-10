@@ -4,6 +4,7 @@ open ui/Ecs
 open ui/Components
 open ui/LayoutSystem
 open ui/ListWindow
+open ui/ListRowHeights
 open ecs/Entity
 open ecs/ComponentTable
 open ecs/Hierarchy
@@ -56,8 +57,8 @@ func axisPaddingSum(root: view ScrollRoot, insets: view Insets) ret Float {
 # `Fill` body whose grid overflows it measures the grid, not the body) plus
 # the root's end padding after the last child; the root's own length when it
 # has no children. A VIRTUAL `ListView` host keeps only a window of rows live,
-# so its content is the whole data list: rows × pitch (ui/ListViewSystem
-# places row i at i × pitch).
+# so its content is the whole data list: its rows' heights and gaps
+# (ui/ListRowHeights; rows x pitch when every row is `itemHeight` tall).
 func scrollContentExtent(
   world: view UiWorld
   uiSystems: view UiSystems
@@ -78,8 +79,12 @@ func scrollContentExtent(
     if listView.mode is ListViewMode.virtual {
       let count: Int = listRowCount(world: world, list: entityId)
       if count > 0 {
-        let pitch: Float = listView.itemHeight + listView.itemGap
-        extent = count.toFloat() * pitch - listView.itemGap + padEnd
+        extent = listRowsHeight(
+          world: world
+          uiSystems: uiSystems
+          list: entityId
+          count: count
+        ) + padEnd
         measured = true
       }
     }

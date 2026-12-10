@@ -105,6 +105,9 @@ type ListView {
   itemKeyField: String
   itemHeight: Float
   itemGap: Float
+  # Virtual mode: the row cell that gives a row its own height, in points (ui/ListRowHeights); a
+  # row without it, or with 0, is `itemHeight` tall. "": every row is `itemHeight` tall.
+  itemHeightField: String = ""
   # How many rows show at once; 0: as many as the list's height holds
   visibleItemCount: Int
   overscanRows: Int

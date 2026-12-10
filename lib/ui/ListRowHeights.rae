@@ -1,0 +1,211 @@
+# ui/ListRowHeights: where the rows of a virtual ListView are, when each row has its own height.
+#
+# A ListView with `itemHeightField` takes each row's height from that row cell (points; missing or
+# 0: `itemHeight`), and its rows follow each other with `itemGap` between them: row i's top is the
+# sum of the heights and gaps before it. listViewSystem keeps those sums in a ListRowTops on the
+# list (uiSystems.listRows.rowTops, syncListRowTops), so a row's top is one read and the row at a
+# scroll offset is a binary search. A reader whose sums are stale (the data changed since, this
+# frame) sums the heights itself, so it is never wrong. A list without the field, a flow list and
+# a windowed list (ui/ListWindow: it holds some of its rows only) place every row at i x pitch.
+open ecs/ComponentTable
+open ecs/Entity
+open ui/Components
+open ui/Ecs
+open ui/UiSystems
+import String
+
+# Does `list` place its rows by their own heights?
+func listHasRowHeights(world: view UiWorld, list: view EntityId) ret Bool {
+  if not componentHas(this: world.listViews, entityId: list) or not componentHas(
+    this: world.listViewDatas
+    entityId: list
+  ) or componentHas(this: world.listWindows, entityId: list) {
+    ret false
+  }
+  let listView: view ListView = componentView(this: world.listViews, entityId: list)
+  ret listView.mode is ListViewMode.virtual and listView.itemHeightField.length() > 0
+}
+
+# The height a row asks for: its `itemHeightField` cell, or the list's `itemHeight` when the cell is
+# missing, not a number above 0
+func listRowHeightOf(listView: view ListView, row: view ListViewRow) ret Float {
+  loop var i: Int = 0, i < row.keys.length, ++i {
+    if let key: view String = row.keys.viewAt(index: i) {
+      if key is listView.itemHeightField {
+        if let value: view String = row.values.viewAt(index: i) {
+          let height: Float = value.toFloat()
+          if height > 0.0 {
+            ret height
+          }
+        }
+        ret listView.itemHeight
+      }
+    }
+  }
+  ret listView.itemHeight
+}
+
+# Are the list's kept sums made from its data and ListView as they are now?
+func listRowTopsHold(world: view UiWorld, uiSystems: view UiSystems, list: view EntityId) ret Bool {
+  if not componentHas(this: uiSystems.listRows.rowTops, entityId: list) {
+    ret false
+  }
+  let kept: view ListRowTops = componentView(this: uiSystems.listRows.rowTops, entityId: list)
+  ret kept.dataStamp is componentModStamp(this: world.listViewDatas, entityId: list) and kept.listStamp is componentModStamp(
+    this: world.listViews
+    entityId: list
+  )
+}
+
+# Make the list's kept sums again when they are stale; a list without row heights keeps none
+func syncListRowTops(world: view UiWorld, uiSystems: mod UiSystems, list: view EntityId) {
+  if not listHasRowHeights(world: world, list: list) {
+    if componentHas(this: uiSystems.listRows.rowTops, entityId: list) {
+      componentRemove(this: uiSystems.listRows.rowTops, entityId: list)
+    }
+    ret
+  }
+  if listRowTopsHold(world: world, uiSystems: uiSystems, list: list) {
+    ret
+  }
+  let listView: view ListView = componentView(this: world.listViews, entityId: list)
+  let data: view ListViewData = componentView(this: world.listViewDatas, entityId: list)
+  var tops: List(Float) = List.create(Float, cap: data.rows.length + 1)
+  var top: Float = 0.0
+  tops.add(value: top)
+  loop let row: view ListViewRow in data.rows {
+    top = top + listRowHeightOf(listView: listView, row: row) + listView.itemGap
+    tops.add(value: top)
+  }
+  let kept: ListRowTops = {
+    tops: own tops
+    dataStamp: componentModStamp(this: world.listViewDatas, entityId: list)
+    listStamp: componentModStamp(this: world.listViews, entityId: list)
+  }
+  componentSet(this: uiSystems.listRows.rowTops, entityId: list, data: own kept)
+}
+
+# Row `index`'s top in the list's content (index = the row count: the content's height plus a gap)
+func listRowTop(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  list: view EntityId
+  index: view Int
+) ret Float {
+  let listView: view ListView = componentView(this: world.listViews, entityId: list)
+  if not listHasRowHeights(world: world, list: list) {
+    ret index.toFloat() * (listView.itemHeight + listView.itemGap)
+  }
+  if listRowTopsHold(world: world, uiSystems: uiSystems, list: list) {
+    let tops: view List(Float) = componentView(this: uiSystems.listRows.rowTops, entityId: list).tops
+    if index <= 0 {
+      ret 0.0
+    }
+    if index >= tops.length {
+      ret tops.copyAtFallback(index: tops.length - 1, fallback: 0.0)
+    }
+    ret tops.copyAtFallback(index: index, fallback: 0.0)
+  }
+  # stale sums: added up here
+  let data: view ListViewData = componentView(this: world.listViewDatas, entityId: list)
+  var top: Float = 0.0
+  loop var i: Int = 0, i < index and i < data.rows.length, ++i {
+    if let row: view ListViewRow = data.rows.viewAt(index: i) {
+      top = top + listRowHeightOf(listView: listView, row: row) + listView.itemGap
+    }
+  }
+  ret top
+}
+
+# Row `index`'s height
+func listRowHeight(world: view UiWorld, list: view EntityId, index: view Int) ret Float {
+  let listView: view ListView = componentView(this: world.listViews, entityId: list)
+  if not listHasRowHeights(world: world, list: list) {
+    ret listView.itemHeight
+  }
+  let data: view ListViewData = componentView(this: world.listViewDatas, entityId: list)
+  if let row: view ListViewRow = data.rows.viewAt(index: index) {
+    ret listRowHeightOf(listView: listView, row: row)
+  }
+  ret listView.itemHeight
+}
+
+# The height of the list's first `count` rows with the gaps between them (0 for none)
+func listRowsHeight(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  list: view EntityId
+  count: view Int
+) ret Float {
+  if count <= 0 {
+    ret 0.0
+  }
+  let gap: Float = componentView(this: world.listViews, entityId: list).itemGap
+  ret listRowTop(
+    world: world
+    uiSystems: uiSystems
+    list: list
+    index: count
+  ) - gap
+}
+
+# The row at `y` in the list's content, of `count` rows: the last one whose top is at or above it
+# (0 above the first, count - 1 below the last)
+func listRowAtY(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  list: view EntityId
+  y: view Float
+  count: view Int
+) ret Int {
+  if count <= 0 or y <= 0.0 {
+    ret 0
+  }
+  if not listHasRowHeights(world: world, list: list) {
+    let listView: view ListView = componentView(this: world.listViews, entityId: list)
+    let pitch: Float = listView.itemHeight + listView.itemGap
+    if pitch <= 0.0 {
+      ret 0
+    }
+    var row: Int = (y / pitch).toInt()
+    if row > count - 1 {
+      row = count - 1
+    }
+    ret row
+  }
+  if listRowTopsHold(world: world, uiSystems: uiSystems, list: list) {
+    let tops: view List(Float) = componentView(this: uiSystems.listRows.rowTops, entityId: list).tops
+    # the last top at or above y, among rows 0 .. count - 1
+    var low: Int = 0
+    var high: Int = count - 1
+    if high > tops.length - 2 {
+      high = tops.length - 2
+    }
+    if high < 0 {
+      ret 0
+    }
+    loop low < high {
+      let middle: Int = (low + high + 1) / 2
+      if tops.copyAtFallback(index: middle, fallback: 0.0) <= y {
+        low = middle
+      } else {
+        high = middle - 1
+      }
+    }
+    ret low
+  }
+  # stale sums: walked here
+  let listView: view ListView = componentView(this: world.listViews, entityId: list)
+  let data: view ListViewData = componentView(this: world.listViewDatas, entityId: list)
+  var top: Float = 0.0
+  loop var i: Int = 0, i < count and i < data.rows.length, ++i {
+    if let row: view ListViewRow = data.rows.viewAt(index: i) {
+      let next: Float = top + listRowHeightOf(listView: listView, row: row) + listView.itemGap
+      if next > y {
+        ret i
+      }
+      top = next
+    }
+  }
+  ret count - 1
+}

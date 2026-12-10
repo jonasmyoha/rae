@@ -4,6 +4,19 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.251, 2026-12-10: ListView rows of their own heights
+
+- A virtual `ListView` takes each row's height from a row cell named by `itemHeightField` (points;
+  missing or 0: `itemHeight`). Rows sit at the sum of the heights and gaps before them, each is laid
+  out at its own height, and the scroll range, `requestScrollToRow` and an end-anchored chat go by
+  the same sums; only the rows in view (and the overscan) are mounted, found by a binary search on
+  tops listViewSystem keeps (`ui/ListRowHeights`). docs/ui-scene-format.md section 66, case 1752,
+  checks/uiListRowHeights.
+- Also since 0.4.235: the ECS refactor of lib (per-thing lists made entities, allocation-free
+  multi-table query loops, docs/ecs-refactor-perf.md), the UI apps that paint every frame keep their
+  layer stack and paint plan (`StandardLayers`, `renderStandardLayersGpu2d`), and the hit tests walk
+  a kept root order.
+
 ## 0.4.235, 2026-12-07: fast sorting
 
 - `List.sort` / `List.sortDesc` are an introsort (median-of-three quicksort, insertion sort for small

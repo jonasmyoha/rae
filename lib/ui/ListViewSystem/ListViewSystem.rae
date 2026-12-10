@@ -52,6 +52,7 @@ open ui/RegistryGeneric
 open ui/UiSystems
 open ui/ListMotionSystem
 open ui/ListWindow
+open ui/ListRowHeights
 
 # The nodeId page a pooled row's sub-scene is mounted under, so several rows
 # of the same scene coexist in `world.nodeIds`.
@@ -263,6 +264,17 @@ func listViewApplyRow(
   }
 }
 
+# A recycled row of a list whose rows have their own heights takes the height of the row it shows
+func listViewSizeRow(world: mod UiWorld, rowRoot: view EntityId, height: view Float) {
+  if componentHas(this: world.rects, entityId: rowRoot) and componentView(
+    this: world.rects
+    entityId: rowRoot
+  ).size.y is not height {
+    let rect: mod Rect = componentMod(this: world.rects, entityId: rowRoot)
+    rect.size.y = height
+  }
+}
+
 # The topmost row a virtual list of `count` rows keeps live (ui/ListWindow listFirstRow)
 func listViewFirstRow(lv: view ListView, scrollY: view Float, count: view Int) ret Int {
   ret listFirstRow(lv: lv, scrollY: scrollY, count: count)
@@ -275,6 +287,8 @@ func listViewSyncEntity(
   entityId: view EntityId
   scenes: view SceneRegistry
 ) {
+  # the rows' tops, when they have their own heights (ui/ListRowHeights)
+  syncListRowTops(world: world, uiSystems: uiSystems, list: entityId)
   unsafe {
     # A real COPY: this pass destroys surplus rows and builds new ones, which
     # adds and removes rows across the world's tables and can move the ListView
@@ -430,13 +444,25 @@ func listViewSyncEntity(
       ret
     }
     let data: view ListViewData = componentView(this: world.listViewDatas, entityId: entityId)
-    let pitch: Float = lv.itemHeight + lv.itemGap
+    let rowHeights: Bool = listHasRowHeights(world: world, list: entityId)
     var s: Int = 0
     loop s < target and s < rows2.length {
       let dataIdx: Int = first + s
       let row: ListViewRow = rae_ext_rae_buf_get(buf: data.rows.data, index: dataIdx - dataFirst)
       let rowRoot: EntityId = rae_ext_rae_buf_get(buf: rows2.data, index: s)
-      let topY: Float = dataIdx.toFloat() * pitch
+      let topY: Float = listRowTop(
+        world: world
+        uiSystems: uiSystems
+        list: entityId
+        index: dataIdx
+      )
+      if rowHeights {
+        listViewSizeRow(
+          world: world
+          rowRoot: rowRoot
+          height: listRowHeight(world: world, list: entityId, index: dataIdx)
+        )
+      }
       listViewApplyRow(
         world: world
         uiSystems: uiSystems

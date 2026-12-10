@@ -1,0 +1,324 @@
+# A virtual ListView whose rows have their own heights (ListView.itemHeightField,
+# ui/ListRowHeights), headless: 1000 rows of 40, 90 and 150 points (the row cell "rowHeight"; every
+# seventh row has none and is `itemHeight` tall) with 4-point gaps, in a 300 x 400 list that is its
+# own scroll root.
+#   A. at the top: the scroll range is the sum of the heights; only the rows in view (and the
+#      overscan) are mounted; each mounted row's top is the sum of the heights and gaps before it,
+#      and its height is its own;
+#   B. ScrollToRow 500 at the start: the scroll is minus row 500's top; the rows around it mounted;
+#   C. ScrollToRow 999 at the end: the scroll is the floor, the last row's bottom at the list's end;
+#   D. a list anchored at its end (a chat): it opens at its end, and three rows added stay in view;
+#   E. a scene's ListView reads `itemHeightField`, and writes it back.
+import ui/Components
+open ui/ScrollToRow
+open ui/Ecs
+open ui/UiSystems
+open ui/ListViewSystem
+open ui/ListRowHeights
+open ui/ScrollRootSystem
+open ui/SceneInstance
+open ui/InputSystem
+open ui/Scene
+open ui/SceneLoader
+open ui/SceneEncode
+open ecs/Entity
+open ecs/ComponentTable
+
+const itemHeight: Float = 40.0
+
+const rowGap: Float = 4.0
+
+# Row i's height as its data says: none every seventh row (itemHeight), else 40, 90 or 150
+func heightOf(index: view Int) ret Float {
+  if index % 7 is 6 {
+    ret itemHeight
+  }
+  if index % 3 is 0 {
+    ret 40.0
+  }
+  if index % 3 is 1 {
+    ret 90.0
+  }
+  ret 150.0
+}
+
+func rowOf(index: view Int) ret ListViewRow {
+  var keys: List(String) = { "label" }
+  var values: List(String) = { "Row {index}" }
+  if index % 7 is not 6 {
+    keys.add(value: "rowHeight")
+    values.add(value: "{heightOf(index: index).toInt()}")
+  }
+  ret ListViewRow { keys: own keys, values: own values }
+}
+
+func makeData(count: view Int) ret ListViewData {
+  var rows: List(ListViewRow) = List.create(ListViewRow, cap: count)
+  loop var i: Int = 0, i < count, ++i {
+    rows.add(value: rowOf(index: i))
+  }
+  ret ListViewData { rows: own rows }
+}
+
+func chatScene() ret String {
+  ret "\{\"type\":\"Scene\",\"version\":2,\"root\":\"Chat\",\"nodes\":\{\"Chat\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":300,\"h\":400\},\"ListView\":\{\"itemSceneId\":\"\",\"itemHeight\":40,\"itemGap\":4,\"itemHeightField\":\"rowHeight\",\"visibleItemCount\":0,\"overscanRows\":2\}\}\}\}"
+}
+
+func makeListView() ret ListView {
+  ret ListView {
+    itemSceneId: ""
+    itemKeyField: ""
+    itemHeight: itemHeight
+    itemGap: rowGap
+    itemHeightField: "rowHeight"
+    visibleItemCount: 0
+    overscanRows: 2
+    bindings: List.create(ListViewBinding, cap: 0)
+    loadingSceneId: ""
+    emptySceneId: ""
+    errorSceneId: ""
+    mode: ListViewMode.virtual
+    rowKindField: ""
+    rowScenes: List.create(ListViewRowScene, cap: 0)
+    itemWidth: 0.0
+    fitToColumns: false
+  }
+}
+
+func makeList(
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  count: view Int
+  anchor: view ScrollAnchor
+) ret EntityId {
+  let listEntityId: EntityId = createEntity(world: world)
+  componentSet(this: world.listViews, entityId: listEntityId, data: makeListView())
+  componentSet(this: world.listViewDatas, entityId: listEntityId, data: makeData(count: count))
+  componentSet(
+    this: world.scrollRoots
+    entityId: listEntityId
+    data: ScrollRoot {
+      axis: ScrollAxis.y
+      floor: ScrollFloorMode.content
+      fixedFloor: 0.0
+      endInset: 0.0
+      anchor: anchor
+    }
+  )
+  componentSet(
+    this: uiSystems.layout.computedRects
+    entityId: listEntityId
+    data: ComputedRect { position: Vec2 { x: 0.0, y: 0.0 }, size: Vec2 { x: 300.0, y: 400.0 } }
+  )
+  ret listEntityId
+}
+
+# The sum of the heights and gaps before row `index`
+func expectedTop(index: view Int) ret Float {
+  var top: Float = 0.0
+  loop var i: Int = 0, i < index, ++i {
+    top = top + heightOf(index: i) + rowGap
+  }
+  ret top
+}
+
+func scrollOf(world: view UiWorld, listEntityId: view EntityId) ret Float {
+  if componentHas(this: world.scrollStates, entityId: listEntityId) {
+    ret componentView(this: world.scrollStates, entityId: listEntityId).y
+  }
+  ret 0.0
+}
+
+# The mounted rows: how many, the first and last data row, and whether each sits at its summed top
+# with its own height and is (partly) in the list's 400 points or the overscan
+func mounted(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  listEntityId: view EntityId
+) ret String {
+  var count: Int = 0
+  var first: Int = 999999
+  var last: Int = -1
+  var placed: Int = 0
+  var sized: Int = 0
+  if componentHas(this: world.childrens, entityId: listEntityId) {
+    loop let rowEntityId: view EntityId in componentView(
+      this: world.childrens
+      entityId: listEntityId
+    ).ids {
+      if componentHas(this: uiSystems.listRows.rowsBound, entityId: rowEntityId) {
+        let index: Int = componentView(this: uiSystems.listRows.rowsBound, entityId: rowEntityId).dataIndex
+        count = count + 1
+        if index < first {
+          first = index
+        }
+        if index > last {
+          last = index
+        }
+        if componentView(this: world.offsets, entityId: rowEntityId).delta.y is expectedTop(
+          index: index
+        ) {
+          placed = placed + 1
+        }
+        if componentView(this: world.rects, entityId: rowEntityId).size.y is heightOf(index: index) {
+          sized = sized + 1
+        }
+      }
+    }
+  }
+  ret "{count} rows mounted ({first} to {last}), {placed} at their summed tops, {sized} at their own heights"
+}
+
+# The data rows whose box meets the list's 400 points at scroll `scrollY`
+func inView(scrollY: view Float, count: view Int) ret String {
+  var first: Int = -1
+  var last: Int = -1
+  loop var i: Int = 0, i < count, ++i {
+    let top: Float = expectedTop(index: i) + scrollY
+    let bottom: Float = top + heightOf(index: i)
+    if bottom > 0.0 and top < 400.0 {
+      if first < 0 {
+        first = i
+      }
+      last = i
+    }
+  }
+  ret "{first} to {last}"
+}
+
+func main() {
+  let scenes: SceneRegistry = createSceneRegistry()
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  let total: Float = expectedTop(index: 1000) - rowGap
+  # ----- A. at the top -----
+  let list: EntityId = makeList(
+    world: world
+    uiSystems: uiSystems
+    count: 1000
+    anchor: ScrollAnchor.start
+  )
+  componentSet(
+    this: world.scrollStates
+    entityId: list
+    data: ScrollState { y: 0.0, velocity: 0.0 }
+  )
+  listViewSystem(world: world, uiSystems: uiSystems, scenes: scenes)
+  let range: ScrollRange = scrollRootRange(world: world, uiSystems: uiSystems, entityId: list)
+  log("content {total}, the scroll's floor {range.floor} (minus the content less 400)")
+  log(
+    "A. top: in view {inView(scrollY: 0.0, count: 1000)}; {mounted(
+      world: world
+      uiSystems: uiSystems
+      listEntityId: list
+    )}"
+  )
+  log("row tops kept: {listRowTopsHold(world: world, uiSystems: uiSystems, list: list)}, row 1 at {listRowTop(
+    world: world
+    uiSystems: uiSystems
+    list: list
+    index: 1
+  )}, row 999 at {listRowTop(
+    world: world
+    uiSystems: uiSystems
+    list: list
+    index: 999
+  )} (summed: {expectedTop(index: 999)})")
+  # ----- B. the middle -----
+  requestScrollToRow(
+    world: world
+    listEntity: list
+    index: 500
+    place: ScrollRowPlace.start
+  )
+  let middleMoved: Bool = scrollToRowSystem(world: world, uiSystems: uiSystems)
+  listViewSystem(world: world, uiSystems: uiSystems, scenes: scenes)
+  let middle: Float = scrollOf(world: world, listEntityId: list)
+  log(
+    "B. row 500 at the start: moved {middleMoved}, scroll {middle} (row 500's top {expectedTop(
+      index: 500
+    )}); in view {inView(scrollY: middle, count: 1000)}; {mounted(
+      world: world
+      uiSystems: uiSystems
+      listEntityId: list
+    )}"
+  )
+  # ----- C. the end -----
+  requestScrollToRow(
+    world: world
+    listEntity: list
+    index: 999
+    place: ScrollRowPlace.end
+  )
+  let endMoved: Bool = scrollToRowSystem(world: world, uiSystems: uiSystems)
+  listViewSystem(world: world, uiSystems: uiSystems, scenes: scenes)
+  let atEnd: Float = scrollOf(world: world, listEntityId: list)
+  log(
+    "C. row 999 at the end: moved {endMoved}, scroll {atEnd}, its bottom at {expectedTop(index: 999) + heightOf(
+      index: 999
+    ) + atEnd} of 400; in view {inView(scrollY: atEnd, count: 1000)}; {mounted(
+      world: world
+      uiSystems: uiSystems
+      listEntityId: list
+    )}"
+  )
+  # ----- D. a chat: anchored at its end -----
+  let chat: EntityId = makeList(
+    world: world
+    uiSystems: uiSystems
+    count: 1000
+    anchor: ScrollAnchor.end
+  )
+  let input: UiInput = createUiInput()
+  var memory: ScrollMemory = createScrollMemory()
+  # a frame: the new root seeded (pinned to its end), then stepped
+  scrollRootSystem(world: world, uiSystems: uiSystems, memory: memory)
+  let openedMoved: Bool = updateScrollRoots(
+    world: world
+    uiSystems: uiSystems
+    input: input
+    deltaTime: 0.016
+  )
+  listViewSystem(world: world, uiSystems: uiSystems, scenes: scenes)
+  let opened: Float = scrollOf(world: world, listEntityId: chat)
+  log(
+    "D. the chat opens at {opened} (its floor {400.0 - total}); in view {inView(
+      scrollY: opened
+      count: 1000
+    )}; {mounted(world: world, uiSystems: uiSystems, listEntityId: chat)}"
+  )
+  if true {
+    let data: mod ListViewData = componentMod(this: world.listViewDatas, entityId: chat)
+    loop var i: Int = 1000, i < 1003, ++i {
+      data.rows.add(value: rowOf(index: i))
+    }
+  }
+  let grownMoved: Bool = updateScrollRoots(
+    world: world
+    uiSystems: uiSystems
+    input: input
+    deltaTime: 0.016
+  )
+  listViewSystem(world: world, uiSystems: uiSystems, scenes: scenes)
+  let grown: Float = scrollOf(world: world, listEntityId: chat)
+  let grownTotal: Float = expectedTop(index: 1003) - rowGap
+  log(
+    "three rows added: the chat at {grown} (its floor {400.0 - grownTotal}); in view {inView(
+      scrollY: grown
+      count: 1003
+    )}; {mounted(world: world, uiSystems: uiSystems, listEntityId: chat)}; moved {openedMoved or grownMoved}"
+  )
+  # ----- E. from a scene -----
+  let sceneRootEntityId: EntityId = loadScene(
+    world: world
+    uiSystems: uiSystems
+    scene: parseScene(source: chatScene())
+  )
+  let authored: view ListView = componentView(this: world.listViews, entityId: sceneRootEntityId)
+  let encoded: String = encodeListView(listView: authored)
+  log(
+    "E. the scene's list: itemHeightField \"{authored.itemHeightField}\", written back with it: {encoded.contains(
+      sub: "\"itemHeightField\":\"rowHeight\""
+    )}"
+  )
+}

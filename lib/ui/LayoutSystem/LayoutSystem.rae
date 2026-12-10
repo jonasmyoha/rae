@@ -27,6 +27,7 @@
 open ecs/ComponentTable
 open ecs/hierarchySystem/HierarchySystem
 open ui/UiSystems
+open ui/ListRowHeights
 
 # The layout root measures against `world.layoutW` / `world.layoutH`
 # (the live layout extent, set by the app from the window size) — the
@@ -374,7 +375,12 @@ func measureNode(
           shown = lv.visibleItemCount
         }
         let pad: Insets = entityPadding(world: world, uiSystems: uiSystems, entityId: entityId)
-        measuredH = shown.toFloat() * (lv.itemHeight + lv.itemGap) - lv.itemGap + pad.t + pad.b
+        measuredH = listRowsHeight(
+          world: world
+          uiSystems: uiSystems
+          list: entityId
+          count: shown
+        ) + pad.t + pad.b
       }
     }
 

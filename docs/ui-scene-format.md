@@ -2203,3 +2203,31 @@ index with a fraction) each frame. A pair in `crossfadePairs` mixes with no warp
 shows its first frame. The mount loads the frames and masks as images and the flows as flows
 (16-bit PNGs). Case 1740, checks/gpu2dFlowFrames.
 
+
+## 66. ListView rows of their own heights: `itemHeightField`
+
+A virtual `ListView` can give each row its own height (a chat's messages: one that wraps, one with a
+link button, one of a few emoji drawn large). `itemHeightField` names the row cell that holds the
+height in points; a row without that cell, or with 0, is `itemHeight` tall:
+
+```json
+"ListView": { "itemSceneId": "ChatRow", "itemHeight": 44, "itemGap": 8, "itemHeightField": "rowHeight" }
+```
+
+- Row i's top is the sum of the heights and gaps before it; each mounted row is as tall as its own
+  height (its `Rect`), so its scene lays out at that size.
+- The scroll range is the sum of all the heights and gaps, and `requestScrollToRow` and an
+  end-anchored root (`"anchor": "end"`, a chat that holds its newest row) go by the same sums: rows
+  added to an end-anchored chat stay in view.
+- Only the rows in view are mounted, plus `overscanRows` rows on each side: the rows at the top and
+  the bottom of the view are found by a binary search on the kept tops. listViewSystem keeps the
+  tops (`ui/ListRowHeights`, one table on `uiSystems.listRows`) and makes them again only when the
+  list's data or its ListView changes, so a 1000-row chat costs no more a frame than a list of
+  equal rows; a function asked before they are made again adds the heights up itself.
+- A flow list, and a list given only some of its rows (`ListWindow`, section 50), ignore the field.
+  List motion (`animateMoves`) and `ListReorder` still place rows at `itemHeight + itemGap`; do not
+  use them on such a list.
+
+Case 1752 (1000 rows of 40, 90 and 150 points at the top, the middle and the end; an end-anchored
+chat that grows; the field read from a scene and written back), checks/uiListRowHeights (the rows
+laid out and painted at their own heights, `RAE_ROW_HEIGHTS_STAGE=top|middle|end` for a picture).

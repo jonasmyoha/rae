@@ -257,6 +257,17 @@ type ListRowSystem {
   rowsBound: ComponentTable(ListRowBound)
   listsSeen: ComponentTable(ListSyncSeen)
   placeholders: ComponentTable(ListPlaceholder)
+  # the row tops of each virtual list whose rows have their own heights (ui/ListRowHeights)
+  rowTops: ComponentTable(ListRowTops)
+}
+
+# A virtual list's row tops when its rows have their own heights (ListView.itemHeightField): `tops`
+# holds count + 1 values, row i's top at i and after the last row its content height plus one gap.
+# Made from the list's data and ListView at these stamps (componentModStamp); other stamps: stale.
+type ListRowTops {
+  tops: List(Float) = {}
+  dataStamp: Int = -1
+  listStamp: Int = -1
 }
 
 # listSelectionSystem's memory of a list: its rows' keys in order and which are selected, and what
@@ -424,6 +435,7 @@ func createUiSystems() ret UiSystems {
       rowsBound: ComponentTable.create(ListRowBound)
       listsSeen: ComponentTable.create(ListSyncSeen)
       placeholders: ComponentTable.create(ListPlaceholder)
+      rowTops: ComponentTable.create(ListRowTops)
     }
     listSelection: ListSelectionSystem {
       seen: ComponentTable.create(ListSelectionSeen)

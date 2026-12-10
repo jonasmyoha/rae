@@ -1,0 +1,31 @@
+{
+ "type": "Scene",
+ "version": 2,
+ "root": "Screen",
+ "nodes": {
+  "Screen": {
+   "Rect": { "x": 0, "y": 0, "w": 800, "h": 600 },
+   "Children": [ "Frame" ]
+  },
+  "Frame": {
+   "Rect": { "x": 100, "y": 60, "w": 600, "h": 480 },
+   "Overflow": { "mode": "Clip" },
+   "Children": [ "List" ]
+  },
+  "List": {
+   "Rect": { "x": 0, "y": 0, "w": 600, "h": 480 },
+   "ScrollRoot": { "axis": "y", "floor": "content" },
+   "ListView": {
+    "itemSceneId": "RowHeightsRow",
+    "itemHeight": 40,
+    "itemGap": 8,
+    "itemHeightField": "rowHeight",
+    "visibleItemCount": 0,
+    "overscanRows": 1,
+    "bindings": [
+     { "nodeId": "Label", "component": "Text", "field": "text", "itemField": "label" }
+    ]
+   }
+  }
+ }
+}

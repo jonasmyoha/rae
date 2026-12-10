@@ -1,0 +1,273 @@
+# A virtual ListView whose rows have their own heights (ListView.itemHeightField,
+# ui/ListRowHeights),
+# painted: 200 rows of 40, 90 and 150 points (every seventh without a height: `itemHeight`, 40) in a
+# 480-point list that scrolls. Through the real pipeline it looks at the top, then ScrollToRow 100
+# at the start, then the last row at the end, and at each stage checks every mounted row's laid-out
+# box: its height is its own and it starts one gap (8) below the row above it.
+# RAE_ROW_HEIGHTS_STAGE=top|middle|end stops at that stage, for a picture:
+#
+#   RAE_ROW_HEIGHTS_STAGE=middle RAE_HEADLESS_FRAMES=40 RAE_GPU2D_SCREENSHOT=/tmp/rows.bmp \
+#     compiler/bin/rae run checks/uiListRowHeights/Main.rae
+#
+# The sums are checked exactly in compiler/tests/cases/1752_list_row_heights. Exit 0 when every
+# stage's rows are placed so.
+import Gpu2d
+import Sys
+import ui/Scene
+open app3d/UiShell
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/Schedule
+open ui/Components
+open ui/Ecs
+open ui/Pipeline
+open ui/SceneFile
+open ui/SceneInstance
+open ui/SceneLoader
+open ui/ScrollToRow
+open ui/ScrollRootSystem
+open ui/UiSystems
+open ui/ListViewSystem
+open ui/RenderSystem
+open Gpu2dCanvas
+
+const designW: Int = 800
+
+const designH: Int = 600
+
+const rowCount: Int = 200
+
+# Row i's height as its data says (0: none, the list's itemHeight)
+func heightOf(index: view Int) ret Int {
+  if index % 7 is 6 {
+    ret 0
+  }
+  if index % 3 is 0 {
+    ret 40
+  }
+  if index % 3 is 1 {
+    ret 90
+  }
+  ret 150
+}
+
+func rowsData() ret ListViewData {
+  var rows: List(ListViewRow) = List.create(ListViewRow, cap: rowCount)
+  loop var i: Int = 0, i < rowCount, ++i {
+    var keys: List(String) = { "label" }
+    var values: List(String) = { "Row {i}" }
+    if heightOf(index: i) > 0 {
+      keys.add(value: "rowHeight")
+      values.add(value: "{heightOf(index: i)}")
+      values.set(index: 0, value: "Row {i}: {heightOf(index: i)} points")
+    }
+    rows.add(value: ListViewRow { keys: own keys, values: own values })
+  }
+  ret ListViewData { rows: own rows }
+}
+
+# Every mounted row's laid-out box, in data order: its height its own, its top one gap below the
+# row above it. The number of rows that are not.
+func misplacedRows(
+  world: view UiWorld
+  uiSystems: view UiSystems
+  listEntityId: view EntityId
+) ret Int {
+  var tops: List(Float) = {}
+  var heights: List(Float) = {}
+  var indices: List(Int) = {}
+  var wrong: Int = 0
+  if componentHas(this: world.childrens, entityId: listEntityId) {
+    loop let rowEntityId: view EntityId in componentView(
+      this: world.childrens
+      entityId: listEntityId
+    ).ids {
+      if componentHas(this: uiSystems.listRows.rowsBound, entityId: rowEntityId) and componentHas(
+        this: uiSystems.layout.computedRects
+        entityId: rowEntityId
+      ) {
+        let index: Int = componentView(this: uiSystems.listRows.rowsBound, entityId: rowEntityId).dataIndex
+        let box: view ComputedRect = componentView(
+          this: uiSystems.layout.computedRects
+          entityId: rowEntityId
+        )
+        var wanted: Float = heightOf(index: index).toFloat()
+        if wanted <= 0.0 {
+          wanted = 40.0
+        }
+        if box.size.y is not wanted {
+          wrong = wrong + 1
+        }
+        # in data order
+        var at: Int = indices.length
+        loop at > 0 and indices.copyAtFallback(index: at - 1, fallback: 0) > index {
+          at = at - 1
+        }
+        indices.insert(index: at, value: index)
+        tops.insert(index: at, value: box.position.y)
+        heights.insert(index: at, value: box.size.y)
+      }
+    }
+  }
+  loop var i: Int = 1, i < indices.length, ++i {
+    let above: Float = tops.copyAtFallback(index: i - 1, fallback: 0.0) + heights.copyAtFallback(
+      index: i - 1
+      fallback: 0.0
+    ) + 8.0
+    if indices.copyAtFallback(index: i, fallback: 0) is indices.copyAtFallback(
+      index: i - 1
+      fallback: 0
+    ) + 1 and tops.copyAtFallback(index: i, fallback: 0.0) is not above {
+      wrong = wrong + 1
+    }
+  }
+  if indices.length is 0 {
+    wrong = wrong + 1
+  }
+  ret wrong
+}
+
+# The lowest data row mounted (-1: none)
+func firstMountedRow(
+  uiSystems: view UiSystems
+  world: view UiWorld
+  listEntityId: view EntityId
+) ret Int {
+  var first: Int = -1
+  if componentHas(this: world.childrens, entityId: listEntityId) {
+    loop let rowEntityId: view EntityId in componentView(
+      this: world.childrens
+      entityId: listEntityId
+    ).ids {
+      if componentHas(this: uiSystems.listRows.rowsBound, entityId: rowEntityId) {
+        let index: Int = componentView(this: uiSystems.listRows.rowsBound, entityId: rowEntityId).dataIndex
+        if first < 0 or index < first {
+          first = index
+        }
+      }
+    }
+  }
+  ret first
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: designW, height: designH, title: "UI list row heights check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let gpuUi: Gpu2dUi = loadUiAssets(
+    dir: "examples/104_ui_hello/assets/"
+    textFontName: "Roboto-Regular"
+    iconFontName: "MaterialIconsRound-Regular"
+    themeFile: "Theme.raescene"
+  )
+  var world: UiWorld = create()
+  var uiSystems: UiSystems = createUiSystems()
+  seedWorldTheme(world: world, res: gpuUi)
+  Gpu2d.setDesignResolution(width: designW.toFloat(), height: designH.toFloat(), fit: 0)
+  world.layoutW = designW.toFloat()
+  world.layoutH = designH.toFloat()
+  var scenes: SceneRegistry = createSceneRegistry()
+  var rowScene: Scene = loadSceneFile(path: "checks/uiListRowHeights/row.raescene")
+  rowScene.sceneId = "RowHeightsRow"
+  registerScene(reg: scenes, key: "RowHeightsRow", scene: own rowScene)
+  let scene: Scene = loadSceneFile(path: "checks/uiListRowHeights/page.raescene")
+  if scene.ok is false {
+    log("UI LIST ROW HEIGHTS FAILED: {scene.errorMsg}")
+    Gpu2d.closeWindow()
+    ret 1
+  }
+  loadScene(world: world, uiSystems: uiSystems, scene: scene)
+  var listEntityId: EntityId = noEntity()
+  if let index: Int = world.nodeIds.get(k: "List") {
+    listEntityId = nodeEntityId(world: world, index: index)
+  }
+  componentSet(this: world.listViewDatas, entityId: listEntityId, data: rowsData())
+  var schedule: Schedule = createUiPipeline(world: world)
+  let stopAt: String = Sys.getEnv(name: "RAE_ROW_HEIGHTS_STAGE")
+  var wrong: Int = 0
+  var stage: Int = 0
+  var frames: Int = 0
+  loop not Gpu2d.pollClose() and frames < 400 {
+    listViewSystem(world: world, uiSystems: uiSystems, scenes: scenes)
+    runScheduledUiSystems(
+      schedule: schedule
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+    )
+    # a ScrollToRow is taken once the list is laid out (the program runs it, as the file browser
+    # does)
+    let unusedMoved: Bool = scrollToRowSystem(world: world, uiSystems: uiSystems)
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.03
+      g: 0.05
+      b: 0.08
+    )
+    renderSystemGpu2d(
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+      canvas: canvas
+    )
+    Gpu2d.endFrame(canvas: canvas)
+    frames = frames + 1
+    # each stage settles for 10 frames, then is checked and the next one asked for
+    if frames % 10 is 0 and stage < 3 {
+      let stages: List(String) = { "top", "middle", "end" }
+      let name: String = stages.copyAtFallback(index: stage, fallback: "")
+      let misplaced: Int = misplacedRows(
+        world: world
+        uiSystems: uiSystems
+        listEntityId: listEntityId
+      )
+      var scrollY: Float = 0.0
+      if componentHas(this: world.scrollStates, entityId: listEntityId) {
+        scrollY = componentView(this: world.scrollStates, entityId: listEntityId).y
+      }
+      let firstRow: Int = firstMountedRow(
+        uiSystems: uiSystems
+        world: world
+        listEntityId: listEntityId
+      )
+      log("{name}: scroll {scrollY}, first mounted row {firstRow}, {misplaced} rows misplaced")
+      wrong = wrong + misplaced
+      # the middle shows row 100 (with the overscan row above it); the end the last rows
+      if (stage is 1 and firstRow < 98) or (stage is 2 and firstRow < rowCount - 12) {
+        log("{name}: the list did not scroll there")
+        wrong = wrong + 1
+      }
+      if name is stopAt {
+        stage = 3
+      } else if stage is 0 {
+        requestScrollToRow(
+          world: world
+          listEntity: listEntityId
+          index: 100
+          place: ScrollRowPlace.start
+        )
+        stage = 1
+      } else if stage is 1 {
+        requestScrollToRow(
+          world: world
+          listEntity: listEntityId
+          index: rowCount - 1
+          place: ScrollRowPlace.end
+        )
+        stage = 2
+      } else {
+        stage = 3
+      }
+    }
+    if stage is 3 and stopAt.length() is 0 {
+      frames = 400
+    }
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if wrong > 0 {
+    log("UI LIST ROW HEIGHTS FAILED: {wrong} rows misplaced")
+    ret 1
+  }
+  log("UI LIST ROW HEIGHTS OK")
+  ret 0
+}
