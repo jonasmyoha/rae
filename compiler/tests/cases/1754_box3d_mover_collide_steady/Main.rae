@@ -1,0 +1,93 @@
+# A character mover's collide (box3d/ecs/CharacterMover collidePlanes: up to five a move, each
+# move of each character each step) makes nothing: the planes the world gives back are read into
+# lists the mover keeps. Before, each collide made two lists of 64 (2 allocations), up to 1000 a
+# step for
+# a hundred characters. The mover stands on flat ground, sunk a little into it, so each collide
+# finds the ground's plane.
+import Math
+import Sys
+import Vec3
+import Quat
+open ecs/Entity
+open ecs/World
+open ecs/ComponentTable
+open ecs/Transform
+open box3d/ecs/PhysicsTypes
+open box3d/ecs/Physics
+open box3d/ecs/PhysicsComponents
+open box3d/ecs/PhysicsSystems
+open box3d/ecs/CharacterMover
+open box3d/ecs/VenueMesh
+
+type Scene {
+  transforms: ComponentTable(Transform3D)
+  rigidBodies: ComponentTable(RigidBody)
+  characters: ComponentTable(CharacterBody)
+  physics: Physics
+}
+
+func addFlatGround(scene: mod Scene) ret Bool {
+  let count: Int = 21
+  var heights: List(Float) = List.create(Float, cap: count * count)
+  loop var i: Int = 0, i < count * count, ++i {
+    heights.add(value: 0.0)
+  }
+  if let shapeId: ShapeId = addVenueHeightField(
+    physics: scene.physics
+    heights: heights
+    countX: count
+    countZ: count
+    scale: Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    transform: Transform {
+      position: Vec3 { x: -10.0, y: 10.0, z: 0.0 }
+      rotation: Quat.fromAxisAngle(axis: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, angle: Math.pi * 0.5)
+    }
+    def: defaultShapeDef()
+  ) {
+    ret true
+  }
+  ret false
+}
+
+func main() {
+  var def: WorldDef = defaultPhysicsWorldDef()
+  def.workerCount = 1
+  var scene: Scene = {
+    transforms: createComponentTable(Transform3D)
+    rigidBodies: createComponentTable(RigidBody)
+    characters: createComponentTable(CharacterBody)
+    physics: createPhysics(def: def, fixedStep: 1.0 / 60.0)
+  }
+  log("ground: {addFlatGround(scene: scene)}")
+  var allocator: EntityAllocator = createEntityAllocator()
+  let entityId: EntityId = allocEntity(this: allocator)
+  componentSet(
+    this: scene.characters
+    entityId: entityId
+    data: createCharacterBody(
+      position: Vec3 { x: 0.0, y: 0.0, z: moverRestHeight(size: sampleMoverSize()) }
+    )
+  )
+  loop var i: Int = 0, i < 60, ++i {
+    physicsFixedStep(
+      physics: scene.physics
+      rigidBodies: scene.rigidBodies
+      characters: scene.characters
+      transforms: scene.transforms
+    )
+  }
+  let ignoreShapeIds: List(b3ShapeId) = {}
+  let mover: mod CharacterMover = componentMod(this: scene.characters, entityId: entityId).mover
+  # sunk into the ground a little, its lower sphere touching it
+  mover.transform.p.z = 0.75
+  collidePlanes(mover: mover, worldId: scene.physics.world, ignoreShapeIds: ignoreShapeIds)
+  var planes: Int = 0
+  let before: Int = Sys.allocationCount()
+  loop var i: Int = 0, i < 100, ++i {
+    collidePlanes(mover: mover, worldId: scene.physics.world, ignoreShapeIds: ignoreShapeIds)
+    planes = planes + mover.planes.length
+  }
+  let made: Int = Sys.allocationCount() - before
+  log("planes found in 100 collides {planes}, allocations {made}")
+  destroyPhysics(physics: scene.physics)
+}
