@@ -259,7 +259,7 @@ func canvasDrawFlowFrame(
   }
   var frameWidth: Float = 1.0
   var frameHeight: Float = 1.0
-  if let image: Gpu2dImage = canvas.images.copyAt(index: frame - 1) {
+  if let image: view Gpu2dImage = canvas.images.viewAt(index: frame - 1) {
     frameWidth = image.width.toFloat()
     frameHeight = image.height.toFloat()
   }
@@ -287,7 +287,7 @@ func flowView(
   fallback: view TextureViewId
 ) ret TextureViewId {
   if handle >= 1 {
-    if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
+    if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
       ret image.textureView
     }
   }
@@ -339,7 +339,7 @@ func flowDrawCommand(
     }
   }
   var frameView: TextureViewId = noTextureViewId()
-  if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
+  if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
     frameView = image.textureView
   }
   var entries: List(ResourceRef) = List.create(ResourceRef, cap: 8)

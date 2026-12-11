@@ -1,0 +1,119 @@
+# What a UI frame asks for each text and each image makes nothing: the font a text draws in
+# (ui/RenderSystem uiEntityTextFont, through its style's font name or its StyleOverride's) and an
+# image draw's share of its texture (Gpu2dCanvasImage addImageShare, which canvasFlush calls twice
+# for each image it draws), 100 times each, and the "..." menu's window presets
+# (app3d/ModeMenu updateWindowPresetMenu) on 100 frames with no tap. Before, a text with a font
+# named copied font names out of lists (2 Strings a lookup, 3 with a StyleOverride's font), an
+# image share copied the image with its kept pixel bytes (1 allocation), and each menu frame made
+# the 16 presets and their 16 action ids (49 allocations). The theme and fonts are 1698's: `label`
+# draws in the first font, `rank` in `cards`, `typo` names a font that is not there, and
+# Override's StyleOverride picks `cards`.
+import SdfText
+import Sys
+open ui/Components
+open ui/Ecs
+open ui/Scene
+open ui/SceneFile
+open ui/SceneImports
+open ui/SceneLoader
+open ui/ScenePolicy
+open ui/ThemeParse
+open ui/Theme
+open ui/UiSystems
+open ui/RenderSystem
+open ecs/Entity
+open gpu/GpuIds
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+open app3d/UiShell
+open app3d/UiFonts
+open app3d/UiModes
+open app3d/ModeMenu
+
+const directory: String = "tests/cases/1753_ui_text_font_image_share_steady/"
+
+func nodeOf(world: view UiWorld, nodeId: view String) ret EntityId {
+  if let index: Int = world.nodeIds.get(k: nodeId) {
+    ret nodeEntityId(world: world, index: index)
+  }
+  ret noEntity()
+}
+
+func main() {
+  let scene: Scene = loadSceneFile(path: "{directory}Fonts.raescene")
+  var assets: SceneAssets = createSceneAssets()
+  var diagnostics: List(SceneDiagnostic) = {}
+  collectSceneAssetsBlock(
+    assets: assets
+    scene: scene
+    directory: directory
+    sceneLabel: "fonts"
+    diagnostics: diagnostics
+  )
+  var resources: Gpu2dUi = {
+    textFont: SdfText.loadSdfFontJson(jsonPath: assets.textFontPath)
+    iconFont: SdfText.loadSdfFontJson(jsonPath: assets.textFontPath)
+    theme: parseTheme(scene: scene)
+    activeTheme: lightTheme()
+  }
+  loadNamedUiFonts(
+    resources: resources
+    assets: assets
+    diagnostics: diagnostics
+    sceneLabel: "fonts"
+  )
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  seedWorldTheme(world: world, res: resources)
+  let root: EntityId = loadScene(world: world, uiSystems: uiSystems, scene: scene)
+  loop let nodeId: String in List(String) { "Label", "Rank", "Typo", "Override" } {
+    let entityId: EntityId = nodeOf(world: world, nodeId: nodeId)
+    var second: Bool = false
+    let before: Int = Sys.allocationCount()
+    loop var i: Int = 0, i < 100, ++i {
+      let font: view SdfFont = uiEntityTextFont(world: world, entityId: entityId, res: resources)
+      second = font.jsonPath.endsWith(suffix: "MaterialIconsRound-Regular.mtsdf.json")
+    }
+    let made: Int = Sys.allocationCount() - before
+    log("{nodeId}: in the second font {second}, allocations in 100 font lookups {made}")
+  }
+  # An image made in memory (its bytes kept) and drawn from a texture twice its size
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  var pixels: List(UInt8) = List.create(UInt8, cap: 64 * 64 * 4)
+  loop var i: Int = 0, i < 64 * 64 * 4, ++i {
+    pixels.add(value: 255 as UInt8)
+  }
+  canvas.images.add(value: Gpu2dImage {
+    texture: noTextureId()
+    textureView: noTextureViewId()
+    width: 64
+    height: 48
+    textureWidth: 128
+    textureHeight: 64
+    kept: pixels
+  })
+  # warm up: the scratch list reaches its size
+  canvas.imageScratch.clear()
+  addImageShare(canvas: canvas, handle: 1)
+  addImageShare(canvas: canvas, handle: 0)
+  let imageBefore: Int = Sys.allocationCount()
+  loop var i: Int = 0, i < 100, ++i {
+    canvas.imageScratch.clear()
+    addImageShare(canvas: canvas, handle: 1)
+    addImageShare(canvas: canvas, handle: 0)
+  }
+  let imageMade: Int = Sys.allocationCount() - imageBefore
+  log("image share {canvas.imageScratch}, allocations in 100 draws {imageMade}")
+  # The "..." menu's window presets with nothing tapped: the first frame writes the items' texts
+  var menu: ModeMenuState = createModeMenuState()
+  let unusedFirst: Bool = updateWindowPresetMenu(world: world, menu: menu, pressedElsewhere: false)
+  let menuBefore: Int = Sys.allocationCount()
+  var changes: Int = 0
+  loop var i: Int = 0, i < 100, ++i {
+    if updateWindowPresetMenu(world: world, menu: menu, pressedElsewhere: false) {
+      changes = changes + 1
+    }
+  }
+  let menuMade: Int = Sys.allocationCount() - menuBefore
+  log("window presets: {changes} changes, allocations in 100 frames {menuMade}")
+}

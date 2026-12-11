@@ -259,7 +259,7 @@ func canvasDrawImageKeyNineSlice(
   }
   var imageWidth: Float = 0.0
   var imageHeight: Float = 0.0
-  if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
+  if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
     imageWidth = image.width.toFloat()
     imageHeight = image.height.toFloat()
   }
@@ -433,7 +433,7 @@ func canvasDrawImageKeyScaled(
   }
   var imageWidth: Float = 0.0
   var imageHeight: Float = 0.0
-  if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
+  if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
     imageWidth = image.width.toFloat()
     imageHeight = image.height.toFloat()
   }
@@ -574,7 +574,7 @@ func addImageShare(canvas: mod Gpu2dCanvas, handle: view Int) {
   var x: Float = 1.0
   var y: Float = 1.0
   if handle >= 1 {
-    if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
+    if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
       if image.textureWidth > 0 {
         x = image.width.toFloat() / image.textureWidth.toFloat()
       }
@@ -653,7 +653,7 @@ func imageDrawCommand(
   if cachedHandle is not bindKey or not bindGroupIsUsable(resources: resources, id: bind) {
     retireBindGroup(resources: resources, id: bind)
     bind = noBindGroupId()
-    if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
+    if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
       var entries: List(ResourceRef) = List.create(ResourceRef, cap: 4)
       entries.add(value: bufferRef(id: canvas.viewport))
       entries.add(value: bufferRef(id: uniform))
@@ -661,7 +661,7 @@ func imageDrawCommand(
       entries.add(value: samplerRef(id: canvas.imageSampler))
       var maskView: TextureViewId = image.textureView
       if mask >= 1 and mask <= canvas.images.length {
-        if let maskImage: Gpu2dImage = canvas.images.copyAt(index: mask - 1) {
+        if let maskImage: view Gpu2dImage = canvas.images.viewAt(index: mask - 1) {
           maskView = maskImage.textureView
         }
       }

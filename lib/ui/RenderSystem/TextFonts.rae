@@ -15,9 +15,11 @@ open ecs/ComponentTable
 func uiFontNamed(res: view Gpu2dUi, name: view String) ret view SdfFont {
   if name.length() > 0 and name is not "text" {
     loop var i: Int = 0, i < res.fontNames.length and i < res.fonts.length, ++i {
-      if res.fontNames.copyAtDefault(index: i) is name {
-        unsafe {
-          ret view rae_ext_rae_buf_get(buf: res.fonts.data, index: i)
+      if let fontName: view String = res.fontNames.viewAt(index: i) {
+        if fontName is name {
+          unsafe {
+            ret view rae_ext_rae_buf_get(buf: res.fonts.data, index: i)
+          }
         }
       }
     }
@@ -25,39 +27,26 @@ func uiFontNamed(res: view Gpu2dUi, name: view String) ret view SdfFont {
   ret res.textFont
 }
 
-# The font name a text of style `styleId` on `entityId` is drawn in: its StyleOverride's, else
-# its style's
-func uiTextFontName(
-  world: view UiWorld
-  entityId: view EntityId
-  styleId: view String
-  res: view Gpu2dUi
-) ret String {
-  if componentHas(this: world.styleOverrides, entityId: entityId) {
-    let override: view StyleOverride = componentView(this: world.styleOverrides, entityId: entityId)
-    if override.font.length() > 0 {
-      ret "{override.font}"
-    }
-  }
-  ret resolveTextFont(theme: res.theme, styleId: styleId)
-}
-
-# The font a text of style `styleId` on `entityId` draws and measures in
+# The font a text of style `styleId` on `entityId` draws and measures in: its StyleOverride's
+# font, else its style's (resolveTextFont's name, read in place: this runs for each text a frame)
 func uiTextFont(
   world: view UiWorld
   entityId: view EntityId
   styleId: view String
   res: view Gpu2dUi
 ) ret view SdfFont {
-  ret uiFontNamed(
-    res: res
-    name: uiTextFontName(
-      world: world
-      entityId: entityId
-      styleId: styleId
-      res: res
-    )
-  )
+  if componentHas(this: world.styleOverrides, entityId: entityId) {
+    let override: view StyleOverride = componentView(this: world.styleOverrides, entityId: entityId)
+    if override.font.length() > 0 {
+      ret uiFontNamed(res: res, name: override.font)
+    }
+  }
+  if let i: Int = themeTextStyleIndex(theme: res.theme, styleId: styleId) {
+    if let name: view String = res.theme.textFonts.viewAt(index: i) {
+      ret uiFontNamed(res: res, name: name)
+    }
+  }
+  ret res.textFont
 }
 
 # Whether `name` is a text font of `res` (empty and `text` are the first)

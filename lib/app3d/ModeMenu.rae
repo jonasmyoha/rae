@@ -442,17 +442,22 @@ func updateWindowPresetMenu(
   } else if modeMenuTapped(world: world, actionId: modeMenuToggleActionId) or pressedElsewhere {
     presetOpen = false
   }
-  let presets: List(WindowPreset) = windowPresets()
-  loop var i: Int = 0, i < presets.length, ++i {
-    if modeMenuTapped(world: world, actionId: windowPresetActionId(index: i)) {
-      let preset: WindowPreset = presets.copyAtDefault(index: i)
-      Gpu2d.setWindowSize(w: preset.width, h: preset.height)
-      presetOpen = false
+  # a preset chosen: only looked for on a frame with a tap (the presets and their action ids are
+  # made then, not every frame)
+  if uiActionCount(world: world) > 0 {
+    let presets: List(WindowPreset) = windowPresets()
+    loop var i: Int = 0, i < presets.length, ++i {
+      if modeMenuTapped(world: world, actionId: windowPresetActionId(index: i)) {
+        let preset: WindowPreset = presets.copyAtDefault(index: i)
+        Gpu2d.setWindowSize(w: preset.width, h: preset.height)
+        presetOpen = false
+      }
     }
   }
   if presetOpen is not menu.presetOpen or menu.presetOpenWritten is false {
     if menu.presetOpenWritten is false {
       # the items' texts, once, from the one list of presets
+      let presets: List(WindowPreset) = windowPresets()
       loop var i: Int = 0, i < presets.length, ++i {
         bindNodeText(
           world: world
