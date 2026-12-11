@@ -276,16 +276,17 @@ A frame with nothing new to make should allocate nothing (`Sys.allocationCount()
 of a step, or the perf HUD's allocations a frame; `Sys.allocationSitesBegin(every:)` /
 `allocationSitesEnd(path:)` write the call stacks of the ones that happen, and `rae run --debug`
 keeps the inlined functions in them). A still 2D frame, measured by checks/gpu2dStillFrame
-(shapes drawn through Gpu2d and a mounted HUD scene of rounded rects and texts, 600 frames, the
-first 30 not counted):
+(shapes drawn through Gpu2d and a mounted HUD scene of rounded rects and texts, painted once with
+the program's own `StandardLayers` and once in a second world with the one-call form, 570 presented
+frames after the first 30; a frame that presented nothing, the window covered, is not counted):
 
-| step | 0.4.253 | 0.4.254 | what it was |
+| step | 0.4.253 | 0.4.255 | what it was |
 |---|---|---|---|
 | `Gpu2d.beginFrame` | 5 | 0 | the frame's Recording made its three use lists (kept on the manager since: `beginRecordingKept`, given back at submit), and the render pass its two attachment lists (kept on the manager) |
 | shapes (`Gpu2d.drawRoundedRect`, `drawRect`) | 0 | 0 | |
 | the UI systems (`runScheduledUiSystems`) | 1 | 0 | `fitSystem` called `query2(...)`, which builds a match list (it walks the Aspect table now) |
 | the scene's paint, with a kept `StandardLayers` (`renderStandardLayersGpu2d`) | 0 | 0 | |
-| the scene's paint, one call (`renderSystemGpu2d`) | 41 | 41 | builds the standard layer stack and its paint plan on every call: an app that paints every frame keeps a `StandardLayers` |
+| the scene's paint, one call (`renderSystemGpu2d`) | 41 | 0 | built the standard layer stack and its paint plan on every call; they are kept on the world's `UiSystems` now (`uiSystems.standardLayers`, so the call takes `uiSystems` as `mod`) |
 | `Gpu2d.endFrame` | 4 | 0 | the dependency arena's compaction made three new lists (it swaps with three spare ones now), and the submit a one-element command list (kept) |
 
 ## Comparing features in one launch: `RAE_AB`

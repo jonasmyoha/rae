@@ -770,37 +770,19 @@ func paintChildrenG(
   }
 }
 
-# The standard layer stack with one world (key 0), that world's contribution and the paint plan,
-# kept by a program from frame to frame so painting allocates nothing (renderStandardLayersGpu2d).
-# One belongs to one world: make a new one when the program makes a new world.
-type StandardLayers {
-  stack: LayerStack
-  contributions: List(LayerContribution)
-  plan: LayerPaintPlan
-}
-
-func createStandardLayers() ret StandardLayers {
-  var stack: LayerStack = createStandardLayerStack()
-  layerStackAddWorld(stack: stack, worldKey: 0)
-  ret StandardLayers {
-    stack: own stack
-    contributions: { createLayerContribution(worldKey: 0) }
-    plan: createLayerPaintPlan()
-  }
-}
-
 # Render `world` on the gpu2d backend. Call between Gpu2d.beginFrame/endFrame. The one-call
-# form for a program with one world and only scene nodes: it builds the standard stack and its
-# paint plan for this call, and paints by it (a LayerTag names one of the standard layers)
-# (docs/ui-layers-design.md §4.4). A program that paints every frame keeps a StandardLayers and
-# calls renderStandardLayersGpu2d, which allocates nothing.
+# form for a program with one world and only scene nodes: it paints by the standard stack and its
+# paint plan (a LayerTag names one of the standard layers; docs/ui-layers-design.md §4.4), kept on
+# the world's UiSystems (uiSystems.standardLayers), so a frame allocates nothing. A program with
+# its own stack walks its own plan with renderLayerPlanGpu2d.
 func renderSystemGpu2d(
   world: view UiWorld
-  uiSystems: view UiSystems
+  uiSystems: mod UiSystems
   res: view Gpu2dUi
   canvas: mod Gpu2dCanvas
 ) {
-  var layers: StandardLayers = createStandardLayers()
+  # taken out for the paint, which reads the rest of uiSystems, and put back (a move: no copy)
+  var layers: StandardLayers = own uiSystems.standardLayers
   renderStandardLayersGpu2d(
     layers: layers
     world: world
@@ -808,6 +790,7 @@ func renderSystemGpu2d(
     res: res
     canvas: canvas
   )
+  uiSystems.standardLayers = own layers
 }
 
 # renderSystemGpu2d with the program's kept stack, contribution and plan: the contribution is

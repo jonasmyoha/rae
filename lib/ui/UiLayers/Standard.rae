@@ -1,0 +1,28 @@
+# ui/UiLayers: the standard stack kept for one world (the paint of ui/RenderSystem renderSystemGpu2d
+# and renderStandardLayersGpu2d).
+import ui/Components
+open ecs/Entity
+open ecs/ComponentTable
+open ui/Ecs
+open ui/Layer
+open ui/UiSystems
+open ui/ZOrder
+
+# The standard layer stack with one world (key 0), that world's contribution and the paint plan,
+# kept by a program from frame to frame so painting allocates nothing (renderStandardLayersGpu2d).
+# One belongs to one world: make a new one when the program makes a new world.
+type StandardLayers {
+  stack: LayerStack
+  contributions: List(LayerContribution)
+  plan: LayerPaintPlan
+}
+
+func createStandardLayers() ret StandardLayers {
+  var stack: LayerStack = createStandardLayerStack()
+  layerStackAddWorld(stack: stack, worldKey: 0)
+  ret StandardLayers {
+    stack: own stack
+    contributions: { createLayerContribution(worldKey: 0) }
+    plan: createLayerPaintPlan()
+  }
+}

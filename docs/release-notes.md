@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.255, 2026-12-11: the one-call UI paint allocates nothing
+
+- `renderSystemGpu2d` keeps the standard layer stack, the world's contribution and the paint plan
+  on the world's `UiSystems` (`uiSystems.standardLayers`) instead of building them on every call:
+  41 allocations a still frame before, 0 now. It (and `pageTransitionDraw`) takes `uiSystems` as
+  `mod` now: a caller that held it as `view` passes it as `mod`. `StandardLayers` and
+  `createStandardLayers` moved from ui/RenderSystem to ui/UiLayers (a program that makes one opens
+  ui/UiLayers). checks/gpu2dStillFrame paints both forms.
+
 ## 0.4.254, 2026-12-11: a still 2D frame allocates nothing
 
 - `Gpu2d.beginFrame` and `endFrame` allocate nothing a frame: the frame's Recording takes the use

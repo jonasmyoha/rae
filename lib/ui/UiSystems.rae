@@ -21,6 +21,7 @@ open ui/AnimationSystem
 open ui/ListMotionSystem
 open ecs/ComponentTable
 open ui/HitIndex
+open ui/UiLayers
 
 # layoutSystem's output: measured sizes, the font measure of Hug text leaves,
 # the computed rects, and the per-subtree layout scale.
@@ -390,6 +391,9 @@ type UiSystems {
   thumbnails: ThumbnailNodes
   # where the clickable nodes are (ui/HitIndex, kept by ui/InputSystem/HitIndexQuery)
   hitIndex: HitIndex
+  # The standard layer stack, this world's contribution and the paint plan, kept for the one-call
+  # paint (ui/RenderSystem renderSystemGpu2d) so a frame allocates nothing
+  standardLayers: StandardLayers
 }
 
 func createUiSystems() ret UiSystems {
@@ -446,6 +450,7 @@ func createUiSystems() ret UiSystems {
     scrollBars: ScrollBarSystem { states: ComponentTable.create(ScrollBarState) }
     thumbnails: ThumbnailNodes { nodes: ComponentTable.create(ThumbnailNode) }
     hitIndex: emptyHitIndex()
+    standardLayers: createStandardLayers()
     textField: TextFieldSystem {
       caretLineEntityId: noEntity()
       caretVisible: false

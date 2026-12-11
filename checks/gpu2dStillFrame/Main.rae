@@ -1,9 +1,14 @@
 # A still 2D frame allocates nothing (docs/profiling.md "Allocations a frame"): a window draws
 # vector shapes straight through Gpu2d (as example 101 does) and a mounted HUD scene (a bar of
-# rounded rects and texts, ui/RenderSystem with a kept StandardLayers) for 600 frames, nothing on it
-# changing. Sys.allocationCount is read around each step of every frame: beginFrame, the shapes,
-# the UI systems, the scene's paint and endFrame. After the first 30 frames (fonts, pipelines and
-# pools made on first use) every step must allocate 0. With RAE_STILL_FRAME_SITES=<path> the
+# rounded rects and texts) for 570 presented frames, nothing on it changing: once painted with the
+# program's
+# own StandardLayers (renderStandardLayersGpu2d), and the same scene in a second world with the
+# one-call renderSystemGpu2d (the stack kept on that world's UiSystems). Sys.allocationCount is read
+# around each step of every frame: beginFrame, the shapes, the UI systems, the two paints and
+# endFrame. After the first 30 frames (fonts, pipelines and
+# pools made on first use) every step of a presented frame must allocate 0 (a frame that presented
+# nothing, the window covered, is counted apart: its surface logs why now and then). With
+# RAE_STILL_FRAME_SITES=<path> the
 # allocation stacks of the frames after the first 30 are written there (Sys.allocationSitesEnd).
 # Exit code 0 = passed.
 import Gpu2d
@@ -20,9 +25,14 @@ open ui/SceneInstance
 open ui/SceneLoader
 open ui/UiSystems
 open ui/RenderSystem
+open ui/UiLayers
 open Gpu2dCanvas
 
-const frames: Int = 600
+# presented frames counted (after warmFrames), and the most frames run to get them (a covered
+# window presents nothing, and those frames are not counted)
+const frames: Int = 570
+
+const frameLimit: Int = 3000
 
 const warmFrames: Int = 30
 
@@ -80,10 +90,19 @@ func main() ret Int {
   }
   loadScene(world: world, uiSystems: uiSystems, scene: scene)
   var schedule: Schedule = createUiPipeline(world: world)
+  # the second world, painted with the one-call form
+  var oneCallWorld: UiWorld = create()
+  var oneCallSystems: UiSystems = createUiSystems()
+  seedWorldTheme(world: oneCallWorld, res: gpuUi)
+  oneCallWorld.layoutW = Gpu2d.designWidth()
+  oneCallWorld.layoutH = Gpu2d.designHeight()
+  loadScene(world: oneCallWorld, uiSystems: oneCallSystems, scene: scene)
+  var oneCallSchedule: Schedule = createUiPipeline(world: oneCallWorld)
   var layers: StandardLayers = createStandardLayers()
   let sitesPath: String = Sys.getEnv(name: "RAE_STILL_FRAME_SITES")
-  # each step's allocations in the counted frames: begin, shapes, systems, paint, end
+  # each step's allocations in the counted frames: begin, shapes, systems, paint, end, one-call
   var totals: List(Int) = {
+    0
     0
     0
     0
@@ -91,8 +110,11 @@ func main() ret Int {
     0
   }
   var worstFrame: Int = 0
+  # the frames counted (presented, after the first warmFrames) and those that presented nothing
+  var counted: Int = 0
+  var notPresented: Int = 0
   var frame: Int = 0
-  loop frame < frames and not Gpu2d.pollClose() {
+  loop counted < frames and frame < frameLimit and not Gpu2d.pollClose() {
     if frame is warmFrames and sitesPath.length() > 0 {
       let unusedSites: Bool = Sys.allocationSitesBegin(every: 1)
     }
@@ -112,6 +134,12 @@ func main() ret Int {
       uiSystems: uiSystems
       res: gpuUi
     )
+    runScheduledUiSystems(
+      schedule: oneCallSchedule
+      world: oneCallWorld
+      uiSystems: oneCallSystems
+      res: gpuUi
+    )
     let afterSystems: Int = Sys.allocationCount()
     renderStandardLayersGpu2d(
       layers: layers
@@ -121,14 +149,27 @@ func main() ret Int {
       canvas: canvas
     )
     let afterPaint: Int = Sys.allocationCount()
+    renderSystemGpu2d(
+      world: oneCallWorld
+      uiSystems: oneCallSystems
+      res: gpuUi
+      canvas: canvas
+    )
+    let afterOneCall: Int = Sys.allocationCount()
     Gpu2d.endFrame(canvas: canvas)
     let afterEnd: Int = Sys.allocationCount()
-    if frame >= warmFrames {
+    # a frame that presented nothing (the window covered or hidden) is not a still frame drawn: its
+    # surface logs why, now and then (gpu/SurfaceRecovery), so it is counted apart
+    if frame >= warmFrames and not Gpu2d.lastPresentOk() {
+      notPresented = notPresented + 1
+    } else if frame >= warmFrames {
+      counted = counted + 1
       totals.set(index: 0, value: totals.copyAtDefault(index: 0) + afterBegin - start)
       totals.set(index: 1, value: totals.copyAtDefault(index: 1) + afterShapes - afterBegin)
       totals.set(index: 2, value: totals.copyAtDefault(index: 2) + afterSystems - afterShapes)
       totals.set(index: 3, value: totals.copyAtDefault(index: 3) + afterPaint - afterSystems)
-      totals.set(index: 4, value: totals.copyAtDefault(index: 4) + afterEnd - afterPaint)
+      totals.set(index: 4, value: totals.copyAtDefault(index: 4) + afterEnd - afterOneCall)
+      totals.set(index: 5, value: totals.copyAtDefault(index: 5) + afterOneCall - afterPaint)
       if afterEnd - start > worstFrame {
         worstFrame = afterEnd - start
       }
@@ -140,15 +181,14 @@ func main() ret Int {
   }
   canvasShutdown(canvas: canvas)
   Gpu2d.closeWindow()
-  let counted: Int = frame - warmFrames
   log(
-    "frames {frame}, counted {counted}; allocations in them: beginFrame {totals.copyAtDefault(
+    "frames {frame}, counted {counted} ({notPresented} presented nothing and are not counted); allocations in them: beginFrame {totals.copyAtDefault(
       index: 0
     )}, shapes {totals.copyAtDefault(index: 1)}, UI systems {totals.copyAtDefault(index: 2)}, scene paint {totals.copyAtDefault(
       index: 3
-    )}, endFrame {totals.copyAtDefault(index: 4)}; the most in one frame {worstFrame}"
+    )}, one-call paint {totals.copyAtDefault(index: 5)}, endFrame {totals.copyAtDefault(index: 4)}; the most in one frame {worstFrame}"
   )
-  if counted <= 0 or worstFrame > 0 {
+  if counted < 60 or worstFrame > 0 {
     log("STILL FRAME FAILED: a still frame allocated")
     ret 1
   }

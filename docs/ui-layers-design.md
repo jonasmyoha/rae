@@ -206,7 +206,8 @@ loop let step: view PaintStep in plan {
 }
 ```
 
-`renderSystemGpu2d` stays as the one-call form for a program with one world and only scene nodes.
+`renderSystemGpu2d` stays as the one-call form for a program with one world and only scene nodes. Since 0.4.255 it keeps its stack, contribution and plan on the world's `UiSystems`
+(`uiSystems.standardLayers`), so a frame painted through it allocates nothing.
 
 ## 5. A program's drawing in its right place
 
