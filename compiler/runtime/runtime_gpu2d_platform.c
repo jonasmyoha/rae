@@ -1499,14 +1499,48 @@ float rae_ext_Gpu2d_renderScaleCap(void){ return g_g2d_render_scale_cap; }
 
 /* The frame rate (Gpu2d.setMaxFrameRate, docs/gpu2d-quality.md): the app's cap, 0 for the
  * screen's fastest. On iOS the display link's rate is set at once (and kept when the link is made
- * again around a configure); without the link, and elsewhere, the frame pacer holds the cap
+ * again around a configure); on Android the activity asks for the display mode of that rate
+ * (RaeActivity.preferFrameRate: the window's preferredDisplayModeId and the surface's frame rate);
+ * without the link, and elsewhere, the frame pacer holds a cap below the screen's rate
  * (rae_ext_Gpu2d_frameRateCap). */
 static int64_t g_g2d_max_frame_rate = 0;
+
+#ifdef __ANDROID__
+/* RaeActivity's static `name` with `signature`, called with one int (a void method) or none (an
+ * int one); -1 when there is no activity or method (an app without RaeActivity) */
+static int rae_g2d_activity_int_call(const char* name, const char* signature, int argument, int hasArgument){
+    JNIEnv* env = (JNIEnv*)SDL_GetAndroidJNIEnv();
+    jobject activity = (jobject)SDL_GetAndroidActivity();
+    int result = -1;
+    if (!env || !activity) return -1;
+    jclass activityClass = (*env)->GetObjectClass(env, activity);
+    jmethodID method = (*env)->GetStaticMethodID(env, activityClass, name, signature);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); method = NULL; }
+    if (method) {
+        if (hasArgument) {
+            (*env)->CallStaticVoidMethod(env, activityClass, method, (jint)argument);
+            result = 0;
+        } else {
+            result = (int)(*env)->CallStaticIntMethod(env, activityClass, method);
+        }
+        if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); result = -1; }
+    }
+    (*env)->DeleteLocalRef(env, activityClass);
+    (*env)->DeleteLocalRef(env, activity);
+    return result;
+}
+
+/* The fastest mode's rate, asked once (RaeActivity.fastestRefreshRate; 0: not asked yet) */
+static int64_t g_g2d_android_fastest_rate = 0;
+#endif
 
 void rae_ext_Gpu2d_setMaxFrameRate(int64_t fps){
     g_g2d_max_frame_rate = fps > 0 ? fps : 0;
 #if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
     rae_g2d_display_link_set_cap((long)g_g2d_max_frame_rate);
+#endif
+#ifdef __ANDROID__
+    rae_g2d_activity_int_call("preferFrameRate", "(I)V", (int)g_g2d_max_frame_rate, 1);
 #endif
 }
 
@@ -1516,6 +1550,15 @@ int64_t rae_ext_Gpu2d_maxDisplayFrameRate(void){
 #if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
     return (int64_t)rae_g2d_screen_fastest();
 #else
+#ifdef __ANDROID__
+    /* the fastest mode of the screen's size, not only the current one (which is 60 until the app
+     * asks for more) */
+    if (g_g2d_android_fastest_rate == 0) {
+        int fastest = rae_g2d_activity_int_call("fastestRefreshRate", "()I", 0, 0);
+        g_g2d_android_fastest_rate = fastest > 1 ? fastest : -1;
+    }
+    if (g_g2d_android_fastest_rate > 1) return g_g2d_android_fastest_rate;
+#endif
     SDL_DisplayID display = g_sdl_win ? SDL_GetDisplayForWindow(g_sdl_win) : SDL_GetPrimaryDisplay();
     const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : NULL;
     if (mode && mode->refresh_rate > 1.0f) return (int64_t)(mode->refresh_rate + 0.5f);

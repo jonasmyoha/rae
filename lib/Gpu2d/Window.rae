@@ -285,7 +285,10 @@ func setRenderScaleCap(cap: copy Float) {
 # the screen's fastest. Set at any time, it holds from the next frame: on iOS the display link's
 # rate is set again at once; elsewhere, and on iOS without the link, the frame pacer waits out the
 # rest of each frame. An iOS app built with RAE_IOS_HIGH_REFRESH=1 (120 Hz allowed) sets 60 here
-# unless the player asked for more; without that key iOS holds 60 whatever is asked.
+# unless the player asked for more; without that key iOS holds 60 whatever is asked. On Android the
+# call asks the display for the mode of the screen's size at that rate (0: its fastest, a cap: the
+# slowest mode at or above it; the window's preferredDisplayModeId and, from Android 11, the
+# surface's frame rate); an app that never calls it gets the window's default, often 60.
 func nativeSetMaxFrameRate(fps: Int) mainThread unsafe extern("rae_ext_Gpu2d_setMaxFrameRate")
 
 func setMaxFrameRate(fps: copy Int) {
@@ -294,8 +297,10 @@ func setMaxFrameRate(fps: copy Int) {
   }
 }
 
-# The screen's fastest rate: 120 on a ProMotion iPhone or iPad, the display's refresh rate on a
-# desktop, 60 where it is not known. An app shows a "120 fps" choice only where this is above 60.
+# The screen's fastest rate: 120 on a ProMotion iPhone or iPad, the fastest display mode of the
+# screen's size on Android (90 or 120 on such a phone, also while it shows 60), the display's
+# refresh rate on a desktop, 60 where it is not known. An app shows a "120 fps" choice only where
+# this is above 60.
 func nativeMaxDisplayFrameRate() mainThread unsafe extern("rae_ext_Gpu2d_maxDisplayFrameRate") ret
   Int
 

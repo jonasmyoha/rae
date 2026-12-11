@@ -185,6 +185,109 @@ public class RaeActivity extends SDLActivity {
     content.requestApplyInsets();
   }
 
+  // The frame rate the app asks for (Gpu2d.setMaxFrameRate; 0: the display's fastest; -1: never
+  // asked, the window's default). Set from C; applied to the window's display mode now and to the
+  // surface whenever it changes.
+  static volatile int askedFrameRate = -1;
+
+  // From C (Gpu2d.setMaxFrameRate): the display mode of the screen's size whose refresh rate is the
+  // lowest at or above `fps` (the fastest for 0, or when none is that fast), on the window and the
+  // surface. The frame pacer holds a cap below the mode's rate.
+  public static void preferFrameRate(final int fps) {
+    askedFrameRate = fps;
+    final android.app.Activity activity = (android.app.Activity) getContext();
+    if (activity == null) {
+      return;
+    }
+    activity.runOnUiThread(new Runnable() {
+      @Override
+      public void run() {
+        applyFrameRate(activity);
+      }
+    });
+  }
+
+  // From C (Gpu2d.maxDisplayFrameRate): the fastest refresh rate of the display's modes of its
+  // current size, rounded; 0 when not known
+  public static int fastestRefreshRate() {
+    android.view.Display display = currentDisplay((android.app.Activity) getContext());
+    if (display == null) {
+      return 0;
+    }
+    android.view.Display.Mode fastest = modeFor(display, 0);
+    return fastest != null ? Math.round(fastest.getRefreshRate()) : 0;
+  }
+
+  static android.view.Display currentDisplay(android.app.Activity activity) {
+    if (activity == null) {
+      return null;
+    }
+    if (Build.VERSION.SDK_INT >= 30) {
+      return activity.getDisplay();
+    }
+    return activity.getWindowManager().getDefaultDisplay();
+  }
+
+  // The mode for `fps` among the display's modes of its current size (see preferFrameRate)
+  static android.view.Display.Mode modeFor(android.view.Display display, int fps) {
+    android.view.Display.Mode current = display.getMode();
+    android.view.Display.Mode fastest = null;
+    android.view.Display.Mode enough = null;
+    for (android.view.Display.Mode mode : display.getSupportedModes()) {
+      if (mode.getPhysicalWidth() != current.getPhysicalWidth()
+          || mode.getPhysicalHeight() != current.getPhysicalHeight()) {
+        continue;
+      }
+      float rate = mode.getRefreshRate();
+      if (fastest == null || rate > fastest.getRefreshRate()) {
+        fastest = mode;
+      }
+      if (fps > 0 && rate + 0.5f >= fps && (enough == null || rate < enough.getRefreshRate())) {
+        enough = mode;
+      }
+    }
+    return enough != null ? enough : fastest;
+  }
+
+  static void applyFrameRate(android.app.Activity activity) {
+    int fps = askedFrameRate;
+    if (fps < 0) {
+      return;
+    }
+    android.view.Display display = currentDisplay(activity);
+    Window window = activity.getWindow();
+    if (display == null || window == null) {
+      return;
+    }
+    android.view.Display.Mode mode = modeFor(display, fps);
+    if (mode == null) {
+      return;
+    }
+    WindowManager.LayoutParams attributes = window.getAttributes();
+    if (attributes.preferredDisplayModeId != mode.getModeId()) {
+      attributes.preferredDisplayModeId = mode.getModeId();
+      window.setAttributes(attributes);
+    }
+    applySurfaceFrameRate(fps > 0 ? fps : mode.getRefreshRate());
+  }
+
+  // Android 11 and later: the surface's own frame rate, which the display's refresh rate follows
+  // where the system chooses it (adaptive refresh)
+  static void applySurfaceFrameRate(float rate) {
+    if (Build.VERSION.SDK_INT < 30) {
+      return;
+    }
+    android.view.Surface surface = SDLActivity.getNativeSurface();
+    if (surface == null || !surface.isValid()) {
+      return;
+    }
+    try {
+      surface.setFrameRate(rate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+    } catch (IllegalArgumentException | IllegalStateException error) {
+      // a rate the surface does not take: the display mode alone holds it
+    }
+  }
+
   // Android brings the bars back as it likes (another app, the lock screen): set again whenever
   // the app is in front
   @Override
@@ -208,6 +311,15 @@ public class RaeActivity extends SDLActivity {
   static class RaeSurface extends SDLSurface {
     RaeSurface(Context context) {
       super(context);
+    }
+
+    // A surface made again (the app back in front, a rotation) takes the asked frame rate again
+    @Override
+    public void surfaceChanged(android.view.SurfaceHolder holder, int format, int width, int height) {
+      super.surfaceChanged(holder, format, width, height);
+      if (askedFrameRate >= 0 && getContext() instanceof android.app.Activity) {
+        applyFrameRate((android.app.Activity) getContext());
+      }
     }
 
     @Override

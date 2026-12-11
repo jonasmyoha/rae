@@ -97,8 +97,17 @@ window; a change holds from the next frame.
   against the screen's refresh. A cap at or above the display's rate changes nothing, as presenting
   already waits for the screen. The display is the window's: a window moved from a 60 Hz monitor
   to a 120 Hz one is held to a cap of 60 from then on. `RAE_FRAME_TIMING` reports that wait as
-  `cap wait`, apart from `gpu wait`, and a frame is "slow" only by its time without it. Android does not ask the
-  platform for a higher refresh rate yet: it runs at what the system gives the window.
+  `cap wait`, apart from `gpu wait`, and a frame is "slow" only by its time without it.
+- **Android** also asks the display for the rate (RaeActivity.preferFrameRate, from
+  `setMaxFrameRate`): among the display modes of the screen's size, the fastest for 0, else the
+  slowest at or above the cap, set as the window's `preferredDisplayModeId` and, from Android 11, as
+  the surface's frame rate (`Surface.setFrameRate`, set again when the surface is made again). A cap
+  below that mode's rate is still held by the frame pacer. `maxDisplayFrameRate` is the fastest
+  mode of the screen's size (asked once), not the current one, so a 120 Hz phone that shows 60 until
+  asked says 120. An app that never calls `setMaxFrameRate` gets the window's default mode, often
+  60. On the emulator (one 60 Hz mode, Android 15) the request reaches the display as an app vote
+  (`dumpsys display`: `PRIORITY_APP_REQUEST_BASE_MODE_REFRESH_RATE`); the switch between modes
+  needs a phone with several.
 - **The browser** runs at the page's frame callback; the cap is not held there.
 
 checks/gpu2dFrameRate switches the cap 60, none, 30 three times and counts each phase's second

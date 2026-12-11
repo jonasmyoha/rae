@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.252, 2026-12-11: Android asks for the display's fast modes
+
+- `Gpu2d.setMaxFrameRate` on Android asks the display for a mode of the screen's size: the fastest
+  for 0, else the slowest at or above the cap (the window's `preferredDisplayModeId` and, from
+  Android 11, the surface's frame rate). `Gpu2d.maxDisplayFrameRate` is the fastest such mode, so a
+  90 or 120 Hz phone reports it while it still shows 60. docs/gpu2d-quality.md "The frame rate".
+
 ## 0.4.251, 2026-12-10: ListView rows of their own heights
 
 - A virtual `ListView` takes each row's height from a row cell named by `itemHeightField` (points;
