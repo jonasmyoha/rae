@@ -305,11 +305,20 @@ void rae_set_live_frame(rae_Bool (*frame)(void*), void* state);
 //
 // Ownership model (see docs/scope-exit-dealloc.md Layer 5 + the
 // String-ownership design):
-//   - is_owned == 0: borrowed / static literal. `drop` must NOT free.
+//   - is_owned == 0: borrowed (a view of someone else's String, or a
+//                    literal made by C code). `drop` must NOT free.
 //                    capacity is meaningless (kept 0).
 //   - is_owned == 1: owned heap allocation made with malloc.
 //                    `drop` frees `data`. `capacity` is the malloc'd
 //                    size (in bytes, including the trailing NUL).
+//   - is_owned == 2: static (RAE_STRING_STATIC): a compiler-emitted
+//                    literal, its bytes in static memory for the whole
+//                    program and read-only. `drop` and the temp pool
+//                    leave it, nothing writes into it, and a copy is the
+//                    same String (rae_string_copy returns it as it is),
+//                    so storing or copying a literal allocates nothing
+//                    (docs/string-literals-without-copy.md). Test "owned"
+//                    as `is_owned == RAE_STRING_OWNED`, never as truthy.
 //
 // Positional initializers like `(rae_String){p, n}` from generated
 // C still work — C99 zero-fills the remaining fields, giving
@@ -321,6 +330,10 @@ typedef struct {
   int64_t capacity;
   int8_t is_owned;
 } rae_String;
+
+#define RAE_STRING_BORROWED 0
+#define RAE_STRING_OWNED 1
+#define RAE_STRING_STATIC 2
 
 typedef enum {
   RAE_TYPE_NONE,
@@ -646,7 +659,15 @@ void rae_ext_rae_str_free(rae_String s);
 // malloc'd data. Used by codegen wherever Rae semantics call for
 // a value copy: `let b: String = a`, struct field init with a
 // String, pass-by-value into a `String` (not `view String`) param.
-rae_String rae_string_copy(rae_String src);
+// A static String (a literal, is_owned 2) is returned as it is: its
+// bytes live for the whole program and nothing writes into them, so
+// sharing them is a copy no program can tell apart. Inline, so a copy
+// of a literal folds to the literal itself in the C compiler.
+rae_String rae_string_copy_heap(rae_String src);
+RAE_UNUSED static inline rae_String rae_string_copy(rae_String src) {
+  if (src.is_owned == RAE_STRING_STATIC) return src;
+  return rae_string_copy_heap(src);
+}
 
 // Rae extern alias for rae_string_copy — Rae's extern resolution
 // expects the C symbol to share the `func ...` declaration name,
@@ -672,7 +693,7 @@ RAE_UNUSED static inline rae_String rae_string_from_literal(const uint8_t* data,
 void rae_ext_rae_str_free(rae_String s);
 RAE_UNUSED static inline void rae_string_drop(rae_String* s) {
   if (!s) return;
-  if (s->is_owned && s->data) {
+  if (s->is_owned == RAE_STRING_OWNED && s->data) {
     // Route through rae_ext_rae_str_free so the temp pool is kept
     // in sync (pool_remove) and mem-stats sees the free (untag).
     // Without this, a String dropped via cascade looks like a
@@ -741,7 +762,7 @@ RAE_UNUSED static inline rae_String rae_string_pool_take(rae_String s) {
 // Borrowed/literal sources (is_owned=0) and NULL sources fall
 // through to rae_string_copy, which handles them correctly.
 RAE_UNUSED static inline rae_String rae_string_move_or_copy(rae_String* src) {
-  if (src && src->is_owned && src->data &&
+  if (src && src->is_owned == RAE_STRING_OWNED && src->data &&
       !rae_string_pool_contains(src->data)) {
     rae_String moved = *src;
     src->data = NULL;
@@ -766,7 +787,7 @@ RAE_UNUSED static inline rae_String rae_string_move_or_copy(rae_String* src) {
 // pollute the pool. is_owned=0 inputs (literal-backed Strings, view
 // returns) are correctly a no-op here.
 RAE_UNUSED static inline rae_String rae_string_pool_register_owned(rae_String s) {
-  if (s.is_owned && s.data) {
+  if (s.is_owned == RAE_STRING_OWNED && s.data) {
     rae_string_pool_register(s.data);
   }
   return s;
@@ -830,7 +851,9 @@ static inline void rae_ext_rae_str_shorten(rae_Mod_String text, int64_t length) 
   rae_String* target = text.ptr;
   if (!target || length < 0 || length >= target->len) return;
   target->len = length;
-  if (target->data && target->is_owned) target->data[length] = 0;
+  /* only an owned buffer is written; a static or borrowed String gets the shorter length alone (a
+   * future in-place String operation must copy a static or borrowed String first) */
+  if (target->data && target->is_owned == RAE_STRING_OWNED) target->data[length] = 0;
 }
 rae_String rae_ext_rae_str_from_bytes(uint8_t* buffer, int64_t offset, int64_t count);
 rae_String rae_ext_rae_str_from_small_bytes(int64_t first, int64_t second, int64_t third, int64_t fourth, int64_t count);

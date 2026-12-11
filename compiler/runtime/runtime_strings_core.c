@@ -85,7 +85,7 @@ void* rae_ext_rae_str_to_cstr(rae_String s) {
 // pool flush in the same statement would double-free a heap we
 // already returned to the allocator.
 void rae_ext_rae_str_free(rae_String s) {
-  if (s.is_owned && s.data) {
+  if (s.is_owned == RAE_STRING_OWNED && s.data) {
     rae_string_pool_remove(s.data);
     rae_mem_str_untag(s.data, s.capacity > 0 ? s.capacity : s.len + 1);
     free(s.data);
@@ -95,7 +95,7 @@ void rae_ext_rae_str_free(rae_String s) {
 // Deep-copy. Always returns an owned (heap) String, even when the
 // source is borrowed/literal. Use this anywhere Rae's `=` semantics
 // require a value copy of a String.
-rae_String rae_string_copy(rae_String src) {
+rae_String rae_string_copy_heap(rae_String src) {
   if (!src.data || src.len <= 0) return (rae_String){NULL, 0, 0, 0};
   uint8_t* buf = malloc((size_t)src.len + 1);
   if (!buf) return (rae_String){NULL, 0, 0, 0};
@@ -287,7 +287,7 @@ rae_String rae_ext_rae_str_interp(int n, ...) {
   // later flush doesn't double-free a heap we already returned to
   // the allocator.
   for (int i = 0; i < n; i++) {
-    if (parts[i].is_owned && parts[i].data) {
+    if (parts[i].is_owned == RAE_STRING_OWNED && parts[i].data) {
       rae_string_pool_remove(parts[i].data);
       rae_mem_str_untag(parts[i].data, parts[i].capacity > 0 ? parts[i].capacity : parts[i].len + 1);
       free(parts[i].data);

@@ -74,6 +74,20 @@ let ch: Children = { ids: a }
 That means `let ch: Children = { ids: copy }` must NOT move
 `copy`.
 
+### Static Strings: literals are shared, not copied
+
+A String has three ownership states (`is_owned` in compiler/runtime/rae_runtime.h): **borrowed**
+(0: a view of another String, or a literal made by C code; never freed), **owned** (1: a heap buffer
+that a drop frees) and, since 0.4.253, **static** (2: a literal the compiler emitted, its bytes in
+static memory for the whole program, read-only). A copy of a static String is the same String:
+`rae_string_copy` (and so a struct or List deep copy, `List.copyAtDefault`, storing in a field, an
+element, a return value or a `var`) returns it as it is, so storing or copying a literal allocates
+nothing. Drops and the temp pool leave it, and nothing writes into it. A program cannot tell: a
+String keeps value semantics, `=` gives an independent value, and every String operation returns a
+new String. The one in-place operation, `shorten` (Io.readLine), writes into an owned buffer only. A
+future in-place String operation (an append into spare capacity, a byte written in place) must copy a
+static or borrowed String first (copy on write). docs/string-literals-without-copy.md, case 1753.
+
 ### String reassignment
 
 `destination = source` copies a stored String value into an ordinary String

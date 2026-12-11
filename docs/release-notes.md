@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.253, 2026-12-11: String literals are not copied
+
+- A String literal is static (`is_owned` 2): storing it in a struct field, a List element, a return
+  value or a `var`, and every later copy of that value (`List.copyAtDefault`, a deep copy of a struct
+  or a List), shares its bytes instead of allocating. Nothing a program can see changes: value
+  semantics hold, and the one in-place operation (`shorten`) writes only into an owned buffer.
+  docs/string-literals-without-copy.md, docs/ownership-model.md "Static Strings", case 1753 (300, 500
+  and 307 allocations before, 0, 0 and 1 after). 136's frames make 6% fewer allocations (782 to 737).
+
 ## 0.4.252, 2026-12-11: Android asks for the display's fast modes
 
 - `Gpu2d.setMaxFrameRate` on Android asks the display for a mode of the screen's size: the fastest

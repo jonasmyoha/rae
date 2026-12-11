@@ -209,6 +209,12 @@ static void rae_drop_Foo(rae_Foo* this) {
 check recurses through composite types. Value-type fields (Int,
 Float, Bool, fixed-size struct of values) contribute nothing.
 
+A String field's drop (`rae_string_drop`) frees only an owned String (`is_owned` 1). A static one
+(`is_owned` 2, a compiler-emitted literal stored in the field) and a borrowed one (0) are left: their
+bytes are not the struct's. Since 0.4.253 a literal stored in a field is that static String itself,
+not a heap copy (docs/ownership-model.md "Static Strings"); a future in-place String operation must
+copy a static or borrowed String before writing into it.
+
 Layer 5 makes Layer 3 useful for the music app: `UiWorld` contains
 many `ComponentTable(T)`s, each of which contains a `List(Int)` +
 a `List(T)`. Dropping `UiWorld` recursively cascades through every

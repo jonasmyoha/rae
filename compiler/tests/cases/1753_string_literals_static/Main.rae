@@ -1,0 +1,95 @@
+# String literals are static (docs/string-literals-without-copy.md): a literal is emitted with
+# is_owned 2, its bytes in static memory for the whole program, and a copy of it (storing it in a
+# struct field, a List element, a return value or a var; List.copyAtDefault; a deep copy of a
+# struct or a List) is the same String, so it allocates nothing. Counted with Sys.allocationCount:
+#   A. a struct of literal words returned and stored, 100 times: 0;
+#   B. a List of them, each copied out (copyAtDefault) and set: 0;
+#   C. a struct deep-copied, and a whole List copied: only the List's own buffer;
+#   D. a String built at run time is still copied: one allocation each;
+#   E. shorten (Io.readLine's) on a literal leaves the literal's bytes alone, on an owned String
+#      it cuts it; value semantics hold.
+import Sys
+
+func rae_ext_rae_str_shorten(text: mod String, length: Int) unsafe extern
+
+type WeaponWords {
+  word: String
+  name: String
+  pickedUp: String
+  icon: String
+}
+
+func gunWords() ret WeaponWords {
+  ret WeaponWords { word: "gun", name: "Gun", pickedUp: "Picked up a gun", icon: "" }
+}
+
+func since(start: view Int) ret Int {
+  ret Sys.allocationCount() - start
+}
+
+func main() {
+  # ----- A. returned and stored -----
+  var kept: List(WeaponWords) = List.create(WeaponWords, cap: 100)
+  var start: Int = Sys.allocationCount()
+  loop var i: Int = 0, i < 100, ++i {
+    let words: WeaponWords = gunWords()
+    if words.word.length() is 3 {
+      kept.add(value: words)
+    }
+  }
+  log(
+    "A. 100 structs of literals returned, stored and added to a List: {since(start: start)} allocations"
+  )
+  # ----- B. a List of them -----
+  start = Sys.allocationCount()
+  var names: List(String) = List.create(String, cap: 100)
+  log("   (the List's own buffer: {since(start: start)})")
+  start = Sys.allocationCount()
+  loop var i: Int = 0, i < 100, ++i {
+    let words: WeaponWords = kept.copyAtDefault(index: i)
+    names.add(value: words.name)
+    names.set(index: i, value: "Rifle")
+    var word: String = "shotgun"
+    word = words.pickedUp
+    if word.length() is 0 {
+      log("never")
+    }
+  }
+  log("B. 100 copied out of the List, set, and a var assigned: {since(start: start)} allocations")
+  # ----- C. deep copies -----
+  start = Sys.allocationCount()
+  let one: WeaponWords = kept.copyAtDefault(index: 7)
+  let copied: WeaponWords = one
+  let wholeList: List(WeaponWords) = kept
+  log(
+    "C. a struct deep-copied and a List of 100 copied: {since(start: start)} allocations (the List's buffer); {copied.pickedUp}, {wholeList.length} rows"
+  )
+  # ----- D. built at run time -----
+  var built: List(String) = List.create(String, cap: 10)
+  start = Sys.allocationCount()
+  loop var i: Int = 0, i < 10, ++i {
+    let made: String = "gun {i}"
+    built.add(value: made)
+  }
+  log(
+    "D. 10 Strings built at run time and stored: {since(start: start)} allocations (each made, and copied into the List)"
+  )
+  # ----- E. shorten, and value semantics -----
+  var literal: String = "hello"
+  var owned: String = "hello {built.length}"
+  unsafe {
+    rae_ext_rae_str_shorten(text: literal, length: 2)
+    rae_ext_rae_str_shorten(text: owned, length: 4)
+  }
+  log(
+    "E. a literal shortened: \"{literal}\", the literal again: \"hello\"; an owned String shortened: \"{owned}\""
+  )
+  var first: String = "abc"
+  let second: String = first
+  first = "xyz"
+  log(
+    "   value semantics: {first} then {second}; {names.copyAtDefault(index: 3)}, {built.copyAtDefault(
+      index: 9
+    )}"
+  )
+}

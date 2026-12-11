@@ -1,6 +1,17 @@
 # String literals without a copy (a plan, 2026-12-11)
 
-Status: a plan for review. Nothing here is implemented yet.
+Status: steps 1 and 2 done in 0.4.253 (approved 2026-12-11). `emit_string_literal` writes `is_owned`
+2 (`RAE_STRING_STATIC`); `rae_string_copy` is inline and returns a static String as it is, so a copy of
+a literal folds to the literal itself in the C compiler (step 1 at every place the compiler copies a
+String) and a copy of a stored literal allocates nothing (step 2); drop, the temp pool, the
+interpolation's freeing of its parts and `shorten` test `is_owned == RAE_STRING_OWNED`. Case 1753
+counts it: storing 100 structs of four literal words 300 allocations before, 0 after; copying 100 out
+of a List, setting and assigning 500 before, 0 after; a struct and a 100-row List deep-copied 307
+before, 1 (the List's buffer) after. In visible windows (tools/perf-examples.sh, the commit before
+and after, two runs each): 136 made 782 allocations a frame before and 737 after (-6%; the sampled
+`rae_string_copy` allocations 211 to 87 of about 2 000), 106 58 and 58 (its frames copy no literals).
+The frame times did not move beyond the runs' spread (106 alternately before and after: 12.8, 15.5,
+11.8, 8.4 ms, under another program's load). The text below is the plan as it was approved.
 
 ## What happens now
 

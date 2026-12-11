@@ -911,7 +911,9 @@ bool emit_string_literal(FILE* out, Str literal) {
       default: { if ((unsigned char)c < 32 || (unsigned char)c > 126) fprintf(out, "\\%03o", (unsigned char)c); else fputc(c, out); break; }
     }
   }
-  fprintf(out, "\", %lld}", (long long)literal.len); return true;
+  /* is_owned 2 (RAE_STRING_STATIC): a literal's bytes are static, so storing or copying it shares
+   * them (rae_string_copy returns it as it is; docs/string-literals-without-copy.md) */
+  fprintf(out, "\", %lld, 0, 2}", (long long)literal.len); return true;
 }
 
 // True when `type` (a non-view/mod param type) is a heap aggregate for which
