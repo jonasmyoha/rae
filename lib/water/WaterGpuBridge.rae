@@ -20,6 +20,7 @@ open TransparentForward
 open gpu/GpuResources
 open gpu/GpuLifetime
 open gpu/GpuRender
+open gpu/GpuRenderTransfer
 open gpu/GpuArgs
 open gpu/GpuTiming
 open water/WaterGpuIds
@@ -155,6 +156,18 @@ func uploadFloats(
   buffer: view BufferId
   floats: view List(Float)
 ) ret Bool {
+  # Whole vec4s (all the water's uniforms): the list's own f32s are the bytes the args writer would
+  # pack, so they are written as they are, with no writer made (this runs a few times a frame)
+  if floats.length > 0 and floats.length - (floats.length / 4) * 4 is 0 {
+    unsafe {
+      ret writeBufferFromPtr(
+        resources: resources
+        id: buffer
+        data: floats.data
+        size: floats.length * 4
+      )
+    }
+  }
   var writer: ArgWriter = createArgs(uniform: true)
   loop var i: Int = 0, i < floats.length, ++i {
     if let value: Float = floats.copyAt(index: i) {
