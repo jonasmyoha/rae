@@ -563,12 +563,13 @@ func main() ret Int {
   let terrainOn: Bool = Sys.getEnv(name: "RAE_TILES_TERRAIN") is "1"
   var terrain: TerrainTiles = createAppTerrainTiles(
     renderer: renderer
+    allocator: allocator
     gridSide: 1
     cellSize: 18.0
     segments: 2
   )
   if terrainOn {
-    terrain = createExampleTerrain(renderer: renderer)
+    terrain = createExampleTerrain(renderer: renderer, allocator: allocator)
   }
   let startTime: Float64 = Gpu2d.nowSeconds()
   var seconds: Float = 0.0

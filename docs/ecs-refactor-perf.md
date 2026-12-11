@@ -155,6 +155,11 @@ requests) stays a list, and the vertices and indices stay inside the tile's mesh
   ran in a window, both drawing their ground with no gap and no error.
 - **Examples (136, 137, 143, 145, 148):** not measured in windows in this task (the display
   setup changed after the baseline); their before-and-after is in the final comparison task.
+- **Then (2026-12-11):** the tiles are real entities from the app's `EntityAllocator`
+  (createTerrainTiles and createAppTerrainTiles take `allocator`), allocated once with the pool;
+  `slots: List(EntityId)` maps a slot to its entity in O(1), as TileStreaming's slots. `wanted`
+  is gone: a waiting tile is its component (`ready` false, terrainTileWanted), so
+  commitTerrainPatch no longer builds a list per commit.
 
 ### [ecs: prop tiles and far-sprite blocks as entities] (2026-12-10)
 

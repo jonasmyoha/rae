@@ -906,6 +906,7 @@ func createWalkerTerrain(
   }
   var farGround: TerrainTiles = createTerrainTiles(
     renderer: renderer
+    allocator: allocator
     gridSide: farSide
     cellSize: walkerFarGroundCell
     segments: walkerFarGroundSegments
@@ -924,6 +925,7 @@ func createWalkerTerrain(
     snowField: own createSnowField(groundZ: groundZ, biome: biome)
     ground: own createTerrainTiles(
       renderer: renderer
+      allocator: allocator
       gridSide: gridSide
       cellSize: walkerCellSize
       segments: walkerTileSegments

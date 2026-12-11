@@ -2,7 +2,7 @@
 # Rae's terrain tiles round where the camera looks, their heights and ground kinds from this
 # example's own source, not WorldBiome: rolling hills, a ridge every 400 m, sand in the hollows,
 # rock on the ridges' steep sides and grass painted as the painted grass elsewhere. Each frame
-# the tiles list the cells they need (TerrainTiles.wanted) and this answers each with a patch
+# the tiles that wait for their cells (terrainTileWanted) are each answered with a patch
 # (app3d/TerrainPatch), and the kinds go to the GPU once (uploadTerrainKinds).
 import Math
 import Vec3
@@ -10,6 +10,7 @@ open Scene3d
 open RendererDeferred
 open app3d/TerrainPatch
 open app3d/TerrainTiles
+open ecs/World
 
 # The tiles: 17 x 17 cells of 18 m, a point every 0.75 m (the walkers' terrain's)
 const terrainGridSide: Int = 17
@@ -25,9 +26,13 @@ const kindSand: Int = 1
 
 const kindRock: Int = 2
 
-func createExampleTerrain(renderer: mod DeferredRenderer) ret TerrainTiles {
+func createExampleTerrain(
+  renderer: mod DeferredRenderer
+  allocator: mod EntityAllocator
+) ret TerrainTiles {
   var tiles: TerrainTiles = createAppTerrainTiles(
     renderer: renderer
+    allocator: allocator
     gridSide: terrainGridSide
     cellSize: terrainCellSize
     segments: terrainSegments
@@ -137,13 +142,15 @@ func updateExampleTerrain(
     cellX: Math.round(x: x / terrainCellSize) as Int
     cellY: Math.round(x: y / terrainCellSize) as Int
   )
-  let wanted: List(TerrainCell) = tiles.wanted
-  loop let cell: view TerrainCell in wanted {
-    let committed: Bool = commitTerrainPatch(
-      tiles: tiles
-      renderer: renderer
-      patch: exampleTerrainPatch(cell: cell)
-    )
+  loop var slot: Int = 0, slot < terrainTileCount(tiles: tiles), ++slot {
+    let tile: TerrainTile = terrainTileAt(tiles: tiles, slot: slot)
+    if terrainTileWanted(tile: tile) {
+      let committed: Bool = commitTerrainPatch(
+        tiles: tiles
+        renderer: renderer
+        patch: exampleTerrainPatch(cell: TerrainCell { x: tile.cellX, y: tile.cellY })
+      )
+    }
   }
   uploadTerrainKinds(tiles: tiles)
 }

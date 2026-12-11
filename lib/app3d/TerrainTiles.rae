@@ -6,8 +6,8 @@
 # (worldTerrainHeight), so what is drawn is what the physics and the props
 # stand on.
 #
-#   var ground: TerrainTiles = createTerrainTiles(renderer: r, gridSide: 7,
-#     cellSize: 18.0, segments: 24, groundZ: z, biome: cfg)
+#   var ground: TerrainTiles = createTerrainTiles(renderer: r, allocator: a,
+#     gridSide: 7, cellSize: 18.0, segments: 24, groundZ: z, biome: cfg)
 #   ...when the camera's focus cell may have changed:
 #   let moved: Bool = updateTerrainTiles(tiles: ground, renderer: r,
 #     cellX: cx, cellY: cy)
@@ -25,11 +25,23 @@
 #
 # AN APP'S OWN TERRAIN (createAppTerrainTiles; docs/open-world-tiles.md (b)):
 # the heights and ground kinds come from the app, not WorldBiome. A tile that
-# moves to a new cell is listed in `wanted` and not drawn until the app answers
-# it with a TerrainPatch (app3d/TerrainPatch, commitTerrainPatch); the
+# moves to a new cell waits (its `ready` false) and is not drawn until the app
+# answers it with a TerrainPatch (app3d/TerrainPatch, commitTerrainPatch); the
 # patches' kinds go into a wrapping kind map (two RGBA8 layers of the terrain
 # texture array, uploaded by uploadTerrainKinds once a frame) that
-# terrain_kinds.wgsl paints per pixel.
+# terrain_kinds.wgsl paints per pixel. The app finds the waiting tiles without
+# allocating: each slot's tile (terrainTileCount, terrainTileAt) that
+# terrainTileWanted says waits wants the patch of its cell (cellX, cellY).
+#
+#   loop var slot: Int = 0, slot < terrainTileCount(tiles: ground), ++slot {
+#     let tile: TerrainTile = terrainTileAt(tiles: ground, slot: slot)
+#     if terrainTileWanted(tile: tile) {
+#       ...commitTerrainPatch with the patch of TerrainCell { x: tile.cellX, y: tile.cellY }
+#
+# THE TILES ARE ENTITIES from the app's EntityAllocator, allocated once with
+# the pool and kept as long as it; their data is the TerrainTile component.
+# What stays arrays: `slots` (a slot's entity), the scratch vertex and index
+# lists (one tile's staging) and the kind map's texels (an image).
 #
 # A CHEAPER LEVEL FAR OUT (setTerrainTilesCoarse; app3d/TerrainTileLevels):
 # the tiles from a ring of cells round the center out use only every `step`-th
@@ -56,6 +68,7 @@ open gpu/GpuResources
 open app3d/TerrainPatch
 open app3d/TerrainTileLevels
 open ecs/Entity
+open ecs/World
 open ecs/ComponentTable
 open ecs/Query
 
@@ -79,9 +92,12 @@ type TerrainTiles {
   # The cell the grid is centered on (none yet: a far-off sentinel)
   centerCellX: Int
   centerCellY: Int
-  # Each tile an entity whose index is its slot (terrainTileEntityId): the grid is a ring
+  # The tile entity in each slot (allocated once, kept as long as the pool): the grid is a ring
   # buffer, a cell's slot is (cellY mod gridSide) * gridSide + (cellX mod gridSide), so the
-  # cell finds its tile in O(1) (terrainCellEntityId); a tile stays as long as the pool
+  # cell finds its tile in O(1) (terrainCellEntityId). An array, slot to entity, as
+  # TileStreaming's slots
+  slots: List(EntityId)
+  # Each tile's data
   tiles: ComponentTable(TerrainTile)
   # Reused staging buffer for one tile's vertices
   scratchVerts: List(Float)
@@ -100,11 +116,10 @@ type TerrainTiles {
   # round the center out (0: none), every `coarseStep`-th point
   coarseFromRing: Int = 0
   coarseStep: Int = 4
-  # An app's own terrain (createAppTerrainTiles): the cells it must answer with a patch, and
-  # the kind map's two layers (kinds 0 - 3 and 4 - 7, a texel a lattice point) and whether they
-  # changed since the last upload
+  # An app's own terrain (createAppTerrainTiles; its tiles wait for their patches: `ready`
+  # false), and the kind map's two layers (kinds 0 - 3 and 4 - 7, a texel a lattice point; arrays:
+  # an image) and whether they changed since the last upload
   appSource: Bool = false
-  wanted: List(TerrainCell) = List.create(TerrainCell, cap: 0)
   kindTexelsLow: List(Int) = List.create(Int, cap: 0)
   kindTexelsHigh: List(Int) = List.create(Int, cap: 0)
   kindsChanged: Bool = false
@@ -112,9 +127,10 @@ type TerrainTiles {
 
 # The pool: gridSide x gridSide tiles of `segments` x `segments` quads, each
 # with its own mesh uploaded into `renderer`; none placed until the first
-# updateTerrainTiles
+# updateTerrainTiles. Its tiles are entities from `allocator`, kept as long as the pool.
 func createTerrainTiles(
   renderer: mod DeferredRenderer
+  allocator: mod EntityAllocator
   gridSide: view Int
   cellSize: view Float
   segments: view Int
@@ -123,6 +139,7 @@ func createTerrainTiles(
 ) ret TerrainTiles {
   let plane: MeshData = makePlane(size: cellSize, segments: segments)
   var tiles: ComponentTable(TerrainTile) = ComponentTable.create(TerrainTile)
+  var slots: List(EntityId) = List.create(EntityId, cap: gridSide * gridSide)
   loop var i: Int = 0, i < gridSide * gridSide, ++i {
     let mesh: MeshHandle = RendererDeferred.uploadMesh(
       renderer: renderer
@@ -130,9 +147,11 @@ func createTerrainTiles(
       vertCount: plane.vertCount
       indices: plane.indices
     )
+    let entityId: EntityId = allocEntity(this: allocator)
+    slots.add(value: entityId)
     componentSet(
       this: tiles
-      entityId: terrainTileEntityId(slot: i)
+      entityId: entityId
       data: TerrainTile { meshId: mesh.id, cellX: 1000000000, cellY: 1000000000 }
     )
   }
@@ -149,21 +168,24 @@ func createTerrainTiles(
     biome: biome
     centerCellX: 1000000000
     centerCellY: 1000000000
+    slots: own slots
     tiles: own tiles
     scratchVerts: own scratch
   }
 }
 
 # The pool for an app's own terrain: as createTerrainTiles, but the tiles ask the app for their
-# patches (`wanted`, commitTerrainPatch) and the kind map is made (all kind 0)
+# patches (terrainTileWanted, commitTerrainPatch) and the kind map is made (all kind 0)
 func createAppTerrainTiles(
   renderer: mod DeferredRenderer
+  allocator: mod EntityAllocator
   gridSide: view Int
   cellSize: view Float
   segments: view Int
 ) ret TerrainTiles {
   var tiles: TerrainTiles = createTerrainTiles(
     renderer: renderer
+    allocator: allocator
     gridSide: gridSide
     cellSize: cellSize
     segments: segments
@@ -199,15 +221,15 @@ func terrainTilesHeight(tiles: view TerrainTiles, x: view Float, y: view Float) 
   )
 }
 
-# `value` mod `side`, never negative
-# The entity of the tile in `slot`: the slot is its index
-func terrainTileEntityId(slot: view Int) ret EntityId {
-  ret EntityId { index: slot, generation: 0 }
+# The entity of the tile in `slot`
+func terrainTileEntityId(tiles: view TerrainTiles, slot: view Int) ret EntityId {
+  ret tiles.slots.copyAtFallback(index: slot, fallback: noEntity())
 }
 
 # The entity of the tile that covers cell (`cellX`, `cellY`) when the grid is centered near it
 func terrainCellEntityId(tiles: view TerrainTiles, cellX: view Int, cellY: view Int) ret EntityId {
   ret terrainTileEntityId(
+    tiles: tiles
     slot: terrainTileWrap(value: cellY, side: tiles.gridSide) * tiles.gridSide + terrainTileWrap(
       value: cellX
       side: tiles.gridSide
@@ -217,18 +239,26 @@ func terrainCellEntityId(tiles: view TerrainTiles, cellX: view Int, cellY: view 
 
 # The tile in `slot` (a copy: a tile holds only numbers)
 func terrainTileAt(tiles: view TerrainTiles, slot: view Int) ret TerrainTile {
-  let tile: view TerrainTile = componentView(
-    this: tiles.tiles
-    entityId: terrainTileEntityId(slot: slot)
-  )
+  ret terrainTileOf(tiles: tiles, entityId: terrainTileEntityId(tiles: tiles, slot: slot))
+}
+
+# The tile `entityId` (a copy)
+func terrainTileOf(tiles: view TerrainTiles, entityId: view EntityId) ret TerrainTile {
+  let tile: view TerrainTile = componentView(this: tiles.tiles, entityId: entityId)
   ret tile
 }
 
 # How many tiles the pool has (its slots are 0 to this)
 func terrainTileCount(tiles: view TerrainTiles) ret Int {
-  ret componentCount(this: tiles.tiles)
+  ret tiles.slots.length
 }
 
+# Does an app terrain's `tile` wait for the patch of its cell (cellX, cellY)? (commitTerrainPatch)
+func terrainTileWanted(tile: view TerrainTile) ret Bool {
+  ret not tile.ready and tile.cellX is not 1000000000
+}
+
+# `value` mod `side`, never negative
 func terrainTileWrap(value: view Int, side: view Int) ret Int {
   let wrapped: Int = value % side
   if wrapped < 0 {
@@ -260,7 +290,7 @@ func updateTerrainTiles(
       # Which mesh is in the slot, and does it cover another cell? (read
       # first: the reshape below writes `tiles`)
       var meshId: Int = 0
-      let placed: TerrainTile = terrainTileAt(tiles: tiles, slot: entityId.index)
+      let placed: TerrainTile = terrainTileOf(tiles: tiles, entityId: entityId)
       if placed.cellX is not wantX or placed.cellY is not wantY {
         meshId = placed.meshId
       }
@@ -272,7 +302,6 @@ func updateTerrainTiles(
           tile.cellY = wantY
           tile.ready = false
         }
-        tiles.wanted.add(value: TerrainCell { x: wantX, y: wantY })
         moved = true
       } else if meshId > 0 {
         reshapeTerrainTile(
@@ -367,7 +396,7 @@ func levelTerrainTiles(tiles: mod TerrainTiles, renderer: mod DeferredRenderer) 
     }
     let kept: mod TerrainTile = componentMod(
       this: tiles.tiles
-      entityId: terrainTileEntityId(slot: i)
+      entityId: terrainTileEntityId(tiles: tiles, slot: i)
     )
     kept.step = step
   }
@@ -531,7 +560,7 @@ func setTerrainTilesHole(
       )
       let cut: mod TerrainTile = componentMod(
         this: tiles.tiles
-        entityId: terrainTileEntityId(slot: i)
+        entityId: terrainTileEntityId(tiles: tiles, slot: i)
       )
       cut.step = 1
     }
@@ -586,7 +615,8 @@ func cutTerrainTileHole(
 }
 
 # ----- an app's own terrain -------------------------------------------------
-# The app's answer for one wanted cell: its tile's mesh from the patch's heights (normals from
+# The app's answer for one waiting tile's cell (terrainTileWanted): its tile's mesh from the
+# patch's heights (normals from
 # the border too, so no seam), its kinds into the kind map; the tile is drawn from now on. False
 # when no tile waits for that cell (the window moved on).
 func commitTerrainPatch(
@@ -596,17 +626,10 @@ func commitTerrainPatch(
 ) ret Bool {
   let entityId: EntityId = terrainCellEntityId(tiles: tiles, cellX: patch.cellX, cellY: patch.cellY)
   var meshId: Int = 0
-  let placed: TerrainTile = terrainTileAt(tiles: tiles, slot: entityId.index)
+  let placed: TerrainTile = terrainTileOf(tiles: tiles, entityId: entityId)
   if placed.cellX is patch.cellX and placed.cellY is patch.cellY {
     meshId = placed.meshId
   }
-  var still: List(TerrainCell) = List.create(TerrainCell, cap: tiles.wanted.length)
-  loop let cell: view TerrainCell in tiles.wanted {
-    if cell.x is not patch.cellX or cell.y is not patch.cellY {
-      still.add(value: cell)
-    }
-  }
-  tiles.wanted = still
   if meshId < 1 or patch.segments is not tiles.segments {
     ret false
   }

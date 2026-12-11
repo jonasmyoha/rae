@@ -77,7 +77,7 @@ data, as TileStreaming does:
 
 **Built (step 3, Rae 0.3.93):** app3d/TerrainPatch (the patch: heights with a one-point border so
 normals agree across tiles, 8 kind weights a point, the kinds' looks, the kind map's texels),
-app3d/TerrainTiles' app mode (createAppTerrainTiles; `wanted`, commitTerrainPatch,
+app3d/TerrainTiles' app mode (createAppTerrainTiles; terrainTileWanted, commitTerrainPatch,
 uploadTerrainKinds, setTerrainKindsShader; a tile waiting for its patch is not drawn),
 lib/terrain_kinds.wgsl (the "kinds" splat: the kind map in the terrain texture array's layers 0 and
 1, a noise-warped sample for soft edges, bare / painted grass / dry grass, wetness, snow, the grass

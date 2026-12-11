@@ -1,7 +1,7 @@
 # app3d/TerrainPatch — an app's terrain for app3d/TerrainTiles (docs/open-world-tiles.md (b)):
 # the ground's heights and its ground kinds come from the app's own rules, not from WorldBiome.
-# Rae has no function values, so the tiles ask with data: each cell a tile must show is listed
-# (TerrainTiles.wanted), and the app answers it with a TerrainPatch (commitTerrainPatch):
+# Rae has no function values, so the tiles ask with data: a tile that must show a new cell waits
+# (TerrainTiles terrainTileWanted), and the app answers it with a TerrainPatch (commitTerrainPatch):
 #
 # - `heights`: the cell's (segments + 3) x (segments + 3) points, its own (segments + 1)^2 and a
 #   border of one point all round (so a tile's normals at its edge are the neighbor's too: no
