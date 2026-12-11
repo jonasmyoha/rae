@@ -1,7 +1,10 @@
-# GrassBlockField's blocks are entities (a made block has a GrassBlock component in the field's
-# table; `queued` is the frame's uploads): blocks queued, flushed into a surface field on the CPU
-# (writeQueuedGrassBlocks, flushGrassBlocks without the GPU) and read back at their place after the
-# base field; a flushed block stays made and lets its values go; one queued again replaces them.
+# GrassBlockField's blocks are entities from the app's allocator (a made block has a GrassBlock
+# component in the field's table: its place, and whether it is pending): blocks queued, flushed
+# into a surface field on the CPU (writeQueuedGrassBlocks, flushGrassBlocks without the GPU) and
+# read back at their place after the base field; a flushed block stays made, keeps its entity and
+# lets its values go; one queued again replaces them.
+open ecs/Entity
+open ecs/World
 open GrassBlockField
 
 func filled(count: view Int, value: view Float) ret List(Float) {
@@ -13,6 +16,7 @@ func filled(count: view Int, value: view Float) ret List(Float) {
 }
 
 func main() {
+  var allocator: EntityAllocator = createEntityAllocator()
   # 3 x 2 tiles of 2 x 2 cells: 6 blocks of 4 values after a base field of 5
   var blocks: GrassBlockField = createGrassBlockField(
     originX: 0.0
@@ -24,13 +28,40 @@ func main() {
   )
   var field: List(Float) = grassFieldWithBlocks(blocks: blocks, base: filled(count: 5, value: 1.0))
   log("field {field.length} values, block 4 made: {grassBlockMade(blocks: blocks, block: 4)}")
-  queueGrassBlock(blocks: blocks, block: 4, values: filled(count: 4, value: 40.0))
-  queueGrassBlock(blocks: blocks, block: 0, values: filled(count: 4, value: 10.0))
+  queueGrassBlock(
+    blocks: blocks
+    allocator: allocator
+    block: 4
+    values: filled(count: 4, value: 40.0)
+  )
+  queueGrassBlock(
+    blocks: blocks
+    allocator: allocator
+    block: 0
+    values: filled(count: 4, value: 10.0)
+  )
   log(
-    "queued {blocks.queued.length}: block 4 made {grassBlockMade(blocks: blocks, block: 4)}, block 1 made {grassBlockMade(
+    "pending {grassBlocksPending(blocks: blocks)}: block 4 made {grassBlockMade(
+      blocks: blocks
+      block: 4
+    )}, block 1 made {grassBlockMade(blocks: blocks, block: 1)}, outside made {grassBlockMade(
+      blocks: blocks
+      block: 6
+    )}"
+  )
+  queueGrassBlock(
+    blocks: blocks
+    allocator: allocator
+    block: 0
+    values: filled(count: 4, value: 10.0)
+  )
+  let block4: EntityId = grassBlockEntityId(blocks: blocks, block: 4)
+  let block0: EntityId = grassBlockEntityId(blocks: blocks, block: 0)
+  log(
+    "queued again before the flush: pending {grassBlocksPending(blocks: blocks)}; entities from the allocator: block 4 {block4.index}, block 0 {block0.index}, block 1 {grassBlockEntityId(
       blocks: blocks
       block: 1
-    )}, outside made {grassBlockMade(blocks: blocks, block: 6)}"
+    ).index}"
   )
   log("block 4 waits with {grassBlockValues(blocks: blocks, block: 4).length} values")
   writeQueuedGrassBlocks(blocks: blocks, field: field)
@@ -40,16 +71,47 @@ func main() {
   }
   log("flushed:{text}")
   log(
-    "after the flush: queued {blocks.queued.length}, block 4 made {grassBlockMade(
+    "after the flush: pending {grassBlocksPending(blocks: blocks)}, block 4 pending {grassBlockPending(
       blocks: blocks
       block: 4
-    )}, its values let go {grassBlockValues(blocks: blocks, block: 4).length is 0}"
+    )}, made {grassBlockMade(blocks: blocks, block: 4)}, its values let go {grassBlockValues(
+      blocks: blocks
+      block: 4
+    ).length is 0}"
   )
-  queueGrassBlock(blocks: blocks, block: 4, values: filled(count: 4, value: 70.0))
+  queueGrassBlock(
+    blocks: blocks
+    allocator: allocator
+    block: 4
+    values: filled(count: 4, value: 70.0)
+  )
+  log(
+    "queued again: pending {grassBlocksPending(blocks: blocks)}, same entity {grassBlockEntityId(
+      blocks: blocks
+      block: 4
+    ) is block4}"
+  )
   writeQueuedGrassBlocks(blocks: blocks, field: field)
   log(
     "block 4 again: {field.copyAtDefault(index: 21).toInt()} {field.copyAtDefault(index: 24).toInt()}"
   )
-  queueGrassBlock(blocks: blocks, block: -1, values: filled(count: 4, value: 1.0))
-  log("a block outside the grid is not queued: {blocks.queued.length}")
+  queueGrassBlock(
+    blocks: blocks
+    allocator: allocator
+    block: 0
+    values: filled(count: 8, value: 20.0)
+  )
+  writeQueuedGrassBlocks(blocks: blocks, field: field)
+  log(
+    "too many values keep to their block: {field.copyAtDefault(index: 8).toInt()} {field.copyAtDefault(
+      index: 9
+    ).toInt()}"
+  )
+  queueGrassBlock(
+    blocks: blocks
+    allocator: allocator
+    block: -1
+    values: filled(count: 4, value: 1.0)
+  )
+  log("a block outside the grid is not queued: pending {grassBlocksPending(blocks: blocks)}")
 }

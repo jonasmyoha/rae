@@ -1,7 +1,10 @@
 field 29 values, block 4 made: false
-queued 2: block 4 made true, block 1 made false, outside made true
+pending 2: block 4 made true, block 1 made false, outside made true
+queued again before the flush: pending 2; entities from the allocator: block 4 1, block 0 2, block 1 -1
 block 4 waits with 4 values
 flushed: 1 2 3 4 5 10 11 12 13 -100000 -100000 -100000 -100000 -100000 -100000 -100000 -100000 -100000 -100000 -100000 -100000 40 41 42 43 -100000 -100000 -100000 -100000
-after the flush: queued 0, block 4 made true, its values let go true
+after the flush: pending 0, block 4 pending false, made true, its values let go true
+queued again: pending 1, same entity true
 block 4 again: 70 73
-a block outside the grid is not queued: 0
+too many values keep to their block: 23 -100000
+a block outside the grid is not queued: pending 0

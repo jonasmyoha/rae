@@ -200,6 +200,15 @@ each, minutes apart on the same machine:
 **Worse:** about 10 ns more per block uploaded (a table set and a table mod in place of a list
 add), 0.07 us a frame at 6 blocks. Queued as its own task: `[perf: GrassBlockField's queue costs
 about 10 ns more a block since its blocks are components]`.
+- **Then (2026-12-11):** each block is a real entity from the app's `EntityAllocator`, allocated
+  when the block is first made (queueGrassBlock takes `allocator`); `slots: List(EntityId)` maps a
+  block's number to its entity in O(1). `queued` is gone: the `GrassBlock` component says where
+  the block is (`block`, `column`, `row`) and whether it is `pending`; `grassBlocksPending` (a
+  kept count) replaces `queued.length`, and a flush walks the table from `firstPending`, the
+  lowest place a pending block may be at. Values past a block's cells are dropped, so the order of
+  the writes does not matter. Same timed program, side by side, 6 runs each of 5000 frames:
+  before 858-913 ns a frame (median 882), after 884-927 (median 899, +2%), 6 allocations a frame
+  both.
 
 ### [ecs: water bodies as entities] (2026-12-10)
 

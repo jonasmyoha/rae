@@ -3,6 +3,9 @@
 # each made once as its tile loads and waiting for the next flush; and the
 # layout constants lib/grass_surface_field.wgsl reads it by.
 open core/Core
+open ecs/Entity
+open ecs/World
+open ecs/ComponentTable
 open GrassBlockField
 
 func check(label: view String, ok: view Bool) {
@@ -23,6 +26,7 @@ func constantOf(constants: view List(ShaderConstant), name: view String) ret Flo
 }
 
 func main() {
+  var allocator: EntityAllocator = createEntityAllocator()
   # A grid of 3 x 2 tiles of 4 x 4 cells, 2 m, from (100, -50)
   var blocks: GrassBlockField = createGrassBlockField(
     originX: 100.0
@@ -60,10 +64,28 @@ func main() {
   loop var i: Int = 0, i < 16, ++i {
     values.add(value: 2.5)
   }
-  queueGrassBlock(blocks: blocks, block: corner, values: own values)
+  queueGrassBlock(
+    blocks: blocks
+    allocator: allocator
+    block: corner
+    values: own values
+  )
   check(
     label: "a block is made once, and waits for the flush"
-    ok: grassBlockMade(blocks: blocks, block: corner) and grassBlockMade(blocks: blocks, block: 0) is false and blocks.queued.length is 1
+    ok: grassBlockMade(blocks: blocks, block: corner) and grassBlockMade(blocks: blocks, block: 0) is false and grassBlocksPending(
+      blocks: blocks
+    ) is 1
+  )
+  let made: view GrassBlock = componentView(
+    this: blocks.blocks
+    entityId: grassBlockEntityId(blocks: blocks, block: corner)
+  )
+  check(
+    label: "a made block is an entity whose component says where it is and that it is pending"
+    ok: made.block is 5 and made.column is 2 and made.row is 1 and made.pending and grassBlockEntityId(
+      blocks: blocks
+      block: 0
+    ).index < 0
   )
   let constants: List(ShaderConstant) = grassFieldConstants(
     blocks: blocks

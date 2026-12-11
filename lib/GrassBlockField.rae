@@ -10,20 +10,41 @@ import Math
 open core/Core
 open ecs/Entity
 open ecs/ComponentTable
+open ecs/Query
+open ecs/World
 open gpu/GpuResources
 open GrassCompute
 
-# A tile's block, once made: its cells' values waiting for the next flush (empty once they went
-# to the GPU)
+# A tile's block, once made: where it is (its number, row by row from the grid's first tile, and
+# its tile's column and row), whether it is pending (its values wait for the next flush) or made
+# and flushed, and its cells' values while it is pending (empty once they went to the GPU)
 type GrassBlock {
+  block: Int
+  column: Int
+  row: Int
+  pending: Bool
   values: List(Float)
 }
 
 # The blocks' grid: where it starts (its first tile's south-west corner), its
-# cells (m) and how many a tile has along each side, its tiles. Each made block is an entity
-# whose index is the block's number (grassBlockIndex), its GrassBlock in `blocks`; a block not
-# made yet has none. `queued` is this frame's uploads: the blocks made since the last flush, in
-# the order they were made.
+# cells (m) and how many a tile has along each side, its tiles.
+#
+# Each block is an entity from the app's EntityAllocator, allocated when the block is first made
+# (queueGrassBlock: tiles stream in as the app reaches them, so most of a big grid may never be
+# made and gets no entity) and kept as long as the field. `slots` maps a block's number to its
+# entity in O(1) (noEntity for a block never made), as TileStreaming's slots; its GrassBlock is in
+# `blocks`. `pendingCount` is how many blocks wait for the flush (grassBlocksPending), so an app
+# asks "anything to flush?" in O(1) and a flush stops once it has written them all; and a flush
+# starts at `firstPending`, the lowest place in the table a pending block may be at (a block is
+# never taken out of the table, so its place there stays: blocks made for the first time since the
+# last flush are its end, so a streaming app's flush walks only them, not every block made before;
+# a flushed block made again moves `firstPending` back to its place).
+#
+# What stays arrays, and why: `slots` (a number to its entity); GrassTiers' `tiers` (a few rings
+# of grass, each with its own GPU compute and settings: a resource, not things in the world);
+# GrassCompute's lists (its GPU constants, the surface field the blocks are written into, the
+# benders, the submissions in flight and the adopted externals: GPU-side arrays and bookkeeping);
+# and the blades, which live in their GPU buffers.
 type GrassBlockField {
   originX: Float
   originY: Float
@@ -31,13 +52,16 @@ type GrassBlockField {
   tileCells: Int
   tileColumns: Int
   tileRows: Int
+  slots: List(EntityId)
   blocks: ComponentTable(GrassBlock)
-  queued: List(Int)
+  pendingCount: Int
+  firstPending: Int
 }
 
 # No grass in a cell (as app3d/SurfaceMap's grassFieldNone)
 const grassBlockNone: Float = -100000.0
 
+# The field, no block made yet (its slots set up once, every one noEntity)
 func createGrassBlockField(
   originX: view Float
   originY: view Float
@@ -46,6 +70,10 @@ func createGrassBlockField(
   tileColumns: view Int
   tileRows: view Int
 ) ret GrassBlockField {
+  var slots: List(EntityId) = List.create(EntityId, cap: tileColumns * tileRows)
+  loop var i: Int = 0, i < tileColumns * tileRows, ++i {
+    slots.add(value: noEntity())
+  }
   ret GrassBlockField {
     originX: originX
     originY: originY
@@ -53,14 +81,21 @@ func createGrassBlockField(
     tileCells: tileCells
     tileColumns: tileColumns
     tileRows: tileRows
+    slots: own slots
     blocks: ComponentTable.create(GrassBlock)
-    queued: List.create(Int, cap: 4)
+    pendingCount: 0
+    firstPending: 0
   }
 }
 
-# The entity of block `block`: the block's number is its index
-func grassBlockEntityId(block: view Int) ret EntityId {
-  ret EntityId { index: block, generation: 0 }
+# The entity of block `block` (noEntity: never made, or outside the grid)
+func grassBlockEntityId(blocks: view GrassBlockField, block: view Int) ret EntityId {
+  ret blocks.slots.copyAtFallback(index: block, fallback: noEntity())
+}
+
+# How many blocks wait for the next flush (0: nothing to flush)
+func grassBlocksPending(blocks: view GrassBlockField) ret Int {
+  ret blocks.pendingCount
 }
 
 # How many values the blocks take, every tile
@@ -82,26 +117,76 @@ func grassBlockMade(blocks: view GrassBlockField, block: view Int) ret Bool {
   if block < 0 or block >= blocks.tileColumns * blocks.tileRows {
     ret true
   }
-  ret componentHas(this: blocks.blocks, entityId: grassBlockEntityId(block: block))
+  ret componentHas(this: blocks.blocks, entityId: grassBlockEntityId(blocks: blocks, block: block))
 }
 
 # `block`'s cells (row by row, `tileCells` x `tileCells`), made: to the GPU in
-# the next flush
-func queueGrassBlock(blocks: mod GrassBlockField, block: view Int, values: own List(Float)) {
+# the next flush. The block's entity comes from `allocator` the first time it is made; one made
+# again (pending or flushed) keeps its entity and its new values replace the old. Values past a
+# block's `tileCells` x `tileCells` are dropped, so a block never writes into its neighbor's range
+# and the order the flush writes the blocks in does not matter.
+func queueGrassBlock(
+  blocks: mod GrassBlockField
+  allocator: mod EntityAllocator
+  block: view Int
+  values: own List(Float)
+) {
   if block < 0 or block >= blocks.tileColumns * blocks.tileRows {
     ret
   }
+  let cells: Int = blocks.tileCells * blocks.tileCells
+  if values.length > cells {
+    values.truncate(len: cells)
+  }
+  var entityId: EntityId = grassBlockEntityId(blocks: blocks, block: block)
+  if componentHas(this: blocks.blocks, entityId: entityId) {
+    let made: mod GrassBlock = componentMod(this: blocks.blocks, entityId: entityId)
+    if not made.pending {
+      made.pending = true
+      blocks.pendingCount = blocks.pendingCount + 1
+    }
+    made.values = own values
+    grassBlockPendingAt(blocks: blocks, entityId: entityId)
+    ret
+  }
+  entityId = allocEntity(this: allocator)
+  blocks.slots.set(index: block, value: entityId)
   componentSet(
     this: blocks.blocks
-    entityId: grassBlockEntityId(block: block)
-    data: GrassBlock { values: own values }
+    entityId: entityId
+    data: GrassBlock {
+      block: block
+      column: block % blocks.tileColumns
+      row: block / blocks.tileColumns
+      pending: true
+      values: own values
+    }
   )
-  blocks.queued.add(value: block)
+  blocks.pendingCount = blocks.pendingCount + 1
+  grassBlockPendingAt(blocks: blocks, entityId: entityId)
+}
+
+# The flush starts no later than the place of the pending block `entityId` in the blocks' table
+func grassBlockPendingAt(blocks: mod GrassBlockField, entityId: view EntityId) {
+  if let index: Int = componentIndexOf(this: blocks.blocks, entityId: entityId) {
+    if index < blocks.firstPending {
+      blocks.firstPending = index
+    }
+  }
+}
+
+# Is `block` pending: made, its values waiting for the next flush?
+func grassBlockPending(blocks: view GrassBlockField, block: view Int) ret Bool {
+  let entityId: EntityId = grassBlockEntityId(blocks: blocks, block: block)
+  if componentHas(this: blocks.blocks, entityId: entityId) {
+    ret componentView(this: blocks.blocks, entityId: entityId).pending
+  }
+  ret false
 }
 
 # The values `block` waits to upload (empty when it is not made or already went to the GPU)
 func grassBlockValues(blocks: view GrassBlockField, block: view Int) ret view List(Float) {
-  ret componentView(this: blocks.blocks, entityId: grassBlockEntityId(block: block)).values
+  ret componentView(this: blocks.blocks, entityId: grassBlockEntityId(blocks: blocks, block: block)).values
 }
 
 # Where `block` starts in a surface field of `fieldLength` values (the blocks are its end)
@@ -113,30 +198,43 @@ func grassBlockOffset(
   ret fieldLength - grassBlocksLength(blocks: blocks) + block * blocks.tileCells * blocks.tileCells
 }
 
-# The queue emptied: each queued block's values let go (they went to the field)
+# Nothing pending: each pending block made (flushed) and its values let go (they went to the
+# field). Walks the blocks' table in place, and stops once the last pending one is done.
 func clearQueuedGrassBlocks(blocks: mod GrassBlockField) {
-  # a queued block always has its component (queueGrassBlock set it)
-  loop let block: view Int in blocks.queued {
-    let held: mod GrassBlock = componentMod(
-      this: blocks.blocks
-      entityId: grassBlockEntityId(block: block)
-    )
-    held.values = List.create(Float, cap: 0)
+  var index: Int = blocks.firstPending
+  loop blocks.pendingCount > 0 and index < componentCount(this: blocks.blocks) {
+    if queryViewAt(table: blocks.blocks, denseIndex: index).pending {
+      let held: mod GrassBlock = queryModAt(table: blocks.blocks, denseIndex: index)
+      held.pending = false
+      held.values = List.create(Float, cap: 0)
+      blocks.pendingCount = blocks.pendingCount - 1
+    }
+    index = index + 1
   }
-  blocks.queued.clear()
+  blocks.firstPending = componentCount(this: blocks.blocks)
 }
 
-# The queued blocks written into `field` (a surface field on the CPU, the blocks at its end) and
-# the queue emptied: flushGrassBlocks without the GPU
+# The pending blocks written into `field` (a surface field on the CPU, the blocks at its end) and
+# made: flushGrassBlocks without the GPU
 func writeQueuedGrassBlocks(blocks: mod GrassBlockField, field: mod List(Float)) {
-  loop let block: view Int in blocks.queued {
-    let offset: Int = grassBlockOffset(blocks: blocks, fieldLength: field.length, block: block)
-    let values: view List(Float) = grassBlockValues(blocks: blocks, block: block)
-    loop var i: Int = 0, i < values.length, ++i {
-      if offset + i >= 0 and offset + i < field.length {
-        field.set(index: offset + i, value: values.copyAtDefault(index: i))
+  var left: Int = blocks.pendingCount
+  var index: Int = blocks.firstPending
+  loop left > 0 and index < componentCount(this: blocks.blocks) {
+    let made: view GrassBlock = queryViewAt(table: blocks.blocks, denseIndex: index)
+    if made.pending {
+      let offset: Int = grassBlockOffset(
+        blocks: blocks
+        fieldLength: field.length
+        block: made.block
+      )
+      loop var i: Int = 0, i < made.values.length, ++i {
+        if offset + i >= 0 and offset + i < field.length {
+          field.set(index: offset + i, value: made.values.copyAtDefault(index: i))
+        }
       }
+      left = left - 1
     }
+    index = index + 1
   }
   clearQueuedGrassBlocks(blocks: blocks)
 }
@@ -150,19 +248,31 @@ func grassFieldWithBlocks(blocks: view GrassBlockField, base: own List(Float)) r
   ret field
 }
 
-# The made blocks into the grass's surface field, on the CPU and the GPU
+# The pending blocks into the grass's surface field, on the CPU and the GPU, and made (each
+# block's own range: the order they are written in does not matter)
 func flushGrassBlocks(
   blocks: mod GrassBlockField
   grass: mod GrassCompute
   resources: mod GpuResources
 ) {
-  loop let block: view Int in blocks.queued {
-    grassUpdateSurfaceField(
-      grass: grass
-      resources: resources
-      offset: grassBlockOffset(blocks: blocks, fieldLength: grass.surfaceField.length, block: block)
-      values: grassBlockValues(blocks: blocks, block: block)
-    )
+  var left: Int = blocks.pendingCount
+  var index: Int = blocks.firstPending
+  loop left > 0 and index < componentCount(this: blocks.blocks) {
+    let made: view GrassBlock = queryViewAt(table: blocks.blocks, denseIndex: index)
+    if made.pending {
+      grassUpdateSurfaceField(
+        grass: grass
+        resources: resources
+        offset: grassBlockOffset(
+          blocks: blocks
+          fieldLength: grass.surfaceField.length
+          block: made.block
+        )
+        values: made.values
+      )
+      left = left - 1
+    }
+    index = index + 1
   }
   clearQueuedGrassBlocks(blocks: blocks)
 }
