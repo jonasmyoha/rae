@@ -329,6 +329,20 @@ type GpuResources {
   # manager that adopted them as externals to follow (remakeResourcesAdopting)
   remadeFrom: List(Ptr) = {}
   remadeTo: List(Ptr) = {}
+  # Kept from frame to frame so a frame allocates nothing (docs/profiling.md "Allocations a
+  # frame"): a submitted recording's use lists, for the next beginRecordingKept (spareUsesHeld:
+  # the three are there); the arena's other three lists, which compactDependencies fills and then
+  # swaps with the live ones; a submit's command buffer list; a render pass's attachments
+  spareUseKinds: List(Int) = {}
+  spareUseSlots: List(Int) = {}
+  spareUseGenerations: List(Int) = {}
+  spareUsesHeld: Bool = false
+  depSpareKinds: List(Int) = {}
+  depSpareSlots: List(Int) = {}
+  depSpareGenerations: List(Int) = {}
+  submitCommands: List(Ptr) = {}
+  passColors: List(WGPURenderPassColorAttachment) = {}
+  passDepths: List(WGPURenderPassDepthStencilAttachment) = {}
 }
 
 # Fails (none) for a nonsensical capacity or when no device is available (the

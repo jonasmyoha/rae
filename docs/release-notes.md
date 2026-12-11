@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.254, 2026-12-11: a still 2D frame allocates nothing
+
+- `Gpu2d.beginFrame` and `endFrame` allocate nothing a frame: the frame's Recording takes the use
+  lists the last submit gave back (`beginRecordingKept`), a render pass and a submit fill lists the
+  GPU manager keeps, and the dependency arena's compaction swaps with spare lists. `fitSystem` walks
+  its Aspect table instead of building a match list. A still frame with a mounted scene painted
+  through a kept `StandardLayers` makes 0 allocations (10 before); the one-call `renderSystemGpu2d`
+  still makes 41 (its layer stack). `lib/gpu/GpuLifetime` is a module folder now (callers unchanged).
+  checks/gpu2dStillFrame, docs/profiling.md "Allocations a frame".
+
 ## 0.4.253, 2026-12-11: String literals are not copied
 
 - A String literal is static (`is_owned` 2): storing it in a struct field, a List element, a return

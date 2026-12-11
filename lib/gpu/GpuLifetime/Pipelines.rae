@@ -1,0 +1,238 @@
+# gpu/GpuLifetime — recording and submission lifetime over gpu/GpuResources
+# (#870): PipelineId, BindGroupId, SubmissionId, a `Recording` owner, and
+# nonblocking completion polling. A submission's completion is tracked by
+# wgpu's submission index: `wgpuQueueSubmitForIndex` hands it out, the runtime
+# watches it with `wgpuQueueOnSubmittedWorkDone`, and `pollSubmission` asks
+# the runtime nonblockingly whether that index is done (#938). Nothing in this
+# layer is callback-reachable — the callback only records an index in C.
+#
+# Retention has two levels. NATIVELY, a command encoder and a bind group hold
+# references to everything they record or bind, and wgpu keeps a submission's
+# resources alive until it completes. At the MANAGER level, a use is validated
+# when it is recorded (a retired resource never enters a recording), validated
+# again at submit (a resource retired in between refuses the whole submission),
+# and pinned (`useCount`) from submit through completion; a bind group pins its
+# direct dependencies (buffers, views, samplers, its pipeline) and their
+# indirect ones (a view's texture) for as long as it lives. Retiring a pinned
+# resource bumps its generation at once — no new use — and releases the native
+# reference when the last pin drops.
+#
+# A `Recording` is an ordinary owner: dropping it unsubmitted releases its
+# encoder (abandonment needs no manager access, so nothing can leak); `submit`
+# consumes it. Normal polling never waits.
+open webgpu/Context
+open webgpu/Webgpu
+open webgpu/WebgpuEnums
+open webgpu/WebgpuTypes
+open webgpu/Readback
+open gpu/GpuResources
+open gpu/GpuPipelineSpec
+open gpu/SlotTable
+open gpu/GpuDependencies
+open gpu/GpuReadback
+open gpu/PipelineWatch
+
+type PipelineId {
+  managerTag: Int
+  slot: Int
+  generation: Int
+}
+
+type BindGroupId {
+  managerTag: Int
+  slot: Int
+  generation: Int
+}
+
+type SubmissionId {
+  managerTag: Int
+  slot: Int
+  generation: Int
+}
+
+func isValidPipeline(resources: view GpuResources, id: view PipelineId) ret Bool {
+  if id.managerTag is not resources.managerTag {
+    ret false
+  }
+  ret slotIsLive(
+    table: resources.pipelines
+    capacity: resources.capacity
+    slot: id.slot
+    generation: id.generation
+  )
+}
+
+func isValidBindGroup(resources: view GpuResources, id: view BindGroupId) ret Bool {
+  if id.managerTag is not resources.managerTag {
+    ret false
+  }
+  ret slotIsLive(
+    table: resources.bindGroups
+    capacity: resources.capacity
+    slot: id.slot
+    generation: id.generation
+  )
+}
+
+func isValidSubmission(resources: view GpuResources, id: view SubmissionId) ret Bool {
+  if id.managerTag is not resources.managerTag {
+    ret false
+  }
+  ret slotIsLive(
+    table: resources.submissions
+    capacity: resources.capacity
+    slot: id.slot
+    generation: id.generation
+  )
+}
+
+func livePipelineCount(resources: view GpuResources) ret Int {
+  ret liveCount(table: resources.pipelines, capacity: resources.capacity)
+}
+
+func liveBindGroupCount(resources: view GpuResources) ret Int {
+  ret liveCount(table: resources.bindGroups, capacity: resources.capacity)
+}
+
+func liveSubmissionCount(resources: view GpuResources) ret Int {
+  ret liveCount(table: resources.submissions, capacity: resources.capacity)
+}
+
+# ----- dependency arena ------------------------------------------------
+
+# The WGPU entries for `constants`. The keys alias the constants' own name
+# storage (toCStr), so `constants` must outlive the pipeline creation — it is
+# the caller's borrowed list, which it does.
+func shaderConstantEntries(
+  constants: view List(ShaderConstant)
+) unsafe ret List(WGPUConstantEntry) {
+  var entries: List(WGPUConstantEntry) = List.create(WGPUConstantEntry, cap: constants.length)
+  unsafe {
+    loop let constant: view ShaderConstant in constants {
+      entries.add(
+        value: {
+          key: { data: constant.name.toCStr(), length: WGPU_STRLEN }
+          value: constant.value as Float64
+        }
+      )
+    }
+  }
+  ret entries
+}
+
+# A compute pipeline from a DECLARED shader (`shader(files: [...])`) with an
+# auto layout. The shader module is released once the pipeline holds it.
+func createComputePipeline(
+  resources: mod GpuResources
+  shader: view Shader
+  entryPoint: view String
+) ret opt PipelineId {
+  let noConstants: List(ShaderConstant) = noShaderConstants()
+  ret createComputePipelineSource(
+    resources: resources
+    wgsl: shader.text
+    entryPoint: entryPoint
+    constants: noConstants
+  )
+}
+
+# The same, with `override` constants set at creation.
+func createComputePipelineWithConstants(
+  resources: mod GpuResources
+  shader: view Shader
+  entryPoint: view String
+  constants: view List(ShaderConstant)
+) ret opt PipelineId {
+  ret createComputePipelineSource(
+    resources: resources
+    wgsl: shader.text
+    entryPoint: entryPoint
+    constants: constants
+  )
+}
+
+# The primitive under both: a compute pipeline from WGSL TEXT. For text a
+# program builds at run time (a generated kernel); a shader that exists as
+# files is declared with `shader(files:)` and validated at build instead.
+func createComputePipelineSource(
+  resources: mod GpuResources
+  wgsl: view String
+  entryPoint: view String
+  constants: view List(ShaderConstant)
+) ret opt PipelineId {
+  if wgsl.length() is 0 or entryPoint.length() is 0 {
+    ret none
+  }
+  if let slot: Int = findFreeSlot(
+    table: resources.pipelines
+    capacity: resources.capacity
+    kind: "pipelines"
+  ) {
+    unsafe {
+      let sourceC: Buffer(Any) = wgsl.toCStr()
+      var sourceList: List(WGPUShaderSourceWGSL) = List.create(WGPUShaderSourceWGSL, cap: 1)
+      sourceList.add(
+        value: {
+          chain: { sType: WGPUSType_ShaderSourceWGSL }
+          code: { data: sourceC, length: WGPU_STRLEN }
+        }
+      )
+      let moduleDescriptor: WGPUShaderModuleDescriptor = { nextInChain: sourceList.data }
+      let shaderModule: Ptr = wgpuDeviceCreateShaderModule(
+        device: webgpuDevice()
+        descriptor: moduleDescriptor
+      )
+      if shaderModule is webgpuNull() {
+        ret none
+      }
+      let entryC: Buffer(Any) = entryPoint.toCStr()
+      let label: String = pipelineShaderFile(wgsl: wgsl)
+      let labelC: Buffer(Any) = label.toCStr()
+      let entries: List(WGPUConstantEntry) = shaderConstantEntries(constants: constants)
+      let pipelineDescriptor: WGPUComputePipelineDescriptor = {
+        label: { data: labelC, length: WGPU_STRLEN }
+        compute: {
+          module: shaderModule
+          entryPoint: { data: entryC, length: WGPU_STRLEN }
+          constantCount: entries.length as UInt64
+          constants: entries.data
+        }
+      }
+      let handle: Ptr = wgpuDeviceCreateComputePipeline(
+        device: webgpuDevice()
+        descriptor: pipelineDescriptor
+      )
+      wgpuShaderModuleRelease(shaderModule: shaderModule)
+      if handle is webgpuNull() {
+        ret none
+      }
+      notePipelineCreated(kind: "compute pipeline", wgsl: wgsl)
+      storeHandle(table: resources.pipelines, slot: slot, handle: handle)
+      resources.computeKept.set(
+        index: slot
+        value: { kind: keptCompute, wgsl: wgsl, firstEntry: entryPoint, constants: constants }
+      )
+    }
+    ret PipelineId {
+      managerTag: resources.managerTag
+      slot: slot
+      generation: slotGeneration(table: resources.pipelines, slot: slot)
+    }
+  }
+  ret none
+}
+
+func retirePipeline(resources: mod GpuResources, id: view PipelineId) ret Bool {
+  if isValidPipeline(resources: resources, id: id) is false {
+    ret false
+  }
+  unsafe {
+    retireSlot(
+      table: resources.pipelines
+      slot: id.slot
+      kind: kindPipeline
+      empty: webgpuNull()
+    )
+  }
+  ret true
+}

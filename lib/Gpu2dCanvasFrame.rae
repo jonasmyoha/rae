@@ -72,7 +72,7 @@ func canvasOpenFrame(
   # The drawable when this frame renders straight into it (gpu/Surface)
   let colorView: ResourceRef = canvasFrameTargetRef(canvas: canvas, loads: not clear)
   if let resources: mod GpuResources = canvas.gpuResources {
-    if var recording: Recording = beginRecordingNamed(
+    if var recording: Recording = beginRecordingKept(
       resources: resources
       label: "Gpu2dCanvasFrame"
     ) {

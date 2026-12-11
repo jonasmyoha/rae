@@ -407,10 +407,9 @@ func beginRenderPassWrites(
     if target.clear {
       loadOp = WGPULoadOp_Clear
     }
-    var colorAttachments: List(WGPURenderPassColorAttachment) = List.create(
-      WGPURenderPassColorAttachment
-      cap: 1
-    )
+    # the manager's kept lists (the pass reads its descriptor during the call): no allocation
+    let colorAttachments: mod List(WGPURenderPassColorAttachment) = resources.passColors
+    colorAttachments.clear()
     colorAttachments.add(value: {
       view_: refHandle(resources: resources, ref: target.colorView)
       depthSlice: WGPU_DEPTH_SLICE_UNDEFINED as UInt32
@@ -423,10 +422,8 @@ func beginRenderPassWrites(
         a: target.clearA as Float64
       }
     })
-    var depthAttachments: List(WGPURenderPassDepthStencilAttachment) = List.create(
-      WGPURenderPassDepthStencilAttachment
-      cap: 1
-    )
+    let depthAttachments: mod List(WGPURenderPassDepthStencilAttachment) = resources.passDepths
+    depthAttachments.clear()
     if target.hasDepth {
       if target.depthReadOnly {
         depthAttachments.add(

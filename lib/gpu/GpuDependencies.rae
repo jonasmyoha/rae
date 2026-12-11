@@ -22,9 +22,13 @@ open gpu/GpuLifetime
 # bounded by what is actually referenced. Returns whether anything was dropped.
 func compactDependencies(resources: mod GpuResources) ret Bool {
   let before: Int = resources.depKinds.length
-  var kinds: List(Int) = List.create(Int, cap: before)
-  var slots: List(Int) = List.create(Int, cap: before)
-  var generations: List(Int) = List.create(Int, cap: before)
+  # the spare lists, emptied (their capacity kept: no allocation once they have grown)
+  var kinds: List(Int) = own resources.depSpareKinds
+  var slots: List(Int) = own resources.depSpareSlots
+  var generations: List(Int) = own resources.depSpareGenerations
+  kinds.clear()
+  slots.clear()
+  generations.clear()
   relocateSlices(
     resources: resources
     table: resources.bindGroups
@@ -47,9 +51,16 @@ func compactDependencies(resources: mod GpuResources) ret Bool {
     generations: generations
   )
   let after: Int = kinds.length
+  # swap: the compacted lists are the arena now, the old ones the spares
+  var oldKinds: List(Int) = own resources.depKinds
+  var oldSlots: List(Int) = own resources.depSlots
+  var oldGenerations: List(Int) = own resources.depGenerations
   resources.depKinds = own kinds
   resources.depSlots = own slots
   resources.depGenerations = own generations
+  resources.depSpareKinds = own oldKinds
+  resources.depSpareSlots = own oldSlots
+  resources.depSpareGenerations = own oldGenerations
   resources.depCompactedLength = after
   ret after < before
 }

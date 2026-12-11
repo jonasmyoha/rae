@@ -1,0 +1,195 @@
+# gpu/GpuLifetime: bind groups (the module's overview in Pipelines.rae).
+open webgpu/Context
+open webgpu/Webgpu
+open webgpu/WebgpuEnums
+open webgpu/WebgpuTypes
+open webgpu/Readback
+open gpu/GpuResources
+open gpu/GpuPipelineSpec
+open gpu/SlotTable
+open gpu/GpuDependencies
+open gpu/GpuReadback
+open gpu/PipelineWatch
+
+# ----- bind groups -----------------------------------------------------
+
+# Group 0 of `pipeline`, binding the buffers, then the views, then the samplers
+# at consecutive binding numbers (each buffer bound whole). Every dependency
+# must be live; the group pins its direct dependencies and each view's texture
+# (indirect) for its lifetime, and records them so a later use can re-check.
+func createBindGroup(
+  resources: mod GpuResources
+  pipeline: view PipelineId
+  buffers: view List(BufferId)
+  textureViews: view List(TextureViewId)
+  samplers: view List(SamplerId)
+) ret opt BindGroupId {
+  if isValidPipeline(resources: resources, id: pipeline) is false {
+    ret none
+  }
+  if let slot: Int = findFreeSlot(
+    table: resources.bindGroups
+    capacity: resources.capacity
+    kind: "bindGroups"
+  ) {
+    let start: Int = resources.depKinds.length
+    appendDep(
+      resources: resources
+      kind: kindPipeline
+      slot: pipeline.slot
+      generation: pipeline.generation
+    )
+    var entries: List(WGPUBindGroupEntry) = List.create(WGPUBindGroupEntry, cap: 4)
+    var binding: Int = 0
+    var i: Int = 0
+    loop i < buffers.length {
+      if let buffer: BufferId = buffers.copyAt(index: i) {
+        if isValidBuffer(resources: resources, id: buffer) is false {
+          ret none
+        }
+        appendDep(
+          resources: resources
+          kind: kindBuffer
+          slot: buffer.slot
+          generation: buffer.generation
+        )
+        unsafe {
+          entries.add(
+            value: {
+              binding: binding as UInt32
+              buffer: slotHandle(table: resources.buffers, slot: buffer.slot)
+              size: bufferSize(resources: resources, id: buffer) as UInt64
+            }
+          )
+        }
+        binding = binding + 1
+      }
+      i = i + 1
+    }
+    i = 0
+    loop i < textureViews.length {
+      if let textureView: TextureViewId = textureViews.copyAt(index: i) {
+        if isValidTextureView(resources: resources, id: textureView) is false {
+          ret none
+        }
+        appendDep(
+          resources: resources
+          kind: kindTextureView
+          slot: textureView.slot
+          generation: textureView.generation
+        )
+        let parent: Int = intAt(list: resources.textureViews.parentSlot, index: textureView.slot)
+        if parent >= 0 {
+          appendDep(
+            resources: resources
+            kind: kindTexture
+            slot: parent
+            generation: intAt(
+              list: resources.textureViews.parentGeneration
+              index: textureView.slot
+            )
+          )
+        }
+        unsafe {
+          entries.add(
+            value: {
+              binding: binding as UInt32
+              textureView: slotHandle(table: resources.textureViews, slot: textureView.slot)
+            }
+          )
+        }
+        binding = binding + 1
+      }
+      i = i + 1
+    }
+    i = 0
+    loop i < samplers.length {
+      if let sampler: SamplerId = samplers.copyAt(index: i) {
+        if isValidSampler(resources: resources, id: sampler) is false {
+          ret none
+        }
+        appendDep(
+          resources: resources
+          kind: kindSampler
+          slot: sampler.slot
+          generation: sampler.generation
+        )
+        unsafe {
+          entries.add(
+            value: {
+              binding: binding as UInt32
+              sampler: slotHandle(table: resources.samplers, slot: sampler.slot)
+            }
+          )
+        }
+        binding = binding + 1
+      }
+      i = i + 1
+    }
+    let count: Int = resources.depKinds.length - start
+    if sliceIsLive(resources: resources, start: start, count: count) is false {
+      ret none
+    }
+    unsafe {
+      let layout: Ptr = wgpuComputePipelineGetBindGroupLayout(
+        computePipeline: slotHandle(table: resources.pipelines, slot: pipeline.slot)
+        groupIndex: 0
+      )
+      let descriptor: WGPUBindGroupDescriptor = {
+        layout: layout
+        entryCount: entries.length as UInt64
+        entries: entries.data
+      }
+      let handle: Ptr = wgpuDeviceCreateBindGroup(device: webgpuDevice(), descriptor: descriptor)
+      wgpuBindGroupLayoutRelease(bindGroupLayout: layout)
+      if handle is webgpuNull() {
+        ret none
+      }
+      storeHandle(table: resources.bindGroups, slot: slot, handle: handle)
+      resources.bindGroupKept.set(index: slot, value: { entries: entries })
+    }
+    resources.bindGroups.depStart.set(index: slot, value: start)
+    resources.bindGroups.depCount.set(index: slot, value: count)
+    pinSlice(resources: resources, start: start, count: count)
+    ret BindGroupId {
+      managerTag: resources.managerTag
+      slot: slot
+      generation: slotGeneration(table: resources.bindGroups, slot: slot)
+    }
+  }
+  ret none
+}
+
+# A bind group is usable only while every dependency is still live: a group
+# whose buffer was retired is an "old bind group" and refuses new recordings.
+func bindGroupIsUsable(resources: view GpuResources, id: view BindGroupId) ret Bool {
+  if isValidBindGroup(resources: resources, id: id) is false {
+    ret false
+  }
+  ret sliceIsLive(
+    resources: resources
+    start: intAt(list: resources.bindGroups.depStart, index: id.slot)
+    count: intAt(list: resources.bindGroups.depCount, index: id.slot)
+  )
+}
+
+# Retiring a bind group drops its pins on its dependencies (releasing any that
+# were retired behind it) and releases the group itself when no submission
+# still uses it.
+func retireBindGroup(resources: mod GpuResources, id: view BindGroupId) ret Bool {
+  if isValidBindGroup(resources: resources, id: id) is false {
+    ret false
+  }
+  let start: Int = intAt(list: resources.bindGroups.depStart, index: id.slot)
+  let count: Int = intAt(list: resources.bindGroups.depCount, index: id.slot)
+  unsafe {
+    retireSlot(
+      table: resources.bindGroups
+      slot: id.slot
+      kind: kindBindGroup
+      empty: webgpuNull()
+    )
+  }
+  unpinSlice(resources: resources, start: start, count: count)
+  ret true
+}

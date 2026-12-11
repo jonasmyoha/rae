@@ -1,0 +1,198 @@
+# gpu/GpuLifetime: submissions and readbacks (the module's overview in Pipelines.rae).
+open webgpu/Context
+open webgpu/Webgpu
+open webgpu/WebgpuEnums
+open webgpu/WebgpuTypes
+open webgpu/Readback
+open gpu/GpuResources
+open gpu/GpuPipelineSpec
+open gpu/SlotTable
+open gpu/GpuDependencies
+open gpu/GpuReadback
+open gpu/PipelineWatch
+
+# ----- submissions -----------------------------------------------------
+
+# Spends the recording (its encoder is handed over and nulled, so dropping it
+# afterwards is a no-op and a second submit returns none). Every recorded use
+# is validated again — a resource
+# retired since it was recorded refuses the submission (none) and the
+# recording is released. On success the uses are pinned until completion, the
+# command buffer and encoder are released (wgpu keeps the submission alive)
+# and the wgpu submission index is kept for nonblocking polling.
+func submit(resources: mod GpuResources, recording: mod Recording) ret opt SubmissionId {
+  if recordingIsOpen(recording: recording, resources: resources) is false {
+    ret none
+  }
+  var i: Int = 0
+  loop i < recording.useKinds.length {
+    if depIsLive(
+      resources: resources
+      kind: intAt(list: recording.useKinds, index: i)
+      slot: intAt(list: recording.useSlots, index: i)
+      generation: intAt(list: recording.useGenerations, index: i)
+    ) is false {
+      ret none
+    }
+    i = i + 1
+  }
+  if let slot: Int = findFreeSlot(
+    table: resources.submissions
+    capacity: resources.capacity
+    kind: "submissions"
+  ) {
+    let start: Int = resources.depKinds.length
+    i = 0
+    loop i < recording.useKinds.length {
+      appendDep(
+        resources: resources
+        kind: intAt(list: recording.useKinds, index: i)
+        slot: intAt(list: recording.useSlots, index: i)
+        generation: intAt(list: recording.useGenerations, index: i)
+      )
+      i = i + 1
+    }
+    let count: Int = recording.useKinds.length
+    var nativeIndex: Int = 0
+    unsafe {
+      let bufferDescriptor: WGPUCommandBufferDescriptor = { nextInChain: webgpuNull() }
+      let commandBuffer: Ptr = wgpuCommandEncoderFinish(
+        commandEncoder: recording.encoder
+        descriptor: bufferDescriptor
+      )
+      wgpuCommandEncoderRelease(commandEncoder: recording.encoder)
+      recording.encoder = webgpuNull()
+      if commandBuffer is webgpuNull() {
+        ret none
+      }
+      let commands: mod List(Ptr) = resources.submitCommands
+      commands.clear()
+      commands.add(value: commandBuffer)
+      nativeIndex = wgpuQueueSubmitForIndex(
+        queue: webgpuQueue()
+        commandCount: 1
+        commands: commands.data
+      ) as Int
+      wgpuCommandBufferRelease(commandBuffer: commandBuffer)
+      webgpuWatchSubmission(index: nativeIndex as UInt64)
+      storeHandle(table: resources.submissions, slot: slot, handle: webgpuNull())
+    }
+    resources.submissions.nativeIndex.set(index: slot, value: nativeIndex)
+    resources.submissions.depStart.set(index: slot, value: start)
+    resources.submissions.depCount.set(index: slot, value: count)
+    pinSlice(resources: resources, start: start, count: count)
+    keepRecordingLists(resources: resources, recording: recording)
+    ret SubmissionId {
+      managerTag: resources.managerTag
+      slot: slot
+      generation: slotGeneration(table: resources.submissions, slot: slot)
+    }
+  }
+  ret none
+}
+
+# Nonblocking: -1 for an invalid ID, 0 while in flight, 1 once complete. The
+# first observation of completion drops the submission's pins (releasing any
+# resource retired behind it); the ID stays valid and keeps answering 1 until
+# retired, so repeated polling is safe.
+func pollSubmission(resources: mod GpuResources, id: view SubmissionId) ret Int {
+  if isValidSubmission(resources: resources, id: id) is false {
+    ret -1
+  }
+  if intAt(list: resources.submissions.completed, index: id.slot) is 1 {
+    ret 1
+  }
+  # Not `wgpuDevicePoll`: its return value is "the queue is empty", which a
+  # consumer submitting every frame next to a busy renderer never sees, so its
+  # submissions never retired and its manager slots filled up (#938).
+  var done: UInt32 = 0
+  unsafe {
+    done = webgpuSubmissionDone(
+      index: intAt(list: resources.submissions.nativeIndex, index: id.slot) as UInt64
+    )
+  }
+  if done is (0 as UInt32) {
+    ret 0
+  }
+  resources.submissions.completed.set(index: id.slot, value: 1)
+  unpinSlice(
+    resources: resources
+    start: intAt(list: resources.submissions.depStart, index: id.slot)
+    count: intAt(list: resources.submissions.depCount, index: id.slot)
+  )
+  ret 1
+}
+
+# Frees a completed submission's slot. An in-flight submission cannot be
+# retired: its pins are still accounting for GPU work.
+func retireSubmission(resources: mod GpuResources, id: view SubmissionId) ret Bool {
+  if isValidSubmission(resources: resources, id: id) is false {
+    ret false
+  }
+  if intAt(list: resources.submissions.completed, index: id.slot) is 0 {
+    ret false
+  }
+  unsafe {
+    retireSlot(
+      table: resources.submissions
+      slot: id.slot
+      kind: kindSubmission
+      empty: webgpuNull()
+    )
+  }
+  ret true
+}
+
+# Explicit shutdown, also the device-loss path: one nonblocking poll of every
+# live submission (nothing waits), then every remaining submission is treated
+# as finished so deferred releases proceed, and the manager's references are
+# dropped by its destructor. Nothing callback-reachable is freed here.
+# The same as shutdown(resources:) under a name no renderer module shadows
+# (Gbuffer has its own bare `shutdown()`; a module that opens it
+# and this cannot spell the manager's bare call unambiguously — #905).
+func shutdownManager(resources: mod GpuResources) {
+  shutdown(resources: resources)
+}
+
+func shutdown(resources: mod GpuResources) {
+  var slot: Int = 0
+  loop slot < resources.capacity {
+    if intAt(list: resources.submissions.live, index: slot) is 1 {
+      let id: SubmissionId = {
+        managerTag: resources.managerTag
+        slot: slot
+        generation: slotGeneration(table: resources.submissions, slot: slot)
+      }
+      if pollSubmission(resources: resources, id: id) is 0 {
+        resources.submissions.completed.set(index: slot, value: 1)
+        unpinSlice(
+          resources: resources
+          start: intAt(list: resources.submissions.depStart, index: slot)
+          count: intAt(list: resources.submissions.depCount, index: slot)
+        )
+      }
+      retireSubmission(resources: resources, id: id)
+    }
+    slot = slot + 1
+  }
+}
+
+# ----- readbacks (#871) ------------------------------------------------
+#
+# A ReadbackId is a manager-owned, copyable handle to one in-flight MapRead of a
+# manager buffer, integrating the #887 request lifecycle and the hardened #897
+# copy surface. Staging is bounded by the manager capacity: `startReadback`
+# returns none when every readback slot is busy, and a consumer defers sampling
+# until one frees. The manager owns the native request (exact-once release
+# through the #887 bridge, in retire and in the destructor) and pins the source
+# buffer for the map's lifetime; the buffer may be retired meanwhile (no new
+# use, deferred release) but is never destroyed under an active map. Completed
+# bytes are copied into a temporary borrow (a caller List(UInt8)); the native
+# copy never retains it, so the List may grow between poll and copy. A canceled
+# or shut-down readback releases safely — the pending callback keeps its own
+# native reference until it arrives.
+type ReadbackId {
+  managerTag: Int
+  slot: Int
+  generation: Int
+}

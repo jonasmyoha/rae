@@ -1,0 +1,157 @@
+# A still 2D frame allocates nothing (docs/profiling.md "Allocations a frame"): a window draws
+# vector shapes straight through Gpu2d (as example 101 does) and a mounted HUD scene (a bar of
+# rounded rects and texts, ui/RenderSystem with a kept StandardLayers) for 600 frames, nothing on it
+# changing. Sys.allocationCount is read around each step of every frame: beginFrame, the shapes,
+# the UI systems, the scene's paint and endFrame. After the first 30 frames (fonts, pipelines and
+# pools made on first use) every step must allocate 0. With RAE_STILL_FRAME_SITES=<path> the
+# allocation stacks of the frames after the first 30 are written there (Sys.allocationSitesEnd).
+# Exit code 0 = passed.
+import Gpu2d
+import Sys
+import ui/Scene
+open app3d/UiShell
+open ecs/Entity
+open ecs/Schedule
+open ui/Components
+open ui/Ecs
+open ui/Pipeline
+open ui/SceneFile
+open ui/SceneInstance
+open ui/SceneLoader
+open ui/UiSystems
+open ui/RenderSystem
+open Gpu2dCanvas
+
+const frames: Int = 600
+
+const warmFrames: Int = 30
+
+# The plain 2D part: a header and a grid of rounded cards, as 101 draws them
+func drawShapes(canvas: mod Gpu2dCanvas) {
+  Gpu2d.drawRoundedRect(
+    canvas: canvas
+    x: 16.0
+    y: 100.0
+    w: 361.0
+    h: 40.0
+    radius: 10.0
+    color: 0xFF2A3A50
+  )
+  loop var i: Int = 0, i < 6, ++i {
+    Gpu2d.drawRoundedRect(
+      canvas: canvas
+      x: 16.0 + (i % 2).toFloat() * 184.0
+      y: 160.0 + (i / 2).toFloat() * 120.0
+      w: 177.0
+      h: 110.0
+      radius: 16.0
+      color: 0xFF34506E
+    )
+    Gpu2d.drawRect(
+      canvas: canvas
+      x: 28.0 + (i % 2).toFloat() * 184.0
+      y: 240.0 + (i / 2).toFloat() * 120.0
+      w: 100.0
+      h: 8.0
+      color: 0xFFC08030
+    )
+  }
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 393, height: 852, title: "2D still frame check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let gpuUi: Gpu2dUi = loadUiAssets(
+    dir: "examples/104_ui_hello/assets/"
+    textFontName: "Roboto-Regular"
+    iconFontName: "MaterialIconsRound-Regular"
+    themeFile: "Theme.raescene"
+  )
+  var world: UiWorld = create()
+  var uiSystems: UiSystems = createUiSystems()
+  seedWorldTheme(world: world, res: gpuUi)
+  world.layoutW = Gpu2d.designWidth()
+  world.layoutH = Gpu2d.designHeight()
+  let scene: Scene = loadSceneFile(path: "checks/gpu2dStillFrame/hud.raescene")
+  if scene.ok is false {
+    log("STILL FRAME FAILED: {scene.errorMsg}")
+    Gpu2d.closeWindow()
+    ret 1
+  }
+  loadScene(world: world, uiSystems: uiSystems, scene: scene)
+  var schedule: Schedule = createUiPipeline(world: world)
+  var layers: StandardLayers = createStandardLayers()
+  let sitesPath: String = Sys.getEnv(name: "RAE_STILL_FRAME_SITES")
+  # each step's allocations in the counted frames: begin, shapes, systems, paint, end
+  var totals: List(Int) = {
+    0
+    0
+    0
+    0
+    0
+  }
+  var worstFrame: Int = 0
+  var frame: Int = 0
+  loop frame < frames and not Gpu2d.pollClose() {
+    if frame is warmFrames and sitesPath.length() > 0 {
+      let unusedSites: Bool = Sys.allocationSitesBegin(every: 1)
+    }
+    let start: Int = Sys.allocationCount()
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.05
+      g: 0.07
+      b: 0.1
+    )
+    let afterBegin: Int = Sys.allocationCount()
+    drawShapes(canvas: canvas)
+    let afterShapes: Int = Sys.allocationCount()
+    runScheduledUiSystems(
+      schedule: schedule
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+    )
+    let afterSystems: Int = Sys.allocationCount()
+    renderStandardLayersGpu2d(
+      layers: layers
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+      canvas: canvas
+    )
+    let afterPaint: Int = Sys.allocationCount()
+    Gpu2d.endFrame(canvas: canvas)
+    let afterEnd: Int = Sys.allocationCount()
+    if frame >= warmFrames {
+      totals.set(index: 0, value: totals.copyAtDefault(index: 0) + afterBegin - start)
+      totals.set(index: 1, value: totals.copyAtDefault(index: 1) + afterShapes - afterBegin)
+      totals.set(index: 2, value: totals.copyAtDefault(index: 2) + afterSystems - afterShapes)
+      totals.set(index: 3, value: totals.copyAtDefault(index: 3) + afterPaint - afterSystems)
+      totals.set(index: 4, value: totals.copyAtDefault(index: 4) + afterEnd - afterPaint)
+      if afterEnd - start > worstFrame {
+        worstFrame = afterEnd - start
+      }
+    }
+    frame = frame + 1
+  }
+  if sitesPath.length() > 0 {
+    let unusedWritten: Bool = Sys.allocationSitesEnd(path: sitesPath)
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  let counted: Int = frame - warmFrames
+  log(
+    "frames {frame}, counted {counted}; allocations in them: beginFrame {totals.copyAtDefault(
+      index: 0
+    )}, shapes {totals.copyAtDefault(index: 1)}, UI systems {totals.copyAtDefault(index: 2)}, scene paint {totals.copyAtDefault(
+      index: 3
+    )}, endFrame {totals.copyAtDefault(index: 4)}; the most in one frame {worstFrame}"
+  )
+  if counted <= 0 or worstFrame > 0 {
+    log("STILL FRAME FAILED: a still frame allocated")
+    ret 1
+  }
+  log("STILL FRAME OK: 0 allocations a frame")
+  ret 0
+}

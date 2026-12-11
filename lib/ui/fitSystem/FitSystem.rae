@@ -454,27 +454,23 @@ func overflowColumnsSystem(world: mod UiWorld, uiSystems: mod UiSystems) {
 # scale-to-fit tables are empty or nothing changed.
 func fitSystem(world: mod UiWorld, uiSystems: mod UiSystems) pub {
   # Aspect ∧ ComputedRect join (#807/#940): only entities that carry BOTH an
-  # Aspect and a ComputedRect can be corrected, so query2 walks the smaller of
-  # the two tables and probes the other by index instead of scanning every
-  # Aspect and re-looking-up its ComputedRect. queryViewAt reads each side
-  # by its dense index (no sparse probe, no generation bump); queryModAt writes
-  # ONLY on a real change, keeping the same change-gated bump as componentMod.
-  let hits: List(Query2Match) = query2(
-    tableA: world.aspects
-    tableB: uiSystems.layout.computedRects
-  )
-  loop let row: view Query2Match in hits {
-    let a: view Aspect = queryViewAt(table: world.aspects, denseIndex: row.indexA)
-    if a.ratio > 0.0 {
-      let cur: view ComputedRect = queryViewAt(
-        table: uiSystems.layout.computedRects
-        denseIndex: row.indexB
+  # Aspect and a ComputedRect can be corrected. The Aspect table is walked (few
+  # nodes have one) and each one's ComputedRect found by its entity (O(1)), with
+  # no match list made a frame; the rect is written ONLY on a real change,
+  # keeping the change-gated bump.
+  loop var i: Int = 0, i < componentCount(this: world.aspects), ++i {
+    let ratio: Float = queryViewAt(table: world.aspects, denseIndex: i).ratio
+    let entityId: EntityId = componentEntityAt(this: world.aspects, i: i)
+    if ratio > 0.0 and componentHas(this: uiSystems.layout.computedRects, entityId: entityId) {
+      let cur: view ComputedRect = componentView(
+        this: uiSystems.layout.computedRects
+        entityId: entityId
       )
-      let targetH: Float = cur.size.x / a.ratio
+      let targetH: Float = cur.size.x / ratio
       if fitDiffers(a: cur.size.y, b: targetH) {
-        let cr: mod ComputedRect = queryModAt(
-          table: uiSystems.layout.computedRects
-          denseIndex: row.indexB
+        let cr: mod ComputedRect = componentMod(
+          this: uiSystems.layout.computedRects
+          entityId: entityId
         )
         cr.size.y = targetH
       }
