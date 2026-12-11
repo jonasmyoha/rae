@@ -5,7 +5,8 @@
 # slots', however many props the world has. The walkers' forests (app3d/WalkerTerrain) and a game's
 # own level use it the same way.
 #
-#   var tiles: PropTiles = createPropTiles(settings: grid, halfExtent: 1200.0, groupBase: 0)
+#   var tiles: PropTiles = createPropTiles(settings: grid, allocator: a, halfExtent: 1200.0,
+#     groupBase: 0)
 #   ...for every prop: addPropTilePlacement(tiles: tiles, placement: p)
 #   finishPropField(field: field)          (its own placements: none, or the always-there ones)
 #   let loaded: Int = fillPropTiles(...)    (every tile wanted at the start, at once)
@@ -13,6 +14,10 @@
 #   deltaTime:)
 #
 # A world's far billboards are made from every tile's props (propTilesPlacements), not the field's.
+#
+# EVERY WORLD TILE IS AN ENTITY from the app's EntityAllocator, allocated once with the tiles and
+# kept as long as them; its props are its PropTile component (a packed array: a loaded tile's go
+# to the field's group at once). `slots` maps a tile's index (propTileIndex) to its entity in O(1).
 import Math
 open ecs/Entity
 open ecs/World
@@ -21,35 +26,79 @@ open ecs/Event
 open app3d/PropField
 open app3d/TileStreaming
 
+# One world tile's props
+type PropTile {
+  placements: List(PropPlacement)
+}
+
 type PropTiles {
   streamer: TileStreamer
-  # The tiles from -span to span each way round the origin, row by row, each its props
+  # The tiles from -span to span each way round the origin, row by row: each tile's entity by its
+  # index (propTileIndex), and each tile's props
   span: Int
-  tiles: List(List(PropPlacement))
+  slots: List(EntityId)
+  tiles: ComponentTable(PropTile)
   # How many tiles have loaded so far, and the field group of slot 0 (the field's groups below it
   # are the app's own)
   loads: Int = 0
   groupBase: Int = 0
 }
 
-# The tiles over a world `halfExtent` m from the origin each way
+# The tiles over a world `halfExtent` m from the origin each way, no props yet; each tile an
+# entity from `allocator`, kept as long as the tiles
 func createPropTiles(
   settings: view TileGridSettings
+  allocator: mod EntityAllocator
   halfExtent: view Float
   groupBase: view Int
 ) ret PropTiles {
   let span: Int = (halfExtent / settings.tileSize).toInt() + 1
   let side: Int = span * 2 + 1
-  var tiles: List(List(PropPlacement)) = List.create(List(PropPlacement), cap: side * side)
+  var slots: List(EntityId) = List.create(EntityId, cap: side * side)
+  var tiles: ComponentTable(PropTile) = ComponentTable.create(PropTile)
   loop var i: Int = 0, i < side * side, ++i {
-    tiles.add(value: List.create(PropPlacement, cap: 0))
+    let entityId: EntityId = allocEntity(this: allocator)
+    slots.add(value: entityId)
+    componentSet(
+      this: tiles
+      entityId: entityId
+      data: PropTile { placements: List.create(PropPlacement, cap: 0) }
+    )
   }
   ret PropTiles {
     streamer: createTileStreamer(settings: settings)
     span: span
+    slots: own slots
     tiles: own tiles
     groupBase: groupBase
   }
+}
+
+# How many tiles the world has (their indexes are 0 to this)
+func propTileCount(tiles: view PropTiles) ret Int {
+  ret tiles.slots.length
+}
+
+# The entity of the tile at `index` (propTileIndex; noEntity past the world)
+func propTileEntityId(tiles: view PropTiles, index: view Int) ret EntityId {
+  ret tiles.slots.copyAtFallback(index: index, fallback: noEntity())
+}
+
+# The tile at `index`, lent (none past the world)
+func propTileAt(tiles: view PropTiles, index: view Int) ret opt view PropTile {
+  let entityId: EntityId = propTileEntityId(tiles: tiles, index: index)
+  if componentHas(this: tiles.tiles, entityId: entityId) {
+    ret componentView(this: tiles.tiles, entityId: entityId)
+  }
+  ret none
+}
+
+# How many props the tile at `index` holds (0 past the world)
+func propTilePlacementCount(tiles: view PropTiles, index: view Int) ret Int {
+  if let tile: view PropTile = propTileAt(tiles: tiles, index: index) {
+    ret tile.placements.length
+  }
+  ret 0
 }
 
 # A tile's place in `tiles` (-1: past the world)
@@ -67,23 +116,28 @@ func addPropTilePlacement(tiles: mod PropTiles, placement: view PropPlacement) {
     x: placement.position.x
     y: placement.position.y
   )
-  if let held: mod List(PropPlacement) = tiles.tiles.modAt(
+  let entityId: EntityId = propTileEntityId(
+    tiles: tiles
     index: propTileIndex(tiles: tiles, tile: tile)
-  ) {
-    held.add(value: placement)
+  )
+  if componentHas(this: tiles.tiles, entityId: entityId) {
+    let held: mod PropTile = componentMod(this: tiles.tiles, entityId: entityId)
+    held.placements.add(value: placement)
   }
 }
 
 # Every tile's props, in the tiles' order (for far billboards of the whole world)
 func propTilesPlacements(tiles: view PropTiles) ret List(PropPlacement) {
   var count: Int = 0
-  loop let held: view List(PropPlacement) in tiles.tiles {
-    count = count + held.length
+  loop var i: Int = 0, i < propTileCount(tiles: tiles), ++i {
+    count = count + propTilePlacementCount(tiles: tiles, index: i)
   }
   var all: List(PropPlacement) = List.create(PropPlacement, cap: count)
-  loop let held: view List(PropPlacement) in tiles.tiles {
-    loop let placement: view PropPlacement in held {
-      all.add(value: placement)
+  loop var i: Int = 0, i < propTileCount(tiles: tiles), ++i {
+    if let held: view PropTile = propTileAt(tiles: tiles, index: i) {
+      loop let placement: view PropPlacement in held.placements {
+        all.add(value: placement)
+      }
     }
   }
   ret all
@@ -116,14 +170,20 @@ func streamPropTiles(
   }
   loop var i: Int = 0, i < eventCount(TileLoaded, this: tiles.streamer.loaded), ++i {
     let loaded: TileLoaded = eventAt(TileLoaded, this: tiles.streamer.loaded, i: i)
-    let empty: List(PropPlacement) = {}
-    var props: List(PropPlacement) = empty
-    if let held: view List(PropPlacement) = tiles.tiles.viewAt(
+    let group: Int = tiles.groupBase + loaded.slot
+    if let held: view PropTile = propTileAt(
+      tiles: tiles
       index: propTileIndex(tiles: tiles, tile: loaded.tile)
     ) {
-      props = held
+      setPropGroup(
+        field: field
+        allocator: allocator
+        group: group
+        placements: held.placements
+      )
+    } else {
+      clearPropGroup(field: field, group: group)
     }
-    setPropGroup(field: field, group: tiles.groupBase + loaded.slot, placements: props)
     tiles.loads = tiles.loads + 1
     changed = true
   }

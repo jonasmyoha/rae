@@ -5,6 +5,8 @@ import Vec3
 open app3d/PropField
 open app3d/PropTiles
 open app3d/TileStreaming
+open ecs/Entity
+open ecs/World
 
 func prop(x: view Float, y: view Float) ret PropPlacement {
   ret PropPlacement { kind: 0, position: Vec3.create(x: x, y: y, z: 0.0), yaw: 0.0, scale: 1.0 }
@@ -17,8 +19,20 @@ func main() {
     unloadDistance: 200.0
     slotCount: 16
   }
-  var tiles: PropTiles = createPropTiles(settings: grid, halfExtent: 250.0, groupBase: 1)
-  log("span {tiles.span}: {tiles.tiles.length} tiles, groups from {tiles.groupBase}")
+  var allocator: EntityAllocator = createEntityAllocator()
+  var tiles: PropTiles = createPropTiles(
+    settings: grid
+    allocator: allocator
+    halfExtent: 250.0
+    groupBase: 1
+  )
+  log("span {tiles.span}: {propTileCount(tiles: tiles)} tiles, groups from {tiles.groupBase}")
+  log(
+    "each tile an entity of the allocator: {allocatorAliveCount(this: allocator)} alive, the last {propTileEntityId(
+      tiles: tiles
+      index: propTileCount(tiles: tiles) - 1
+    ).index}"
+  )
   addPropTilePlacement(tiles: tiles, placement: prop(x: 10.0, y: 10.0))
   addPropTilePlacement(tiles: tiles, placement: prop(x: 40.0, y: -30.0))
   addPropTilePlacement(tiles: tiles, placement: prop(x: 160.0, y: 10.0))
@@ -27,9 +41,10 @@ func main() {
   let middle: Int = propTileIndex(tiles: tiles, tile: GridTile { x: 0, y: 0 })
   let east: Int = propTileIndex(tiles: tiles, tile: GridTile { x: 2, y: 0 })
   log(
-    "the middle tile holds {tiles.tiles.copyAtDefault(index: middle).length}, the one east of it {tiles.tiles.copyAtDefault(
+    "the middle tile holds {propTilePlacementCount(tiles: tiles, index: middle)}, the one east of it {propTilePlacementCount(
+      tiles: tiles
       index: east
-    ).length}"
+    )}"
   )
   log("past the world: index {propTileIndex(tiles: tiles, tile: GridTile { x: 9, y: 0 })}")
   log("every tile's props: {propTilesPlacements(tiles: tiles).length} (one dropped past the world)")

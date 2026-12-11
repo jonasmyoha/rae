@@ -14,6 +14,7 @@ open RendererDeferred
 open app3d/CameraRig
 open app3d/PropField
 open app3d/TreeForest
+open ecs/World
 open treeSets/TreeSet
 open lowPolyTrees/LowPolyTrees
 
@@ -54,8 +55,12 @@ func buildGroveLodWorld(renderer: mod DeferredRenderer) ret World3d {
 }
 
 # The low-poly forest, planted and finished: its stands as the walkers plant
-# theirs (TreeSet.treeSpeciesAt), its meadows from a noise
-func buildGroveLodForest(renderer: mod DeferredRenderer) ret TreeForest {
+# theirs (TreeSet.treeSpeciesAt), its meadows from a noise; its far billboards' blocks are
+# entities of `allocator`
+func buildGroveLodForest(
+  renderer: mod DeferredRenderer
+  allocator: mod EntityAllocator
+) ret TreeForest {
   let treeSet: TreeSet = createLowPolyTrees()
   var forest: TreeForest = createTreeForest(
     treeSet: treeSet
@@ -68,7 +73,7 @@ func buildGroveLodForest(renderer: mod DeferredRenderer) ret TreeForest {
     treeSet: treeSet
     band: { width: groveLodWidth, near: groveLodNear, far: groveLodFar, spacing: groveLodSpacing }
   )
-  let planted: Int = finishTreeForest(forest: forest, renderer: renderer)
+  let planted: Int = finishTreeForest(forest: forest, renderer: renderer, allocator: allocator)
   log("[grove-lod] {planted} low-poly trees, {groveLodNear}-{groveLodFar} m")
   ret forest
 }

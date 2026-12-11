@@ -44,7 +44,7 @@ func propsNear(
       )
     }
   }
-  loop var g: Int = 0, g < field.groupSlots, ++g {
+  loop var g: Int = 0, g < field.groupSlots.length, ++g {
     if let held: view PropGroup = propGroupAt(field: field, group: g) {
       if held.used {
         let fromRow: Int = Math.max(a: firstRow.toFloat(), b: held.firstRow.toFloat()).toInt()

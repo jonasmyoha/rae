@@ -6,6 +6,7 @@ import Math
 import Vec3
 open app3d/PropField
 open app3d/FarSprites
+open ecs/World
 
 func check(label: view String, ok: view Bool) {
   if ok {
@@ -34,6 +35,7 @@ func lookingNorth() ret PropView {
 }
 
 func main() ret Int {
+  var allocator: EntityAllocator = createEntityAllocator()
   # no far canopy here: no hand-over
   let noHandOver: List(Float) = List.create(Float, cap: 0)
   var settings: FarSpriteSettings = defaultFarSpriteSettings()
@@ -47,10 +49,20 @@ func main() ret Int {
   loop var i: Int = 0, i < 10, ++i {
     row.add(value: sprite(x: 0.0, y: 50.0 + 100.0 * i.toFloat()))
   }
-  setFarSpriteBlock(farSprites: farSprites, block: 0, sprites: row)
+  setFarSpriteBlock(
+    farSprites: farSprites
+    allocator: allocator
+    block: 0
+    sprites: row
+  )
   var behind: List(FarSprite) = List.create(FarSprite, cap: 1)
   behind.add(value: sprite(x: 0.0, y: -500.0))
-  setFarSpriteBlock(farSprites: farSprites, block: 3, sprites: behind)
+  setFarSpriteBlock(
+    farSprites: farSprites
+    allocator: allocator
+    block: 3
+    sprites: behind
+  )
   gatherFarSprites(
     farSprites: farSprites
     propView: lookingNorth()
@@ -78,8 +90,18 @@ func main() ret Int {
     nearRow.add(value: sprite(x: 0.0, y: 150.0 + 50.0 * i.toFloat()))
     farRow.add(value: sprite(x: 0.0, y: 700.0 + 50.0 * i.toFloat()))
   }
-  setFarSpriteBlock(farSprites: capped, block: 0, sprites: farRow)
-  setFarSpriteBlock(farSprites: capped, block: 1, sprites: nearRow)
+  setFarSpriteBlock(
+    farSprites: capped
+    allocator: allocator
+    block: 0
+    sprites: farRow
+  )
+  setFarSpriteBlock(
+    farSprites: capped
+    allocator: allocator
+    block: 1
+    sprites: nearRow
+  )
   gatherFarSprites(
     farSprites: capped
     propView: lookingNorth()
@@ -109,7 +131,12 @@ func main() ret Int {
   loop var i: Int = 0, i < 2000, ++i {
     ring.add(value: sprite(x: -100.0 + 0.1 * i.toFloat(), y: 900.0))
   }
-  setFarSpriteBlock(farSprites: thinned, block: 0, sprites: ring)
+  setFarSpriteBlock(
+    farSprites: thinned
+    allocator: allocator
+    block: 0
+    sprites: ring
+  )
   gatherFarSprites(
     farSprites: thinned
     propView: lookingNorth()

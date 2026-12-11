@@ -23,11 +23,18 @@
 # stand there until it has (app3d/TreeForest).
 #
 #   var far: FarSprites = createFarSprites(settings: { nearDistance: 320, ... })
-#   setFarSpriteBlock(farSprites: far, block: tile, sprites: farSpritesOf(field:, placements:))
+#   setFarSpriteBlock(farSprites: far, allocator: a, block: tile,
+#     sprites: farSpritesOf(field:, placements:))
 #   ...each frame: gatherFarSprites(farSprites: far, propView:, toon:)
 #   ...G-buffer: drawFarSprites(cache:, resources:, farSprites: far, sprites:)
 #
 # No shadows: these stand past any shadow cascade.
+#
+# Each block number is an entity from the app's EntityAllocator, allocated the
+# first time the block is set and kept as long as the FarSprites; its data is
+# the FarSpriteBlock component (none while it holds nothing). A block's
+# billboards stay a packed array in it (the gather walks them); `blockSlots`
+# maps a block number to its entity in O(1).
 import Math
 import Vec3
 open Math3d
@@ -40,6 +47,7 @@ open app3d/PropField
 open app3d/PropFade
 open GbufferRecord
 open ecs/Entity
+open ecs/World
 open ecs/ComponentTable
 
 # One far billboard: its foot, how high over it its view center is (what its
@@ -95,11 +103,12 @@ type FarSpriteBlock {
 
 type FarSprites {
   settings: FarSpriteSettings
-  # Each block (a tile's billboards) an entity whose index is the block's number; a block that
-  # holds nothing has no component. blockSlots is one past the highest block set, so a walk in
-  # block order is 0 to it.
+  # Each block's entity by its number (allocated when the block is first set, kept as long as
+  # this; noEntity for a number never set), so a block is found in O(1) and a walk in block order
+  # is 0 to its length
+  blockSlots: List(EntityId) = List.create(EntityId, cap: 0)
+  # Each block's data (a tile's billboards); a block that holds nothing has no component
   blocks: ComponentTable(FarSpriteBlock)
-  blockSlots: Int = 0
   # This frame's billboards
   batch: InstanceBatch
   # The last gather: billboards drawn, blocks looked into, the farthest drawn
@@ -199,8 +208,14 @@ func emptyFarSpriteBlock() ret FarSpriteBlock {
   }
 }
 
-# Block `block`'s billboards are `sprites` (the blocks grow to hold it)
-func setFarSpriteBlock(farSprites: mod FarSprites, block: view Int, sprites: view List(FarSprite)) {
+# Block `block`'s billboards are `sprites` (the blocks grow to hold it; its entity comes from
+# `allocator` the first time it is set)
+func setFarSpriteBlock(
+  farSprites: mod FarSprites
+  allocator: mod EntityAllocator
+  block: view Int
+  sprites: view List(FarSprite)
+) {
   if block < 0 {
     ret
   }
@@ -208,9 +223,11 @@ func setFarSpriteBlock(farSprites: mod FarSprites, block: view Int, sprites: vie
     clearFarSpriteBlock(farSprites: farSprites, block: block)
     ret
   }
-  if block >= farSprites.blockSlots {
-    farSprites.blockSlots = block + 1
-  }
+  let entityId: EntityId = farSpriteBlockMakeEntityId(
+    farSprites: farSprites
+    allocator: allocator
+    block: block
+  )
   var held: FarSpriteBlock = {
     used: true
     sprites: List.create(FarSprite, cap: sprites.length)
@@ -249,32 +266,46 @@ func setFarSpriteBlock(farSprites: mod FarSprites, block: view Int, sprites: vie
   let halfY: Float = (held.maxY - held.minY) * 0.5 + tallest
   let halfZ: Float = (highZ - lowZ) * 0.5 + tallest
   held.radius = Math.sqrt(x: halfX * halfX + halfY * halfY + halfZ * halfZ)
-  componentSet(
-    this: farSprites.blocks
-    entityId: farSpriteBlockEntityId(block: block)
-    data: own held
-  )
+  componentSet(this: farSprites.blocks, entityId: entityId, data: own held)
 }
 
-# The entity of block `block`: the block's number is its index
-func farSpriteBlockEntityId(block: view Int) ret EntityId {
-  ret EntityId { index: block, generation: 0 }
+# The entity of block `block` (noEntity: never set)
+func farSpriteBlockEntityId(farSprites: view FarSprites, block: view Int) ret EntityId {
+  ret farSprites.blockSlots.copyAtFallback(index: block, fallback: noEntity())
+}
+
+# The entity of block `block`, from `allocator` the first time the block is set (the numbers below
+# it that were never set hold noEntity)
+func farSpriteBlockMakeEntityId(
+  farSprites: mod FarSprites
+  allocator: mod EntityAllocator
+  block: view Int
+) ret EntityId {
+  loop farSprites.blockSlots.length <= block {
+    farSprites.blockSlots.add(value: noEntity())
+  }
+  var entityId: EntityId = farSpriteBlockEntityId(farSprites: farSprites, block: block)
+  if entityId.index < 0 {
+    entityId = allocEntity(this: allocator)
+    farSprites.blockSlots.set(index: block, value: entityId)
+  }
+  ret entityId
 }
 
 # Block `block`, lent, if it holds billboards
 func farSpriteBlockAt(farSprites: view FarSprites, block: view Int) ret opt view FarSpriteBlock {
-  if block >= 0 and componentHas(
-    this: farSprites.blocks
-    entityId: farSpriteBlockEntityId(block: block)
-  ) {
-    ret componentView(this: farSprites.blocks, entityId: farSpriteBlockEntityId(block: block))
+  let entityId: EntityId = farSpriteBlockEntityId(farSprites: farSprites, block: block)
+  if componentHas(this: farSprites.blocks, entityId: entityId) {
+    ret componentView(this: farSprites.blocks, entityId: entityId)
   }
   ret none
 }
 
+# Block `block` holds nothing from now on (its entity stays, for when it is set again)
 func clearFarSpriteBlock(farSprites: mod FarSprites, block: view Int) {
-  if block >= 0 {
-    componentRemove(this: farSprites.blocks, entityId: farSpriteBlockEntityId(block: block))
+  let entityId: EntityId = farSpriteBlockEntityId(farSprites: farSprites, block: block)
+  if componentHas(this: farSprites.blocks, entityId: entityId) {
+    componentRemove(this: farSprites.blocks, entityId: entityId)
   }
 }
 
@@ -286,9 +317,11 @@ func farSpriteBlockSet(farSprites: view FarSprites, block: view Int) ret Bool {
 }
 
 # A static set of billboards (a forest planted once) as blocks of `cellSize`
-# square cells, after the blocks already used; returns the blocks added
+# square cells, after the blocks already used (their entities from
+# `allocator`); returns the blocks added
 func addFarSpritesInCells(
   farSprites: mod FarSprites
+  allocator: mod EntityAllocator
   sprites: view List(FarSprite)
   cellSize: view Float
 ) ret Int {
@@ -321,7 +354,12 @@ func addFarSpritesInCells(
   var added: Int = 0
   loop let cell: view List(FarSprite) in cells {
     if cell.length > 0 {
-      setFarSpriteBlock(farSprites: farSprites, block: farSprites.blockSlots, sprites: cell)
+      setFarSpriteBlock(
+        farSprites: farSprites
+        allocator: allocator
+        block: farSprites.blockSlots.length
+        sprites: cell
+      )
       added = added + 1
     }
   }
@@ -358,7 +396,7 @@ func gatherFarSprites(
   # a few hundred blocks)
   farSprites.order.clear()
   farSprites.orderDistances.clear()
-  loop var b: Int = 0, b < farSprites.blockSlots, ++b {
+  loop var b: Int = 0, b < farSprites.blockSlots.length, ++b {
     if let held: view FarSpriteBlock = farSpriteBlockAt(farSprites: farSprites, block: b) {
       if held.used is false {
         continue

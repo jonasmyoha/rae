@@ -402,10 +402,12 @@ func wrappedCell(gridSide: view Int, centerCell: view Int, column: view Int) ret
 # wherever it goes; the small props (rocks and bushes, which have physics
 # bodies) round `propFocus`, the walker, so its bodies stay where the
 # character is. Places every prop whose slot now maps to another cell. True
-# when anything was streamed.
+# when anything was streamed. The bushes' forest group's entity comes from
+# `allocator` the first time it is set.
 func updateInfiniteTerrain(
   terrainSystem: mod WalkerTerrain
   renderer: mod DeferredRenderer
+  allocator: mod EntityAllocator
   propKinds: mod ComponentTable(TerrainProp)
   transforms: mod ComponentTable(Transform3D)
   groundFocus: view Vec3
@@ -431,7 +433,11 @@ func updateInfiniteTerrain(
   if terrainSystem.hasFarGround {
     updateFarGroundHole(terrainSystem: terrainSystem, renderer: renderer)
   }
-  let drawnMoved: Bool = updateDrawnProps(terrainSystem: terrainSystem, focus: groundFocus)
+  let drawnMoved: Bool = updateDrawnProps(
+    terrainSystem: terrainSystem
+    allocator: allocator
+    focus: groundFocus
+  )
   let meadowMoved: Bool = updateWalkerMeadow(
     meadow: terrainSystem.meadow
     focus: groundFocus
@@ -518,7 +524,11 @@ func updateFarGroundHole(terrainSystem: mod WalkerTerrain, renderer: mod Deferre
 # kind's placement in every cell of the window, as the entities would be
 # placed there. Rebuilt only when `focus` crosses a cell border. True when
 # it was rebuilt.
-func updateDrawnProps(terrainSystem: mod WalkerTerrain, focus: view Vec3) ret Bool {
+func updateDrawnProps(
+  terrainSystem: mod WalkerTerrain
+  allocator: mod EntityAllocator
+  focus: view Vec3
+) ret Bool {
   let centerX: Int = Math.floor(x: focus.x / terrainSystem.cellSize).toInt()
   let centerY: Int = Math.floor(x: focus.y / terrainSystem.cellSize).toInt()
   if centerX is terrainSystem.drawCenterCellX and centerY is terrainSystem.drawCenterCellY {
@@ -581,6 +591,7 @@ func updateDrawnProps(terrainSystem: mod WalkerTerrain, focus: view Vec3) ret Bo
   if terrainSystem.bushKind >= 0 {
     setPropGroup(
       field: terrainSystem.forest.field
+      allocator: allocator
       group: walkerBushGroup
       placements: bushPlacements
     )
@@ -664,13 +675,18 @@ func drawTerrainProps(
 }
 
 # The forest's trees as far billboards, once it is planted (its finished
-# field's placements, in blocks); nothing when the forest has no farReach
-func fillFarTrees(terrainSystem: mod WalkerTerrain) {
+# field's placements, in blocks, their entities from `allocator`); nothing when the forest has
+# no farReach
+func fillFarTrees(terrainSystem: mod WalkerTerrain, allocator: mod EntityAllocator) {
   if terrainSystem.hasFarGround is false {
     ret
   }
   let trees: List(PropPlacement) = propTilesPlacements(tiles: terrainSystem.forestTiles)
-  let added: Int = addTreeForestFarTreesOf(forest: terrainSystem.forest, placements: trees)
+  let added: Int = addTreeForestFarTreesOf(
+    forest: terrainSystem.forest
+    allocator: allocator
+    placements: trees
+  )
   log(
     "[terrain] far trees: {trees.length} trees in {added} blocks, to {terrainSystem.forest.farTrees.settings.farDistance} m"
   )
@@ -943,6 +959,7 @@ func createWalkerTerrain(
     forest: own treeForest
     forestTiles: createPropTiles(
       settings: walkerForestTileSettings()
+      allocator: allocator
       halfExtent: forest.extent * 0.5
       groupBase: walkerBushGroup + 1
     )

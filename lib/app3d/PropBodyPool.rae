@@ -64,10 +64,12 @@ type PooledPropBody {
 
 type PropBodyPool {
   settings: PropPoolSettings
+  # Each pooled body an entity with its PooledPropBody (box3d's tables hold the bodies); the
+  # trunks' and spheres' lists are the pool itself, its entities in the order they are handed out
   bodies: ComponentTable(PooledPropBody)
   trunks: List(EntityId)
   spheres: List(EntityId)
-  # This placing's candidates
+  # This placing's candidates (working lists of one placing, not per-entity data)
   trunkCandidates: List(PropBodyCandidate)
   sphereCandidates: List(PropBodyCandidate)
   softProps: List(SoftProp)

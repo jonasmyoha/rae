@@ -19,6 +19,7 @@
 #   let tree: Int = addPropKind(field: field, kind: { lods: …, radius: 3, centerHeight: 3 })
 #   addPropPlacement(field: field, placement: { kind: tree, position: …, yaw: 0, scale: 1 })
 #   finishPropField(field: field)
+#   ...a streamed tile's props: setPropGroup(field:, allocator:, group: 1, placements:)
 #   ...each frame: gatherPropField(field: field, propView: propViewOf(camera:, aspect:), toon:)
 #   ...G-buffer: drawPropField(cache:, resources:, field:); shadows: drawPropFieldShadows
 #
@@ -27,6 +28,15 @@
 # field's cells on its own, over the window of cells its props stand in, so
 # setting or clearing one sorts only its own props, never the field again.
 # The gather looks into the field's own cells and every group's in reach.
+# Each group number is an entity from the app's EntityAllocator, allocated the
+# first time the group is set and kept as long as the field; its data is the
+# PropGroup component (none while it holds nothing).
+#
+# What stays arrays, and why: the kinds, their parts and levels, and the
+# batches are the field's shared data (a resource, not per entity); the
+# field's own placements, models and cell grid, and in a group's component
+# its placements, models and cell grid, are packed arrays the gather walks
+# for speed; `groupSlots` maps a group number to its entity in O(1).
 #
 # A level with no parts that faces the camera is a SPRITE level: instead of
 # meshes, each prop there is one billboard quad showing its kind's picture
@@ -47,6 +57,7 @@ open RendererDeferred
 open GbufferSprite
 open app3d/PropFade
 open ecs/Entity
+open ecs/World
 open ecs/ComponentTable
 open ecs/Query
 
@@ -193,11 +204,12 @@ type PropField {
   cellsVisited: Int
   # The field's own props of each kind (finishPropField), and the groups
   kindCounts: List(Int)
-  # Each group (a streamed tile's props) an entity whose index is the group's number; a group
-  # that holds nothing has no component. groupSlots is one past the highest group set, so a walk
-  # in group order is 0 to it.
+  # Each group's entity by its number (allocated when the group is first set, kept as long as
+  # the field; noEntity for a number never set), so a group is found in O(1) and a walk in group
+  # order is 0 to its length. An array, number to entity, as TileStreaming's slots
+  groupSlots: List(EntityId) = List.create(EntityId, cap: 0)
+  # Each group's data (a streamed tile's props); a group that holds nothing has no component
   groups: ComponentTable(PropGroup)
-  groupSlots: Int = 0
   # Each own placement's level of detail and fade (app3d/PropFade), and the
   # gather's frame count (a prop not drawn in the frame before takes its
   # level at once)
@@ -254,17 +266,36 @@ func createPropField(
   }
 }
 
-# The entity of group `group`: the group's number is its index
-func propGroupEntityId(group: view Int) ret EntityId {
-  ret EntityId { index: group, generation: 0 }
+# The entity of group `group` (noEntity: never set)
+func propGroupEntityId(field: view PropField, group: view Int) ret EntityId {
+  ret field.groupSlots.copyAtFallback(index: group, fallback: noEntity())
 }
 
 # Group `group`, lent, if it holds anything
 func propGroupAt(field: view PropField, group: view Int) ret opt view PropGroup {
-  if group >= 0 and componentHas(this: field.groups, entityId: propGroupEntityId(group: group)) {
-    ret componentView(this: field.groups, entityId: propGroupEntityId(group: group))
+  let entityId: EntityId = propGroupEntityId(field: field, group: group)
+  if componentHas(this: field.groups, entityId: entityId) {
+    ret componentView(this: field.groups, entityId: entityId)
   }
   ret none
+}
+
+# The entity of group `group`, from `allocator` the first time the group is set (the numbers below
+# it that were never set hold noEntity)
+func propGroupMakeEntityId(
+  field: mod PropField
+  allocator: mod EntityAllocator
+  group: view Int
+) ret EntityId {
+  loop field.groupSlots.length <= group {
+    field.groupSlots.add(value: noEntity())
+  }
+  var entityId: EntityId = propGroupEntityId(field: field, group: group)
+  if entityId.index < 0 {
+    entityId = allocEntity(this: allocator)
+    field.groupSlots.set(index: group, value: entityId)
+  }
+  ret entityId
 }
 
 # Add a kind; returns its index for placements.
@@ -585,8 +616,14 @@ func emptyPropGroup() ret PropGroup {
 
 # Group `group` (0 and up) holds `placements` from now on, in place of what
 # it held: only they are sorted, into the cells they stand in. Before or
-# after finishPropField; a batch too small for its kind's props grows.
-func setPropGroup(field: mod PropField, group: view Int, placements: view List(PropPlacement)) {
+# after finishPropField; a batch too small for its kind's props grows. The
+# group's entity comes from `allocator` the first time it is set.
+func setPropGroup(
+  field: mod PropField
+  allocator: mod EntityAllocator
+  group: view Int
+  placements: view List(PropPlacement)
+) {
   if group < 0 {
     ret
   }
@@ -594,9 +631,7 @@ func setPropGroup(field: mod PropField, group: view Int, placements: view List(P
     clearPropGroup(field: field, group: group)
     ret
   }
-  if group >= field.groupSlots {
-    field.groupSlots = group + 1
-  }
+  let entityId: EntityId = propGroupMakeEntityId(field: field, allocator: allocator, group: group)
   # The window of cells the props stand in
   var firstColumn: Int = field.columns
   var firstRow: Int = field.rows
@@ -627,14 +662,15 @@ func setPropGroup(field: mod PropField, group: view Int, placements: view List(P
     columns: lastColumn - firstColumn + 1
     rows: lastRow - firstRow + 1
   )
-  componentSet(this: field.groups, entityId: propGroupEntityId(group: group), data: own sorted)
+  componentSet(this: field.groups, entityId: entityId, data: own sorted)
   growPropBatches(field: field)
 }
 
-# Group `group` holds nothing from now on.
+# Group `group` holds nothing from now on (its entity stays, for when it is set again).
 func clearPropGroup(field: mod PropField, group: view Int) {
-  if group >= 0 {
-    componentRemove(this: field.groups, entityId: propGroupEntityId(group: group))
+  let entityId: EntityId = propGroupEntityId(field: field, group: group)
+  if componentHas(this: field.groups, entityId: entityId) {
+    componentRemove(this: field.groups, entityId: entityId)
   }
 }
 

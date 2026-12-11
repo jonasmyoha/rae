@@ -125,7 +125,7 @@ func applyLabSceneLight(renderer: mod DeferredRenderer, content: mod LabSceneCon
 # The forest scene: both sets' forests, the lab's sun and look, rain and snow, falling leaves
 func buildForestScene(renderer: mod DeferredRenderer, meshes: view LabMeshes) ret LabSceneContent {
   var world: World3d = buildLabForestWorld(meshes: meshes, renderer: renderer)
-  var forests: List(TreeForest) = buildLabForests(renderer: renderer)
+  var forests: List(TreeForest) = buildLabForests(renderer: renderer, allocator: world.allocator)
   let light: Light3d = labLookLight(renderer: renderer)
   var precipitation: opt Precipitation = createPrecipitation(renderer: renderer)
   ret LabSceneContent {
@@ -155,7 +155,7 @@ func buildForestScene(renderer: mod DeferredRenderer, meshes: view LabMeshes) re
 func buildOneTreeScene(renderer: mod DeferredRenderer, meshes: view LabMeshes) ret LabSceneContent {
   var world: World3d = buildLabGround(meshes: meshes)
   var forests: List(TreeForest) = List.create(TreeForest, cap: 1)
-  forests.add(value: own labLevelsForest(renderer: renderer))
+  forests.add(value: own labLevelsForest(renderer: renderer, allocator: world.allocator))
   let light: Light3d = labLookLight(renderer: renderer)
   var precipitation: opt Precipitation = createPrecipitation(renderer: renderer)
   var camera: Camera3d = labCamera(name: "near")
@@ -195,7 +195,7 @@ func buildReferenceScene(
   var forests: List(TreeForest) = List.create(TreeForest, cap: 1)
   var tree: opt LabTree = none
   if levels {
-    forests.add(value: own labLevelsForest(renderer: renderer))
+    forests.add(value: own labLevelsForest(renderer: renderer, allocator: world.allocator))
   } else if not placeholder {
     tree = addGeneratedTree(world: world, renderer: renderer, seed: labTreeSeed())
   }

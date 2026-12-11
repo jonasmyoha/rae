@@ -6,6 +6,7 @@ import Vec3
 open Scene3d
 open app3d/PropField
 open app3d/PropFieldQuery
+open ecs/World
 
 func check(label: view String, ok: view Bool) {
   if ok {
@@ -55,6 +56,7 @@ func rockAt(
 }
 
 func main() ret Int {
+  var allocator: EntityAllocator = createEntityAllocator()
   var field: PropField = createPropField(
     originX: -50.0
     originY: -50.0
@@ -94,7 +96,12 @@ func main() ret Int {
     y: 9.0
     scale: 1.0
   ))
-  setPropGroup(field: field, group: 2, placements: tile)
+  setPropGroup(
+    field: field
+    allocator: allocator
+    group: 2
+    placements: tile
+  )
   let near: List(PropNear) = propsNear(
     field: field
     x: 0.0
