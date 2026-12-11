@@ -198,8 +198,10 @@ func bumpMovers(
         )
         continue
       }
-      let a: CharacterBody = componentCopyAtDefault(this: characters, i: i)
-      let b: CharacterBody = componentCopyAtDefault(this: characters, i: j)
+      # Read in place: a body's mover holds its collision planes as lists, so a copy of each
+      # would copy them for every pair every step
+      let a: view CharacterBody = componentView(this: characters, entityId: idA)
+      let b: view CharacterBody = componentView(this: characters, entityId: idB)
       let contact: CharacterContact = resolveCharacterContact(
         shapeA: characterShapeOf(character: a)
         shapeB: characterShapeOf(character: b)

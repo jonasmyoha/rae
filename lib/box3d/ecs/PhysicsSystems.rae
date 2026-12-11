@@ -87,6 +87,28 @@ func characterSystem(
   }
 }
 
+# What the step reads of a body, as plain values: a RigidBody holds its shapes as a list, so a
+# copy of the whole body would copy it for every body every step
+type RigidBodySync {
+  syncedTransformStamp: Int
+  aimed: Bool
+  bodyType: BodyType
+  bodyId: BodyId
+}
+
+func rigidBodySyncOf(
+  rigidBodies: view ComponentTable(RigidBody)
+  entityId: view EntityId
+) ret RigidBodySync {
+  let body: view RigidBody = componentView(this: rigidBodies, entityId: entityId)
+  ret RigidBodySync {
+    syncedTransformStamp: body.syncedTransformStamp
+    aimed: body.aimed
+    bodyType: body.bodyType
+    bodyId: body.bodyId
+  }
+}
+
 # Hand the poses game code wrote since the last sync to the bodies: a
 # kinematic body is driven to its new pose over the fixed step, any other
 # body is moved there. Untouched entities cost one stamp compare. A frame
@@ -107,7 +129,7 @@ func physicsPushSystem(
     if stamp is 0 {
       continue
     }
-    let rigidBody: RigidBody = componentCopyAtDefault(this: rigidBodies, i: i)
+    let rigidBody: RigidBodySync = rigidBodySyncOf(rigidBodies: rigidBodies, entityId: entityId)
     if stamp is rigidBody.syncedTransformStamp {
       # No new pose this step: a kinematic body still on its way is aimed at
       # its target again (b3Body_SetTargetTransform's velocity is for one step)
