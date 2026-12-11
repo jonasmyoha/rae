@@ -23,17 +23,43 @@ type Recording {
   useGenerations: List(Int)
 }
 
-func beginRecording(resources: view GpuResources) ret opt Recording {
+func beginRecording(resources: mod GpuResources) ret opt Recording {
   ret beginRecordingNamed(resources: resources, label: "")
 }
 
 # The same with a label on its command buffer: a GPU fault or hang names the buffer it was in
-# ("[gpu] a command buffer failed ... ('label')", gpu/GpuFault)
-func beginRecordingNamed(resources: view GpuResources, label: view String) ret opt Recording {
+# ("[gpu] a command buffer failed ... ('label')", gpu/GpuFault). It starts with the use lists the
+# last submit gave back to the manager when there are some (keepRecordingLists), so a recording a
+# frame allocates nothing; else with new ones.
+func beginRecordingNamed(resources: mod GpuResources, label: view String) ret opt Recording {
   unsafe {
-    let encoder: Ptr = recordingEncoder(label: label)
+    let labelC: Buffer(Any) = label.toCStr()
+    var descriptor: WGPUCommandEncoderDescriptor = { nextInChain: webgpuNull() }
+    if label.length() > 0 {
+      descriptor = { nextInChain: webgpuNull(), label: { data: labelC, length: WGPU_STRLEN } }
+    }
+    let encoder: Ptr = wgpuDeviceCreateCommandEncoder(
+      device: webgpuDevice()
+      descriptor: descriptor
+    )
     if encoder is webgpuNull() {
       ret none
+    }
+    if resources.spareUsesHeld {
+      var kinds: List(Int) = own resources.spareUseKinds
+      var slots: List(Int) = own resources.spareUseSlots
+      var generations: List(Int) = own resources.spareUseGenerations
+      resources.spareUsesHeld = false
+      kinds.clear()
+      slots.clear()
+      generations.clear()
+      ret Recording {
+        managerTag: resources.managerTag
+        encoder: encoder
+        useKinds: own kinds
+        useSlots: own slots
+        useGenerations: own generations
+      }
     }
     # room for a frame's uses up front: a 2D frame records about a hundred, and growing from 8
     # was several allocations a frame
@@ -47,50 +73,8 @@ func beginRecordingNamed(resources: view GpuResources, label: view String) ret o
   }
 }
 
-# A command encoder labeled `label` (its command buffer named in a GPU fault's report); null when
-# the device made none
-func recordingEncoder(label: view String) unsafe ret Ptr {
-  unsafe {
-    let labelC: Buffer(Any) = label.toCStr()
-    var descriptor: WGPUCommandEncoderDescriptor = { nextInChain: webgpuNull() }
-    if label.length() > 0 {
-      descriptor = { nextInChain: webgpuNull(), label: { data: labelC, length: WGPU_STRLEN } }
-    }
-    ret wgpuDeviceCreateCommandEncoder(device: webgpuDevice(), descriptor: descriptor)
-  }
-}
-
-# A recording that starts with the use lists a submitted one left on the manager
-# (keepRecordingLists),
-# when there are some: a recording a frame then allocates nothing. Otherwise as beginRecordingNamed.
-func beginRecordingKept(resources: mod GpuResources, label: view String) ret opt Recording {
-  if not resources.spareUsesHeld {
-    ret beginRecordingNamed(resources: resources, label: label)
-  }
-  unsafe {
-    let encoder: Ptr = recordingEncoder(label: label)
-    if encoder is webgpuNull() {
-      ret none
-    }
-    var kinds: List(Int) = own resources.spareUseKinds
-    var slots: List(Int) = own resources.spareUseSlots
-    var generations: List(Int) = own resources.spareUseGenerations
-    resources.spareUsesHeld = false
-    kinds.clear()
-    slots.clear()
-    generations.clear()
-    ret Recording {
-      managerTag: resources.managerTag
-      encoder: encoder
-      useKinds: own kinds
-      useSlots: own slots
-      useGenerations: own generations
-    }
-  }
-}
-
 # After a submit has copied a recording's uses into the arena: its use lists go to the manager for
-# the next beginRecordingKept, unless it holds some already
+# the next beginRecordingNamed, unless it holds some already
 func keepRecordingLists(resources: mod GpuResources, recording: mod Recording) {
   if resources.spareUsesHeld {
     ret

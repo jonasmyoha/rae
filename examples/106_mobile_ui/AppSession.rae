@@ -2,7 +2,6 @@ import Gpu2d
 open ui/PageTransitionSystem
 open HotReload
 open ui/Ecs
-open ui/RenderSystem
 open ui/ScrollRootSystem
 open ui/Pipeline
 open ecs/Schedule
@@ -113,9 +112,6 @@ type WorldFrame {
   # The active page's `ScrollRoot` (findScrollRoot), re-resolved per frame.
   scrollTarget: EntityId
   renderCache: RenderCache
-  # The standard layer stack, this world's contribution and the paint plan, kept so a painted
-  # frame builds none of them (ui/RenderSystem renderStandardLayersGpu2d)
-  layers: StandardLayers
   forceRender: Bool
   lastPressed: EntityId
   # True once something asked for an outer-loop world rebuild (screen

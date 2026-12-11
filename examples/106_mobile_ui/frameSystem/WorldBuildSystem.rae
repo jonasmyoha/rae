@@ -1,6 +1,4 @@
 open ui/Ecs
-open ui/RenderSystem
-open ui/UiLayers
 open ui/Pipeline
 open ui/ScrollRootSystem
 open ecs/Schedule
@@ -109,7 +107,6 @@ func createWorldFrame(world: mod UiWorld, uiSystems: mod UiSystems) ret WorldFra
     observation: createAppObservation(world: world)
     scrollTarget: findScrollRoot(world: world, uiSystems: uiSystems)
     renderCache: createRenderCache()
-    layers: createStandardLayers()
     forceRender: true
     lastPressed: noEntity()
     switching: false

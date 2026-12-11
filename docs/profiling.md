@@ -272,6 +272,14 @@ logged.
 
 ## Allocations a frame
 
+**When it is worth removing one (decision 2026-12-11).** A malloc and its free cost about 50-100 ns,
+so a few dozen a frame are about a microsecond of a frame's 8-16 ms. Allocation work is worth it when
+the count grows with the content (one per row, entity or String copied a frame: the walkers' 790 a
+frame from Cities, a game's String copies), on a real-time thread (audio, where an allocation is a
+bug), or in a hot loop. A small fixed count a frame does not justify changing a public signature or
+adding a second way to do the same thing; keeping a frame at 0 is still useful when it is cheap,
+since a game can then watch its own count for leaks and regressions.
+
 A frame with nothing new to make should allocate nothing (`Sys.allocationCount()` read either side
 of a step, or the perf HUD's allocations a frame; `Sys.allocationSitesBegin(every:)` /
 `allocationSitesEnd(path:)` write the call stacks of the ones that happen, and `rae run --debug`
@@ -282,7 +290,7 @@ frames after the first 30; a frame that presented nothing, the window covered, i
 
 | step | 0.4.253 | 0.4.255 | what it was |
 |---|---|---|---|
-| `Gpu2d.beginFrame` | 5 | 0 | the frame's Recording made its three use lists (kept on the manager since: `beginRecordingKept`, given back at submit), and the render pass its two attachment lists (kept on the manager) |
+| `Gpu2d.beginFrame` | 5 | 0 | the frame's Recording made its three use lists (kept on the manager since: given back at submit, `beginRecordingNamed` starts the next with them), and the render pass its two attachment lists (kept on the manager) |
 | shapes (`Gpu2d.drawRoundedRect`, `drawRect`) | 0 | 0 | |
 | the UI systems (`runScheduledUiSystems`) | 1 | 0 | `fitSystem` called `query2(...)`, which builds a match list (it walks the Aspect table now) |
 | the scene's paint, with a kept `StandardLayers` (`renderStandardLayersGpu2d`) | 0 | 0 | |

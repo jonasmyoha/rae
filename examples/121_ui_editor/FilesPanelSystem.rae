@@ -33,7 +33,6 @@ open ui/InputSystem
 open ui/PaneComponents
 open ui/Pipeline
 open ui/RenderSystem
-open ui/UiLayers
 open ui/Transform
 open ui/SceneFile
 open ui/SceneInstance
@@ -53,8 +52,6 @@ type FilesPanel {
   gpuUi: Gpu2dUi
   world: UiWorld
   uiSystems: UiSystems
-  # its world's layer stack and paint plan, kept from frame to frame
-  layers: StandardLayers
   schedule: Schedule
   input: UiInput
   scenes: SceneRegistry
@@ -102,7 +99,6 @@ func createFilesPanel() ret FilesPanel {
     gpuUi: own gpuUi
     world: create()
     uiSystems: createUiSystems()
-    layers: createStandardLayers()
     schedule: createUiPipeline(world: create())
     input: createUiInput()
     scenes: createSceneRegistry()
@@ -419,8 +415,7 @@ func stepTestOpen(panel: mod FilesPanel, frame: mod FilesFrame) {
 # Draw the panel over the chrome
 func drawFilesPanel(panel: mod FilesPanel, canvas: mod Gpu2dCanvas) {
   if panel.open {
-    renderStandardLayersGpu2d(
-      layers: panel.layers
+    renderSystemGpu2d(
       world: panel.world
       uiSystems: panel.uiSystems
       res: panel.gpuUi

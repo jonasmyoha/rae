@@ -793,9 +793,11 @@ func renderSystemGpu2d(
   uiSystems.standardLayers = own layers
 }
 
-# renderSystemGpu2d with the program's kept stack, contribution and plan: the contribution is
-# brought up to date with the world (made again only when its roots changed) and the plan is
-# rebuilt into its own lists, so a frame allocates nothing here
+# The paint of renderSystemGpu2d, by a kept stack, contribution and plan (it passes the world's
+# uiSystems.standardLayers; call renderSystemGpu2d, not this): the contribution is brought up to
+# date
+# with the world (made again only when its roots changed) and the plan is rebuilt into its own
+# lists, so a frame allocates nothing here
 func renderStandardLayersGpu2d(
   layers: mod StandardLayers
   world: view UiWorld

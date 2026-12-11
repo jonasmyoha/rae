@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.256, 2026-12-11: one way to paint, one way to start a recording
+
+- `gpu/GpuLifetime` `beginRecordingKept` is folded into `beginRecordingNamed`, which (and
+  `beginRecording`) takes the GPU manager as `mod` and starts with the use lists the last submit gave
+  back, so every recording a frame allocates nothing, not only the 2D canvas's.
+- 106, 121, 150, 151, 152 and 155 paint with plain `renderSystemGpu2d` again (it keeps its layer
+  stack since 0.4.255); `renderStandardLayersGpu2d` is what it calls.
+- AGENTS.md and docs/profiling.md "Allocations a frame": when allocation work is worth it.
+
 ## 0.4.255, 2026-12-11: the one-call UI paint allocates nothing
 
 - `renderSystemGpu2d` keeps the standard layer stack, the world's contribution and the paint plan

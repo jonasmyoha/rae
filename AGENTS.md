@@ -698,6 +698,11 @@ Hard-won lesson (full postmortem: `rae/docs/ui-render-loop-performance.md`):
   O(1) via a sparse set; never add nested per-entity scans to a per-frame
   system. Optimization flags (`-O2`) cannot fix an algorithmic (O(n²)) or
   scheduling (starved wake-loop) problem — profile before tuning `-O`.
+- **Allocation work must be worth it (decision 2026-12-11).** Remove allocations when the count
+  grows with the content (one per row, entity or String copied a frame), on a real-time thread
+  (audio: there an allocation is a bug), or in a hot loop. A small fixed count a frame (a few
+  dozen, about a microsecond) is not worth changing a public signature or adding a second way to do
+  the same thing. Measure first (`Sys.allocationCount`, docs/profiling.md "Allocations a frame").
 
 ---
 
