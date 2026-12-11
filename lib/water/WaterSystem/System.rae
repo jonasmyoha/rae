@@ -23,6 +23,13 @@ open WorldBiome
 # WaterFft.rae; its IDs are grouped in water/WaterGpuIds.rae. Two systems on
 # one manager are independent instance groups: rebuilding or shutting one
 # down retires only its own IDs.
+#
+# Each body of water is an entity from the app's EntityAllocator (createWaterSystem,
+# waterAddBody take it); its shape, level and look are ONE WaterBody component, the
+# app-facing description whose whole value the draw packs into the uniforms
+# (WaterSystem/Bodies.rae says why). The uniforms, readback staging, FFT counters,
+# in-flight submissions, GPU IDs and cascades stay this system's own arrays: they
+# belong to the one GPU pipeline, not to a body.
 import Math
 import Vec3
 import RendererDeferred
@@ -43,6 +50,7 @@ open water/WaterSchedule
 open water/WaterGpuIds
 open water/WaterGpuBridge
 open ecs/Entity
+open ecs/World
 open ecs/ComponentTable
 open GbufferUnderwater
 open gpu/GpuResources
@@ -110,11 +118,19 @@ type WaterSystem {
   iceSnow: Float = 0.0
   # Every body this system draws (#847): they share ONE unit-grid mesh (sized
   # by the first body's gridSegments) and one pipeline; each is one draw with
-  # its own uniform upload. Each body is an entity whose index is its place in the order they
-  # were added (waterBodyEntityId; a body stays as long as the system), drawn in that order.
+  # its own uniform upload. Each body is an entity from the app's EntityAllocator, kept as long
+  # as the system, and its shape, level and look are its one WaterBody component (WaterSystem/
+  # Bodies.rae says why one). `order` is the bodies' entities in the order they were added, the
+  # order they are drawn in: an index (waterBodyAt) finds its entity in O(1).
+  order: List(EntityId)
   bodies: ComponentTable(WaterBody)
-  # The body that owns the FFT cascades (the first one; a resource, not a body's flag)
+  # The body that owns the FFT cascades (the first one's entity; a resource, not a body's flag)
   fftOwnerEntityId: EntityId
+  # The rest is the system's own, not a body's: the mesh and pipeline every body shares, the
+  # uniform staging (uniform, fftUniform, evolveUniform, stageUniform: one upload's floats), the
+  # readback staging (fftRead), the FFT's per-cascade counters (fftUpdateCounts, fftSampleTimes),
+  # the in-flight submissions and the GPU IDs and FFT cascades (WaterGpuIds), all arrays of the
+  # one GPU pipeline rather than data of a thing in the world.
   mesh: MeshHandle
   pipeMade: Bool  # creation attempted (a missing shader is reported once)
   pipeReady: Bool  # creation succeeded; the draw is skipped otherwise
@@ -158,7 +174,12 @@ type WaterSystem {
 
 # The unit grid mesh is uploaded into the RENDERER's mesh store (#905): the
 # water pass borrows it from there like every other mesh it draws.
-func createWaterSystem(renderer: mod DeferredRenderer, body: view WaterBody) ret WaterSystem {
+# The first body (`body`, the FFT owner) is an entity from `allocator`, kept as long as the system.
+func createWaterSystem(
+  renderer: mod DeferredRenderer
+  allocator: mod EntityAllocator
+  body: view WaterBody
+) ret WaterSystem {
   unsafe {
     # A unit grid (-0.5..0.5) the vertex shader scales to each body's extent, so
     # one mesh serves every body; its density is the first body's tier knob.
@@ -179,14 +200,18 @@ func createWaterSystem(renderer: mod DeferredRenderer, body: view WaterBody) ret
       uniform.add(value: 0.0)
       i = i + 1
     }
+    let ownerEntityId: EntityId = allocEntity(this: allocator)
+    var order: List(EntityId) = List.create(EntityId, cap: 4)
+    order.add(value: ownerEntityId)
     var bodies: ComponentTable(WaterBody) = ComponentTable.create(WaterBody)
-    componentSet(this: bodies, entityId: waterBodyEntityId(index: 0), data: body)
+    componentSet(this: bodies, entityId: ownerEntityId, data: body)
     let updateCounts: List(Int) = { 0, 0, 0 }
     let sampleTimes: List(Float) = { 0.0, 0.0, 0.0 }
     ret WaterSystem {
       surfaceCache: createFftSurfaceCache(body: body)
+      order: own order
       bodies: own bodies
-      fftOwnerEntityId: waterBodyEntityId(index: 0)
+      fftOwnerEntityId: ownerEntityId
       mesh: mesh
       pipeMade: false
       pipeReady: false

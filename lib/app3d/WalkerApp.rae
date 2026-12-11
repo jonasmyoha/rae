@@ -682,6 +682,7 @@ func createWalkerApp(settings: view WalkerAppSettings) ret WalkerApp {
       wadeSplash = createWadeSplash(renderer: renderer, cap: 256)
       waterSystem = createWaterSystem(
         renderer: renderer
+        allocator: walkerWorld.allocator
         body: createIslandSea(renderer: renderer, groundZ: groundZ, biome: biome)
       )
       gpuCapacity = walkerGpuCapacityWithSea

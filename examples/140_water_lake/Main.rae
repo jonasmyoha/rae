@@ -200,7 +200,11 @@ func main() ret Int {
   if Sys.getEnv(name: "RAE_WATER_CAUSTICS") is "0" {
     lake.caustics = 0
   }
-  var waterSystem: WaterSystem = createWaterSystem(renderer: renderer, body: lake)
+  var waterSystem: WaterSystem = createWaterSystem(
+    renderer: renderer
+    allocator: sceneWorld.allocator
+    body: lake
+  )
   # The App-owned GPU manager (#873): water's pipelines, maps and readbacks are
   # typed IDs in it, passed explicitly to every water operation.
   var idIssuer: IdIssuer = IdIssuer.create()
@@ -215,7 +219,7 @@ func main() ret Int {
   pond.rippleScale = 1.4
   pond.waveCount = 1
   pond.waves.first.amplitude = 0.02
-  waterAddBody(waterSystem: waterSystem, body: pond)
+  waterAddBody(waterSystem: waterSystem, allocator: sceneWorld.allocator, body: pond)
 
   log(
     "[water example] W/A/S/D move, Q/E down/up, shift boost, mouse-drag look; comma/period move the sun"

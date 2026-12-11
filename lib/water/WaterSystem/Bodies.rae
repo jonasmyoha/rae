@@ -1,43 +1,60 @@
-# water/WaterSystem: its bodies of water, each an entity in the system's table (waterBodyAt,
-# waterBodyCount), and the one that owns the FFT cascades (fftOwnerEntityId, primaryBody).
+# water/WaterSystem: its bodies of water, each an entity from the app's EntityAllocator with its
+# WaterBody component in the system's table (waterBodyAt, waterBodyCount), and the one that owns
+# the FFT cascades (fftOwnerEntityId, primaryBody).
+#
+# A body's shape, level and look are ONE component, WaterBody: it is the app-facing description an
+# app builds from a preset (createLakeToon, createOceanRealistic, ...) and changes field by field,
+# and the draw packs its whole value into the surface uniforms; its shape and level are its
+# `center` (center.z is the still level) and `extent`. Split into parts, every draw would gather
+# them back into the one uniform block. The wading splashes are not here: they are components on
+# each wading walker's own entity (water/WadeSplash, `feet: ComponentTable(WadeFeet)`).
+#
+# The bodies are drawn in the order they were added and never removed; `order` maps that place
+# (the `index` the helpers below take) to the body's entity in O(1).
 open water/Water
 open water/WaterSchedule
 open ecs/Entity
+open ecs/World
 open ecs/ComponentTable
 
-# Add another body (a pond on an island, an ocean beyond a lake). Same mesh,
-# same pipeline; drawn after the earlier bodies.
-func waterAddBody(waterSystem: mod WaterSystem, body: view WaterBody) {
+# Add another body (a pond on an island, an ocean beyond a lake): an entity from `allocator`, kept
+# as long as the system. Same mesh, same pipeline; drawn after the earlier bodies.
+func waterAddBody(
+  waterSystem: mod WaterSystem
+  allocator: mod EntityAllocator
+  body: view WaterBody
+) {
+  let entityId: EntityId = allocEntity(this: allocator)
+  waterSystem.order.add(value: entityId)
   var added: WaterBody = body
-  componentSet(
-    this: waterSystem.bodies
-    entityId: waterBodyEntityId(index: waterBodyCount(waterSystem: waterSystem))
-    data: own added
-  )
+  componentSet(this: waterSystem.bodies, entityId: entityId, data: own added)
 }
 
-# The entity of the body added `index`-th (0: the first)
-func waterBodyEntityId(index: view Int) ret EntityId {
-  ret EntityId { index: index, generation: 0 }
+# The entity of the body added `index`-th (0: the first; noEntity when there is no such body)
+func waterBodyEntityId(waterSystem: view WaterSystem, index: view Int) ret EntityId {
+  ret waterSystem.order.copyAtFallback(index: index, fallback: noEntity())
 }
 
 # How many bodies the system draws (their indexes are 0 to this)
 func waterBodyCount(waterSystem: view WaterSystem) ret Int {
-  ret componentCount(this: waterSystem.bodies)
+  ret waterSystem.order.length
 }
 
 # Does the system have body `index`?
 func hasWaterBody(waterSystem: view WaterSystem, index: view Int) ret Bool {
-  ret index >= 0 and componentHas(
+  ret index >= 0 and index < waterSystem.order.length and componentHas(
     this: waterSystem.bodies
-    entityId: waterBodyEntityId(index: index)
+    entityId: waterBodyEntityId(waterSystem: waterSystem, index: index)
   )
 }
 
 # Body `index`, lent (the first body when there is no such body)
 func waterBodyAt(waterSystem: view WaterSystem, index: view Int) ret view WaterBody {
   if hasWaterBody(waterSystem: waterSystem, index: index) {
-    ret componentView(this: waterSystem.bodies, entityId: waterBodyEntityId(index: index))
+    ret componentView(
+      this: waterSystem.bodies
+      entityId: waterBodyEntityId(waterSystem: waterSystem, index: index)
+    )
   }
   ret componentView(this: waterSystem.bodies, entityId: waterSystem.fftOwnerEntityId)
 }
@@ -52,18 +69,18 @@ func waterBodyCopy(waterSystem: view WaterSystem, index: view Int) ret WaterBody
 # Body `index` is `body` from now on (a program changing its sea's state)
 func setWaterBody(waterSystem: mod WaterSystem, index: view Int, body: view WaterBody) {
   if hasWaterBody(waterSystem: waterSystem, index: index) {
+    let entityId: EntityId = waterBodyEntityId(waterSystem: waterSystem, index: index)
     var replaced: WaterBody = body
-    componentSet(
-      this: waterSystem.bodies
-      entityId: waterBodyEntityId(index: index)
-      data: own replaced
-    )
+    componentSet(this: waterSystem.bodies, entityId: entityId, data: own replaced)
   }
 }
 
 # Is body `index` the one that owns the FFT cascades?
 func ownsWaterFft(waterSystem: view WaterSystem, index: view Int) ret Bool {
-  ret waterBodyEntityId(index: index) is waterSystem.fftOwnerEntityId
+  ret hasWaterBody(waterSystem: waterSystem, index: index) and waterBodyEntityId(
+    waterSystem: waterSystem
+    index: index
+  ) is waterSystem.fftOwnerEntityId
 }
 
 # The FFT owner (the first body): it sizes the shared mesh and owns the FFT cascades.

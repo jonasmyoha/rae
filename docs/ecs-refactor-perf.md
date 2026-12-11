@@ -221,6 +221,13 @@ order). The body that owns the FFT cascades is a resource field naming its entit
 `hasWaterBody`, `ownsWaterFft` and `setWaterBody` (141's checks set their sea's state with it).
 `inFlight`, WaterGpuIds and the FFT cache's cascades stay lists.
 
+2026-12-11: the bodies' entities were made up from their place (index = place, generation 0),
+so they were not entities of the app's world. They now come from the app's EntityAllocator, as
+the terrain tiles, prop groups and grass blocks: `createWaterSystem` and `waterAddBody` take
+`allocator`, and `order: List(EntityId)` maps a body's place to its entity in O(1)
+(`waterBodyEntityId` takes the system). A body stays ONE `WaterBody` component (its shape,
+level and look: the whole value is the draw's uniform block).
+
 - **Allocations:** none added a frame; a WaterBody holds only numbers, so the draw's copy of each
   body allocates nothing, as before.
 - **Checks:** the water/ (10), water (15), Wade (1) and app3d/ (138) cases pass; 136, 137, 140,

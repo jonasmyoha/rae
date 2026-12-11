@@ -242,7 +242,11 @@ func main() ret Int {
     ocean.choppiness = 0.6
   }
   normalizeWaterTier(body: ocean)
-  var waterSystem: WaterSystem = createWaterSystem(renderer: renderer, body: ocean)
+  var waterSystem: WaterSystem = createWaterSystem(
+    renderer: renderer
+    allocator: sceneWorld.allocator
+    body: ocean
+  )
   # Near-camera spray (#859): an app-owned emitter over the system's readback
   # cache; RAE_WATER_SPRAY=0/1 forces it off/on (desktop default on, mobile off).
   let spraySetting: String = Sys.getEnv(name: "RAE_WATER_SPRAY")
@@ -259,6 +263,7 @@ func main() ret Int {
   var gpuManager: opt GpuResources = GpuResources.create(issuer: idIssuer, capacity: 320)
   var twin: WaterSystem = createWaterSystem(
     renderer: renderer
+    allocator: sceneWorld.allocator
     body: createOceanRealistic(surfaceZ: 0.0)
   )
   var twinActive: Bool = false
