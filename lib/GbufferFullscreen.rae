@@ -186,6 +186,7 @@ func runFullscreenInBatchInstance(
       timestampWrites: timestampWrites
       instance: instance
       count: 1
+      clear: true
     )
   }
 }
@@ -193,7 +194,8 @@ func runFullscreenInBatchInstance(
 # runFullscreenInBatchInstance drawn `count` times in the one pass, the
 # instances `instance` to `instance + count - 1`: with an additive pipeline
 # (RenderPipelineSpec.additive) a long fragment's work split into shorter ones
-# that add up in the target
+# that add up in the target. `clear` false keeps what the target holds (loads
+# it), so the shorter ones may also be spread over passes of several frames
 func runFullscreenInBatchInstances(
   encoder: copy Ptr
   resources: view GpuResources
@@ -203,10 +205,15 @@ func runFullscreenInBatchInstances(
   timestampWrites: copy Ptr
   instance: view Int
   count: view Int
+  clear: view Bool
 ) unsafe {
   unsafe {
     if target is webgpuNull() or encoder is webgpuNull() {
       ret
+    }
+    var loadOp: Int32 = WGPULoadOp_Clear
+    if not clear {
+      loadOp = WGPULoadOp_Load
     }
     var atts: List(WGPURenderPassColorAttachment) = List.create(
       WGPURenderPassColorAttachment
@@ -216,7 +223,7 @@ func runFullscreenInBatchInstances(
       value: {
         view_: target
         depthSlice: WGPU_DEPTH_SLICE_UNDEFINED as UInt32
-        loadOp: WGPULoadOp_Clear
+        loadOp: loadOp
         storeOp: WGPUStoreOp_Store
       }
     )

@@ -3,11 +3,14 @@
 # its own, tested by case 1584.
 #
 # The volumetric clouds are baked into a map of the sky (two halves: the one
-# shown and the one baked next), a few small tiles a frame, so no frame pays
-# for a whole bake. A finished map is faded in over the one before. It is
-# baked again after `seconds`, and sooner when what it was baked from no
-# longer holds: the sun moved, the weather changed, or the wind and the eye
-# moved so far that sliding the map over the clouds' plane shows.
+# shown and the one baked next), a small tile at a time. A texel of a tile
+# takes four rays, each adding a quarter; a frame draws one quarter of one
+# tile (one ray a texel), and the tile is copied into the map after its fourth
+# quarter, so no frame pays for a whole tile, let alone a whole bake. A
+# finished map is faded in over the one before. It is baked again after
+# `seconds`, and sooner when what it was baked from no longer holds: the sun
+# moved, the weather changed, or the wind and the eye moved so far that
+# sliding the map over the clouds' plane shows.
 import Math
 open Vec3
 
@@ -20,12 +23,16 @@ type CloudBakeOptions {
   side: Int = 1024
 }
 
-# A tile's side (texels), how many tiles a frame bakes, and how many while no
-# map is ready yet (the start)
+# A tile's side (texels), and a texel's rays: a tile is baked in that many
+# quarters, one a frame
 const cloudBakeTile: Int = 64
 
-const cloudBakeTilesAFrame: Int = 1
+const cloudBakeRays: Int = 4
 
+# How many whole tiles (all four quarters each) a frame bakes while no map is
+# ready yet (the start). That is 32 tiles x 4 rays in one frame, the heaviest
+# GPU work the bake ever does: the first suspect for a phone GPU's watchdog
+# hang (a separate investigation)
 const cloudBakeTilesAtStart: Int = 32
 
 # How long a new map takes to fade in over the one before (seconds), and the
@@ -73,21 +80,28 @@ type CloudBakeState {
   bakedAt: Float64 = 0.0
   # the other half still fades away under the front one
   hasOld: Bool = false
-  # the half being baked (-1: none), its next tile, and when it began
+  # the half being baked (-1: none), its next tile and that tile's next
+  # quarter (0 .. 3), and when it began
   target: Int = -1
   tile: Int = 0
+  quarter: Int = 0
   targetAt: Float64 = 0.0
   # the side the halves are made for
   side: Int = 0
 }
 
-# A frame's work: a bake begins (its light is the frame's, frozen), and the
-# tiles to bake
+# A frame's work: a bake begins (its light is the frame's, frozen), the tiles
+# to bake, and which of each tile's quarters (rays): `quarter` to `quarter +
+# quarters - 1`. A tile is cleared before its quarter 0 and copied into the
+# map after its last (`finishes`)
 type CloudBakeWork {
   begins: Bool = false
   target: Int = 0
   firstTile: Int = 0
   tiles: Int = 0
+  quarter: Int = 0
+  quarters: Int = 0
+  finishes: Bool = false
 }
 
 # The side asked for, as the bake can do it: a multiple of the tile, 256 to 2048
@@ -204,8 +218,9 @@ func cloudBakeOpacity(state: view CloudBakeState, seconds: view Float64) ret Flo
 }
 
 # One frame at `seconds` (any running clock): begins a bake when the map is
-# stale, gives this frame's tiles, and shows the new map when its last tile is
-# done. The caller bakes the work it returns in the same frame.
+# stale, gives this frame's quarter of a tile (whole tiles at the start), and
+# shows the new map when its last tile is done. The caller bakes the work it
+# returns in the same frame.
 func cloudBakeStep(
   state: mod CloudBakeState
   now: view CloudBakeFrom
@@ -242,6 +257,7 @@ func cloudBakeStep(
         state.target = 1
       }
       state.tile = 0
+      state.quarter = 0
       state.targetAt = seconds
       work.begins = true
       if state.target is 0 {
@@ -254,15 +270,27 @@ func cloudBakeStep(
   if state.target < 0 {
     ret work
   }
-  var count: Int = cloudBakeTilesAFrame
-  if state.front < 0 {
-    count = cloudBakeTilesAtStart
-  }
   let all: Int = cloudBakeTileCount(side: side)
   work.target = state.target
   work.firstTile = state.tile
-  work.tiles = Math.min(a: count, b: all - state.tile)
-  state.tile = state.tile + work.tiles
+  if state.front < 0 and state.quarter is 0 {
+    # the start: whole tiles, all their quarters at once
+    work.tiles = Math.min(a: cloudBakeTilesAtStart, b: all - state.tile)
+    work.quarter = 0
+    work.quarters = cloudBakeRays
+    work.finishes = true
+    state.tile = state.tile + work.tiles
+  } else {
+    work.tiles = 1
+    work.quarter = state.quarter
+    work.quarters = 1
+    state.quarter = state.quarter + 1
+    work.finishes = state.quarter >= cloudBakeRays
+    if work.finishes {
+      state.quarter = 0
+      state.tile = state.tile + 1
+    }
+  }
   if state.tile >= all {
     state.hasOld = state.front >= 0
     state.front = state.target

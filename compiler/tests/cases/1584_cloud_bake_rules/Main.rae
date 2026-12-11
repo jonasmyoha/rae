@@ -1,7 +1,9 @@
 # The baked clouds' rules (lib/CloudBakeRules): the first map is baked in a few
 # frames and fades in; it is kept until its time, or the sun, the weather, the
-# wind or the eye moved too far; the next one is baked a tile a frame while the
-# old one shows, then faded in over it, and only then another one may begin.
+# wind or the eye moved too far; the next one is baked a quarter of a tile a
+# frame (one of a texel's four rays; the tile is copied into the map after its
+# fourth) while the old one shows, then faded in over it, and only then another
+# one may begin.
 open CloudBakeRules
 open Vec3
 
@@ -16,7 +18,7 @@ func main() {
     seconds: 1.0
   )
   log(
-    "start: begins {work.begins}, tiles {work.tiles} of {cloudBakeTileCount(side: 256)}, front {state.front}"
+    "start: begins {work.begins}, tiles {work.tiles} of {cloudBakeTileCount(side: 256)}, quarters {work.quarters} a tile, copied {work.finishes}, front {state.front}"
   )
   log(
     "opacity at once {cloudBakeOpacity(state: state, seconds: 1.0)}, later {cloudBakeOpacity(
@@ -82,7 +84,7 @@ func main() {
     age: 1.0
     seconds: 60.0
   )}")
-  # the next bake: a tile a frame, the front map shown meanwhile
+  # the next bake: a quarter of a tile a frame, the front map shown meanwhile
   var frames: Int = 0
   var seconds: Float64 = 61.0
   loop state.front is 0 and frames < 100 {
@@ -98,6 +100,12 @@ func main() {
           state: state
           seconds: seconds
         )}"
+      )
+    }
+    # a tile's four quarters over four frames, then its copy into the map
+    if frames < 5 {
+      log(
+        "frame {frames}: tile {work.firstTile}, quarter {work.quarter} ({work.quarters} drawn), clears {work.quarter is 0}, copied {work.finishes}"
       )
     }
     frames = frames + 1

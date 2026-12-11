@@ -772,10 +772,15 @@ as Nubis and RDR2 build theirs every frame.
   a side, with more texels low in the sky; two halves side by side (16 MB).
   Its light is stored with the exposure it was baked with and scaled by the change since
   (before the exposure, the clouds by the sun are past a half float's 65504).
-- A bake is 256 tiles of 64 x 64 texels, one a frame, each texel 4 rays of
-  64 steps: about 4 s at 60 fps, never a frame that pays for it all. The
-  first one is baked 32 tiles a frame. It takes the light uniform of the
-  frame it begins in, so its tiles fit together.
+- A bake is 256 tiles of 64 x 64 texels, each texel 4 rays of 64 steps. A
+  frame draws one ray a texel of one tile (a quarter of the tile, added into
+  it), and the tile is copied into the map after its fourth quarter: 1024
+  frames, about 17 s at 60 fps, never a frame that pays for a whole tile
+  (2026-12-11: a whole tile a frame was about 5.5 ms of GPU on an M1 Max, which
+  pushed frames past 16.7 ms). The first one is baked 32 whole tiles a frame
+  (32 x 4 rays in one frame: the first suspect for a phone GPU's watchdog
+  hang). It takes the light uniform of the frame it begins in, so its tiles
+  fit together.
 - The lighting pass reads the map itself: no trace, resolve or history
   passes. Between bakes it slides the map over the clouds' plane by the wind
   and the eye's way, so the clouds drift on and stay put as the eye moves.

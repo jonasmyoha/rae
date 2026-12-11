@@ -6,7 +6,9 @@
 // grain, which no history does here. Each ray is its own draw (the instance is
 // the tile times four plus the ray) that adds a quarter into the cleared tile
 // (an additive pipeline): four rays in one fragment ran so long that a phone's
-// GPU took the frame for a hang. The light is
+// GPU took the frame for a hang. A frame draws one of a tile's four (the tile
+// cleared before the first, copied into the map after the fourth); the start
+// draws all four rays of its tiles at once (lib/CloudBakeRules). The light is
 // stored with the exposure (camPos.w) it began with, and the lighting pass
 // scales it by the exposure's change since (cloudBake[3]): before the exposure
 // the clouds by the sun are past what a half float holds. Held finite

@@ -5,12 +5,15 @@
 #
 # The map is the sky above the horizon as a square, octahedral (sky_hosek.wgsl
 # cloudMapUv), in two halves side by side: the one shown and the one baked
-# next. lib/CloudBakeRules says when a bake begins, which tiles a frame bakes
-# and how the new half fades in. A bake takes the light uniform of the frame it
-# begins in, copied into its own, and the field map (cloud_field.wgsl) drawn
-# from that, so its tiles fit together whatever moves meanwhile. Each tile is
-# marched into a small texture (lib/cloud_bake.wgsl) and copied into the map: a
-# tiled GPU neither loads nor stores the whole map.
+# next. lib/CloudBakeRules says when a bake begins, which tile and which of its
+# quarters a frame bakes, and how the new half fades in. A bake takes the light
+# uniform of the frame it begins in, copied into its own, and the field map
+# (cloud_field.wgsl) drawn from that, so its tiles fit together whatever moves
+# meanwhile. Each tile is marched into a small texture (lib/cloud_bake.wgsl):
+# cleared before its first quarter, one ray a texel added each frame over four
+# frames (the start: whole tiles), and copied into the map after the fourth: a
+# tiled GPU neither loads nor stores the whole map, and no frame pays for more
+# than a quarter of a tile.
 #
 # Between two bakes the lighting pass slides the map over the clouds' plane by
 # the wind and the eye's way (deferred_light.wgsl cloudBakedAt), so the clouds
@@ -42,10 +45,11 @@ open LightUnits
 const cloudBakeSteps: Int = 64
 
 type CloudBake {
-  # RAE_CLOUD_BAKE_SPLIT=1 (a diagnostic for a device that hangs or faults while baking): each step
-  # of a frame's bake in its own command buffer, labeled ("cloud bake: field", "cloud bake: tile
-  # N") and submitted at once, so a failed one names itself in '[gpu] a command buffer failed'
-  # (RAE_GPU_ENCODER_STATUS=1 names its pass too). Off: the steps go into the frame's work
+  # RAE_CLOUD_BAKE_SPLIT=1 (a diagnostic for a device that hangs or faults while baking): each
+  # step of a frame's bake in its own command buffer, labeled ("cloud bake: field", "cloud bake:
+  # tile N quarter Q"; at the start "cloud bake: tile N") and submitted at once, so a failed one
+  # names itself in '[gpu] a command buffer failed' (RAE_GPU_ENCODER_STATUS=1 names its pass
+  # too). Off: the steps go into the frame's work
   split: Bool = Sys.getEnv(name: "RAE_CLOUD_BAKE_SPLIT").trim() is "1"
   state: CloudBakeState = CloudBakeState {}
   work: CloudBakeWork = CloudBakeWork {}
@@ -300,11 +304,17 @@ func drawCloudBake(
   # ("[gpu] a command buffer failed") is matched to a bake by these times
   let count: Int = cloudBakeTileCount(side: bake.side)
   if bake.work.begins {
-    log(
-      "[cloud bake] begins: half {bake.work.target}, {count} tiles of {cloudBakeTile} px, {bake.work.tiles} a frame, {cloudBakeSteps} steps a ray"
-    )
+    if bake.work.quarters >= cloudBakeRays {
+      log(
+        "[cloud bake] begins: half {bake.work.target}, {count} tiles of {cloudBakeTile} px, {bake.work.tiles} whole tiles a frame ({cloudBakeRays} quarters each), {cloudBakeSteps} steps a ray"
+      )
+    } else {
+      log(
+        "[cloud bake] begins: half {bake.work.target}, {count} tiles of {cloudBakeTile} px, {bake.work.quarters} quarter of a tile a frame ({cloudBakeRays} frames a tile), {cloudBakeSteps} steps a ray"
+      )
+    }
   }
-  if bake.work.firstTile + bake.work.tiles >= count {
+  if bake.work.finishes and bake.work.firstTile + bake.work.tiles >= count {
     log("[cloud bake] ends: half {bake.work.target}, its last {bake.work.tiles} tiles drawn")
   }
   if bake.work.begins {
@@ -357,12 +367,16 @@ func drawCloudBake(
     }
     loop var i: Int = 0, i < bake.work.tiles, ++i {
       let index: Int = bake.work.firstTile + i
-      let stepLabel: String = "cloud bake: tile {index}"
+      var stepLabel: String = "cloud bake: tile {index}"
+      if bake.work.quarters < cloudBakeRays {
+        stepLabel = "cloud bake: tile {index} quarter {bake.work.quarter}"
+      }
       let stepEncoder: Ptr = bakeStepEncoder(bake: bake, frame: encoder, label: stepLabel)
       var writes: Ptr = webgpuNull()
       if i is 0 and not bake.split {
         writes = cloudTimingPass(cloudTiming: cloudTiming, name: "cloud bake")
       }
+      # the tile is cleared before its first quarter and keeps the ones before after it
       runFullscreenInBatchInstances(
         encoder: stepEncoder
         resources: resources
@@ -370,9 +384,14 @@ func drawCloudBake(
         bind: bake.bind
         target: textureViewHandle(resources: resources, id: bake.tileView)
         timestampWrites: writes
-        instance: index * 4
-        count: 4
+        instance: index * cloudBakeRays + bake.work.quarter
+        count: bake.work.quarters
+        clear: bake.work.quarter is 0
       )
+      if not bake.work.finishes {
+        bakeStepSubmit(bake: bake, encoder: stepEncoder, label: stepLabel)
+        continue
+      }
       let origin: WGPUOrigin3D = {
         x: (index % row) * cloudBakeTile + bake.work.target * bake.side
         y: (index / row) * cloudBakeTile
