@@ -51,6 +51,15 @@ type Sprite {
   # (120) or green (-65). 0 and 1: unchanged.
   hueRotate: Float = 0.0
   brightness: Float = 1.0
+  # One cell of the image: the part at (sourceX, sourceY), sourceW x sourceH in the image's own
+  # pixels (a sheet of pieces, an atlas page: lib/Atlas atlasCell gives a name's), drawn into the
+  # box
+  # by the scale mode (fit: the cell's aspect kept inside the box, fill: the cell cropped to the
+  # box's, stretch). sourceW 0: the whole image.
+  sourceX: Float = 0.0
+  sourceY: Float = 0.0
+  sourceW: Float = 0.0
+  sourceH: Float = 0.0
 }
 
 type Text {

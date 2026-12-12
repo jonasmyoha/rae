@@ -2231,3 +2231,19 @@ height in points; a row without that cell, or with 0, is `itemHeight` tall:
 Case 1752 (1000 rows of 40, 90 and 150 points at the top, the middle and the end; an end-anchored
 chat that grows; the field read from a scene and written back), checks/uiListRowHeights (the rows
 laid out and painted at their own heights, `RAE_ROW_HEIGHTS_STAGE=top|middle|end` for a picture).
+
+## 67. `Sprite` source rect: one cell of an image
+
+A Sprite can show one cell of its image (a sheet of pieces, an atlas page) instead of the whole
+image: `sourceX`, `sourceY`, `sourceW`, `sourceH` are the cell in the image's own pixels, drawn into
+the node's box by its `scaleMode` (`Fit` keeps the cell's aspect inside the box, `Fill` crops the
+cell to the box's, `Stretch`). `sourceW` 0 (the default) is the whole image.
+
+```json
+"Sprite": { "textureKey": "pieces/atlas0.png", "sourceX": 66, "sourceY": 2, "sourceW": 64, "sourceH": 64 }
+```
+
+A program that packs its images with tools/pack-atlas.py takes the page key and the cell from
+`lib/Atlas` (`atlasPageKey`, `atlasCell`) rather than writing the numbers in the scene. Cells of one
+page drawn one after another are one draw call (docs/gpu2d-quality.md "Many images"). Nine-slice and
+tiling take precedence over a source rect. checks/gpu2dAtlas.

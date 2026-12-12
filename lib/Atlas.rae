@@ -1,0 +1,133 @@
+# Atlas: many small images packed into a few pages, drawn by name (docs/gpu2d-quality.md "Many
+# images"). tools/pack-atlas.py packs a folder of PNGs into pages and a JSON of named cells, with a
+# gutter of each cell's edge pixels so filtering never reaches a neighbor; loadAtlas loads them, and
+# drawAtlasImage draws a cell by its name through Gpu2d.drawImageKeyRegion. Cells of one page
+# drawn one after another are one draw call, so a board of pieces from one atlas is one draw.
+#
+#   let atlas: Atlas = loadAtlas(canvas: canvas, path: "assets/pieces/atlas.json", key: "pieces")
+#   let unusedDrawn: Bool = drawAtlasImage(canvas: canvas, atlas: atlas, name: "gem", x: 10.0,
+#     y: 10.0, w: 48.0, h: 48.0)
+#
+# A scene's Sprite draws a cell with its page's key as textureKey and the cell as its source rect
+# (Sprite.sourceX/Y/W/H): atlasPageKey and atlasCell give them.
+import Gpu2d
+import Json
+import Sys
+open collections/StringMap
+open Gpu2dCanvas
+
+# One image in a page: its page and its own pixels there (the gutter is outside them)
+type AtlasCell {
+  page: Int
+  x: Float
+  y: Float
+  w: Float
+  h: Float
+}
+
+# The pages' image keys (`<key>/<page file>`, in page order) and the cells by name. `ok` is false
+# when the JSON could not be read or a page did not load.
+type Atlas {
+  pageKeys: List(String)
+  cells: StringMap(AtlasCell)
+  ok: Bool
+}
+
+# Load the atlas whose JSON (tools/pack-atlas.py) is at `path`; its pages, beside it, load as images
+# keyed `<key>/<page file>` (with their .astc / .ktx2 where the device takes them)
+func loadAtlas(canvas: mod Gpu2dCanvas, path: view String, key: view String) ret Atlas {
+  var atlas: Atlas = { pageKeys: {}, cells: StringMap.create(AtlasCell, cap: 64), ok: false }
+  var source: String = ""
+  if let text: String = Sys.readFile(path: path) {
+    source = own text
+  } else {
+    log("[atlas] cannot read {path}")
+    ret atlas
+  }
+  var folder: String = ""
+  if let slash: Int = path.lastIndexOf(sub: "/") {
+    folder = path.sub(start: 0, len: slash + 1)
+  }
+  let doc: JsonDoc = Json.parseJson(source: source)
+  let top: JsonValue = Json.root(doc: doc)
+  let pages: JsonValue = Json.jsonValueAt(
+    doc: doc
+    idx: Json.field(doc: doc, this: top, key: "pages")
+  )
+  var loaded: Bool = Json.arrayLen(this: pages) > 0
+  loop var i: Int = 0, i < Json.arrayLen(this: pages), ++i {
+    let file: String = Json.jsonString(
+      this: Json.arrayAt(doc: doc, this: pages, idx: i)
+      fallback: ""
+    )
+    let pageKey: String = "{key}/{file}"
+    if Gpu2d.loadImageKey(canvas: canvas, key: pageKey, path: "{folder}{file}") <= 0 {
+      log("[atlas] page {folder}{file} did not load")
+      loaded = false
+    }
+    atlas.pageKeys.add(value: pageKey)
+  }
+  let cells: JsonValue = Json.jsonValueAt(
+    doc: doc
+    idx: Json.field(doc: doc, this: top, key: "cells")
+  )
+  loop var i: Int = 0, i < Json.objectLen(this: cells), ++i {
+    let cell: JsonValue = Json.objectValueAt(doc: doc, this: cells, idx: i)
+    let made: AtlasCell = {
+      page: Json.jsonInt(this: cellField(doc: doc, cell: cell, key: "page"), fallback: 0)
+      x: Json.jsonFloat(this: cellField(doc: doc, cell: cell, key: "x"), fallback: 0.0)
+      y: Json.jsonFloat(this: cellField(doc: doc, cell: cell, key: "y"), fallback: 0.0)
+      w: Json.jsonFloat(this: cellField(doc: doc, cell: cell, key: "w"), fallback: 0.0)
+      h: Json.jsonFloat(this: cellField(doc: doc, cell: cell, key: "h"), fallback: 0.0)
+    }
+    atlas.cells.set(k: Json.objectKeyAt(doc: doc, this: cells, idx: i), value: made)
+  }
+  atlas.ok = loaded and atlas.cells.length > 0
+  ret atlas
+}
+
+func cellField(doc: view JsonDoc, cell: view JsonValue, key: view String) ret JsonValue {
+  ret Json.jsonValueAt(doc: doc, idx: Json.field(doc: doc, this: cell, key: key))
+}
+
+# The cell named `name` (none: the atlas has no such image)
+func atlasCell(atlas: view Atlas, name: view String) ret opt AtlasCell {
+  ret atlas.cells.get(k: name)
+}
+
+# The image key of page `page` ("" for none)
+func atlasPageKey(atlas: view Atlas, page: view Int) ret String {
+  ret atlas.pageKeys.copyAtFallback(index: page, fallback: "")
+}
+
+# Draw the image named `name` into the box; false when the atlas has no such image
+func drawAtlasImage(
+  canvas: mod Gpu2dCanvas
+  atlas: view Atlas
+  name: view String
+  x: copy Float
+  y: copy Float
+  w: copy Float
+  h: copy Float
+  radius: copy Float = 0.0
+  tint: copy Int = 0xFFFFFFFF
+) ret Bool {
+  if let cell: view AtlasCell = atlas.cells.viewGet(key: name) {
+    Gpu2d.drawImageKeyRegion(
+      canvas: canvas
+      key: atlas.pageKeys.copyAtFallback(index: cell.page, fallback: "")
+      sourceX: cell.x
+      sourceY: cell.y
+      sourceW: cell.w
+      sourceH: cell.h
+      x: x
+      y: y
+      w: w
+      h: h
+      radius: radius
+      tint: tint
+    )
+    ret true
+  }
+  ret false
+}

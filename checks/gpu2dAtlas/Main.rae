@@ -1,0 +1,292 @@
+# Images packed by tools/pack-atlas.py, drawn by name (lib/Atlas, docs/gpu2d-quality.md "Many
+# images"): the 40 solid cells of checks/gpu2dAtlas/cells (made by makeCells.py, packed into
+# pages/) drawn by name at 0.25, 0.5, 1 and 2 design units a cell pixel, then a scene's Sprite
+# showing one cell through its source rect (Sprite.sourceX/Y/W/H, from atlasCell). The 160 named
+# draws must be ONE draw call (one page, one after another). The frame is written as a BMP
+# (RAE_GPU2D_SCREENSHOT; a file in the temp folder when it is not set) and read back: each drawn
+# cell's center and the pixels just inside its four edges are its own color (colors.json), so no
+# cell filters in its neighbor's at any scale (the gutter), and the sprite shows its cell's color.
+# Exit 0 when that holds.
+#
+#   compiler/bin/rae run checks/gpu2dAtlas/Main.rae
+import Gpu2d
+import Json
+import Math
+import Sys
+import ui/Scene
+open app3d/UiShell
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/Schedule
+open ui/Components
+open ui/Ecs
+open ui/Pipeline
+open ui/RenderSystem
+open ui/SceneFile
+open ui/SceneLoader
+open ui/UiSystems
+open Atlas
+open Gpu2dCanvas
+
+const designW: Int = 800
+
+const designH: Int = 900
+
+const scaleCount: Int = 4
+
+func readLe(bytes: view List(Int), at: view Int, count: view Int) ret Int {
+  var value: Int = 0
+  loop var i: Int = count - 1, i >= 0, --i {
+    value = value * 256 + bytes.copyAtFallback(index: at + i, fallback: 0)
+  }
+  ret value
+}
+
+# The red, green and blue at a design-unit point of the 32-bit BMP (blue, green, red, alpha; rows
+# bottom-up), packed r | g << 8 | b << 16
+func colorAt(bytes: view List(Int), x: view Float, y: view Float) ret Int {
+  let offset: Int = readLe(bytes: bytes, at: 10, count: 4)
+  let width: Int = readLe(bytes: bytes, at: 18, count: 4)
+  let height: Int = readLe(bytes: bytes, at: 22, count: 4)
+  let px: Int = (x * width.toFloat() / designW.toFloat()).toInt()
+  let py: Int = (y * height.toFloat() / designH.toFloat()).toInt()
+  let at: Int = offset + ((height - 1 - py) * width + px) * 4
+  ret bytes.copyAtFallback(index: at + 2, fallback: 0) + bytes.copyAtFallback(
+    index: at + 1
+    fallback: 0
+  ) * 256 + bytes.copyAtFallback(index: at, fallback: 0) * 65536
+}
+
+# Are two packed colors within `tolerance` in every channel?
+func colorsNear(a: view Int, b: view Int, tolerance: view Int) ret Bool {
+  var restA: Int = a
+  var restB: Int = b
+  loop var channel: Int = 0, channel < 3, ++channel {
+    var difference: Int = restA % 256 - restB % 256
+    if difference < 0 {
+      difference = -difference
+    }
+    if difference > tolerance {
+      ret false
+    }
+    restA = restA / 256
+    restB = restB / 256
+  }
+  ret true
+}
+
+# Where cell number `index` (0..39) is drawn at scale number `scale`: x, y, w, h
+type Placed {
+  x: Float
+  y: Float
+  w: Float
+  h: Float
+}
+
+func scaleOf(scale: view Int) ret Float {
+  let scales: List(Float) = { 0.25, 0.5, 1.0, 2.0 }
+  ret scales.copyAtFallback(index: scale, fallback: 1.0)
+}
+
+# Each scale its band of rows: 10 cells a row at a pitch of 44 cell pixels times the scale
+func placed(cell: view AtlasCell, index: view Int, scale: view Int) ret Placed {
+  let bandTops: List(Float) = { 10.0, 70.0, 190.0, 390.0 }
+  let factor: Float = scaleOf(scale: scale)
+  let pitch: Float = 44.0 * factor
+  var perRow: Int = 10
+  if scale is 3 {
+    perRow = 8
+  }
+  ret Placed {
+    x: 10.0 + (index % perRow).toFloat() * pitch
+    y: bandTops.copyAtFallback(index: scale, fallback: 0.0) + (index / perRow).toFloat() * pitch
+    w: cell.w * factor
+    h: cell.h * factor
+  }
+}
+
+func main() ret Int {
+  var shot: String = Sys.getEnv(name: "RAE_GPU2D_SCREENSHOT")
+  if shot.length() is 0 {
+    var folder: String = Sys.getEnv(name: "TMPDIR")
+    if folder.length() is 0 {
+      folder = "/tmp"
+    }
+    shot = "{folder}/rae-gpu2dAtlas.bmp"
+    let unusedShotSet: Bool = Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: shot)
+  }
+  # a frame budget turns the screenshot on (the last frame's stays); the loop ends by itself
+  if Sys.getEnv(name: "RAE_HEADLESS_FRAMES").length() is 0 {
+    let unusedFramesSet: Bool = Sys.setEnv(name: "RAE_HEADLESS_FRAMES", value: "100000")
+  }
+  Gpu2d.initWindow(width: designW, height: designH, title: "Atlas check")
+  # the design size the cells are placed in (the screenshot is read in it)
+  Gpu2d.setDesignResolution(width: designW.toFloat(), height: designH.toFloat(), fit: 0)
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let gpuUi: Gpu2dUi = loadUiAssets(
+    dir: "examples/104_ui_hello/assets/"
+    textFontName: "Roboto-Regular"
+    iconFontName: "MaterialIconsRound-Regular"
+    themeFile: "Theme.raescene"
+  )
+  let atlas: Atlas = loadAtlas(
+    canvas: canvas
+    path: "checks/gpu2dAtlas/pages/atlas.json"
+    key: "cells"
+  )
+  var names: List(String) = {}
+  var colors: List(Int) = {}
+  if let source: String = Sys.readFile(path: "checks/gpu2dAtlas/colors.json") {
+    let doc: JsonDoc = Json.parseJson(source: source)
+    let top: JsonValue = Json.root(doc: doc)
+    loop var i: Int = 0, i < Json.objectLen(this: top), ++i {
+      names.add(value: Json.objectKeyAt(doc: doc, this: top, idx: i))
+      let rgb: JsonValue = Json.objectValueAt(doc: doc, this: top, idx: i)
+      colors.add(
+        value: Json.jsonInt(this: Json.arrayAt(doc: doc, this: rgb, idx: 0), fallback: 0) + Json.jsonInt(
+          this: Json.arrayAt(doc: doc, this: rgb, idx: 1)
+          fallback: 0
+        ) * 256 + Json.jsonInt(this: Json.arrayAt(doc: doc, this: rgb, idx: 2), fallback: 0) * 65536
+      )
+    }
+  }
+  if not atlas.ok or names.length is not 40 or Gpu2d.designWidth() is not designW.toFloat() {
+    log(
+      "ATLAS FAILED: the atlas ({atlas.ok}), its 40 colors ({names.length}) or the window did not load"
+    )
+    Gpu2d.closeWindow()
+    ret 1
+  }
+  # the scene's sprite: one cell through its source rect
+  var world: UiWorld = create()
+  var uiSystems: UiSystems = createUiSystems()
+  seedWorldTheme(world: world, res: gpuUi)
+  world.layoutW = designW.toFloat()
+  world.layoutH = designH.toFloat()
+  let scene: Scene = loadSceneFile(path: "checks/gpu2dAtlas/page.raescene")
+  loadScene(world: world, uiSystems: uiSystems, scene: scene)
+  var spriteName: String = "cell07"
+  if let index: Int = world.nodeIds.get(k: "Piece") {
+    let pieceEntityId: EntityId = nodeEntityId(world: world, index: index)
+    if let cell: AtlasCell = atlasCell(atlas: atlas, name: spriteName) {
+      let sprite: mod Sprite = componentMod(this: world.sprites, entityId: pieceEntityId)
+      sprite.textureKey = atlasPageKey(atlas: atlas, page: cell.page)
+      sprite.sourceX = cell.x
+      sprite.sourceY = cell.y
+      sprite.sourceW = cell.w
+      sprite.sourceH = cell.h
+    }
+  }
+  var schedule: Schedule = createUiPipeline(world: world)
+  var draws: Int = 0
+  loop var frame: Int = 0, frame < 12 and not Gpu2d.pollClose(), ++frame {
+    runScheduledUiSystems(
+      schedule: schedule
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+    )
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+    )
+    loop var scale: Int = 0, scale < scaleCount, ++scale {
+      loop var i: Int = 0, i < names.length, ++i {
+        let name: String = names.copyAtFallback(index: i, fallback: "")
+        if let cell: AtlasCell = atlasCell(atlas: atlas, name: name) {
+          let box: Placed = placed(cell: cell, index: i, scale: scale)
+          let unusedDrawn: Bool = drawAtlasImage(
+            canvas: canvas
+            atlas: atlas
+            name: name
+            x: box.x
+            y: box.y
+            w: box.w
+            h: box.h
+          )
+        }
+      }
+    }
+    Gpu2d.flush(canvas: canvas)
+    draws = canvas.drawCalls
+    renderSystemGpu2d(
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+      canvas: canvas
+    )
+    Gpu2d.endFrame(canvas: canvas)
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  let bytes: List(Int) = Sys.readFileBytes(path: shot)
+  if bytes.length < 54 {
+    log("ATLAS FAILED: no picture at {shot}")
+    ret 1
+  }
+  # every drawn cell: its center and a point 1 device pixel (half a design unit at 2x, a unit at 1x)
+  # inside each edge
+  let inset: Float = Math.max(
+    a: 1.5 * designW.toFloat() / readLe(bytes: bytes, at: 18, count: 4).toFloat()
+    b: 0.75
+  )
+  var wrong: Int = 0
+  var checked: Int = 0
+  loop var scale: Int = 0, scale < scaleCount, ++scale {
+    loop var i: Int = 0, i < names.length, ++i {
+      if let cell: AtlasCell = atlasCell(
+        atlas: atlas
+        name: names.copyAtFallback(index: i, fallback: "")
+      ) {
+        let box: Placed = placed(cell: cell, index: i, scale: scale)
+        let expected: Int = colors.copyAtFallback(index: i, fallback: 0)
+        let points: List(Float) = {
+          box.x + box.w / 2.0
+          box.y + box.h / 2.0
+          box.x + inset
+          box.y + box.h / 2.0
+          box.x + box.w - inset
+          box.y + box.h / 2.0
+          box.x + box.w / 2.0
+          box.y + inset
+          box.x + box.w / 2.0
+          box.y + box.h - inset
+        }
+        loop var p: Int = 0, p < 5, ++p {
+          let seen: Int = colorAt(
+            bytes: bytes
+            x: points.copyAtFallback(index: p * 2, fallback: 0.0)
+            y: points.copyAtFallback(index: p * 2 + 1, fallback: 0.0)
+          )
+          checked = checked + 1
+          if not colorsNear(a: seen, b: expected, tolerance: 6) {
+            wrong = wrong + 1
+            if wrong <= 5 {
+              log(
+                "cell {i} at scale {scaleOf(scale: scale)}, point {p}: {seen} where {expected} was drawn"
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+  var spriteExpected: Int = 0
+  loop var i: Int = 0, i < names.length, ++i {
+    if names.copyAtFallback(index: i, fallback: "") is spriteName {
+      spriteExpected = colors.copyAtFallback(index: i, fallback: 0)
+    }
+  }
+  let spriteSeen: Int = colorAt(bytes: bytes, x: 752.0, y: 797.0)
+  log(
+    "{draws} draw call(s) for the 160 named draws; {checked} points read, {wrong} not their cell's color; the sprite's cell {spriteSeen} where {spriteExpected}"
+  )
+  if draws is not 1 or wrong > 0 or not colorsNear(a: spriteSeen, b: spriteExpected, tolerance: 6) {
+    log("ATLAS FAILED")
+    ret 1
+  }
+  log("ATLAS OK")
+  ret 0
+}

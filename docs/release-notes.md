@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.259, 2026-12-12: atlas pages, drawn by name
+
+- `tools/pack-atlas.py` packs a folder of PNGs into power-of-two atlas pages with a gutter of each
+  cell's edge pixels and a JSON of named cells, and can compress the pages (ASTC, ETC2).
+  `lib/Atlas` loads them and draws a cell by name (`loadAtlas`, `drawAtlasImage`, `atlasCell`):
+  cells of one page are one draw call. `Sprite.sourceX/Y/W/H` draw one cell of a sprite's image by
+  its scale mode. docs/gpu2d-quality.md "Atlas pages", checks/gpu2dAtlas.
+
 ## 0.4.258, 2026-12-12: an unknown type is a Rae error
 
 - A type that no loaded module declares is a Rae error where it is written ("unknown type 'Vec2': no

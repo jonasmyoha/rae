@@ -231,6 +231,17 @@ func paintSpriteG(
           scale: wt.scale.y
         )
       )
+    } else if sp.sourceW > 0.0 and sp.sourceH > 0.0 {
+      drawSpriteCell(
+        canvas: canvas
+        sp: sp
+        x: imageX
+        y: imageY
+        w: imageW
+        h: imageH
+        radius: radius * hoverMul
+        tint: g2dColor(color: tint)
+      )
     } else {
       # fitted in the node's own box, then scaled with it: under scaleX 0.5 a square Fit
       # sprite in a square box is squeezed with its node, not drawn evenly smaller
@@ -284,4 +295,61 @@ func spriteTileShift(
     ret 0.0
   }
   ret offset * tiles / (drawn / scale)
+}
+
+# A sprite's cell (Sprite.sourceX/Y/W/H) into its box by its scale mode: fit keeps the cell's aspect
+# inside the box (centered), fill crops the cell to the box's aspect (centered), stretch fills it
+func drawSpriteCell(
+  canvas: mod Gpu2dCanvas
+  sp: view Sprite
+  x: view Float
+  y: view Float
+  w: view Float
+  h: view Float
+  radius: view Float
+  tint: view Int
+) {
+  var boxX: Float = x
+  var boxY: Float = y
+  var boxW: Float = w
+  var boxH: Float = h
+  var cellX: Float = sp.sourceX
+  var cellY: Float = sp.sourceY
+  var cellW: Float = sp.sourceW
+  var cellH: Float = sp.sourceH
+  if w > 0.0 and h > 0.0 {
+    let cellAspect: Float = cellW / cellH
+    let boxAspect: Float = w / h
+    if sp.scaleMode is ScaleMode.fit {
+      if cellAspect > boxAspect {
+        boxH = w / cellAspect
+        boxY = y + (h - boxH) / 2.0
+      } else {
+        boxW = h * cellAspect
+        boxX = x + (w - boxW) / 2.0
+      }
+    } else if sp.scaleMode is ScaleMode.fill {
+      if cellAspect > boxAspect {
+        cellW = cellH * boxAspect
+        cellX = sp.sourceX + (sp.sourceW - cellW) / 2.0
+      } else {
+        cellH = cellW / boxAspect
+        cellY = sp.sourceY + (sp.sourceH - cellH) / 2.0
+      }
+    }
+  }
+  Gpu2d.drawImageKeyRegion(
+    canvas: canvas
+    key: sp.textureKey
+    sourceX: cellX
+    sourceY: cellY
+    sourceW: cellW
+    sourceH: cellH
+    x: boxX
+    y: boxY
+    w: boxW
+    h: boxH
+    radius: radius
+    tint: tint
+  )
 }

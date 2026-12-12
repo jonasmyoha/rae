@@ -187,6 +187,31 @@ between cells (or repeat each cell's edge into it), since the sampler filters ac
 when the cell is drawn larger or smaller than its pixels. Separate images are still fine where
 they are few; they cost about 0.4 us each now and a draw call each.
 
+### Atlas pages: packed at build time, drawn by name
+
+`tools/pack-atlas.py <folder of PNGs> <out folder> [--name atlas] [--max 2048] [--gutter 2]
+[--compress astc|astc,etc2]` packs a folder of single PNGs into square power-of-two pages (as small
+as holds them, more pages of --max when they do not fit one) and writes `<name>.json`: the pages and
+each cell's page and pixels, named by its file name (`sub/name` in a subfolder). Each cell has a
+gutter of its own edge pixels repeated, so a cell drawn smaller or larger than its pixels never
+filters in its neighbor's; --compress encodes the pages with tools/compress-textures.sh. It needs
+only Python's standard library.
+
+`lib/Atlas`: `loadAtlas(canvas:, path: "<out>/atlas.json", key: "pieces")` loads the pages
+(`pieces/atlas0.png`, ...; their .astc / .ktx2 where the device takes them) and the names;
+`drawAtlasImage(canvas:, atlas:, name: "gem", x:, y:, w:, h:)` draws one, through
+`drawImageKeyRegion`, so cells of one page drawn one after another are one draw. A scene's Sprite
+draws a cell with the page's key as `textureKey` and the cell as its source rect (`sourceX`,
+`sourceY`, `sourceW`, `sourceH`, in the image's pixels; `atlasPageKey` and `atlasCell` give them),
+by its scale mode (fit, fill, stretch).
+
+checks/gpu2dAtlas: 40 cells of five sizes packed into one 256-pixel page and drawn by name at 0.25,
+0.5, 1 and 2 design units a pixel (160 draws: 1 draw call), and a Sprite's cell: every cell's center
+and the pixels just inside its edges are its own color (800 points read). Packed with no gutter, 134
+of them show a neighbor's color. A compressed page (ASTC, ETC2) is lossy in blocks of 4 to 8 pixels,
+and a block can hold two cells' pixels; a wider gutter (`--gutter 4` or more) keeps a cell's edge
+pixels apart from its neighbor's.
+
 ## The canvas's GPU objects
 
 The 2D canvas keeps a pool of GPU objects per slot from frame to frame: a uniform buffer and a bind
