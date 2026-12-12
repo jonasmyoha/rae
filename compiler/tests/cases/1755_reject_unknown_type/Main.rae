@@ -1,0 +1,8 @@
+# A type that no loaded module declares is a Rae error at the place it is written, not C that does
+# not build ("unknown type name 'rae_Vec2'"). Vec2 is a stdlib module this program never imports,
+# so the error names it; Vec7 is no module at all.
+import Shapes
+
+func main() {
+  log("sum {Shapes.shareSum(width: 2.0)}")
+}

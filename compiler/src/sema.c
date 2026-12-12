@@ -1,3 +1,4 @@
+#include <sys/stat.h>
 #include "sema.h"
 #include "c_binary.h"
 #include "rae_deps.h"
@@ -1718,6 +1719,38 @@ static void sema_check_rebinding(AstModule* module, SymbolTable* symbols, const 
 }
 
 static void sema_analyze_stmt(CompilerContext* ctx, AstModule* module, SymbolTable* symbols, AstStmt* stmt, TypeInfo* current_return_type);
+/* "unknown type 'X'": no type by that name is loaded; when the stdlib has a module named X (a file
+ * lib/X.rae or a module folder lib/X/), that module is the one to open */
+static void sema_report_unknown_type(CompilerContext* ctx, AstModule* module, Str name, size_t line, size_t column) {
+    /* the built-in no-value type (a Task of no result), and a type parameter of the generic
+     * declaration being resolved, are names sema knows without a symbol */
+    if (str_eq_cstr(name, "void") || str_eq_cstr(name, "Void")) return;
+    for (const AstIdentifierPart* gp = s_current_generic_params; gp; gp = gp->next)
+        if (str_eq(gp->text, name)) return;
+    char hint[320] = "";
+    if (ctx && ctx->stdlib_dir && name.len > 0 && name.len < 128) {
+        char path[1024];
+        struct stat info;
+        snprintf(path, sizeof path, "%s/%.*s.rae", ctx->stdlib_dir, (int)name.len, name.data);
+        bool found = stat(path, &info) == 0;
+        if (!found) {
+            snprintf(path, sizeof path, "%s/%.*s", ctx->stdlib_dir, (int)name.len, name.data);
+            found = stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+        }
+        if (found) {
+            snprintf(hint, sizeof hint, "; it is in the stdlib module '%.*s': add `import %.*s`",
+                     (int)name.len, name.data, (int)name.len, name.data);
+        }
+    }
+    char buf[640];
+    snprintf(buf, sizeof buf, "unknown type '%.*s': no type by that name is loaded here%s",
+             (int)name.len, name.data, hint[0] ? hint : " — did you forget to `import`/`open` its module?");
+    /* the file the declaration being checked was written in (a module folder has several) */
+    const char* file = s_current_decl_origin ? s_current_decl_origin : sema_diag_file(module);
+    diag_error(file, (int)line, (int)column, buf);
+    if (module) module->had_error = true;
+}
+
 static TypeInfo* sema_resolve_type_internal(CompilerContext* ctx, AstModule* module, SymbolTable* symbols, AstTypeRef* type_ref);
 
 /* A type written in declaration `decl` (a parameter's or its return's),
@@ -1729,9 +1762,17 @@ static TypeInfo* sema_resolve_type_internal(CompilerContext* ctx, AstModule* mod
 static TypeInfo* sema_resolve_decl_type(CompilerContext* ctx, AstModule* module, SymbolTable* symbols,
                                         const AstDecl* decl, AstTypeRef* type_ref) {
     const char* saved_origin = s_current_decl_origin;
+    const AstIdentifierPart* saved_gparams = s_current_generic_params;
     if (decl && decl->origin_file) s_current_decl_origin = decl->origin_file;
+    /* a generic declaration's own type parameters are its names here (an unknown-type report
+     * skips them) */
+    if (decl && decl->kind == AST_DECL_FUNC && decl->as.func_decl.generic_params)
+        s_current_generic_params = decl->as.func_decl.generic_params;
+    if (decl && decl->kind == AST_DECL_TYPE && decl->as.type_decl.generic_params)
+        s_current_generic_params = decl->as.type_decl.generic_params;
     TypeInfo* resolved = sema_resolve_type_internal(ctx, module, symbols, type_ref);
     s_current_decl_origin = saved_origin;
+    s_current_generic_params = saved_gparams;
     return resolved;
 }
 static bool sema_rewrite_match_let(CompilerContext* ctx, AstModule* module, SymbolTable* symbols, AstStmt* stmt);
@@ -2541,7 +2582,7 @@ static void sema_check_method_call_args(CompilerContext* ctx, AstModule* module,
             if (!d->as.func_decl.generic_params && !bfd->generic_params && d != bound) {
                 expr->decl_link = (AstDecl*)d;
                 expr->resolved_type = d->as.func_decl.returns
-                    ? sema_resolve_type_internal(ctx, module, symbols, d->as.func_decl.returns->type) : NULL;
+                    ? sema_resolve_decl_type(ctx, module, symbols, d, d->as.func_decl.returns->type) : NULL;
                 const AstParam* p = d->as.func_decl.params; if (p) p = p->next;
                 for (AstCallArg* a = args; p && a; a = a->next, p = p->next)
                     ensure_type_match(ctx, sema_resolve_type_internal(ctx, module, symbols, p->type), &a->value);
@@ -3194,7 +3235,7 @@ static AstDecl* resolve_qualified_function(CompilerContext* ctx, AstModule* modu
         AstParam* p = fd->params;
         AstCallArg* a = args;
         while (p && a) {
-            TypeInfo* pt = sema_resolve_type_internal(ctx, module, symbols, p->type);
+            TypeInfo* pt = sema_resolve_decl_type(ctx, module, symbols, d, p->type);
             TypeInfo* at = a->value ? a->value->resolved_type : NULL;
             if (pt && at) {
                 TypeInfo* pb = pt; while (pb->kind == TYPE_REF) pb = pb->as.ref.base;
@@ -7463,7 +7504,7 @@ static void sema_bind_call_decl(CompilerContext* ctx, AstModule* module, SymbolT
     expr->decl_link = decl;
     if (expr->as.call.callee) expr->as.call.callee->decl_link = decl;
     if (decl->as.func_decl.returns)
-        expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols, decl->as.func_decl.returns->type);
+        expr->resolved_type = sema_resolve_decl_type(ctx, module, symbols, decl, decl->as.func_decl.returns->type);
     AstParam* p = decl->as.func_decl.params;
     AstCallArg* a = expr->as.call.args;
     while (p && a) {
@@ -9460,7 +9501,7 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                     if (resolved) {
                         expr->decl_link = resolved;
                         sema_check_call_arg_names(module, symbols, &resolved->as.func_decl, expr->as.call.args);
-                        if (resolved->as.func_decl.returns) expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols, resolved->as.func_decl.returns->type); else expr->resolved_type = type_get_void(ctx->type_registry);
+                        if (resolved->as.func_decl.returns) expr->resolved_type = sema_resolve_decl_type(ctx, module, symbols, resolved, resolved->as.func_decl.returns->type); else expr->resolved_type = type_get_void(ctx->type_registry);
                         if (resolved->as.func_decl.returns && resolved->as.func_decl.is_extern
                             && resolved->as.func_decl.generic_params && expr->as.call.generic_args)
                             expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols,
@@ -9936,7 +9977,7 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                                 sema_literal_takes_type(sema_resolve_type_internal(ctx, module, symbols, lp->type), la->value);
                         }
                         if (resolved->as.func_decl.returns) {
-                            expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols, resolved->as.func_decl.returns->type);
+                            expr->resolved_type = sema_resolve_decl_type(ctx, module, symbols, resolved, resolved->as.func_decl.returns->type);
                             AstParam* p = resolved->as.func_decl.params;
                             AstCallArg* a = qargs;
                             while (p && a) { TypeInfo* pt = sema_resolve_type_internal(ctx, module, symbols, p->type); ensure_type_match(ctx, pt, &a->value); p = p->next; a = a->next; }
@@ -10055,7 +10096,7 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                     /* (with its type arguments written: the arguments are its instance's, checked
                      * against the instance's parameters, sema_decide_instance) */
                     if (qvalues != qargs) p = NULL;
-                    while (p && a) { TypeInfo* pt = sema_resolve_type_internal(ctx, module, symbols, p->type); ensure_type_match(ctx, pt, &a->value); p = p->next; a = a->next; }
+                    while (p && a) { TypeInfo* pt = sema_resolve_decl_type(ctx, module, symbols, resolved, p->type); ensure_type_match(ctx, pt, &a->value); p = p->next; a = a->next; }
                     /* A UFCS/qualified method call is REWRITTEN into a plain
                      * CALL here, receiver included as the first argument —
                      * so it reaches neither the ordinary call hook (which
@@ -10214,7 +10255,7 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                     if (str_eq(entry->type_name, t->name) && str_eq(entry->method_name, expr->as.method_call.method_name)) {
                         Symbol* sym = symbol_table_lookup(symbols, entry->actual_function_name);
                         if (sym && sym->decl && sym->decl->kind == AST_DECL_FUNC) {
-                            expr->decl_link = sym->decl; if (sym->decl->as.func_decl.returns) expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols, sym->decl->as.func_decl.returns->type); else expr->resolved_type = type_get_void(ctx->type_registry);
+                            expr->decl_link = sym->decl; if (sym->decl->as.func_decl.returns) expr->resolved_type = sema_resolve_decl_type(ctx, module, symbols, sym->decl, sym->decl->as.func_decl.returns->type); else expr->resolved_type = type_get_void(ctx->type_registry);
                             found = true;
                         }
                         break;
@@ -10244,7 +10285,7 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                             }
                         } else if (!fd->generic_params && !fd->params) {
                             expr->decl_link = sym->decl;
-                            if (fd->returns) expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols, fd->returns->type); else expr->resolved_type = type_get_void(ctx->type_registry);
+                            if (fd->returns) expr->resolved_type = sema_resolve_decl_type(ctx, module, symbols, sym->decl, fd->returns->type); else expr->resolved_type = type_get_void(ctx->type_registry);
                             found = true;
                         }
                     }
@@ -10385,7 +10426,7 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                                 expr->decl_link = best_decl;
                             }
                         } else expr->decl_link = best_decl;
-                        if (expr->decl_link->as.func_decl.returns) expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols, expr->decl_link->as.func_decl.returns->type); else expr->resolved_type = type_get_void(ctx->type_registry);
+                        if (expr->decl_link->as.func_decl.returns) expr->resolved_type = sema_resolve_decl_type(ctx, module, symbols, expr->decl_link, expr->decl_link->as.func_decl.returns->type); else expr->resolved_type = type_get_void(ctx->type_registry);
                         // #885: a pending `create(...)` argument meets the substituted parameter type.
                         if (fd->generic_params && rec) {
                             AstTypeRef* ga2 = infer_generic_args(ctx, fd, fd->params->type, &rec_tr);
@@ -10421,7 +10462,7 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                         if (sema_yields_to_method(symbols, dd, expr)) continue;
                         size_t pc = 0; for (AstParam* p = fd->params; p; p = p->next) pc++;
                         if (pc != want) continue;
-                        TypeInfo* pt = sema_resolve_type_internal(ctx, module, symbols, fd->params->type);
+                        TypeInfo* pt = sema_resolve_decl_type(ctx, module, symbols, dd, fd->params->type);
                         if (pt && pt->kind == TYPE_REF) pt = pt->as.ref.base;
                         bool ok = !urec || !pt || pt->kind == TYPE_ANY || urec->kind == TYPE_ANY
                                   || pt == urec
@@ -10441,7 +10482,7 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                         diag_error(sema_diag_file(module), (int)expr->line, (int)expr->column, buf);
                     } else if (ufcs_match) {
                         expr->decl_link = ufcs_match;
-                        if (ufcs_match->as.func_decl.returns) expr->resolved_type = sema_resolve_type_internal(ctx, module, symbols, ufcs_match->as.func_decl.returns->type); else expr->resolved_type = type_get_void(ctx->type_registry);
+                        if (ufcs_match->as.func_decl.returns) expr->resolved_type = sema_resolve_decl_type(ctx, module, symbols, ufcs_match, ufcs_match->as.func_decl.returns->type); else expr->resolved_type = type_get_void(ctx->type_registry);
                         found = true;
                     }
                 }
@@ -10559,7 +10600,7 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                 if (found && expr->decl_link) {
                     AstParam* p = expr->decl_link->as.func_decl.params; if (p) p = p->next;
                     AstCallArg* a = expr->as.method_call.args;
-                    while (p && a) { TypeInfo* pt = sema_resolve_type_internal(ctx, module, symbols, p->type); ensure_type_match(ctx, pt, &a->value); p = p->next; a = a->next; }
+                    while (p && a) { TypeInfo* pt = sema_resolve_decl_type(ctx, module, symbols, expr->decl_link, p->type); ensure_type_match(ctx, pt, &a->value); p = p->next; a = a->next; }
                 }
             }
             /* Own-argument rule for method calls — `xs.add(value: text)` is
@@ -11997,6 +12038,12 @@ static TypeInfo* sema_resolve_type_internal(CompilerContext* ctx, AstModule* mod
                 diag_error(sema_diag_file(module), (int)type_ref->line, (int)type_ref->column, tbuf);
                 if (module) module->had_error = true;
                 sym = NULL;
+            } else if (!sym && !(name.len >= 2 && name.data[0] == '_' && name.data[1] == '_')) {
+                /* The name matches nothing loaded: no type, enum or other symbol by it. It used to
+                 * resolve to void in silence, and the C backend wrote `rae_<name>`, so the only error
+                 * was the C compiler's "unknown type name" (#19969270). A stdlib module of the same
+                 * name (lib/<Name>.rae or lib/<Name>/) is named as the one to open. */
+                sema_report_unknown_type(ctx, module, name, type_ref->line, type_ref->column);
             }
             if (sym && sym->decl && sym->decl->kind == AST_DECL_ENUM) {
                 /* Enums are int-backed value types with no payloads. Resolve the
@@ -12825,7 +12872,7 @@ static void sema_spawn_generic_call(CompilerContext* ctx, AstModule* module, Sym
     call->decl_link = instance;
     call->instance = instance;
     call->resolved_type = instance->as.func_decl.returns
-        ? sema_resolve_type_internal(ctx, module, symbols, instance->as.func_decl.returns->type)
+        ? sema_resolve_decl_type(ctx, module, symbols, instance, instance->as.func_decl.returns->type)
         : type_get_void(ctx->type_registry);
     AstParam* p = instance->as.func_decl.params;
     for (AstCallArg* a = values; a && p; a = a->next, p = p->next)

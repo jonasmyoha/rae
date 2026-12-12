@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.258, 2026-12-12: an unknown type is a Rae error
+
+- A type that no loaded module declares is a Rae error where it is written ("unknown type 'Vec2': no
+  type by that name is loaded here; it is in the stdlib module 'Vec2': add `import Vec2`"), not C
+  that does not build ("unknown type name 'rae_Vec2'"). A callee's parameter and return types are
+  checked in the callee's own file, so an error names that file. Case 1755.
+
 ## 0.4.257, 2026-12-12: batched image draws, and a cell of a sheet
 
 - The 2D image pass draws consecutive images on one texture (one mask, one clip) as one instanced

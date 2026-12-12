@@ -1,0 +1,15 @@
+tests/cases/1755_reject_unknown_type/Shapes/Share.rae:1:37: unknown type 'Vec2': no type by that name is loaded here; it is in the stdlib module 'Vec2': add `import Vec2`
+     1 | func shareOf(width: view Float) ret Vec2 {
+       |                                     ^~~~
+tests/cases/1755_reject_unknown_type/Shapes/Share.rae:2:7: unknown type 'Vec2': no type by that name is loaded here; it is in the stdlib module 'Vec2': add `import Vec2`
+     2 |   ret Vec2 { x: width, y: 1.0 }
+       |       ^~~~
+tests/cases/1755_reject_unknown_type/Shapes/Share.rae:6:14: unknown type 'Vec2': no type by that name is loaded here; it is in the stdlib module 'Vec2': add `import Vec2`
+     6 |   let share: Vec2 = shareOf(width: width)
+       |              ^~~~
+tests/cases/1755_reject_unknown_type/Shapes/Spare.rae:1:37: unknown type 'Vec7': no type by that name is loaded here — did you forget to `import`/`open` its module?
+     1 | func spareOf(width: view Float) ret Vec7 {
+       |                                     ^~~~
+tests/cases/1755_reject_unknown_type/Shapes/Spare.rae:2:7: unknown type 'Vec7': no type by that name is loaded here — did you forget to `import`/`open` its module?
+     2 |   ret Vec7 { x: width }
+       |       ^~~~
