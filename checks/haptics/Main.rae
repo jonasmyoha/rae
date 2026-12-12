@@ -1,0 +1,81 @@
+# Every haptic kind (lib/Haptics) played once, a few frames apart, in a window: the five impacts,
+# the selection tick and the three notifications. Each logs `[haptics check] <kind>: played <true or
+# false>`; on Android RaeHaptics also logs the constant it played (`[haptics] kind 0: CLOCK_TICK
+# played`). Exit 0 when each answered what the platform gives: true on iOS and Android (with the
+# system's touch feedback on), false elsewhere (the Mac: nothing to feel).
+#
+#   compiler/bin/rae run checks/haptics/Main.rae
+#   sh tools/android/gen-android.sh checks/haptics && sh tools/android/run-android.sh haptics 30
+import Gpu2d
+open Haptics
+open Gpu2dCanvas
+
+const framesApart: Int = 15
+
+const kindCount: Int = 9
+
+# Play kind number `kind` (0-4 the impacts, 5 selection, 6-8 the notifications); its name and
+# whether it played
+func playKind(kind: view Int) ret Bool {
+  let impacts: List(HapticImpact) = {
+    HapticImpact.light
+    HapticImpact.medium
+    HapticImpact.heavy
+    HapticImpact.soft
+    HapticImpact.rigid
+  }
+  let notifications: List(HapticNotification) = {
+    HapticNotification.success
+    HapticNotification.warning
+    HapticNotification.error
+  }
+  if kind < 5 {
+    let style: HapticImpact = impacts.copyAtFallback(index: kind, fallback: HapticImpact.light)
+    let played: Bool = hapticImpact(style: style)
+    log("[haptics check] impact {style}: played {played}")
+    ret played
+  }
+  if kind is 5 {
+    let played: Bool = hapticSelection()
+    log("[haptics check] selection: played {played}")
+    ret played
+  }
+  let notification: HapticNotification = notifications.copyAtFallback(
+    index: kind - 6
+    fallback: HapticNotification.success
+  )
+  let played: Bool = hapticNotify(kind: notification)
+  log("[haptics check] notify {notification}: played {played}")
+  ret played
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 360, height: 360, title: "Haptics check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let expected: Bool = hasHaptics and not hapticsHeadless()
+  var wrong: Int = 0
+  var frame: Int = 0
+  loop frame < (kindCount + 2) * framesApart and not Gpu2d.pollClose() {
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.1
+      g: 0.1
+      b: 0.12
+    )
+    Gpu2d.endFrame(canvas: canvas)
+    if frame % framesApart is 0 and frame / framesApart < kindCount {
+      if playKind(kind: frame / framesApart) is not expected {
+        wrong = wrong + 1
+      }
+    }
+    frame = frame + 1
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if wrong > 0 {
+    log("HAPTICS FAILED: {wrong} of {kindCount} kinds did not answer {expected}")
+    ret 1
+  }
+  log("HAPTICS OK: {kindCount} kinds answered {expected}")
+  ret 0
+}

@@ -9,16 +9,28 @@
 # On iOS each plays through UIKit's feedback generators and then prepares
 # the generator again, so the next one plays without the Taptic Engine's
 # warm-up lag; `hapticPrepare` warms one ahead (a press that may become a
-# drag). Each answers true when it played. Elsewhere (the Mac, the web) there
-# is nothing to feel: it answers false. In a headless run (RAE_UI_HEADLESS,
+# drag). On Android each plays through the window's View.performHapticFeedback
+# (the device's own effect for a constant: light a clock tick, medium a key press,
+# heavy and warning the long press, soft a keyboard tap, rigid a context click,
+# selection a segment tick, success confirm, error reject, the newest the device
+# has; tools/android's RaeHaptics), which follows the system's touch-feedback
+# setting and needs no permission; there is nothing to warm. Each answers true
+# when it played. Elsewhere (the Mac, the web) there is nothing to feel: it
+# answers false. In a headless run (RAE_UI_HEADLESS,
 # RAE_SDL_HEADLESS_MS or RAE_HEADLESS_FRAMES set, as for the window) it
 # answers false and logs `[haptics] <what>`, so a test sees each call.
 #
-# The C side (runtime_haptics_apple.h) is one UIKit call per function.
+# The C side is one call per function: UIKit's (runtime_haptics_apple.h) and
+# RaeHaptics's (runtime_haptics_android.h).
 import Sys
 cheader "runtime_haptics_apple.h"
+cheader "runtime_haptics_android.h"
 
-const hasHaptics: Bool = Target.os is Os.ios
+const hasUiKitHaptics: Bool = Target.os is Os.ios
+
+const hasAndroidHaptics: Bool = Target.os is Os.android
+
+const hasHaptics: Bool = hasUiKitHaptics or hasAndroidHaptics
 
 # `soft` and `rigid` are iOS 13's styles: a dull thud and a sharp knock
 enum HapticImpact {
@@ -31,7 +43,15 @@ enum HapticImpact {
 
 enum HapticNotification { success, warning, error }
 
-when hasHaptics {
+when hasAndroidHaptics {
+  # lib/Haptics's kind (0-6 an impact's slot, 10 selection, 20-22 a notification) played; 1 when it
+  # played
+  func rae_ext_Haptics_android_play(
+    kind: Int
+  ) mainThread unsafe extern("rae_ext_Haptics_android_play") ret Int
+}
+
+when hasUiKitHaptics {
   func rae_ext_Haptics_prepare(
     slot: Int
   ) mainThread unsafe extern("rae_ext_Haptics_prepare") ret Int
@@ -88,11 +108,15 @@ func hapticImpact(style: view HapticImpact) ret Bool {
     log("[haptics] impact {style}")
     ret false
   }
-  when hasHaptics {
+  when hasUiKitHaptics {
     unsafe {
       let played: Bool = rae_ext_Haptics_impact(style: hapticImpactSlot(style: style)) is 1
       let ready: Int = rae_ext_Haptics_prepare(slot: hapticImpactSlot(style: style))
       ret played
+    }
+  } else when hasAndroidHaptics {
+    unsafe {
+      ret rae_ext_Haptics_android_play(kind: hapticImpactSlot(style: style)) is 1
     }
   } else {
     ret false
@@ -105,11 +129,15 @@ func hapticSelection() ret Bool {
     log("[haptics] selection")
     ret false
   }
-  when hasHaptics {
+  when hasUiKitHaptics {
     unsafe {
       let played: Bool = rae_ext_Haptics_selection() is 1
       let ready: Int = rae_ext_Haptics_prepare(slot: hapticSelectionSlot)
       ret played
+    }
+  } else when hasAndroidHaptics {
+    unsafe {
+      ret rae_ext_Haptics_android_play(kind: 10) is 1
     }
   } else {
     ret false
@@ -122,11 +150,15 @@ func hapticNotify(kind: view HapticNotification) ret Bool {
     log("[haptics] notify {kind}")
     ret false
   }
-  when hasHaptics {
+  when hasUiKitHaptics {
     unsafe {
       let played: Bool = rae_ext_Haptics_notify(kind: hapticNotificationKind(kind: kind)) is 1
       let ready: Int = rae_ext_Haptics_prepare(slot: hapticNotificationSlot)
       ret played
+    }
+  } else when hasAndroidHaptics {
+    unsafe {
+      ret rae_ext_Haptics_android_play(kind: 20 + hapticNotificationKind(kind: kind)) is 1
     }
   } else {
     ret false
@@ -139,7 +171,7 @@ func hapticPrepareSelection() ret Bool {
   if hapticsHeadless() {
     ret false
   }
-  when hasHaptics {
+  when hasUiKitHaptics {
     unsafe {
       ret rae_ext_Haptics_prepare(slot: hapticSelectionSlot) is 1
     }
@@ -153,7 +185,7 @@ func hapticPrepareImpact(style: view HapticImpact) ret Bool {
   if hapticsHeadless() {
     ret false
   }
-  when hasHaptics {
+  when hasUiKitHaptics {
     unsafe {
       ret rae_ext_Haptics_prepare(slot: hapticImpactSlot(style: style)) is 1
     }

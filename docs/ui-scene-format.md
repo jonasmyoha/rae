@@ -555,7 +555,7 @@ A virtual `ListView` (the default mode) whose node also carries
 | `edgePoints` | `64` | the band at each end of the scroll window where a held row scrolls the list, faster closer to the edge |
 | `liftScale` | `1.03` | the lifted row's size, as a multiple of its own |
 | `liftShadow` | `true` | a soft drop shadow under the lifted row, growing with the lift (a row root with a `Shadow` of its own keeps it) |
-| `haptics` | `true` | the phone's ticks (lib/Haptics): a light impact when the row lifts and a selection tick each time the gap moves to another index; the generators are warmed at the press, so neither lags. Nothing to feel off iOS; a headless run logs `[haptics] ...` lines instead |
+| `haptics` | `true` | the phone's ticks (lib/Haptics): a light impact when the row lifts and a selection tick each time the gap moves to another index; the generators are warmed at the press, so neither lags (iOS). On Android the same ticks play through the window's haptic feedback; nothing to feel on a desktop; a headless run logs `[haptics] ...` lines instead |
 | `fixedField` | `""` | the name of a cell of the list's rows (`"isHeading"`): a row whose cell is `"true"` stays where it is, as a section's heading. A press on it never lifts it, and a lifted row moves only among the rows between the fixed rows around it, so no fixed row moves and the drop's indexes never cross one |
 
 The gesture is the one phones use. A press that stays still for `holdMs`

@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.260, 2026-12-12: haptics on Android
+
+- `lib/Haptics` plays on Android: `hapticImpact` (light, medium, heavy, soft, rigid),
+  `hapticSelection` and `hapticNotify` (success, warning, error) go through the window's
+  `View.performHapticFeedback` (tools/android's RaeHaptics: CLOCK_TICK, VIRTUAL_KEY, LONG_PRESS,
+  KEYBOARD_TAP, CONTEXT_CLICK, SEGMENT_TICK on Android 14, CONFIRM and REJECT on Android 11, older
+  constants before), which follows the system's touch-feedback setting and needs no permission.
+  The iOS path is unchanged; the Mac still answers false. checks/haptics plays every kind.
+
 ## 0.4.259, 2026-12-12: atlas pages, drawn by name
 
 - `tools/pack-atlas.py` packs a folder of PNGs into power-of-two atlas pages with a gutter of each
