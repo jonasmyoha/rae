@@ -76,8 +76,12 @@ func main() ret Int {
     shot = "{folder}/rae-uiSmokeEmitter.bmp"
     let unusedShotSet: Bool = Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: shot)
   }
+  # a frame budget turns the screenshot on (written at every frame, so the last one stays); it must
+  # not end the loop before its two seconds: the effects' clock steps at most 0.1 s a frame
+  # (ambientEffectsMaxStep), so 5 frames were 0.4 s of smoke at most, too little to rise to the
+  # banners
   if Sys.getEnv(name: "RAE_HEADLESS_FRAMES").length() is 0 {
-    let unusedFramesSet: Bool = Sys.setEnv(name: "RAE_HEADLESS_FRAMES", value: "5")
+    let unusedFramesSet: Bool = Sys.setEnv(name: "RAE_HEADLESS_FRAMES", value: "100000")
   }
   Gpu2d.initWindow(width: designW, height: designH, title: "SmokeFx emitter check")
   var canvas: Gpu2dCanvas = createGpu2dCanvas()
