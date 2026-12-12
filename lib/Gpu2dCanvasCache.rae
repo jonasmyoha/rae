@@ -272,6 +272,7 @@ func cacheSlotOfSize(
         canvas.imageBindHandles.set(index: i, value: 0)
       }
     }
+    markImageBatchBindsStale(canvas: canvas, handle: made.handle)
   }
   componentSet(this: canvas.caches.slots, entityId: cacheSlotEntityId(slot: slot), data: made)
   ret slot

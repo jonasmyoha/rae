@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.257, 2026-12-12: batched image draws, and a cell of a sheet
+
+- The 2D image pass draws consecutive images on one texture (one mask, one clip) as one instanced
+  draw: every image's block goes into the frame's instance buffer, written once a flush. 1000 images
+  a frame cost 5.4 ms of CPU on an M1 Max before, 0.42 ms now from 16 textures (1000 draw calls)
+  and 0.2 ms from one texture or one sheet (1 draw call). The order of drawing is kept.
+- `Gpu2d.drawImageKeyRegion(key:, sourceX:, sourceY:, sourceW:, sourceH:, x:, y:, w:, h:, radius:,
+  tint:)` draws one cell of an image (a sheet of pieces). docs/gpu2d-quality.md "Many images",
+  checks/gpu2dImageBatch.
+
 ## 0.4.256, 2026-12-11: one way to paint, one way to start a recording
 
 - `gpu/GpuLifetime` `beginRecordingKept` is folded into `beginRecordingNamed`, which (and

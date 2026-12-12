@@ -124,6 +124,14 @@ func canvasCloseFrame(canvas: mod Gpu2dCanvas) {
           recordBindGroupUse(recording: recording, resources: resources, id: bind)
         }
       }
+      # the batched image draws' (a stale one, key -1, drew nothing this frame)
+      loop var i: Int = 0, i < canvas.imageBatchBinds.length, ++i {
+        if canvas.imageBatchKeys.copyAtFallback(index: i, fallback: 0) > 0 {
+          if let bind: BindGroupId = canvas.imageBatchBinds.copyAt(index: i) {
+            recordBindGroupUse(recording: recording, resources: resources, id: bind)
+          }
+        }
+      }
       gpu2dBindCacheRecordUses(cache: canvas.bindCache, recording: recording, resources: resources)
       recordRenderPipelineUse(recording: recording, resources: resources, id: canvas.pipeline)
       recordRenderPipelineUse(recording: recording, resources: resources, id: canvas.imagePipeline)
@@ -199,6 +207,7 @@ func boxFrameEnd(canvas: mod Gpu2dCanvas) {
   canvas.flushIndex = 0
   canvas.clipCursor = 0
   canvas.imageDrawCursor = 0
+  canvas.imageInstanceCursor = 0
   # #971: zero each atlas's flush cursor IN PLACE. The copyAt/set form
   # deep-copied the whole atlas (glyph List included) once per frame per
   # atlas just to reset one Int.

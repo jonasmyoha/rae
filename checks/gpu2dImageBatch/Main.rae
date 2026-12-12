@@ -1,0 +1,158 @@
+# What a frame of many small images costs (docs/gpu2d-quality.md "Many images"): a window draws
+# 100, 400 and 1000 images of 24 x 24 points a frame, once each from 16 textures in turn and once
+# all
+# from one texture, 120 frames a scenario; last, 1000 cells of one 4 x 4 sheet of colors
+# (Gpu2d.drawImageKeyRegion), which must be one draw call (with RAE_HEADLESS_FRAMES set high and
+# RAE_GPU2D_SCREENSHOT, the picture is the sheet's cells). For each it logs the draw calls a frame
+# and the median
+# CPU time of queuing the images and flushing them (Gpu2d.flush: what the image pass records), and
+# the median whole frame (beginFrame to the next beginFrame). Exit 0 when every scenario drew its
+# images.
+#
+#   compiler/bin/rae run checks/gpu2dImageBatch/Main.rae
+import Gpu2d
+import Sys
+open Gpu2dCanvas
+
+const textureCount: Int = 16
+
+const framesEach: Int = 120
+
+const skipFrames: Int = 10
+
+func median(values: view List(Int)) ret Int {
+  var sorted: List(Int) = values
+  sorted.sort()
+  ret sorted.copyAtFallback(index: sorted.length / 2, fallback: 0)
+}
+
+func milliseconds(nanoseconds: view Int) ret String {
+  ret "{(nanoseconds / 10000).toFloat() / 100.0}"
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 800, height: 800, title: "2D image batch check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  # 16 small textures, each its own color
+  loop var t: Int = 0, t < textureCount, ++t {
+    var pixels: List(Int) = List.create(Int, cap: 32 * 32)
+    loop var i: Int = 0, i < 32 * 32, ++i {
+      pixels.add(value: (40 + t * 12) + (200 - t * 8) * 256 + 120 * 65536 + 255 * 16777216)
+    }
+    let unusedHandle: Int = Gpu2d.registerImageRgba(
+      canvas: canvas
+      key: "piece{t}"
+      pixels: pixels.data
+      w: 32
+      h: 32
+    )
+  }
+  # one sheet: 4 x 4 cells of 32 pixels, cell (column, row) its own color
+  var sheet: List(Int) = List.create(Int, cap: 128 * 128)
+  loop var i: Int = 0, i < 128 * 128, ++i {
+    let cell: Int = (i % 128) / 32 + ((i / 128) / 32) * 4
+    sheet.add(
+      value: (cell * 15) + (255 - cell * 15) * 256 + (cell % 4) * 60 * 65536 + 255 * 16777216
+    )
+  }
+  let unusedSheet: Int = Gpu2d.registerImageRgba(
+    canvas: canvas
+    key: "sheet"
+    pixels: sheet.data
+    w: 128
+    h: 128
+  )
+  var keys: List(String) = List.create(String, cap: textureCount)
+  loop var t: Int = 0, t < textureCount, ++t {
+    keys.add(value: "piece{t}")
+  }
+  let counts: List(Int) = { 100, 400, 1000 }
+  var passed: Bool = true
+  loop var scenario: Int = 0, scenario <= counts.length * 2, ++scenario {
+    let sheetCells: Bool = scenario is counts.length * 2
+    var count: Int = counts.copyAtFallback(index: scenario / 2, fallback: 100)
+    if sheetCells {
+      count = 1000
+    }
+    let oneTexture: Bool = scenario % 2 is 1
+    var drawTimes: List(Int) = {}
+    var frameTimes: List(Int) = {}
+    var draws: Int = 0
+    var lastBegin: Int = 0
+    loop var frame: Int = 0, frame < framesEach and not Gpu2d.pollClose(), ++frame {
+      let begin: Int = nowNs()
+      if lastBegin > 0 and frame > skipFrames {
+        frameTimes.add(value: begin - lastBegin)
+      }
+      lastBegin = begin
+      Gpu2d.beginFrame(
+        canvas: canvas
+        r: 0.05
+        g: 0.06
+        b: 0.08
+      )
+      let drawStart: Int = nowNs()
+      loop var i: Int = 0, i < count, ++i {
+        if sheetCells {
+          let cell: Int = i % 16
+          Gpu2d.drawImageKeyRegion(
+            canvas: canvas
+            key: "sheet"
+            sourceX: ((cell % 4) * 32).toFloat()
+            sourceY: ((cell / 4) * 32).toFloat()
+            sourceW: 32.0
+            sourceH: 32.0
+            x: 8.0 + (i % 32).toFloat() * 24.5
+            y: 8.0 + (i / 32).toFloat() * 24.5
+            w: 22.0
+            h: 22.0
+          )
+          continue
+        }
+        var key: String = "piece0"
+        if not oneTexture {
+          key = keys.copyAtFallback(index: i % textureCount, fallback: "piece0")
+        }
+        Gpu2d.drawImageKey(
+          canvas: canvas
+          key: key
+          x: 8.0 + (i % 32).toFloat() * 24.5
+          y: 8.0 + (i / 32).toFloat() * 24.5
+          w: 22.0
+          h: 22.0
+          radius: 4.0
+          tint: 0xFFFFFFFF
+        )
+      }
+      Gpu2d.flush(canvas: canvas)
+      if frame > skipFrames {
+        drawTimes.add(value: nowNs() - drawStart)
+      }
+      draws = canvas.drawCalls
+      Gpu2d.endFrame(canvas: canvas)
+    }
+    var label: String = "16 textures"
+    if oneTexture {
+      label = "one texture"
+    }
+    if sheetCells {
+      label = "cells of one sheet"
+    }
+    log(
+      "{count} images, {label}: {draws} draw calls a frame, queue and flush {milliseconds(
+        nanoseconds: median(values: drawTimes)
+      )} ms, whole frame {milliseconds(nanoseconds: median(values: frameTimes))} ms (medians of {drawTimes.length} frames)"
+    )
+    if draws < 1 or (sheetCells and draws is not 1) {
+      passed = false
+    }
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if not passed {
+    log("IMAGE BATCH FAILED: a scenario drew nothing")
+    ret 1
+  }
+  log("IMAGE BATCH OK")
+  ret 0
+}

@@ -40,6 +40,11 @@ func canvasShutdown(canvas: mod Gpu2dCanvas) {
     canvas.imageBindHandles.clear()
     retireBufferIds(resources: resources, list: canvas.imageUniforms)
     canvas.imageUniforms.clear()
+    retireBindGroupIds(resources: resources, list: canvas.imageBatchBinds)
+    canvas.imageBatchBinds.clear()
+    canvas.imageBatchKeys.clear()
+    retireBuffer(resources: resources, id: canvas.imageInstances)
+    canvas.imageInstances = noBufferId()
     loop var i: Int = 0, i < canvas.images.length, ++i {
       if let image: Gpu2dImage = canvas.images.copyAt(index: i) {
         retireTextureView(resources: resources, id: image.textureView)
@@ -78,6 +83,7 @@ func canvasShutdown(canvas: mod Gpu2dCanvas) {
   canvas.flowPipeline = noRenderPipelineId()
   canvas.imageSampler = noSamplerId()
   canvas.imageDrawCursor = 0
+  canvas.imageInstanceCursor = 0
   canvas.textPipeMade = false
   canvas.textPipeline = noRenderPipelineId()
 }

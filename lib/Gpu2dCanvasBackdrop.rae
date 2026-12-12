@@ -315,6 +315,7 @@ func ensureBackdropTextures(
         canvas.imageBindHandles.set(index: i, value: 0)
       }
     }
+    markImageBatchBindsStale(canvas: canvas, handle: canvas.backdrop.handle)
   }
   ret true
 }

@@ -385,6 +385,21 @@ func canvasReleaseImages(canvas: mod Gpu2dCanvas) {
           canvas.imageBindHandles.set(index: i, value: 0)
         }
       }
+      # and the batched draws' that name it (as the image or its mask)
+      var b: Int = 0
+      loop b < canvas.imageBatchKeys.length {
+        let key: Int = canvas.imageBatchKeys.copyAtFallback(index: b, fallback: 0)
+        if key % 1048576 is handle or key / 1048576 is handle {
+          retireBindGroup(
+            resources: resources
+            id: canvas.imageBatchBinds.copyAtFallback(index: b, fallback: noBindGroupId())
+          )
+          canvas.imageBatchKeys.swapRemove(index: b)
+          canvas.imageBatchBinds.swapRemove(index: b)
+        } else {
+          b = b + 1
+        }
+      }
       if let image: Gpu2dImage = canvas.images.copyAt(index: handle - 1) {
         retireTextureView(resources: resources, id: image.textureView)
         retireTexture(resources: resources, id: image.texture)

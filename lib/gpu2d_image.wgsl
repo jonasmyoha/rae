@@ -14,7 +14,12 @@
 @group(0) @binding(0) var<uniform> uXform: array<vec4<f32>, 2>;
 // uImg[11]: the share of its texture the image fills (xy) and the mask's (zw), 1, 1 unless the
 // texture is larger than the image (a compressed one, whole blocks)
-@group(0) @binding(1) var<uniform> uImg: array<vec4<f32>, 12>;
+// The frame's images, one block each (Gpu2dCanvasImage imageFlushWith): consecutive images on one
+// texture are one instanced draw, and each instance reads its own block (the instance index is
+// its slot in the frame); uImg is that block, copied at the start of each stage
+struct ImageBlock { v: array<vec4<f32>, 12> };
+@group(0) @binding(1) var<storage, read> uImgs: array<ImageBlock>;
+var<private> uImg: array<vec4<f32>, 12>;
 // `uv` (0..1 of the image) in a texture of which the image fills `share` from its top-left (a
 // compressed image's texture is whole blocks): kept between the image's edge texels' centers, so
 // filtering never reaches the padding, as the clamp sampler keeps an unpadded texture to its edge
@@ -48,9 +53,11 @@ struct VsOut {
   @location(0) uv: vec2<f32>,
   @location(1) local: vec2<f32>,
   @location(2) posD: vec2<f32>,
+  @location(3) @interpolate(flat) inst: u32,
 };
 @vertex
-fn vs(@builtin(vertex_index) vi: u32) -> VsOut {
+fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut {
+  uImg = uImgs[ii].v;
   var corners = array<vec2<f32>, 6>(
     vec2<f32>(0.0,0.0), vec2<f32>(1.0,0.0), vec2<f32>(0.0,1.0),
     vec2<f32>(0.0,1.0), vec2<f32>(1.0,0.0), vec2<f32>(1.0,1.0));
@@ -74,6 +81,7 @@ fn vs(@builtin(vertex_index) vi: u32) -> VsOut {
   o.uv = uv.xy + c * uv.zw;
   o.local = local;
   o.posD = posDesign;
+  o.inst = ii;
   return o;
 }
 // Where `t` (0..size along one axis of the quad) falls in the image (0..1), for a nine-slice whose
@@ -110,6 +118,7 @@ fn imageColor(rgb: vec3<f32>, angle: f32, brightness: f32) -> vec3<f32> {
 }
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
+  uImg = uImgs[in.inst].v;
   // A tiled draw (params.z) repeats the source: uv beyond 1 wraps, which the
   // clamp sampler alone would not do (no mips, so the derivative seam is moot).
   var uv = in.uv;

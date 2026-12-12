@@ -1,6 +1,7 @@
 # Gpu2dCanvasImage (Draw.rae): the queued image draws and their flush; see Load.rae for the module.
 import String
 import Math
+open Vec2
 open collections/StringMap
 open webgpu/Webgpu
 open webgpu/Context
@@ -408,6 +409,50 @@ func canvasDrawImageKey(
   }
 }
 
+# Draw the part of image `key` at (sourceX, sourceY), sourceW x sourceH in the image's own pixels
+# (one cell of a sheet or an atlas page) into the box; nothing when the key is not loaded. Cells of
+# one image drawn one after another are one draw (imageFlushWith), so a sheet of pieces costs a
+# draw, not one a piece.
+func canvasDrawImageKeyRegion(
+  canvas: mod Gpu2dCanvas
+  key: view String
+  sourceX: copy Float
+  sourceY: copy Float
+  sourceW: copy Float
+  sourceH: copy Float
+  x: copy Float
+  y: copy Float
+  w: copy Float
+  h: copy Float
+  radius: copy Float
+  tint: copy Int
+) {
+  let handle: Int = canvasImageHandleForKey(canvas: canvas, key: key)
+  if handle < 1 {
+    ret
+  }
+  var width: Float = 1.0
+  var height: Float = 1.0
+  if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
+    width = Math.max(a: image.width.toFloat(), b: 1.0)
+    height = Math.max(a: image.height.toFloat(), b: 1.0)
+  }
+  queueImage(
+    canvas: canvas
+    x: x
+    y: y
+    w: w
+    h: h
+    radius: radius
+    handle: handle
+    tint: tint
+    u0: sourceX / width
+    v0: sourceY / height
+    u1: (sourceX + sourceW) / width
+    v1: (sourceY + sourceH) / height
+  )
+}
+
 # Draw by key preserving the image's aspect: scaleMode 0 = fit (letterbox
 # inside the rect), 1 = fill (center-crop the source), anything else = stretch.
 # The box may be a node's own box scaled by (frameScaleX, frameScaleY), 1 and 1 by default: the
@@ -530,9 +575,7 @@ func imageUniformAt(
   ret noBufferId()
 }
 
-# One draw per queued image into the active frame pass, then clear the queue.
-# The bind group for a draw slot is rebuilt only when the slot's image handle
-# changed (or the pipeline was rebuilt), as the C flush cached it.
+# The image queue emptied
 func clearImageQueue(canvas: mod Gpu2dCanvas) {
   canvas.imageCommands.clear()
   canvas.imageCommandHandles.clear()
@@ -542,6 +585,13 @@ func clearImageQueue(canvas: mod Gpu2dCanvas) {
   canvas.flowDraws.clear()
 }
 
+# The queued images into the active frame pass, then clear the queue. Each image's block (its 44
+# floats and the two texture shares) goes into the frame's instance buffer at the next free slot,
+# and consecutive images on one texture, mask and clip are one instanced draw whose instances read
+# their blocks (gpu2d_image.wgsl): a board of one sheet's pieces is a few draws, not one an image.
+# A different texture in between ends the run, so the painter order is kept. A flow draw has its
+# own pipeline and is drawn alone (Flow.rae). The blocks are written once a flush, after its draws
+# are recorded (the queue's writes all land before the frame's commands run).
 func imageFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
   if not canvasFrameActive(canvas: canvas) {
     ret
@@ -551,26 +601,219 @@ func imageFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
     clearImageQueue(canvas: canvas)
     ret
   }
+  ensureImageInstances(canvas: canvas, resources: resources)
+  let firstSlot: Int = canvas.imageInstanceCursor
+  canvas.imageInstanceData.clear()
+  var run: ImageRun = { start: 0, count: 0, key: 0, clip: 0 }
   loop var i: Int = 0, i < canvas.imageCommandHandles.length, ++i {
-    var handle: Int = 0
-    if let known: Int = canvas.imageCommandHandles.copyAt(index: i) {
-      handle = known
+    let handle: Int = canvas.imageCommandHandles.copyAtFallback(index: i, fallback: 0)
+    if handle < 1 or handle > canvas.images.length {
+      continue
     }
-    if handle >= 1 and handle <= canvas.images.length {
+    if canvas.imageCommandFlows.copyAtFallback(index: i, fallback: -1) >= 0 {
+      drawImageRun(canvas: canvas, resources: resources, run: run)
+      run.count = 0
       imageDrawCommand(
         canvas: canvas
         resources: resources
         index: i
         handle: handle
       )
+      continue
+    }
+    if canvas.imageInstanceCursor >= canvasImageDrawLimit {
+      if not canvas.imageLimitLogged {
+        canvas.imageLimitLogged = true
+        log(
+          "[gpu2d] a frame drew more than {canvasImageDrawLimit} images: the rest of them are not drawn"
+        )
+      }
+      continue
+    }
+    let mask: Int = canvas.imageCommandMasks.copyAtFallback(index: i, fallback: 0)
+    let clip: Int = canvas.imageCommandClips.copyAtFallback(index: i, fallback: 0)
+    let key: Int = handle + mask * 1048576
+    if run.count > 0 and (key is not run.key or clip is not run.clip) {
+      drawImageRun(canvas: canvas, resources: resources, run: run)
+      run.count = 0
+    }
+    if run.count is 0 {
+      run.start = canvas.imageInstanceCursor
+      run.key = key
+      run.clip = clip
+    }
+    loop var k: Int = 0, k < imageUniformFloats, ++k {
+      canvas.imageInstanceData.add(
+        value: canvas.imageCommands.copyAtFallback(index: i * imageUniformFloats + k, fallback: 0.0)
+      )
+    }
+    addInstanceShare(canvas: canvas, handle: handle)
+    addInstanceShare(canvas: canvas, handle: mask)
+    canvas.imageInstanceCursor = canvas.imageInstanceCursor + 1
+    run.count = run.count + 1
+  }
+  drawImageRun(canvas: canvas, resources: resources, run: run)
+  if canvas.imageInstanceData.length > 0 {
+    unsafe {
+      let unusedWritten: Bool = writeBufferFromPtr(
+        resources: resources
+        id: canvas.imageInstances
+        offset: firstSlot * imageUniformBufferFloats * 4
+        data: canvas.imageInstanceData.data
+        size: canvas.imageInstanceData.length * 4
+      )
     }
   }
   clearImageQueue(canvas: canvas)
 }
 
+# Images in a row of the queue that share a texture, a mask and a clip: one instanced draw of
+# `count` instances from the frame's slot `start`
+type ImageRun {
+  start: Int
+  count: Int
+  key: Int
+  clip: Int
+}
+
+# The frame's instance buffer, made once (canvasImageDrawLimit blocks)
+func ensureImageInstances(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
+  if isValidBuffer(resources: resources, id: canvas.imageInstances) {
+    ret
+  }
+  if let buffer: BufferId = createBuffer(
+    resources: resources
+    size: canvasImageDrawLimit * imageUniformBufferFloats * 4
+    usage: WGPUBufferUsage_Storage + WGPUBufferUsage_CopyDst
+  ) {
+    canvas.imageInstances = buffer
+    # the batch bind groups named the old buffer
+    retireBindGroupIds(resources: resources, list: canvas.imageBatchBinds)
+    canvas.imageBatchBinds.clear()
+    canvas.imageBatchKeys.clear()
+  }
+}
+
+# Record one run's instanced draw (nothing for an empty run)
+func drawImageRun(canvas: mod Gpu2dCanvas, resources: mod GpuResources, run: view ImageRun) {
+  if run.count < 1 {
+    ret
+  }
+  let bind: BindGroupId = imageBatchBind(canvas: canvas, resources: resources, key: run.key)
+  g2dScissor(canvas: canvas, clip: run.clip)
+  unsafe {
+    let drawn: Bool = recordDrawInPass(
+      resources: resources
+      pass: canvas.framePass
+      pipeline: canvas.imagePipeline
+      bindGroup: bind
+      vertexCount: 6
+      instanceCount: run.count
+      firstInstance: run.start
+    )
+    if drawn {
+      canvas.drawCalls = canvas.drawCalls + 1
+    }
+  }
+}
+
+# The bind group of a batched draw: the viewport, the instance buffer, the image's texture, the
+# sampler and the mask's texture (the image's own when there is none: the shader does not read it
+# then), made once per key and kept until an image it names is released
+func imageBatchBind(
+  canvas: mod Gpu2dCanvas
+  resources: mod GpuResources
+  key: view Int
+) ret BindGroupId {
+  # the stale ones (markImageBatchBindsStale) go first
+  var stale: Int = 0
+  loop stale < canvas.imageBatchKeys.length {
+    if canvas.imageBatchKeys.copyAtFallback(index: stale, fallback: 0) < 0 {
+      retireBindGroup(
+        resources: resources
+        id: canvas.imageBatchBinds.copyAtFallback(index: stale, fallback: noBindGroupId())
+      )
+      canvas.imageBatchKeys.swapRemove(index: stale)
+      canvas.imageBatchBinds.swapRemove(index: stale)
+    } else {
+      stale = stale + 1
+    }
+  }
+  loop var i: Int = 0, i < canvas.imageBatchKeys.length, ++i {
+    if canvas.imageBatchKeys.copyAtFallback(index: i, fallback: 0) is key {
+      let known: BindGroupId = canvas.imageBatchBinds.copyAtFallback(
+        index: i
+        fallback: noBindGroupId()
+      )
+      if bindGroupIsUsable(resources: resources, id: known) {
+        ret known
+      }
+      retireBindGroup(resources: resources, id: known)
+      canvas.imageBatchKeys.swapRemove(index: i)
+      canvas.imageBatchBinds.swapRemove(index: i)
+      break
+    }
+  }
+  let handle: Int = key % 1048576
+  let mask: Int = key / 1048576
+  var bind: BindGroupId = noBindGroupId()
+  if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
+    var maskView: TextureViewId = image.textureView
+    if mask >= 1 and mask <= canvas.images.length {
+      if let maskImage: view Gpu2dImage = canvas.images.viewAt(index: mask - 1) {
+        maskView = maskImage.textureView
+      }
+    }
+    var entries: List(ResourceRef) = List.create(ResourceRef, cap: 5)
+    entries.add(value: bufferRef(id: canvas.viewport))
+    entries.add(value: bufferRef(id: canvas.imageInstances))
+    entries.add(value: textureViewRef(id: image.textureView))
+    entries.add(value: samplerRef(id: canvas.imageSampler))
+    entries.add(value: textureViewRef(id: maskView))
+    if let made: BindGroupId = createRenderBindGroup(
+      resources: resources
+      pipeline: canvas.imagePipeline
+      entries: entries
+    ) {
+      bind = made
+    }
+  }
+  if bindGroupIsUsable(resources: resources, id: bind) {
+    canvas.imageBatchKeys.add(value: key)
+    canvas.imageBatchBinds.add(value: bind)
+  }
+  ret bind
+}
+
+# The batch bind groups that name image `handle` (as the image or its mask) marked stale (its
+# texture was replaced: the backdrop, a cached drawing); the next imageBatchBind retires them
+func markImageBatchBindsStale(canvas: mod Gpu2dCanvas, handle: view Int) {
+  loop var i: Int = 0, i < canvas.imageBatchKeys.length, ++i {
+    let key: Int = canvas.imageBatchKeys.copyAtFallback(index: i, fallback: 0)
+    if key > 0 and (key % 1048576 is handle or key / 1048576 is handle) {
+      canvas.imageBatchKeys.set(index: i, value: -1)
+    }
+  }
+}
+
+# addImageShare into the instance blocks
+func addInstanceShare(canvas: mod Gpu2dCanvas, handle: view Int) {
+  let share: Vec2 = imageShareOf(canvas: canvas, handle: handle)
+  canvas.imageInstanceData.add(value: share.x)
+  canvas.imageInstanceData.add(value: share.y)
+}
+
 # The share of its texture image `handle` fills, as two floats into the draw's uniform (1, 1 for
 # none, or a texture of the image's own size)
 func addImageShare(canvas: mod Gpu2dCanvas, handle: view Int) {
+  let share: Vec2 = imageShareOf(canvas: canvas, handle: handle)
+  canvas.imageScratch.add(value: share.x)
+  canvas.imageScratch.add(value: share.y)
+}
+
+# The share of its texture image `handle` fills (1, 1 for none, or a texture of the image's own
+# size)
+func imageShareOf(canvas: view Gpu2dCanvas, handle: view Int) ret Vec2 {
   var x: Float = 1.0
   var y: Float = 1.0
   if handle >= 1 {
@@ -583,115 +826,21 @@ func addImageShare(canvas: mod Gpu2dCanvas, handle: view Int) {
       }
     }
   }
-  canvas.imageScratch.add(value: x)
-  canvas.imageScratch.add(value: y)
+  ret Vec2 { x: x, y: y }
 }
 
+# A flow draw (Flow.rae): its own pipeline and bind group, one draw
 func imageDrawCommand(
   canvas: mod Gpu2dCanvas
   resources: mod GpuResources
   index: copy Int
   handle: copy Int
 ) {
-  let i: Int = index
-  # a flow draw has a pipeline and a bind group of its own (Flow.rae)
-  let flow: Int = canvas.imageCommandFlows.copyAtFallback(index: i, fallback: -1)
-  if flow >= 0 {
-    flowDrawCommand(
-      canvas: canvas
-      resources: resources
-      index: i
-      handle: handle
-      flow: flow
-    )
-    ret
-  }
-  let slot: Int = canvas.imageDrawCursor
-  if slot >= canvasImageDrawLimit {
-    if not canvas.imageLimitLogged {
-      canvas.imageLimitLogged = true
-      log(
-        "[gpu2d] a frame drew more than {canvasImageDrawLimit} images: the rest of them are not drawn (each image a frame draws keeps a uniform and a bind group)"
-      )
-    }
-    ret
-  }
-  canvas.imageDrawCursor = slot + 1
-  let uniform: BufferId = imageUniformAt(canvas: canvas, resources: resources, slot: slot)
-  canvas.imageScratch.clear()
-  loop var k: Int = 0, k < imageUniformFloats, ++k {
-    var value: Float = 0.0
-    if let known: Float = canvas.imageCommands.copyAt(index: i * imageUniformFloats + k) {
-      value = known
-    }
-    canvas.imageScratch.add(value: value)
-  }
-  let mask: Int = canvas.imageCommandMasks.copyAtFallback(index: i, fallback: 0)
-  addImageShare(canvas: canvas, handle: handle)
-  addImageShare(canvas: canvas, handle: mask)
-  unsafe {
-    if not writeBufferFromPtr(
-      resources: resources
-      id: uniform
-      data: canvas.imageScratch.data
-      size: imageUniformBufferFloats * 4
-    ) {
-      ret
-    }
-  }
-  # the mask's texture is the bind group's second (the image's own when there is none: the shader
-  # does not read it then); the cache key holds both handles
-  let bindKey: Int = handle + mask * 1048576
-  var cachedHandle: Int = 0
-  if let known: Int = canvas.imageBindHandles.copyAt(index: slot) {
-    cachedHandle = known
-  }
-  var bind: BindGroupId = noBindGroupId()
-  if let known: BindGroupId = canvas.imageBinds.copyAt(index: slot) {
-    bind = known
-  }
-  if cachedHandle is not bindKey or not bindGroupIsUsable(resources: resources, id: bind) {
-    retireBindGroup(resources: resources, id: bind)
-    bind = noBindGroupId()
-    if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
-      var entries: List(ResourceRef) = List.create(ResourceRef, cap: 4)
-      entries.add(value: bufferRef(id: canvas.viewport))
-      entries.add(value: bufferRef(id: uniform))
-      entries.add(value: textureViewRef(id: image.textureView))
-      entries.add(value: samplerRef(id: canvas.imageSampler))
-      var maskView: TextureViewId = image.textureView
-      if mask >= 1 and mask <= canvas.images.length {
-        if let maskImage: view Gpu2dImage = canvas.images.viewAt(index: mask - 1) {
-          maskView = maskImage.textureView
-        }
-      }
-      entries.add(value: textureViewRef(id: maskView))
-      if let made: BindGroupId = createRenderBindGroup(
-        resources: resources
-        pipeline: canvas.imagePipeline
-        entries: entries
-      ) {
-        bind = made
-      }
-    }
-    canvas.imageBinds.set(index: slot, value: bind)
-    canvas.imageBindHandles.set(index: slot, value: bindKey)
-  }
-  var clip: Int = 0
-  if let known: Int = canvas.imageCommandClips.copyAt(index: i) {
-    clip = known
-  }
-  g2dScissor(canvas: canvas, clip: clip)
-  unsafe {
-    let drawn: Bool = recordDrawInPass(
-      resources: resources
-      pass: canvas.framePass
-      pipeline: canvas.imagePipeline
-      bindGroup: bind
-      vertexCount: 6
-    )
-    if drawn {
-      canvas.drawCalls = canvas.drawCalls + 1
-    }
-  }
+  flowDrawCommand(
+    canvas: canvas
+    resources: resources
+    index: index
+    handle: handle
+    flow: canvas.imageCommandFlows.copyAtFallback(index: index, fallback: -1)
+  )
 }

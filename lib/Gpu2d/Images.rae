@@ -133,6 +133,39 @@ func drawImageKey(
   )
 }
 
+# Draw one cell of image `key`: the part at (sourceX, sourceY), sourceW x sourceH in the image's own
+# pixels (a sheet of pieces, an atlas page), into the box. Consecutive draws from one image are one
+# draw call (docs/gpu2d-quality.md "Many images").
+func drawImageKeyRegion(
+  canvas: mod Gpu2dCanvas
+  key: view String
+  sourceX: copy Float
+  sourceY: copy Float
+  sourceW: copy Float
+  sourceH: copy Float
+  x: copy Float
+  y: copy Float
+  w: copy Float
+  h: copy Float
+  radius: copy Float = 0.0
+  tint: copy Int = 0xFFFFFFFF
+) {
+  canvasDrawImageKeyRegion(
+    canvas: canvas
+    key: key
+    sourceX: sourceX
+    sourceY: sourceY
+    sourceW: sourceW
+    sourceH: sourceH
+    x: x
+    y: y
+    w: w
+    h: h
+    radius: radius
+    tint: tint
+  )
+}
+
 # Rotation (#1003): until clearRotation, every box, image and glyph drawn turns
 # by `angle` radians about (pivotX, pivotY) in design units. Clips stay
 # axis-aligned. Cleared at every beginFrame.

@@ -318,7 +318,16 @@ type Gpu2dCanvas {
   imageUniforms: List(BufferId)  # per-draw-slot 64-byte uniforms, persistent
   imageBinds: List(BindGroupId)  # per-draw-slot bind groups, cached by handle
   imageBindHandles: List(Int)
-  imageDrawCursor: Int  # draw slots used so far this frame
+  imageDrawCursor: Int  # draw slots used so far this frame (the flow draws')
+  # The frame's image blocks (gpu2d_image.wgsl uImgs): a storage buffer of canvasImageDrawLimit
+  # blocks, filled flush by flush from imageInstanceCursor; consecutive images on one texture, mask
+  # and clip are one instanced draw (Gpu2dCanvasImage imageFlushWith)
+  imageInstances: BufferId = noBufferId()
+  imageInstanceData: List(Float) = {}
+  imageInstanceCursor: Int = 0
+  # The batched draws' bind groups, by key (the image's handle + its mask's x 1048576)
+  imageBatchBinds: List(BindGroupId) = {}
+  imageBatchKeys: List(Int) = {}
   # The most draw slots, clip runs and flushes a frame used since the pools were last trimmed, and
   # the frames since then (Gpu2dCanvasFrame canvasTrimPools)
   imagePeak: Int = 0

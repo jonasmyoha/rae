@@ -155,6 +155,38 @@ scales. One pose has a box smaller than its borders, another a stage scaled by 0
 more than 1.5 pixels inside must be white. With nine quads the slice boundaries read green 142 to
 153 of 255; with one quad 255.
 
+## Many images
+
+Since 0.4.257 the image pass draws consecutive images on one texture (with one mask and one clip)
+as ONE instanced draw: each queued image's block (its rect, tint, uv window, clip, color change,
+mask, nine-slice borders) goes into the frame's instance buffer, written once a flush, and each
+instance reads its own block (gpu2d_image.wgsl `uImgs`). A different texture in between ends the
+run, so the painter order is the order of the draw calls. A flow draw (FlowFrames) is still one
+draw of its own.
+
+checks/gpu2dImageBatch measures it: 100, 400 and 1000 images of 24 x 24 points a frame from 16
+textures in turn, from one texture, and 1000 cells of one sheet (`Gpu2d.drawImageKeyRegion`). On an
+M1 Max Mac (2026-12-12), the CPU time of queuing and flushing them:
+
+| images a frame | before: draw calls, ms | 16 textures: draw calls, ms | one texture or one sheet: draw calls, ms |
+|---|---|---|---|
+| 100 | 100, 0.60 | 100, 0.15 | 1, 0.12 |
+| 400 | 400, 2.20 | 400, 0.24 | 1, 0.15 |
+| 1000 | 1000, 5.40 | 1000, 0.42 | 1, 0.20 |
+
+Before, every image was its own uniform write, bind group and draw (about 5.4 us each); now every
+image is about 0.2-0.4 us, and its draw call is shared with the images next to it on the same
+texture. A phone is several times slower than the Mac in both (the iPhone and Android numbers are
+queued).
+
+When to use a sheet: when many images of one kind are drawn next to each other (a board of pieces,
+their effects, the items of a grid), put them in one image and draw each with
+`Gpu2d.drawImageKeyRegion(key:, sourceX:, sourceY:, sourceW:, sourceH:, x:, y:, w:, h:)` (the source
+rect in the image's own pixels): the whole board is one draw. Leave a gutter of a few pixels
+between cells (or repeat each cell's edge into it), since the sampler filters across a cell's edge
+when the cell is drawn larger or smaller than its pixels. Separate images are still fine where
+they are few; they cost about 0.4 us each now and a draw call each.
+
 ## The canvas's GPU objects
 
 The 2D canvas keeps a pool of GPU objects per slot from frame to frame: a uniform buffer and a bind
