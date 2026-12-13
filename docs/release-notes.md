@@ -4,6 +4,27 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.264, 2026-12-13: hosted guests, the first step
+
+- `rae build --target hosted` builds a `mainLoop` program as a WASM module a host runs frame by
+  frame (docs/hosted-target.md): its `main` up to the `mainLoop` in the exported `guestCreate`,
+  the loop's body in `guestFrame`, a frame block the host writes into its memory each frame (the
+  surface's size, scale, safe area and keyboard height, the host's clocks, whether this frame is
+  the wake it asked for) and an answer it leaves (the next frame at once, a wake). `--aot <cpu>`
+  writes its .aot too. `Target.hostedGuest` is true in such a build. The build refuses, by name,
+  a program without a `mainLoop`, one that spawns, one with a package that brings its own C, and
+  (for now) one that draws with Gpu2d.
+- lib/hosted/Guest (the guest's side: `guestSurface`, `guestWallMs`, `guestWoke`,
+  `guestWantFrame`, `guestWakeAt`; natively the answers of a program with no host) and
+  lib/hosted/Host (the host's side: `hostedGuestLoad` a .wasm or .aot, `hostedGuestCreate`,
+  `hostedGuestFrame`, `hostedGuestWishes`, on lib/wasm's direct calls).
+- `Math.float64Bits` and `Math.float64FromBits`, the Float64 counterparts of `floatBits`.
+- `compiler/tools/hosted-check.sh`, a pre-suite case: a guest built hosted run by a Rae host,
+  interpreted and AOT, the same program natively, and the refusals.
+- For SUMU's surface apps (its docs/GUEST_APPS_PLAN.md); the next steps (Gpu2d hosted, files,
+  the render list in the host, sound and network, the native library) are listed in
+  docs/hosted-target.md.
+
 ## 0.4.263, 2026-12-13: Gpu2d's record back end and the render list
 
 - A Gpu2d canvas can record: between `Gpu2d.beginRecord` and `Gpu2d.endRecord` everything drawn

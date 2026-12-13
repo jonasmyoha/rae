@@ -210,6 +210,15 @@ if [ -f tools/wasm-module-check.sh ]; then
   stage_time "tools/wasm-module-check.sh" "$stage_start"
   echo
 fi
+# A hosted guest built --target hosted and run by a Rae host (tools/hosted-check.sh,
+# docs/hosted-target.md); SKIP without wasi-sdk or the WAMR library.
+HOSTED_CHECK=1
+if [ -f tools/hosted-check.sh ]; then
+  stage_start=$(date +%s)
+  if bash tools/hosted-check.sh; then HOSTED_CHECK=0; fi
+  stage_time "tools/hosted-check.sh" "$stage_start"
+  echo
+fi
 # Both Rae HTTP benchmark servers against every spec/Http.md rule
 # (benchmarks/servers/check.sh --rae, decision F7): correctness, never speed.
 SERVER_CHECK=1
@@ -269,6 +278,7 @@ if [ "$SERVER_CHECK" = "0" ]; then PASSED=$((PASSED+1)); else FAILED=$((FAILED+1
 if [ "$TARGETS_CHECK" = "0" ]; then PASSED=$((PASSED+1)); else FAILED=$((FAILED+1)); fi
 if [ "$WARNINGS_CHECK" = "0" ]; then PASSED=$((PASSED+1)); else FAILED=$((FAILED+1)); fi
 if [ "$MODULE_CHECK" = "0" ]; then PASSED=$((PASSED+1)); else FAILED=$((FAILED+1)); fi
+if [ "$HOSTED_CHECK" = "0" ]; then PASSED=$((PASSED+1)); else FAILED=$((FAILED+1)); fi
 # #917: the format-CLI behavior checks (traversal, --check/--json, mtime,
 # permissions, atomic write, over-cap) — one extra "case" folded into the run.
 if [ -f tools/test-format-cli.sh ]; then

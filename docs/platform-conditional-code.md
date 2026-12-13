@@ -90,6 +90,7 @@ enum Arch { arm64, x64, wasm32 }
 const os: Os = ...
 const arch: Arch = ...
 const simd: Bool = ...     # false under --float4-scalar
+const hostedGuest: Bool = ... # true in `rae build --target hosted` (docs/hosted-target.md)
 ```
 
 An OS gets its own value when its *API* differs, not because of branding:

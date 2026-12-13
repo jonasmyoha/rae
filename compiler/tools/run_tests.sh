@@ -170,6 +170,12 @@ if [ -z "$TEST_NAME_FILTER" ] && [ -f "tools/wasm-module-check.sh" ]; then
   if ! bash tools/wasm-module-check.sh; then MODULE_CHECK_FAILED=1; fi
   echo
 fi
+# A hosted guest built --target hosted and run by a Rae host (tools/hosted-check.sh).
+HOSTED_CHECK_FAILED=0
+if [ -z "$TEST_NAME_FILTER" ] && [ -f "tools/hosted-check.sh" ]; then
+  if ! bash tools/hosted-check.sh; then HOSTED_CHECK_FAILED=1; fi
+  echo
+fi
 # Both Rae HTTP benchmark servers against every spec/Http.md rule
 # (benchmarks/servers/check.sh --rae, decision F7), same place.
 SERVER_CHECK_FAILED=0
@@ -742,6 +748,7 @@ if [ "$SERVER_CHECK_FAILED" = "1" ]; then FAILED=$((FAILED+1)); fi
 if [ "$TARGETS_CHECK_FAILED" = "1" ]; then FAILED=$((FAILED+1)); fi
 if [ "$WARNINGS_CHECK_FAILED" = "1" ]; then FAILED=$((FAILED+1)); fi
 if [ "$MODULE_CHECK_FAILED" = "1" ]; then FAILED=$((FAILED+1)); fi
+if [ "$HOSTED_CHECK_FAILED" = "1" ]; then FAILED=$((FAILED+1)); fi
 if [ $FAILED -gt 0 ]; then
   exit 1
 fi

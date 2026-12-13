@@ -1,0 +1,40 @@
+# The hosted guest of compiler/tools/hosted-check.sh (docs/hosted-target.md): a mainLoop program,
+# built with `rae build --target hosted`, that the Rae host in tests/hostedHost runs frame by
+# frame. Its setup reads the surface the host gave guestCreate; each frame logs the frame block
+# (the frame number, the surface, the host's wall clock) and a counter kept in its state across
+# frames, asks for the next frame, and on the third asks to be woken a second later; the fifth
+# frame ends the loop. Natively the same program runs its five frames on its own.
+open hosted/Guest
+
+type Counter {
+  frames: Int
+  total: Int
+  width: Float
+}
+
+func step(counter: mod Counter) ret Bool {
+  counter.frames = counter.frames + 1
+  counter.total = counter.total + counter.frames * 10
+  let surface: GuestSurface = guestSurface()
+  log(
+    "frame {counter.frames}: host frame {guestFrameNumber()}, surface {surface.width} x {surface.height} at {surface.scale}, safe bottom {surface.safeBottom}, keyboard {surface.keyboardHeight}, woke {guestWoke()}, total {counter.total}"
+  )
+  if counter.frames is 3 {
+    guestWakeAt(wallMs: guestWallMs() + 1000.0)
+  } else {
+    guestWantFrame(wants: true)
+  }
+  ret counter.frames < 5
+}
+
+func main() ret Int {
+  let surface: GuestSurface = guestSurface()
+  log("created on a surface {surface.width} wide, at wall clock {guestWallMs() > 0.0}")
+  var counter: Counter = { frames: 0, total: 0, width: surface.width }
+  mainLoop counter {
+    if step(counter: counter) is false {
+      break
+    }
+  }
+  ret 0
+}

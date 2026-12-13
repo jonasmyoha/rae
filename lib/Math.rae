@@ -112,6 +112,28 @@ func floatFromBits(bits: copy Int) ret Float {
   }
 }
 
+func nativeFloat64Bits(value: Float64) realtime unsafe extern("rae_ext_Math_float64Bits") ret Int
+
+# The IEEE-754 bit pattern of a Float64, as an Int (all 64 bits; negative when the sign bit is
+# set). With float64FromBits, the reinterpretation C does with memcpy (a value written into a WASM
+# module's memory, hosted/Host).
+func float64Bits(value: copy Float64) ret Int {
+  unsafe {
+    ret nativeFloat64Bits(value: value)
+  }
+}
+
+func nativeFloat64FromBits(
+  bits: Int
+) realtime unsafe extern("rae_ext_Math_float64FromBits") ret Float64
+
+# The Float64 whose IEEE-754 bit pattern is `bits`
+func float64FromBits(bits: copy Int) ret Float64 {
+  unsafe {
+    ret nativeFloat64FromBits(bits: bits)
+  }
+}
+
 func nativePow(base: Float, exp: Float) realtime unsafe extern("rae_ext_Math_pow") ret Float
 
 func pow(base: copy Float, exp: copy Float) ret Float {

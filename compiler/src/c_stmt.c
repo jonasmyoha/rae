@@ -2197,13 +2197,24 @@ static bool emit_main_loop(CFuncContext* ctx, const AstStmt* stmt, FILE* out) {
     fprintf(thunk, "void __rae_main_loop_start%d(%s value) {\n  %s* __rae_state_box = (%s*)malloc(sizeof(%s));\n",
             id, type_buf, type_buf, type_buf, type_buf);
     fprintf(thunk, "  *__rae_state_box = value;\n  emscripten_set_main_loop_arg(__rae_main_loop_tick%d, __rae_state_box, 0, 0);\n}\n#endif\n\n", id);
+    /* A hosted guest (docs/hosted-target.md): the host calls guestFrame once a frame, which runs
+     * the tick the runtime was handed (runtime_hosted.c); the tick drops and frees the state when
+     * the body says stop */
+    fprintf(thunk, "#ifdef RAE_HOSTED_GUEST\n");
+    fprintf(thunk, "rae_Bool __rae_main_loop_tick%d(void* arg) {\n  %s* __rae_state_box = (%s*)arg;\n", id, type_buf, type_buf);
+    fprintf(thunk, "  rae_Bool __rae_going = __rae_main_loop_body%d(__rae_state_box);\n  if (!__rae_going) {\n", id);
+    emit_drop_for_value(ctx, thunk, value_type, "(*__rae_state_box)", true);
+    fprintf(thunk, "    free(__rae_state_box);\n  }\n  return __rae_going;\n}\n");
+    fprintf(thunk, "void __rae_main_loop_start%d(%s value) {\n  %s* __rae_state_box = (%s*)malloc(sizeof(%s));\n",
+            id, type_buf, type_buf, type_buf, type_buf);
+    fprintf(thunk, "  *__rae_state_box = value;\n  rae_hosted_set_frame(__rae_main_loop_tick%d, __rae_state_box);\n}\n#endif\n\n", id);
     fclose(thunk);
     if (!cc->parallel_thunks) cc->parallel_thunks = open_memstream(&cc->parallel_thunks_buf, &cc->parallel_thunks_len);
     if (cc->parallel_thunks && thunk_buf) fputs(thunk_buf, cc->parallel_thunks);
     free(thunk_buf);
 
     fprintf(out, "  /* RAE_FRAME_CALLBACK_ENTRY: mainLoop */\n  {\n");
-    fprintf(out, "    rae_Bool __rae_main_loop_body%d(%s*);\n#ifdef __EMSCRIPTEN__\n", id, type_buf);
+    fprintf(out, "    rae_Bool __rae_main_loop_body%d(%s*);\n#if defined(__EMSCRIPTEN__) || defined(RAE_HOSTED_GUEST)\n", id, type_buf);
     fprintf(out, "    void __rae_main_loop_start%d(%s);\n    __rae_main_loop_start%d(%.*s);\n#else\n",
             id, type_buf, id, (int)state.len, state.data);
     /* The body is also the frame a blocking window system may run meanwhile

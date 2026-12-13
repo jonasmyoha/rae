@@ -1,0 +1,233 @@
+# hosted/Host — a host's side of a hosted guest (`rae build --target hosted`,
+# docs/hosted-target.md):
+# load the guest's module (a .wasm, or its .aot on a host with the AOT loader), create it, and run
+# it
+# frame by frame, each frame its block (the surface, the clocks, whether it is the wake it asked
+# for) written into the guest's memory first and its wishes (the next frame at once, a wake) read
+# back where the guest left them. Calls run on the caller's thread (wasm/WasmDirect); the minimal
+# WASI (its log, the clock, random bytes) is answered by lib/wasm, and the guest's log is kept on
+# the instance (hostedGuestTakeLog).
+#
+#   var guest: HostedGuest = hostedGuestLoad(bytes: moduleBytes, granted: { "log", "clock",
+#   "random" })
+#   if hostedGuestCreate(guest: guest, frame: frame) {
+#     loop hostedGuestFrame(guest: guest, frame: frame) { ... }
+#   }
+#   hostedGuestClose(guest: guest)
+import Math
+open wasm/Wasm
+open wasm/WasiMinimal
+open wasm/WasmDirect
+open hosted/Guest
+
+# The frame block's version this host writes and its size (runtime_hosted.c RaeHostedFrameIn)
+const hostedFrameInVersion: Int = 1
+
+const hostedFrameInBytes: Int = 64
+
+const hostedFrameOutBytes: Int = 16
+
+type HostedGuest {
+  module: WasmModule
+  instance: WasmInstance
+  # the guest's frame block and its answer, in its memory
+  frameIn: Int = 0
+  frameOut: Int = 0
+  # true from a create that reached the guest's mainLoop until its loop ends
+  running: Bool = false
+  # the frames run so far (the next block's frame number)
+  frames: Int = 0
+  # why the guest stopped or could not start, "" while all is well
+  error: String = ""
+  # the block's bytes, made again each frame in place
+  block: List(UInt8) = {}
+}
+
+# What the host tells the guest for one frame
+type HostedFrame {
+  # the wall clock (ms since 1970) and a monotonic clock (seconds)
+  wallMs: Float64 = 0.0
+  seconds: Float64 = 0.0
+  surface: GuestSurface = {}
+  # this frame is the wake the guest asked for
+  woke: Bool = false
+}
+
+# What the guest asked for in its last frame
+type HostedWishes {
+  # the next frame at once (it is animating)
+  wantsFrame: Bool = false
+  # a wall clock time to be run again at, 0 for none
+  wakeAtMs: Float64 = 0.0
+}
+
+func hostedFailed(message: view String) ret HostedGuest {
+  ret HostedGuest {
+    module: WasmModule { handle: 0, imports: {}, error: wasmOk(), interfaceText: "" }
+    instance: wasmRefusedInstance(
+      module: WasmModule { handle: 0, imports: {}, error: wasmOk(), interfaceText: "" }
+      kind: WasmErrorKind.load
+      message: message
+    )
+    error: "{message}"
+  }
+}
+
+# The guest from its module's bytes, instantiated with the capabilities `granted` (of the minimal
+# WASI's: log, clock, random); its error says why when it could not be
+func hostedGuestLoad(bytes: view List(UInt8), granted: view List(String)) ret HostedGuest {
+  var module: WasmModule = wasmLoad(bytes: bytes)
+  if wasmFailed(error: module.error) {
+    ret hostedFailed(message: "the guest's module did not load: {module.error.message}")
+  }
+  var instance: WasmInstance = wasmInstantiate(
+    module: module
+    exposed: wasiMinimalCapabilities()
+    granted: granted
+    limits: wasmDefaultLimits()
+  )
+  if wasmFailed(error: instance.error) {
+    let message: String = "the guest was not instantiated: {instance.error.message}"
+    wasmUnload(module: module)
+    ret hostedFailed(message: message)
+  }
+  var guest: HostedGuest = { module: module, instance: instance }
+  guest.frameIn = hostedAddress(guest: guest, entry: "guestFrameIn")
+  guest.frameOut = hostedAddress(guest: guest, entry: "guestFrameOut")
+  if guest.frameIn <= 0 or guest.frameOut <= 0 {
+    guest.error = "the module is not a hosted guest (no guestFrameIn and guestFrameOut: build it with --target hosted)"
+  }
+  ret guest
+}
+
+func hostedAddress(guest: mod HostedGuest, entry: view String) ret Int {
+  let values: List(WasmValue) = values,
+    let error: WasmError = error = wasmCallDirect(instance: guest.instance, name: entry, args: {})
+  if wasmFailed(error: error) {
+    ret 0
+  }
+  ret wasmFirstValue(values: values)
+}
+
+func wasmFirstValue(values: view List(WasmValue)) ret Int {
+  if let first: view WasmValue = values.viewAt(index: 0) {
+    ret first.integer
+  }
+  ret 0
+}
+
+# Run the guest's main up to its mainLoop, with `frame` (frame number 0) in its block: true when its
+# frames run; false with `error` when it failed or its main ended
+func hostedGuestCreate(guest: mod HostedGuest, frame: view HostedFrame) ret Bool {
+  if guest.error.length() > 0 {
+    ret false
+  }
+  guest.frames = 0
+  ret hostedRun(guest: guest, frame: frame, entry: "guestCreate")
+}
+
+# One frame of the guest with `frame` in its block: true while it goes on, false once its loop
+# ended (or it failed: `error`)
+func hostedGuestFrame(guest: mod HostedGuest, frame: view HostedFrame) ret Bool {
+  if not guest.running {
+    ret false
+  }
+  guest.frames = guest.frames + 1
+  ret hostedRun(guest: guest, frame: frame, entry: "guestFrame")
+}
+
+func hostedRun(guest: mod HostedGuest, frame: view HostedFrame, entry: view String) ret Bool {
+  hostedWriteBlock(guest: guest, frame: frame)
+  if not wasmMemoryWrite(instance: guest.instance, address: guest.frameIn, bytes: guest.block) {
+    guest.error = "the guest's frame block at {guest.frameIn} is outside its memory"
+    guest.running = false
+    ret false
+  }
+  let values: List(WasmValue) = values,
+    let error: WasmError = error = wasmCallDirect(instance: guest.instance, name: entry, args: {})
+  if wasmFailed(error: error) {
+    guest.error = "{entry} failed: {error.message}"
+    guest.running = false
+    ret false
+  }
+  let answer: Int = wasmFirstValue(values: values)
+  if entry is "guestCreate" and answer < 1 {
+    guest.error = "the guest's main ended before its mainLoop (exit code {-answer})"
+  }
+  guest.running = answer is 1
+  ret guest.running
+}
+
+# What the guest asked for in the frame it just ran
+func hostedGuestWishes(guest: view HostedGuest) ret HostedWishes {
+  if let answer: WasmMemoryView = wasmMemoryView(
+    instance: guest.instance
+    address: guest.frameOut
+    length: hostedFrameOutBytes
+  ) {
+    var wishes: HostedWishes = {}
+    if let wants: Int = wasmViewInt32(memoryView: answer, offset: 4) {
+      wishes.wantsFrame = wants is 1
+    }
+    if let wake: Float64 = wasmViewFloat64(memoryView: answer, offset: 8) {
+      wishes.wakeAtMs = wake
+    }
+    ret wishes
+  }
+  ret HostedWishes {}
+}
+
+# What the guest wrote to its log since this was last asked
+func hostedGuestTakeLog(guest: view HostedGuest) ret String {
+  ret wasmTakeLog(instance: guest.instance)
+}
+
+func hostedGuestClose(guest: mod HostedGuest) {
+  wasmDestroy(instance: guest.instance)
+  wasmUnload(module: guest.module)
+  guest.running = false
+}
+
+# The frame block (runtime_hosted.c RaeHostedFrameIn, version 1), little-endian
+func hostedWriteBlock(guest: mod HostedGuest, frame: view HostedFrame) {
+  guest.block.clear()
+  putInt(bytes: guest.block, value: hostedFrameInVersion, count: 4)
+  putInt(bytes: guest.block, value: guest.frames, count: 4)
+  putInt(bytes: guest.block, value: Math.float64Bits(value: frame.wallMs), count: 8)
+  putInt(bytes: guest.block, value: Math.float64Bits(value: frame.seconds), count: 8)
+  putFloat(bytes: guest.block, value: frame.surface.width)
+  putFloat(bytes: guest.block, value: frame.surface.height)
+  putFloat(bytes: guest.block, value: frame.surface.scale)
+  putFloat(bytes: guest.block, value: frame.surface.safeTop)
+  putFloat(bytes: guest.block, value: frame.surface.safeRight)
+  putFloat(bytes: guest.block, value: frame.surface.safeBottom)
+  putFloat(bytes: guest.block, value: frame.surface.safeLeft)
+  putFloat(bytes: guest.block, value: frame.surface.keyboardHeight)
+  var shown: Int = 0
+  if frame.surface.shown {
+    shown = 1
+  }
+  putInt(bytes: guest.block, value: shown, count: 4)
+  var woke: Int = 0
+  if frame.woke {
+    woke = 1
+  }
+  putInt(bytes: guest.block, value: woke, count: 4)
+}
+
+# The low `count` bytes of `value`, least significant first
+func putInt(bytes: mod List(UInt8), value: view Int, count: view Int) {
+  var rest: Int = value
+  loop var i: Int = 0, i < count, ++i {
+    var low: Int = rest % 256
+    if low < 0 {
+      low = low + 256
+    }
+    bytes.add(value: low as UInt8)
+    rest = (rest - low) / 256
+  }
+}
+
+func putFloat(bytes: mod List(UInt8), value: view Float) {
+  putInt(bytes: bytes, value: Math.floatBits(value: value), count: 4)
+}

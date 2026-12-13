@@ -103,7 +103,9 @@ typedef struct {
 
 typedef enum {
   BUILD_TARGET_COMPILED = 0,
-  BUILD_TARGET_WASM
+  BUILD_TARGET_WASM,
+  /* a hosted guest (docs/hosted-target.md): a mainLoop program as a WASM module a host runs */
+  BUILD_TARGET_HOSTED
 } BuildTarget;
 
 typedef enum {
@@ -401,6 +403,9 @@ static bool target_name_known(const char* name, const char* const* names, size_t
   return false;
 }
 
+/* A hosted guest's build (--target hosted): Target.hostedGuest is true */
+static bool g_hosted_guest = false;
+
 /* Write the build's target into lib/Target.rae's three per-build consts, in
  * the parsed AST (the file's own values are placeholders) */
 static void apply_build_target(AstModule* module) {
@@ -415,6 +420,8 @@ static void apply_build_target(AstModule* module) {
       value->as.member.member = str_from_cstr(arch);
     } else if (str_eq_cstr(d->as.let_decl.name, "simd") && value->kind == AST_EXPR_BOOL) {
       value->as.boolean = !g_float4_scalar;
+    } else if (str_eq_cstr(d->as.let_decl.name, "hostedGuest") && value->kind == AST_EXPR_BOOL) {
+      value->as.boolean = g_hosted_guest;
     }
   }
 }
@@ -774,8 +781,11 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
         opts->target = BUILD_TARGET_COMPILED;
       } else if (strcmp(value, "wasm") == 0) {
         opts->target = BUILD_TARGET_WASM;
+      } else if (strcmp(value, "hosted") == 0) {
+        opts->target = BUILD_TARGET_HOSTED;
+        g_hosted_guest = true;
       } else {
-        fprintf(stderr, "error: unknown target '%s' (expected compiled|wasm)\n", value);
+        fprintf(stderr, "error: unknown target '%s' (expected compiled|wasm|hosted)\n", value);
         return false;
       }
       i += 2;
@@ -863,14 +873,17 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
     fprintf(stderr, "error: build command requires an entry file argument\n");
     return false;
   }
-  if (opts->aot_cpu && opts->target != BUILD_TARGET_WASM) {
-    fprintf(stderr, "error: --aot compiles a WASM module: use it with --target wasm\n");
+  if (opts->aot_cpu && opts->target != BUILD_TARGET_WASM && opts->target != BUILD_TARGET_HOSTED) {
+    fprintf(stderr, "error: --aot compiles a WASM module: use it with --target wasm or --target hosted\n");
     return false;
   }
   if (!opts->out_path) {
     switch (opts->target) {
       case BUILD_TARGET_WASM:
         opts->out_path = "build/web/index.html";
+        break;
+      case BUILD_TARGET_HOSTED:
+        opts->out_path = "build/hosted/guest.wasm";
         break;
       case BUILD_TARGET_COMPILED:
       default:
@@ -2675,7 +2688,9 @@ static void print_usage(const char* prog) {
   fprintf(stderr,
           "                  Options: --entry <file>, --project <dir>, --out <file>\n");
   fprintf(stderr,
-          "                           --target <compiled|wasm>, --profile <dev|release>\n"
+          "                           --target <compiled|wasm|hosted>, --profile <dev|release>\n"
+          "                           (hosted: a mainLoop program as a WASM module a host runs\n"
+          "                           frame by frame, docs/hosted-target.md)\n"
           "                           --aot <arm64|x86_64> (a wasm module also compiled\n"
           "                           ahead of time by wamrc: <name>.<cpu>.aot next to it)\n");
   fprintf(stderr,
@@ -3631,11 +3646,62 @@ static void wasm_module_exports_of(const char* entry_path, const char* project_r
   raepack_free(&pack);
 }
 
+/* A hosted guest's capabilities (docs/hosted-target.md): its pack's `hosted` target's `requests`,
+ * else log, clock and random (what every frame loop takes: its log, the time, a seed) */
+static void hosted_requests_of(const char* entry_path, const char* project_root, char* requests, size_t cap) {
+  snprintf(requests, cap, "log, clock, random");
+  char pack_path[PATH_MAX];
+  if (!find_project_pack(entry_path, project_root, pack_path)) return;
+  RaePack pack;
+  diag_set_quiet(true);
+  bool parsed = raepack_parse_file(pack_path, &pack, false);
+  diag_set_quiet(false);
+  if (!parsed) return;
+  const RaePackTarget* target = raepack_find_target(&pack, str_from_cstr("hosted"));
+  if (target && target->requests.len > 0)
+    snprintf(requests, cap, "%.*s", (int)target->requests.len, target->requests.data);
+  raepack_free(&pack);
+}
+
+static bool file_contains_text(const char* path, const char* needle);
+
+/* What a hosted guest cannot use, found in its C: "" when there is nothing, else the message
+ * (docs/hosted-target.md "What a guest cannot use") */
+static void hosted_refusals(const char* c_path, char* message, size_t cap) {
+  message[0] = '\0';
+  if (!file_contains_text(c_path, "RAE_FRAME_CALLBACK_ENTRY")) {
+    snprintf(message, cap, "a hosted program ends main with `mainLoop state { ... }` (docs/web-frame-loop.md §5): the host runs its body once a frame");
+    return;
+  }
+  /* every spawn site makes its task with rae_task_new (a thread's or a scheduled task's) */
+  if (file_contains_text(c_path, "rae_task_new(") || file_contains_text(c_path, "rae_task_start(")) {
+    snprintf(message, cap, "a hosted guest cannot `spawn`: it runs on its host's thread, one frame at a time (do the work across frames)");
+    return;
+  }
+  for (int i = 0; i < rae_deps_count(); ++i) {
+    RaeDepNative native;
+    if (rae_deps_native_at(i, &native) && c_output_includes(c_path, native.header)) {
+      snprintf(message, cap, "a hosted guest cannot use package %s: it brings its own C, which a guest module cannot carry", native.name);
+      return;
+    }
+  }
+  if (c_output_includes(c_path, "webgpu/wgpu.h")) {
+    snprintf(message, cap, "Gpu2d and WebGPU are not in hosted guests yet: the hosted Gpu2d runtime (its record back end, input from the host) is the next step of docs/hosted-target.md");
+    return;
+  }
+}
+
 /* Build a WASM module (docs/wasm-modules.md): the generated C and the Rae
  * runtime with wasi-sdk's clang, as a WASI reactor (no main, `_initialize`
  * and the named exports). No --allow-undefined: a symbol the code uses and
  * nothing defines fails the link instead of becoming a host import. */
+static bool wasi_link_module_with(const char* c_path, const char* out_path, int profile, const char* extra);
 static bool wasi_link_module(const char* c_path, const char* out_path, int profile) {
+  return wasi_link_module_with(c_path, out_path, profile, "");
+}
+
+/* The same with `extra` compiler flags (a hosted guest's defines) */
+static bool wasi_link_module_with(const char* c_path, const char* out_path, int profile, const char* extra) {
   const char* sdk = getenv("WASI_SDK");
   char sdk_default[PATH_MAX];
   if (!sdk || !*sdk) {
@@ -3660,9 +3726,9 @@ static bool wasi_link_module(const char* c_path, const char* out_path, int profi
            "\"%s\" --target=wasm32-wasip1 --sysroot=\"%s/share/wasi-sysroot\" -mexec-model=reactor "
            /* the module's C stack in its linear memory: 1 MB, not wasi-sdk's 64 KB (a host caps
             * a module's memory, docs/wasm-modules.md "The stack") */
-           "-Wl,-z,stack-size=1048576 %s "
+           "-Wl,-z,stack-size=1048576 %s %s "
            "-ffp-contract=off -w \"%s\" \"%s/rae_runtime.c\" -I\"%s\" -o \"%s\"",
-           clang, sdk, profile == BUILD_PROFILE_DEV ? "-O0 -g" : "-O2", c_path, RAE_RUNTIME_SOURCE_DIR, RAE_RUNTIME_SOURCE_DIR,
+           clang, sdk, profile == BUILD_PROFILE_DEV ? "-O0 -g" : "-O2", extra, c_path, RAE_RUNTIME_SOURCE_DIR, RAE_RUNTIME_SOURCE_DIR,
            out_path);
   int rc = system(cmd);
   if (rc != 0) {
@@ -5480,8 +5546,9 @@ static int run_command(const char* cmd, int argc, char** argv) {
      * Android anywhere, through the NDK):
      * it emits that target's C, so Target says what the app runs on. */
     {
-      const char* native_os = build_opts.target == BUILD_TARGET_WASM ? "web" : host_target_os();
-      const char* native_arch = build_opts.target == BUILD_TARGET_WASM ? "wasm32" : host_target_arch();
+      bool module_build = build_opts.target == BUILD_TARGET_WASM || build_opts.target == BUILD_TARGET_HOSTED;
+      const char* native_os = module_build ? "web" : host_target_os();
+      const char* native_arch = module_build ? "wasm32" : host_target_arch();
       if ((g_target_os && strcmp(g_target_os, native_os) != 0) || (g_target_arch && strcmp(g_target_arch, native_arch) != 0))
         g_target_check_only = true;
       if (g_target_check_only && g_emit_c_written && !g_print_target && !g_quiet_check &&
@@ -5562,6 +5629,39 @@ static int run_command(const char* cmd, int argc, char** argv) {
           }
         }
         return okc ? 0 : 1;
+      }
+      case BUILD_TARGET_HOSTED: {
+        /* A hosted guest (docs/hosted-target.md): the program's C and the Rae runtime as a WASM
+         * reactor whose exports are the guest ABI (runtime_hosted.c); main runs in guestCreate
+         * up to its mainLoop, whose body is guestFrame */
+        char temp_c[PATH_MAX];
+        snprintf(temp_c, sizeof(temp_c), "/tmp/rae_hosted_%d.c", getpid());
+        char hosted_requests[1024];
+        hosted_requests_of(build_opts.entry_path, final_root, hosted_requests, sizeof(hosted_requests));
+        g_wasm_module_requests = hosted_requests;
+        g_wasm_module_imports = "";
+        bool h_sdl3 = false, h_webgpu = false;
+        bool emitted = build_c_backend_output(build_opts.entry_path, final_root, temp_c, build_opts.no_implicit,
+                                              &h_sdl3, &h_webgpu, NULL, PROGRESS_EMIT);
+        progress_end(emitted);
+        if (g_target_check_only || g_print_target || g_report_waits) return emitted ? 0 : 1;
+        if (!emitted) return 1;
+        char refused[512];
+        hosted_refusals(temp_c, refused, sizeof(refused));
+        if (refused[0]) {
+          fprintf(stderr, "error: %s\n", refused);
+          unlink(temp_c);
+          return 1;
+        }
+        bool built = wasi_link_module_with(temp_c, build_opts.out_path, build_opts.profile,
+                                           "-DRAE_HOSTED_GUEST -Dmain=rae_hosted_program_main");
+        unlink(temp_c);
+        if (built && !wasm_module_check_imports(build_opts.out_path)) {
+          unlink(build_opts.out_path);
+          return 1;
+        }
+        if (built && build_opts.aot_cpu) built = wamrc_compile_module(build_opts.out_path, build_opts.aot_cpu);
+        return built ? 0 : 1;
       }
       case BUILD_TARGET_WASM: {
         char temp_c[PATH_MAX];

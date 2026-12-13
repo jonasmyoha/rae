@@ -154,7 +154,7 @@ else
 TEST_RUNNER = $(CURDIR)/tools/run_tests_parallel.sh
 endif
 
-.PHONY: type-matrix ui-model-gate world-input-gate wasm-stack-check module-folder-tools realtime-check wasm-audio-check toolchain-store-test c-warnings-gate wasm-module-check all build test test-examples checks stress clean smoke install uninstall c-surface-gate FORCE
+.PHONY: type-matrix ui-model-gate world-input-gate wasm-stack-check module-folder-tools realtime-check wasm-audio-check toolchain-store-test c-warnings-gate wasm-module-check hosted-check all build test test-examples checks stress clean smoke install uninstall c-surface-gate FORCE
 
 all: build
 
@@ -305,6 +305,11 @@ c-warnings-gate: build
 # (tools/wasm-module-check.sh); `make test` runs it as one pre-suite case.
 wasm-module-check: build
 	@bash tools/wasm-module-check.sh
+
+# A hosted guest (docs/hosted-target.md) built --target hosted and run by a Rae host
+# (tools/hosted-check.sh); `make test` runs it as one pre-suite case.
+hosted-check: build
+	@bash tools/hosted-check.sh
 
 smoke: build
 	@chmod +x tools/smoke.sh

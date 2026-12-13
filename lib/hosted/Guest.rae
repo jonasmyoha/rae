@@ -1,0 +1,109 @@
+# hosted/Guest — what a hosted guest (`rae build --target hosted`, docs/hosted-target.md) learns
+# from its host each frame and tells it back: the surface it draws on, the host's clocks, whether
+# this frame is the wake it asked for; whether it wants the next frame at once (it is animating)
+# and when it wants to be run again. In a native build of the same program the answers are the
+# program's own (its window has no host): no surface (0 x 0), the system's clock, never a wake,
+# and the wishes are kept for nothing, so one program builds both ways unchanged.
+
+# The surface a guest draws on, in its design units
+type GuestSurface {
+  width: Float = 0.0
+  height: Float = 0.0
+  # design units to pixels
+  scale: Float = 1.0
+  safeTop: Float = 0.0
+  safeRight: Float = 0.0
+  safeBottom: Float = 0.0
+  safeLeft: Float = 0.0
+  # the on-screen keyboard over the surface's bottom
+  keyboardHeight: Float = 0.0
+  shown: Bool = true
+}
+
+when Target.hostedGuest {
+  func rae_hosted_in_int(field: Int) unsafe extern("rae_hosted_in_int") ret Int
+
+  func rae_hosted_in_number(field: Int) unsafe extern("rae_hosted_in_number") ret Float64
+
+  func rae_hosted_want_frame(wants: Bool) unsafe extern("rae_hosted_want_frame")
+
+  func rae_hosted_wake_at(wallMs: Float64) unsafe extern("rae_hosted_wake_at")
+}
+
+# The host's count of this guest's frames (0 while it is created); -1 natively
+func guestFrameNumber() ret Int {
+  when Target.hostedGuest {
+    unsafe {
+      ret rae_hosted_in_int(field: 1)
+    }
+  }
+  ret -1
+}
+
+# The wall clock the host runs the guest at, ms since 1970 (a self-test's test clock)
+func guestWallMs() ret Float64 {
+  when Target.hostedGuest {
+    unsafe {
+      ret rae_hosted_in_number(field: 0)
+    }
+  }
+  ret nowMs() as Float64
+}
+
+# A monotonic clock, seconds
+func guestSeconds() ret Float64 {
+  when Target.hostedGuest {
+    unsafe {
+      ret rae_hosted_in_number(field: 1)
+    }
+  }
+  ret (nowNs() as Float64) / 1000000000.0
+}
+
+func guestSurface() ret GuestSurface {
+  when Target.hostedGuest {
+    unsafe {
+      ret GuestSurface {
+        width: rae_hosted_in_number(field: 2) as Float
+        height: rae_hosted_in_number(field: 3) as Float
+        scale: rae_hosted_in_number(field: 4) as Float
+        safeTop: rae_hosted_in_number(field: 5) as Float
+        safeRight: rae_hosted_in_number(field: 6) as Float
+        safeBottom: rae_hosted_in_number(field: 7) as Float
+        safeLeft: rae_hosted_in_number(field: 8) as Float
+        keyboardHeight: rae_hosted_in_number(field: 9) as Float
+        shown: rae_hosted_in_int(field: 2) is 1
+      }
+    }
+  }
+  ret GuestSurface {}
+}
+
+# Whether this frame is the wake the guest asked for (guestWakeAt)
+func guestWoke() ret Bool {
+  when Target.hostedGuest {
+    unsafe {
+      ret rae_hosted_in_int(field: 3) is 1
+    }
+  }
+  ret false
+}
+
+# This frame's wish: run the next one as soon as the host can (the guest is animating). Without
+# it, and without a wake, an idle guest runs no frames until its input changes.
+func guestWantFrame(wants: view Bool) {
+  when Target.hostedGuest {
+    unsafe {
+      rae_hosted_want_frame(wants: wants)
+    }
+  }
+}
+
+# This frame's wish: be run again at `wallMs` (guestWallMs's clock), even with no input
+func guestWakeAt(wallMs: view Float64) {
+  when Target.hostedGuest {
+    unsafe {
+      rae_hosted_wake_at(wallMs: wallMs)
+    }
+  }
+}

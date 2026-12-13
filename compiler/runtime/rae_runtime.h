@@ -298,6 +298,14 @@ typedef int8_t rae_Bool;
 
 /* A mainLoop's frame, for a window system that blocks the loop (rae_runtime.c) */
 void rae_set_live_frame(rae_Bool (*frame)(void*), void* state);
+#ifdef RAE_HOSTED_GUEST
+/* A hosted guest's frame (runtime_hosted.c, docs/hosted-target.md): mainLoop hands it over */
+void rae_hosted_set_frame(rae_Bool (*tick)(void*), void* state);
+int64_t rae_hosted_in_int(int64_t field);
+double rae_hosted_in_number(int64_t field);
+void rae_hosted_want_frame(rae_Bool wants);
+void rae_hosted_wake_at(double wallMs);
+#endif
 
 // Rae's owned-vs-borrowed String. `data` is the UTF-8 byte buffer
 // (we keep it NUL-terminated in heap-allocated strings for cheap
@@ -1155,6 +1163,9 @@ static inline float rae_ext_Math_round(float x) { return roundf(x); }
 static inline float rae_ext_Math_floatFromBits(int64_t bits) {
   uint32_t low = (uint32_t)bits; float x; memcpy(&x, &low, sizeof x); return x;
 }
+/* A Float64's IEEE-754 bit pattern as an Int (lib/Math float64Bits), and back (float64FromBits) */
+static inline int64_t rae_ext_Math_float64Bits(double v) { int64_t b; memcpy(&b, &v, 8); return b; }
+static inline double rae_ext_Math_float64FromBits(int64_t bits) { double v; memcpy(&v, &bits, 8); return v; }
 
 
 

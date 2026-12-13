@@ -38,6 +38,11 @@ const arch: Arch = Arch.arm64
 
 const simd: Bool = true
 
+# True in a hosted guest (`rae build --target hosted`, docs/hosted-target.md): a WASM module a host
+# runs frame by frame, its time, input and surface from the host. Set by the compiler like the
+# three above; os and arch are then web and wasm32, as for any module.
+const hostedGuest: Bool = false
+
 # ----- families ----------------------------------------------------------
 const isApple: Bool = os is Os.macos or os is Os.ios or os is Os.tvos or os is Os.watchos or os is Os.visionos
 
