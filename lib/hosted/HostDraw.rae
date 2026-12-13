@@ -1,5 +1,6 @@
 # hosted/HostDraw — what a hosted guest drew (docs/hosted-target.md "Gpu2d in a guest"), read from
-# its answer (version 2) in its memory: whether its last frame drew a new render list, the list
+# its answer (version 4: 8-byte addresses and counts) in its memory, a module's or a native
+# library's: whether its last frame drew a new render list, the list
 # (docs/gpu2d-render-list.md: its four arrays, where the guest's canvas keeps them), the font
 # atlases it loaded and the images its canvas holds, each with its pixels' address in the guest's
 # memory, so a host loads or uploads them as its own and maps the guest's handles.
@@ -50,22 +51,37 @@ type HostedImage {
   pixels: Int = 0
 }
 
+# A 4-byte field of the answer (runtime_hosted.h RaeHostedFrameOut), 0 when it is not version 4
 func hostedAnswerInt(guest: view HostedGuest, offset: view Int) ret Int {
-  if let answer: WasmMemoryView = wasmMemoryView(
-    instance: guest.instance
+  if let answer: WasmMemoryView = hostedMemoryView(
+    guest: guest
     address: guest.frameOut
     length: hostedFrameOutBytes
   ) {
-    if viewInt32(memoryView: answer, offset: 0) >= 2 {
+    if viewInt32(memoryView: answer, offset: 0) is hostedFrameOutVersion {
       ret viewInt32(memoryView: answer, offset: offset)
     }
   }
   ret 0
 }
 
+# An 8-byte field of the answer (an address or a count)
+func hostedAnswerWide(guest: view HostedGuest, offset: view Int) ret Int {
+  if let answer: WasmMemoryView = hostedMemoryView(
+    guest: guest
+    address: guest.frameOut
+    length: hostedFrameOutBytes
+  ) {
+    if viewInt32(memoryView: answer, offset: 0) is hostedFrameOutVersion {
+      ret viewInt64(memoryView: answer, offset: offset)
+    }
+  }
+  ret 0
+}
+
 func hostedAnswerFloat(guest: view HostedGuest, offset: view Int) ret Float {
-  if let answer: WasmMemoryView = wasmMemoryView(
-    instance: guest.instance
+  if let answer: WasmMemoryView = hostedMemoryView(
+    guest: guest
     address: guest.frameOut
     length: hostedFrameOutBytes
   ) {
@@ -90,27 +106,27 @@ func hostedGuestList(guest: view HostedGuest) ret opt RenderList {
     version: version
     width: hostedAnswerFloat(guest: guest, offset: 24)
     height: hostedAnswerFloat(guest: guest, offset: 28)
-    dropped: hostedAnswerInt(guest: guest, offset: 64)
+    dropped: hostedAnswerWide(guest: guest, offset: 96)
   }
   if not hostedCopyInts(
     guest: guest
-    address: hostedAnswerInt(guest: guest, offset: 32)
-    count: hostedAnswerInt(guest: guest, offset: 36)
+    address: hostedAnswerWide(guest: guest, offset: 32)
+    count: hostedAnswerWide(guest: guest, offset: 40)
     into: list.batches
   ) or not hostedCopyInts(
     guest: guest
-    address: hostedAnswerInt(guest: guest, offset: 40)
-    count: hostedAnswerInt(guest: guest, offset: 44)
+    address: hostedAnswerWide(guest: guest, offset: 48)
+    count: hostedAnswerWide(guest: guest, offset: 56)
     into: list.items
   ) or not hostedCopyFloats(
     guest: guest
-    address: hostedAnswerInt(guest: guest, offset: 48)
-    count: hostedAnswerInt(guest: guest, offset: 52)
+    address: hostedAnswerWide(guest: guest, offset: 64)
+    count: hostedAnswerWide(guest: guest, offset: 72)
     into: list.floats
   ) or not hostedCopyFloats(
     guest: guest
-    address: hostedAnswerInt(guest: guest, offset: 56)
-    count: hostedAnswerInt(guest: guest, offset: 60)
+    address: hostedAnswerWide(guest: guest, offset: 80)
+    count: hostedAnswerWide(guest: guest, offset: 88)
     into: list.clips
   ) {
     ret none
@@ -132,8 +148,8 @@ func hostedCopyInts(
   if count < 0 {
     ret false
   }
-  if let values: WasmMemoryView = wasmMemoryView(
-    instance: guest.instance
+  if let values: WasmMemoryView = hostedMemoryView(
+    guest: guest
     address: address
     length: count * 8
   ) {
@@ -159,8 +175,8 @@ func hostedCopyFloats(
   if count < 0 {
     ret false
   }
-  if let values: WasmMemoryView = wasmMemoryView(
-    instance: guest.instance
+  if let values: WasmMemoryView = hostedMemoryView(
+    guest: guest
     address: address
     length: count * 4
   ) {
@@ -175,22 +191,23 @@ func hostedCopyFloats(
 # The font atlases the guest loaded (handle 1, 2, ...)
 func hostedGuestAtlases(guest: view HostedGuest) ret List(HostedAtlas) {
   var atlases: List(HostedAtlas) = {}
-  let address: Int = hostedAnswerInt(guest: guest, offset: 68)
-  let count: Int = hostedAnswerInt(guest: guest, offset: 72)
+  let address: Int = hostedAnswerWide(guest: guest, offset: 104)
+  let count: Int = hostedAnswerWide(guest: guest, offset: 112)
   if count <= 0 {
     ret atlases
   }
-  if let table: WasmMemoryView = wasmMemoryView(
-    instance: guest.instance
+  # 40 bytes an atlas (runtime_hosted.h RaeHostedAtlas)
+  if let table: WasmMemoryView = hostedMemoryView(
+    guest: guest
     address: address
-    length: count * 20
+    length: count * 40
   ) {
     loop var i: Int = 0, i < count, ++i {
-      let pathAddress: Int = viewInt32(memoryView: table, offset: i * 20)
-      let pathLength: Int = viewInt32(memoryView: table, offset: i * 20 + 4)
+      let pathAddress: Int = viewInt64(memoryView: table, offset: i * 40)
+      let pathLength: Int = viewInt64(memoryView: table, offset: i * 40 + 8)
       var path: String = ""
-      if let bytes: List(UInt8) = wasmMemoryRead(
-        instance: guest.instance
+      if let bytes: List(UInt8) = hostedMemoryRead(
+        guest: guest
         address: pathAddress
         count: pathLength
       ) {
@@ -199,9 +216,9 @@ func hostedGuestAtlases(guest: view HostedGuest) ret List(HostedAtlas) {
       atlases.add(value: HostedAtlas {
         handle: i + 1
         path: path
-        width: viewInt32(memoryView: table, offset: i * 20 + 8)
-        height: viewInt32(memoryView: table, offset: i * 20 + 12)
-        pixels: viewInt32(memoryView: table, offset: i * 20 + 16)
+        width: viewInt64(memoryView: table, offset: i * 40 + 16)
+        height: viewInt64(memoryView: table, offset: i * 40 + 24)
+        pixels: viewInt64(memoryView: table, offset: i * 40 + 32)
       })
     }
   }
@@ -211,23 +228,24 @@ func hostedGuestAtlases(guest: view HostedGuest) ret List(HostedAtlas) {
 # The images the guest's canvas holds
 func hostedGuestImages(guest: view HostedGuest) ret List(HostedImage) {
   var images: List(HostedImage) = {}
-  let address: Int = hostedAnswerInt(guest: guest, offset: 76)
-  let count: Int = hostedAnswerInt(guest: guest, offset: 80)
+  let address: Int = hostedAnswerWide(guest: guest, offset: 120)
+  let count: Int = hostedAnswerWide(guest: guest, offset: 128)
   if count <= 0 {
     ret images
   }
-  if let table: WasmMemoryView = wasmMemoryView(
-    instance: guest.instance
+  # 32 bytes an image (runtime_hosted.h RaeHostedImage)
+  if let table: WasmMemoryView = hostedMemoryView(
+    guest: guest
     address: address
-    length: count * 16
+    length: count * 32
   ) {
     loop var i: Int = 0, i < count, ++i {
       images.add(
         value: HostedImage {
-          handle: viewInt32(memoryView: table, offset: i * 16)
-          width: viewInt32(memoryView: table, offset: i * 16 + 4)
-          height: viewInt32(memoryView: table, offset: i * 16 + 8)
-          pixels: viewInt32(memoryView: table, offset: i * 16 + 12)
+          handle: viewInt64(memoryView: table, offset: i * 32)
+          width: viewInt64(memoryView: table, offset: i * 32 + 8)
+          height: viewInt64(memoryView: table, offset: i * 32 + 16)
+          pixels: viewInt64(memoryView: table, offset: i * 32 + 24)
         }
       )
     }

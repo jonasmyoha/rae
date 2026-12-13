@@ -63,9 +63,9 @@ int64_t rae_ext_Files_status(rae_String path, rae_Bool follow, void* words) {
   struct stat st;
 #if defined(_WIN32)
   (void)follow;
-  if (stat((const char*)path.data, &st) != 0) return -(int64_t)errno;
+  if (stat(RAE_GUEST_PATH(path.data), &st) != 0) return -(int64_t)errno;
 #else
-  int failed = follow ? stat((const char*)path.data, &st) : lstat((const char*)path.data, &st);
+  int failed = follow ? stat(RAE_GUEST_PATH(path.data), &st) : lstat(RAE_GUEST_PATH(path.data), &st);
   if (failed) return -(int64_t)errno;
 #endif
   int64_t* out = (int64_t*)words;
@@ -95,14 +95,14 @@ int64_t rae_ext_Files_volumeFlags(rae_String path) {
   if (!path.data) return -EINVAL;
 #if defined(__APPLE__)
   struct statfs st;
-  if (statfs((const char*)path.data, &st) != 0) return -(int64_t)errno;
+  if (statfs(RAE_GUEST_PATH(path.data), &st) != 0) return -(int64_t)errno;
   return ((st.f_flags & MNT_RDONLY) ? 1 : 0) | ((st.f_flags & MNT_REMOVABLE) ? 2 : 0) |
          ((st.f_flags & MNT_DONTBROWSE) ? 4 : 0);
 #elif defined(__wasm__) || defined(_WIN32)
   return -ENOSYS;
 #else
   struct statvfs st;
-  if (statvfs((const char*)path.data, &st) != 0) return -(int64_t)errno;
+  if (statvfs(RAE_GUEST_PATH(path.data), &st) != 0) return -(int64_t)errno;
   return (st.f_flag & ST_RDONLY) ? 1 : 0;
 #endif
 }

@@ -4,7 +4,8 @@
 # lib/hosted/Host (lib/wasm's direct calls): created on a phone-sized surface, five frames on a
 # test clock, a wake it asked for, its state kept across frames, its loop's end seen by the host;
 # the host's output must be tests/hostedHost/expected.txt. With wamrc the same guest is built with
-# `--aot <this CPU>` and must print the same. The same program built natively runs its five frames
+# `--aot <this CPU>`, and as a native library (`--native`), and must print the same. The same
+# program built natively runs its five frames
 # on its own (tests/hostedGuest/expected.txt). Then three programs a guest cannot be must fail to
 # build, naming why: one without a mainLoop, one that spawns, one with raw WebGPU. Then examples
 # 104 and 105 (Gpu2d and lib/ui) built hosted and run by tests/hostedDrawHost. SKIP without wasi-sdk ($WASI_SDK, default ~/.local/wasi-sdk) or without the
@@ -47,6 +48,13 @@ if [ -n "$CPU" ] && [ -x "${RAE_WAMRC:-$HOME/.cache/rae/wamrc/install}/bin/wamrc
   host "$TMP/aot.$CPU.aot" "the .aot"
   AOT="the same from its $CPU AOT build"
 fi
+# the native library (--target hosted --native): the same guest in the host's process, the same output
+case "$(uname -s)" in Darwin) LIB=dylib ;; *) LIB=so ;; esac
+if ! run "$RAE" build --target hosted --native --out "$TMP/guest.$LIB" tests/hostedGuest/Main.rae > "$TMP/native-build.log" 2>&1; then
+  echo "FAIL: hosted-check (the guest did not build as a native library)"; tail -10 "$TMP/native-build.log" | sed 's/^/    /'; exit 1
+fi
+host "$TMP/guest.$LIB" "the native library"
+AOT="$AOT; the same from its native library"
 
 if ! run "$RAE" run tests/hostedGuest/Main.rae > "$TMP/native.raw" 2>&1; then
   echo "FAIL: hosted-check (the guest's native build failed)"; tail -10 "$TMP/native.raw" | sed 's/^/    /'; exit 1
@@ -117,10 +125,12 @@ draws() {
   local guest="$TMP/$example/guest.wasm"
   local flags=""
   [ -n "$aot" ] && flags="--aot $aot"
+  # "native": its native library (--target hosted --native)
+  if [ "$aot" = native ]; then flags="--native"; guest="$TMP/$example/guest.$LIB"; fi
   if ! run "$RAE" build --target hosted $flags --out "$guest" "../examples/$example/Main.rae" > "$TMP/$example/build.log" 2>&1; then
     echo "FAIL: hosted-check ($example did not build hosted)"; tail -10 "$TMP/$example/build.log" | sed 's/^/    /'; exit 1
   fi
-  [ -n "$aot" ] && guest="$TMP/$example/guest.$aot.aot"
+  [ -n "$aot" ] && [ "$aot" != native ] && guest="$TMP/$example/guest.$aot.aot"
   for tap in "$press:changes" "3,3:same"; do
     if ! RAE_HOSTED_GUEST="$guest" RAE_HOSTED_FOLDER="$TMP/$example/folder" RAE_HOSTED_PRESS="${tap%%:*}" \
         RAE_HOSTED_EXPECT="${tap##*:}" run "$RAE" run tests/hostedDrawHost/Main.rae > "$TMP/$example/host.log" 2>&1; then
@@ -134,8 +144,9 @@ if [ -f "$WGPU_HEADERS" ]; then
   AOT_CPU=""
   [ -n "$CPU" ] && [ -x "${RAE_WAMRC:-$HOME/.cache/rae/wamrc/install}/bin/wamrc" ] && AOT_CPU="$CPU"
   draws 104_ui_hello 85,128 "$AOT_CPU"
+  draws 104_ui_hello 85,128 native
   draws 105_ui_counter 85,284 ""
-  DRAWS="examples 104 (from its AOT build where wamrc is) and 105 drawn hosted: their render lists checked, a button's tap seen and a tap on nothing not"
+  DRAWS="examples 104 (from its AOT build where wamrc is, and from its native library) and 105 drawn hosted: their render lists checked, a button's tap seen and a tap on nothing not"
 fi
 
 # Sound and network (docs/hosted-target.md "Sound and network"): tests/hostedChannelGuest built hosted
@@ -162,39 +173,34 @@ w.close()"
       python3 -c "import socket; socket.create_connection(('127.0.0.1', 47613), 0.2).close()" 2> /dev/null && break
       sleep 0.2
     done
-    status=0
-    if ! run "$RAE" build --target hosted --project tests/hostedChannelGuest --out "$TMP/channel/guest.wasm" \
-        tests/hostedChannelGuest/Main.rae > "$TMP/channel/build.log" 2>&1; then
-      status=1; echo "FAIL: hosted-check (the channel guest did not build)"; tail -8 "$TMP/channel/build.log" | sed 's/^/    /'
-    elif ! RAE_HOSTED_GUEST="$TMP/channel/guest.wasm" RAE_HOSTED_FOLDER="$TMP/channel/folder" \
-        run "$RAE" run --project tests/hostedChannelHost tests/hostedChannelHost/Main.rae > "$TMP/channel/host.raw" 2>&1; then
-      status=1; echo "FAIL: hosted-check (the channel host failed)"; tail -8 "$TMP/channel/host.raw" | sed 's/^/    /'
-    else
-      grep -v '^@@RAE_' "$TMP/channel/host.raw" > "$TMP/channel/host.txt"
-      if ! diff -q "$TMP/channel/host.txt" tests/hostedChannelHost/expected.txt > /dev/null; then
-        status=1; echo "FAIL: hosted-check (the channel host's output differs from tests/hostedChannelHost/expected.txt)"
-        diff "$TMP/channel/host.txt" tests/hostedChannelHost/expected.txt | head -12 | sed 's/^/    /'
-      fi
-    fi
-    # the audio package's own API in a guest (tests/hostedAudioGuest), played by the same host
-    if [ "$status" -eq 0 ]; then
-      if ! run "$RAE" build --target hosted --project tests/hostedAudioGuest --out "$TMP/channel/audio.wasm" \
-          tests/hostedAudioGuest/Main.rae > "$TMP/channel/audio-build.log" 2>&1; then
-        status=1; echo "FAIL: hosted-check (the audio package's guest did not build)"; tail -8 "$TMP/channel/audio-build.log" | sed 's/^/    /'
-      elif ! RAE_HOSTED_GUEST="$TMP/channel/audio.wasm" RAE_HOSTED_FOLDER="$TMP/channel/folder" \
-          run "$RAE" run --project tests/hostedChannelHost tests/hostedChannelHost/Main.rae > "$TMP/channel/audio.raw" 2>&1; then
-        status=1; echo "FAIL: hosted-check (the host of the audio package's guest failed)"; tail -8 "$TMP/channel/audio.raw" | sed 's/^/    /'
+    # one guest's project, built as a module or (flag --native) a native library, run by the channel
+    # host: its output must be `expected`
+    channel_run() {
+      local project="$1" name="$2" expected="$3" flags="$4" file="$5"
+      [ "$status" -eq 0 ] || return
+      if ! run "$RAE" build --target hosted $flags --project "tests/$project" --out "$TMP/channel/$file" \
+          "tests/$project/Main.rae" > "$TMP/channel/$file.build.log" 2>&1; then
+        status=1; echo "FAIL: hosted-check ($name did not build: $file)"; tail -8 "$TMP/channel/$file.build.log" | sed 's/^/    /'
+      elif ! RAE_HOSTED_GUEST="$TMP/channel/$file" RAE_HOSTED_FOLDER="$TMP/channel/folder" \
+          run "$RAE" run --project tests/hostedChannelHost tests/hostedChannelHost/Main.rae > "$TMP/channel/$file.raw" 2>&1; then
+        status=1; echo "FAIL: hosted-check (the host of $name failed: $file)"; tail -8 "$TMP/channel/$file.raw" | sed 's/^/    /'
       else
-        grep -v '^@@RAE_' "$TMP/channel/audio.raw" > "$TMP/channel/audio.txt"
-        if ! diff -q "$TMP/channel/audio.txt" tests/hostedChannelHost/expected-audio.txt > /dev/null; then
-          status=1; echo "FAIL: hosted-check (the audio package's guest's output differs from tests/hostedChannelHost/expected-audio.txt)"
-          diff "$TMP/channel/audio.txt" tests/hostedChannelHost/expected-audio.txt | head -12 | sed 's/^/    /'
+        grep -v '^@@RAE_' "$TMP/channel/$file.raw" > "$TMP/channel/$file.txt"
+        if ! diff -q "$TMP/channel/$file.txt" "tests/hostedChannelHost/$expected" > /dev/null; then
+          status=1; echo "FAIL: hosted-check ($name's output ($file) differs from tests/hostedChannelHost/$expected)"
+          diff "$TMP/channel/$file.txt" "tests/hostedChannelHost/$expected" | head -12 | sed 's/^/    /'
         fi
       fi
-    fi
+    }
+    status=0
+    channel_run hostedChannelGuest "the channel guest" expected.txt "" guest.wasm
+    channel_run hostedChannelGuest "the channel guest" expected.txt --native "guest.$LIB"
+    # the audio package's own API in a guest (tests/hostedAudioGuest), played by the same host
+    channel_run hostedAudioGuest "the audio package's guest" expected-audio.txt "" audio.wasm
+    channel_run hostedAudioGuest "the audio package's guest" expected-audio.txt --native "audio.$LIB"
     kill "$SERVER" 2> /dev/null; wait "$SERVER" 2> /dev/null
     [ "$status" -eq 0 ] || exit 1
-    CHANNEL="a guest's sound played and stopped on the host's audio engine, its request to its host answered and one to another host refused; a guest using the audio package's own API (play, pan, voice and bus gain, fade, stop) heard the same way"
+    CHANNEL="a guest's sound played and stopped on the host's audio engine, its request to its host answered and one to another host refused; a guest using the audio package's own API (play, pan, voice and bus gain, fade, stop) heard the same way; both as modules and as native libraries"
   else
     CHANNEL="sound and network skipped (port 47613 is taken)"
   fi

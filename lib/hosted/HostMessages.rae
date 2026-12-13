@@ -9,19 +9,12 @@ open hosted/Messages
 
 # The messages the guest sent in its last call (create or frame)
 func hostedGuestMessages(guest: view HostedGuest) ret List(HostedMessage) {
-  if hostedAnswerInt(guest: guest, offset: 0) < 3 {
-    ret List(HostedMessage) {}
-  }
-  let address: Int = hostedAnswerInt(guest: guest, offset: 88)
-  let length: Int = hostedAnswerInt(guest: guest, offset: 92)
+  let address: Int = hostedAnswerWide(guest: guest, offset: 136)
+  let length: Int = hostedAnswerWide(guest: guest, offset: 144)
   if length <= 0 {
     ret List(HostedMessage) {}
   }
-  if let bytes: List(UInt8) = wasmMemoryRead(
-    instance: guest.instance
-    address: address
-    count: length
-  ) {
+  if let bytes: List(UInt8) = hostedMemoryRead(guest: guest, address: address, count: length) {
     ret hostedMessagesOf(bytes: bytes)
   }
   ret List(HostedMessage) {}

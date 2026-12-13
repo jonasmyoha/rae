@@ -58,12 +58,8 @@ func runFrame(
 func main() ret Int {
   let path: String = Sys.getEnv(name: "RAE_HOSTED_GUEST")
   let folder: String = Sys.getEnv(name: "RAE_HOSTED_FOLDER")
-  var bytes: List(UInt8) = {}
-  loop let value: view Int in Sys.readFileBytes(path: path) {
-    bytes.add(value: value as UInt8)
-  }
-  var guest: HostedGuest = hostedGuestLoad(
-    bytes: bytes
+  var guest: HostedGuest = hostedGuestLoadFile(
+    path: path
     granted: { "log", "clock", "random", "files" }
     folder: folder
   )

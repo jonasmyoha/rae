@@ -22,13 +22,9 @@ func wholeDecibels(level: view Float) ret Int {
 }
 
 func main() ret Int {
-  var bytes: List(UInt8) = {}
-  loop let value: view Int in Sys.readFileBytes(path: Sys.getEnv(name: "RAE_HOSTED_GUEST")) {
-    bytes.add(value: value as UInt8)
-  }
   let folder: String = Sys.getEnv(name: "RAE_HOSTED_FOLDER")
-  var guest: HostedGuest = hostedGuestLoad(
-    bytes: bytes
+  var guest: HostedGuest = hostedGuestLoadFile(
+    path: Sys.getEnv(name: "RAE_HOSTED_GUEST")
     granted: { "log", "clock", "random", "files" }
     folder: folder
   )

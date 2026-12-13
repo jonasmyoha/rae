@@ -12,7 +12,8 @@
 #   examples/105_ui_counter/Main.rae
 #   compiler/bin/rae run examples/156_hosted_host/Main.rae
 #
-# RAE_HOSTED_HELLO and RAE_HOSTED_COUNTER name other builds (an .aot too), RAE_HOSTED_FOLDER the
+# RAE_HOSTED_HELLO and RAE_HOSTED_COUNTER name other builds (an .aot, or a native library built with
+# `--target hosted --native`: a .dylib or .so, run in this process), RAE_HOSTED_FOLDER the
 # folder the guests read their assets from (read only; the repository root by default, where their
 # paths start). checks/hostedReplay/run.sh runs it headless against the two examples' native
 # builds (RAE_HOSTED_CHECK).
@@ -70,14 +71,10 @@ func loadRun(
   folder: view String
   x: view Float
 ) ret GuestRun {
-  var bytes: List(UInt8) = {}
-  loop let value: view Int in Sys.readFileBytes(path: path) {
-    bytes.add(value: value as UInt8)
-  }
   var run: GuestRun = {
     name: name
-    guest: hostedGuestLoad(
-      bytes: bytes
+    guest: hostedGuestLoadFile(
+      path: path
       granted: { "log", "clock", "random", "files" }
       folder: folder
     )
@@ -90,8 +87,8 @@ func loadRun(
       scale: 1.0
     }
   }
-  if bytes.length is 0 {
-    run.guest.error = "no module at {path} (build it hosted first: see the top of examples/156_hosted_host/Main.rae)"
+  if run.guest.error.length() > 0 {
+    run.guest.error = "{run.guest.error} (build it hosted first: see the top of examples/156_hosted_host/Main.rae)"
   }
   ret run
 }

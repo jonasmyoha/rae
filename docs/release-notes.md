@@ -4,6 +4,24 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.270, 2026-12-14: a hosted guest's native library
+
+- `rae build --target hosted --native` builds a hosted guest as a native shared library (.dylib,
+  .so) with its own Rae runtime inside and only the guest functions visible. A host runs it with
+  lib/hosted behind the same API as a module (`hostedGuestLoadNative`, or `hostedGuestLoadFile`,
+  which picks by the file): the fastest of a guest's runtimes. Its log, its folder and its hosts
+  reach the host through four more functions (docs/hosted-target.md "The native library").
+- lib/NativeLibrary: a shared library opened in the program's process, a function called by name
+  with 8-byte Ints, memory at a native address read and written.
+- The guest's answer is version 4: every address and count is 8 bytes, so it holds a library's
+  pointers. A host reads version 4 only, and refuses a guest built with an older Rae by name.
+- A native library's runtime installs no crash handler, keeps its `log` for its host, and opens a
+  relative path inside the folder its host gave it; Metal's timing and fault watchers are no
+  longer in a hosted guest (it has no device).
+- hosted-check runs the test guest, example 104, the channel guest and the audio package's guest
+  from their native libraries with the same output; checks/hostedReplay runs 156 with 104 from its
+  native library (the same picture to the pixel, its button clicked).
+
 ## 0.4.269, 2026-12-13: the audio package in hosted guests
 
 - A program that plays its sounds with packages/audio builds `--target hosted` unchanged

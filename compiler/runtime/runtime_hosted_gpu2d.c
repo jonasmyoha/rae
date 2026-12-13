@@ -187,15 +187,15 @@ void rae_hosted_publish_list(int64_t version, float width, float height,
   rae_hosted_out.listDrawn = 1;
   rae_hosted_out.listWidth = width;
   rae_hosted_out.listHeight = height;
-  rae_hosted_out.batches = (int32_t)(intptr_t)batches;
-  rae_hosted_out.batchInts = (int32_t)batchInts;
-  rae_hosted_out.items = (int32_t)(intptr_t)items;
-  rae_hosted_out.itemInts = (int32_t)itemInts;
-  rae_hosted_out.floats = (int32_t)(intptr_t)floats;
-  rae_hosted_out.floatCount = (int32_t)floatCount;
-  rae_hosted_out.clips = (int32_t)(intptr_t)clips;
-  rae_hosted_out.clipFloats = (int32_t)clipFloats;
-  rae_hosted_out.dropped = (int32_t)dropped;
+  rae_hosted_out.batches = RAE_HOSTED_ADDRESS(batches);
+  rae_hosted_out.batchInts = batchInts;
+  rae_hosted_out.items = RAE_HOSTED_ADDRESS(items);
+  rae_hosted_out.itemInts = itemInts;
+  rae_hosted_out.floats = RAE_HOSTED_ADDRESS(floats);
+  rae_hosted_out.floatCount = floatCount;
+  rae_hosted_out.clips = RAE_HOSTED_ADDRESS(clips);
+  rae_hosted_out.clipFloats = clipFloats;
+  rae_hosted_out.dropped = dropped;
   /* a frame that drew goes on as a window's loop would after a present: the next frame at once,
    * unless it then waits (rae_ext_Gpu2d_waitEvents) */
   rae_hosted_out.wantsFrame = 1;
@@ -213,11 +213,11 @@ static void rae_hosted_note_atlases(void) {
   g_hosted_atlases = grown;
   pthread_mutex_lock(&g_sdf_atlas_lock);
   for (int64_t i = 0; i < count; i++) {
-    grown[i].path = (int32_t)(intptr_t)g_sdf_atlas_path[i];
-    grown[i].pathLength = (int32_t)strlen(g_sdf_atlas_path[i]);
+    grown[i].path = RAE_HOSTED_ADDRESS(g_sdf_atlas_path[i]);
+    grown[i].pathLength = (int64_t)strlen(g_sdf_atlas_path[i]);
     grown[i].width = g_sdf_atlas_w[i];
     grown[i].height = g_sdf_atlas_h[i];
-    grown[i].pixels = (int32_t)(intptr_t)g_sdf_atlas[i];
+    grown[i].pixels = RAE_HOSTED_ADDRESS(g_sdf_atlas[i]);
   }
   pthread_mutex_unlock(&g_sdf_atlas_lock);
   g_hosted_atlas_count = count;
@@ -229,10 +229,10 @@ static int64_t g_hosted_image_count = 0;
 static int64_t g_hosted_image_cap = 0;
 void rae_hosted_note_image(int64_t handle, int64_t width, int64_t height, const uint8_t* pixels) {
   for (int64_t i = 0; i < g_hosted_image_count; i++) {
-    if (g_hosted_images[i].handle == (int32_t)handle) {
-      g_hosted_images[i].width = (int32_t)width;
-      g_hosted_images[i].height = (int32_t)height;
-      g_hosted_images[i].pixels = (int32_t)(intptr_t)pixels;
+    if (g_hosted_images[i].handle == handle) {
+      g_hosted_images[i].width = width;
+      g_hosted_images[i].height = height;
+      g_hosted_images[i].pixels = RAE_HOSTED_ADDRESS(pixels);
       return;
     }
   }
@@ -243,11 +243,11 @@ void rae_hosted_note_image(int64_t handle, int64_t width, int64_t height, const 
     g_hosted_images = grown;
     g_hosted_image_cap = cap;
   }
-  g_hosted_images[g_hosted_image_count++] = (RaeHostedImage){ (int32_t)handle, (int32_t)width, (int32_t)height, (int32_t)(intptr_t)pixels };
+  g_hosted_images[g_hosted_image_count++] = (RaeHostedImage){ handle, width, height, RAE_HOSTED_ADDRESS(pixels) };
 }
 void rae_hosted_forget_image(int64_t handle) {
   for (int64_t i = 0; i < g_hosted_image_count; i++) {
-    if (g_hosted_images[i].handle == (int32_t)handle) {
+    if (g_hosted_images[i].handle == handle) {
       g_hosted_images[i] = g_hosted_images[--g_hosted_image_count];
       return;
     }
@@ -257,8 +257,8 @@ void rae_hosted_forget_image(int64_t handle) {
 /* Called by runtime_hosted.c after every guest call: the tables as they are now */
 void rae_hosted_note_tables(void) {
   rae_hosted_note_atlases();
-  rae_hosted_out.atlases = (int32_t)(intptr_t)g_hosted_atlases;
-  rae_hosted_out.atlasCount = (int32_t)g_hosted_atlas_count;
-  rae_hosted_out.images = (int32_t)(intptr_t)g_hosted_images;
-  rae_hosted_out.imageCount = (int32_t)g_hosted_image_count;
+  rae_hosted_out.atlases = RAE_HOSTED_ADDRESS(g_hosted_atlases);
+  rae_hosted_out.atlasCount = g_hosted_atlas_count;
+  rae_hosted_out.images = RAE_HOSTED_ADDRESS(g_hosted_images);
+  rae_hosted_out.imageCount = g_hosted_image_count;
 }

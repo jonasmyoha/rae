@@ -80,7 +80,7 @@ rae_Bool rae_ext_rae_sys_set_env(rae_String name, rae_String value) {
 
 rae_String rae_ext_rae_sys_read_file(rae_String path) {
   if (!path.data) return (rae_String){NULL, 0, 0, 0};
-  FILE* f = fopen((const char*)path.data, "rb");
+  FILE* f = fopen(RAE_GUEST_PATH(path.data), "rb");
   if (!f) return (rae_String){NULL, 0, 0, 0};
   fseek(f, 0, SEEK_END);
   long len = ftell(f);
@@ -114,7 +114,7 @@ void* rae_ext_rae_sys_read_file_bytes(rae_String path, rae_Mod_Int64 out) {
   int64_t* outLen = out.ptr;
   if (outLen) *outLen = 0;
   if (!path.data) return NULL;
-  FILE* f = fopen((const char*)path.data, "rb");
+  FILE* f = fopen(RAE_GUEST_PATH(path.data), "rb");
   if (!f) return NULL;
   fseek(f, 0, SEEK_END);
   long len = ftell(f);
@@ -150,7 +150,7 @@ void* rae_ext_rae_sys_read_file_bytes(rae_String path, rae_Mod_Int64 out) {
  */
 rae_String rae_ext_rae_sys_read_file_text(rae_String path, int64_t offset, int64_t len) {
   if (!path.data || len <= 0 || offset < 0) return (rae_String){NULL, 0, 0, 0};
-  FILE* f = fopen((const char*)path.data, "rb");
+  FILE* f = fopen(RAE_GUEST_PATH(path.data), "rb");
   if (!f) return (rae_String){NULL, 0, 0, 0};
   if (fseek(f, (long)offset, SEEK_SET) != 0) { fclose(f); return (rae_String){NULL, 0, 0, 0}; }
   uint8_t* tmp = (uint8_t*)malloc((size_t)len);
@@ -213,7 +213,7 @@ int64_t rae_ext_rae_sys_errno_constant(int64_t which) {
  * flushed there. */
 rae_Bool rae_ext_rae_sys_write_file(rae_String path, rae_String content) {
   if (!path.data || !content.data) { rae_file_errno_set(EINVAL); return false; }
-  FILE* f = fopen((const char*)path.data, "wb");
+  FILE* f = fopen(RAE_GUEST_PATH(path.data), "wb");
   if (!f) { rae_file_errno_set(errno); return false; }
   size_t written = fwrite(content.data, 1, (size_t)content.len, f);
   int writeErrno = written == (size_t)content.len ? 0 : (errno ? errno : EIO);
@@ -226,7 +226,7 @@ rae_Bool rae_ext_rae_sys_write_file(rae_String path, rae_String content) {
 /* `count` bytes from `data`, the whole file, closed (Sys.writeFileBytes): as above */
 rae_Bool rae_ext_rae_sys_write_file_bytes(rae_String path, const void* data, int64_t count) {
   if (!path.data || count < 0 || (count > 0 && !data)) { rae_file_errno_set(EINVAL); return false; }
-  FILE* f = fopen((const char*)path.data, "wb");
+  FILE* f = fopen(RAE_GUEST_PATH(path.data), "wb");
   if (!f) { rae_file_errno_set(errno); return false; }
   size_t written = count > 0 ? fwrite(data, 1, (size_t)count, f) : 0;
   int writeErrno = written == (size_t)count ? 0 : (errno ? errno : EIO);
@@ -238,14 +238,14 @@ rae_Bool rae_ext_rae_sys_write_file_bytes(rae_String path, const void* data, int
 
 rae_Bool rae_ext_rae_sys_rename(rae_String oldPath, rae_String newPath) {
     if (!oldPath.data || !newPath.data) { rae_file_errno_set(EINVAL); return false; }
-    int ok = rename((const char*)oldPath.data, (const char*)newPath.data) == 0;
+    int ok = rename(RAE_GUEST_PATH(oldPath.data), RAE_GUEST_PATH(newPath.data)) == 0;
     rae_file_errno_set(ok ? 0 : errno);
     return ok;
 }
 
 rae_Bool rae_ext_rae_sys_delete(rae_String path) {
     if (!path.data) { rae_file_errno_set(EINVAL); return false; }
-    int ok = remove((const char*)path.data) == 0;
+    int ok = remove(RAE_GUEST_PATH(path.data)) == 0;
     rae_file_errno_set(ok ? 0 : errno);
     return ok;
 }
@@ -292,7 +292,7 @@ int64_t rae_ext_rae_sys_free_space(rae_String path) {
     return ok ? (int64_t)available.QuadPart : -1;
 #else
     struct statvfs volume;
-    if (statvfs((const char*)path.data, &volume) != 0) return -1;
+    if (statvfs(RAE_GUEST_PATH(path.data), &volume) != 0) return -1;
     return (int64_t)volume.f_bavail * (int64_t)volume.f_frsize;
 #endif
 }
@@ -307,7 +307,7 @@ int64_t rae_ext_rae_sys_free_space(rae_String path) {
  * -errno (-EEXIST when the path exists). */
 int64_t rae_ext_rae_sys_open_private(rae_String path) {
     if (!path.data) return -EINVAL;
-    int fd = open((const char*)path.data, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    int fd = open(RAE_GUEST_PATH(path.data), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     rae_file_errno_set(fd >= 0 ? 0 : errno);
     return fd >= 0 ? (int64_t)fd : -(int64_t)errno;
 }
@@ -342,7 +342,7 @@ int64_t rae_ext_rae_sys_chmod(rae_String path, int64_t mode) {
     (void)mode;
     return -ENOSYS;
 #else
-    return chmod((const char*)path.data, (mode_t)mode) == 0 ? 0 : -(int64_t)errno;
+    return chmod(RAE_GUEST_PATH(path.data), (mode_t)mode) == 0 ? 0 : -(int64_t)errno;
 #endif
 }
 
@@ -350,7 +350,7 @@ int64_t rae_ext_rae_sys_chmod(rae_String path, int64_t mode) {
 int64_t rae_ext_rae_sys_file_mode(rae_String path) {
     if (!path.data) return -EINVAL;
     struct stat st;
-    if (stat((const char*)path.data, &st) != 0) return -(int64_t)errno;
+    if (stat(RAE_GUEST_PATH(path.data), &st) != 0) return -(int64_t)errno;
     return (int64_t)(st.st_mode & 07777);
 }
 
@@ -358,7 +358,7 @@ rae_Bool rae_ext_rae_sys_make_dir(rae_String path) {
     if (!path.data) return false;
     // mkdir(2) returns -1 with EEXIST when the dir already exists; we
     // treat that as success so callers can use this idempotently.
-    if (mkdir((const char*)path.data, 0755) == 0 || errno == EEXIST) {
+    if (mkdir(RAE_GUEST_PATH(path.data), 0755) == 0 || errno == EEXIST) {
         rae_file_errno_set(0);
         return true;
     }
@@ -372,7 +372,7 @@ rae_Bool rae_ext_rae_sys_make_dir(rae_String path) {
 
 rae_Bool rae_ext_rae_sys_exists(rae_String path) {
     if (!path.data) return false;
-    return access((const char*)path.data, F_OK) == 0;
+    return access(RAE_GUEST_PATH(path.data), F_OK) == 0;
 }
 
 /* File locking uses flock(), which the WASM sandbox does not provide; there is
@@ -382,7 +382,7 @@ rae_Bool rae_ext_rae_sys_lock_file(rae_String path) {
     (void)path; return false;
 #else
     if (!path.data) return false;
-    int fd = open((const char*)path.data, O_RDWR | O_CREAT, 0666);
+    int fd = open(RAE_GUEST_PATH(path.data), O_RDWR | O_CREAT, 0666);
     if (fd < 0) return false;
     if (flock(fd, LOCK_EX) < 0) {
         close(fd);
@@ -399,7 +399,7 @@ rae_Bool rae_ext_rae_sys_unlock_file(rae_String path) {
     (void)path; return false;
 #else
     if (!path.data) return false;
-    int fd = open((const char*)path.data, O_RDWR);
+    int fd = open(RAE_GUEST_PATH(path.data), O_RDWR);
     if (fd < 0) return false;
     flock(fd, LOCK_UN);
     close(fd);
@@ -468,7 +468,7 @@ int64_t rae_ext_rae_sys_rss_kb(void) {
  * directory (one that could not be opened, its errno kept) reads as empty. */
 void* rae_ext_rae_sys_dir_open(rae_String folder) {
   if (!folder.data) { rae_file_errno_set(EINVAL); return NULL; }
-  DIR* dir = opendir((const char*)folder.data);
+  DIR* dir = opendir(RAE_GUEST_PATH(folder.data));
   rae_file_errno_set(dir ? 0 : errno);
   return dir;
 }
@@ -487,7 +487,7 @@ void rae_ext_rae_sys_dir_close(void* dir) {
 double rae_ext_rae_sys_file_mtime(rae_String path){
     if (!path.data) return 0.0;
     struct stat st;
-    if (stat((const char*)path.data, &st) != 0) return 0.0;
+    if (stat(RAE_GUEST_PATH(path.data), &st) != 0) return 0.0;
 #if defined(__APPLE__)
     return (double)st.st_mtimespec.tv_sec + (double)st.st_mtimespec.tv_nsec / 1.0e9;
 #elif defined(__linux__)

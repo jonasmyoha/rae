@@ -1,7 +1,6 @@
 # hosted/Host — a host's side of a hosted guest (`rae build --target hosted`,
-# docs/hosted-target.md):
-# load the guest's module (a .wasm, or its .aot on a host with the AOT loader), create it, and run
-# it
+# docs/hosted-target.md): load the guest (its module: a .wasm, or its .aot on a host with the AOT
+# loader; or its native library, `--native`: a .dylib or .so, the fastest), create it, and run it
 # frame by frame, each frame its block (the surface, the clocks, whether it is the wake it asked
 # for) written into the guest's memory first and its wishes (the next frame at once, a wake) read
 # back where the guest left them. Calls run on the caller's thread (wasm/WasmDirect); the minimal
@@ -14,8 +13,14 @@
 #     loop hostedGuestFrame(guest: guest, frame: frame) { ... }
 #   }
 #   hostedGuestClose(guest: guest)
+#
+# A native library is native code in the host's process, run on the caller's thread as a module's
+# direct calls are: the same calls and the same bytes cross (hostedGuestLoadNative). It is trusted
+# as the host's own code is: what it may reach is not checked, and a fault in it is the host's.
 import Json
 import Math
+import Sys
+open NativeLibrary
 open wasm/Wasm
 open wasm/WasiMinimal
 open wasm/WasmDirect
@@ -27,11 +32,16 @@ const hostedFrameInVersion: Int = 2
 
 const hostedFrameInBytes: Int = 744
 
-const hostedFrameOutBytes: Int = 96
+# The answer's version this host reads and its size (runtime_hosted.h RaeHostedFrameOut)
+const hostedFrameOutVersion: Int = 4
+
+const hostedFrameOutBytes: Int = 152
 
 type HostedGuest {
   module: WasmModule
   instance: WasmInstance
+  # a native library's guest: the library (its handle 0 for a module's guest)
+  library: NativeLibrary = {}
   # the guest's frame block and its answer, in its memory
   frameIn: Int = 0
   frameOut: Int = 0
@@ -108,6 +118,26 @@ type HostedWishes {
   wakeAtMs: Float64 = 0.0
 }
 
+# Whether the guest is a native library's (else a module's)
+func hostedIsNative(guest: view HostedGuest) ret Bool {
+  ret guest.library.handle is not 0
+}
+
+func hostedNoModule() ret WasmModule {
+  ret WasmModule { handle: 0, imports: {}, error: wasmOk(), interfaceText: "" }
+}
+
+func hostedNoInstance() ret WasmInstance {
+  ret WasmInstance {
+    handle: 0
+    module: 0
+    imports: {}
+    error: wasmOk()
+    denied: {}
+    pendingAnswer: {}
+  }
+}
+
 func hostedFailed(message: view String) ret HostedGuest {
   ret HostedGuest {
     module: WasmModule { handle: 0, imports: {}, error: wasmOk(), interfaceText: "" }
@@ -170,6 +200,173 @@ func hostedGuestLoad(
   ret guest
 }
 
+# The guest built --native: its library at `path` (a .dylib or .so), opened in this process, its
+# files under `folder` (its assets: a relative path it opens is inside it); error says why when it
+# could not be
+func hostedGuestLoadNative(path: view String, folder: view String = "") ret HostedGuest {
+  let library: NativeLibrary = nativeLibraryOpen(path: path)
+  if library.handle is 0 {
+    ret hostedFailed(message: "the guest's native library did not load: {library.error}")
+  }
+  var guest: HostedGuest = {
+    module: hostedNoModule()
+    instance: hostedNoInstance()
+    library: library
+  }
+  if nativeLibrarySymbol(library: guest.library, name: "guestFrame") is 0 {
+    guest.error = "{path} is not a hosted guest's native library (no guestFrame: build it with --target hosted --native)"
+    ret guest
+  }
+  guest.hosts = hostedSectionHosts(
+    text: nativeTextAt(address: hostedNativeCall(guest: guest, entry: "guestSection"))
+  )
+  if folder.length() > 0 {
+    let folderZ: List(UInt8) = nativeTextZ(text: folder)
+    if hostedNativeCallWith(
+      guest: guest
+      entry: "guestFolder"
+      argument: nativeAddressOf(bytes: folderZ)
+    ) is not 1 {
+      guest.error = "{folder} is not a folder the guest can be given"
+    }
+  }
+  guest.frameIn = hostedNativeCall(guest: guest, entry: "guestFrameIn")
+  guest.frameOut = hostedNativeCall(guest: guest, entry: "guestFrameOut")
+  ret guest
+}
+
+# The guest at `path`: a native library (.dylib, .so: hostedGuestLoadNative) or a module's file
+# (.wasm, .aot: hostedGuestLoad, with `granted` and `limits`, which a native library has no need of)
+func hostedGuestLoadFile(
+  path: view String
+  granted: view List(String)
+  folder: view String = ""
+  limits: view WasmLimits = WasmLimits { stackBytes: 1048576, heapBytes: 0, maxMemoryPages: 4096 }
+) ret HostedGuest {
+  if path.endsWith(suffix: ".dylib") or path.endsWith(suffix: ".so") {
+    ret hostedGuestLoadNative(path: path, folder: folder)
+  }
+  var bytes: List(UInt8) = {}
+  loop let value: view Int in Sys.readFileBytes(path: path) {
+    bytes.add(value: value as UInt8)
+  }
+  if bytes.length is 0 {
+    ret hostedFailed(message: "{path} could not be read")
+  }
+  ret hostedGuestLoad(
+    bytes: bytes
+    granted: granted
+    folder: folder
+    limits: limits
+  )
+}
+
+# A native guest's function called with no argument or one: its answer, 0 when it has none
+func hostedNativeCall(guest: view HostedGuest, entry: view String) ret Int {
+  ret nativeCall(function: nativeLibrarySymbol(library: guest.library, name: entry))
+}
+
+func hostedNativeCallWith(guest: view HostedGuest, entry: view String, argument: view Int) ret Int {
+  ret nativeCallWith(
+    function: nativeLibrarySymbol(library: guest.library, name: entry)
+    argument: argument
+  )
+}
+
+# ----- the guest's calls and memory, a module's or a native library's -----
+
+# A guest function with no argument or one: its answer, or none when the call failed (`failure`
+# says why)
+type HostedCallResult {
+  value: Int = 0
+  ok: Bool = true
+  failure: String = ""
+}
+
+func hostedCall(
+  guest: mod HostedGuest
+  entry: view String
+  args: view List(Int)
+) ret HostedCallResult {
+  if hostedIsNative(guest: guest) {
+    let function: Int = nativeLibrarySymbol(library: guest.library, name: entry)
+    if function is 0 {
+      ret HostedCallResult { ok: false, failure: "the guest's library has no {entry}" }
+    }
+    if let argument: Int = args.copyAt(index: 0) {
+      ret HostedCallResult { value: nativeCallWith(function: function, argument: argument) }
+    }
+    ret HostedCallResult { value: nativeCall(function: function) }
+  }
+  var wasmArgs: List(WasmValue) = {}
+  loop let argument: view Int in args {
+    wasmArgs.add(value: wasmI32(value: argument))
+  }
+  let values: List(WasmValue) = values,
+    let error: WasmError = error = wasmCallDirect(
+      instance: guest.instance
+      name: entry
+      args: wasmArgs
+    )
+  if wasmFailed(error: error) {
+    ret HostedCallResult { ok: false, failure: error.message }
+  }
+  ret HostedCallResult { value: wasmFirstValue(values: values) }
+}
+
+# `bytes` written at `address` in the guest's memory: false outside it
+func hostedMemoryWrite(
+  guest: mod HostedGuest
+  address: view Int
+  bytes: view List(UInt8)
+) ret Bool {
+  if hostedIsNative(guest: guest) {
+    if address is 0 {
+      ret false
+    }
+    nativeMemoryWrite(address: address, bytes: bytes)
+    ret true
+  }
+  ret wasmMemoryWrite(instance: guest.instance, address: address, bytes: bytes)
+}
+
+# `length` bytes of the guest's memory at `address`, lent in place (valid until the next call into
+# the guest); none outside a module's memory or at address 0
+func hostedMemoryView(
+  guest: view HostedGuest
+  address: view Int
+  length: view Int
+) ret opt WasmMemoryView {
+  if hostedIsNative(guest: guest) {
+    if address is 0 or length < 0 {
+      ret none
+    }
+    unsafe {
+      ret WasmMemoryView {
+        pointer: nativePointer(address: address)
+        address: address
+        length: length
+      }
+    }
+  }
+  ret wasmMemoryView(instance: guest.instance, address: address, length: length)
+}
+
+# `count` bytes of the guest's memory at `address`, copied; none outside it
+func hostedMemoryRead(
+  guest: view HostedGuest
+  address: view Int
+  count: view Int
+) ret opt List(UInt8) {
+  if hostedIsNative(guest: guest) {
+    if address is 0 or count < 0 {
+      ret none
+    }
+    ret nativeMemoryRead(address: address, count: count)
+  }
+  ret wasmMemoryRead(instance: guest.instance, address: address, count: count)
+}
+
 # The hosts a guest's rae.hosted section names ({"version":1,"hosts":[...]})
 func hostedSectionHosts(text: view String) ret List(String) {
   var hosts: List(String) = {}
@@ -193,12 +390,8 @@ func hostedSectionHosts(text: view String) ret List(String) {
 }
 
 func hostedAddress(guest: mod HostedGuest, entry: view String) ret Int {
-  let values: List(WasmValue) = values,
-    let error: WasmError = error = wasmCallDirect(instance: guest.instance, name: entry, args: {})
-  if wasmFailed(error: error) {
-    ret 0
-  }
-  ret wasmFirstValue(values: values)
+  let noArgs: List(Int) = {}
+  ret hostedCall(guest: guest, entry: entry, args: noArgs).value
 }
 
 func wasmFirstValue(values: view List(WasmValue)) ret Int {
@@ -215,7 +408,29 @@ func hostedGuestCreate(guest: mod HostedGuest, frame: view HostedFrame) ret Bool
     ret false
   }
   guest.frames = 0
-  ret hostedRun(guest: guest, frame: frame, entry: "guestCreate")
+  let created: Bool = hostedRun(guest: guest, frame: frame, entry: "guestCreate")
+  # the answer this host reads: a guest built with an older Rae leaves an older one
+  let version: Int = hostedAnswerVersion(guest: guest)
+  if guest.error.length() is 0 and version is not hostedFrameOutVersion {
+    guest.error = "the guest's answer is version {version} and this host reads {hostedFrameOutVersion}: build the guest again with this Rae"
+    guest.running = false
+    ret false
+  }
+  ret created
+}
+
+# The version of the answer the guest left (0 when it cannot be read)
+func hostedAnswerVersion(guest: view HostedGuest) ret Int {
+  if let answer: WasmMemoryView = hostedMemoryView(
+    guest: guest
+    address: guest.frameOut
+    length: hostedFrameOutBytes
+  ) {
+    if let version: Int = wasmViewInt32(memoryView: answer, offset: 0) {
+      ret version
+    }
+  }
+  ret 0
 }
 
 # One frame of the guest with `frame` in its block: true while it goes on, false once its loop
@@ -231,38 +446,35 @@ func hostedGuestFrame(guest: mod HostedGuest, frame: view HostedFrame) ret Bool 
 func hostedRun(guest: mod HostedGuest, frame: view HostedFrame, entry: view String) ret Bool {
   # the host's messages for this call, in the guest's inbox (room made by the guest)
   if guest.inbox.length > 0 {
-    let room: List(WasmValue) = values,
-      let roomError: WasmError = error = wasmCallDirect(
-        instance: guest.instance
-        name: "guestInbox"
-        args: { wasmI32(value: guest.inbox.length) }
-      )
-    let address: Int = wasmFirstValue(values: room)
-    if wasmFailed(error: roomError) or address <= 0 or not wasmMemoryWrite(
-      instance: guest.instance
-      address: address
-      bytes: guest.inbox
+    let sizes: List(Int) = { guest.inbox.length }
+    let room: HostedCallResult = hostedCall(guest: guest, entry: "guestInbox", args: sizes)
+    let inbox: List(UInt8) = guest.inbox
+    if not room.ok or room.value <= 0 or not hostedMemoryWrite(
+      guest: guest
+      address: room.value
+      bytes: inbox
     ) {
-      guest.error = "the guest's inbox could not be written ({roomError.message})"
+      guest.error = "the guest's inbox could not be written ({room.failure})"
       guest.running = false
       ret false
     }
     guest.inbox.clear()
   }
   hostedWriteBlock(guest: guest, frame: frame)
-  if not wasmMemoryWrite(instance: guest.instance, address: guest.frameIn, bytes: guest.block) {
+  let block: List(UInt8) = guest.block
+  if not hostedMemoryWrite(guest: guest, address: guest.frameIn, bytes: block) {
     guest.error = "the guest's frame block at {guest.frameIn} is outside its memory"
     guest.running = false
     ret false
   }
-  let values: List(WasmValue) = values,
-    let error: WasmError = error = wasmCallDirect(instance: guest.instance, name: entry, args: {})
-  if wasmFailed(error: error) {
-    guest.error = "{entry} failed: {error.message}"
+  let noArgs: List(Int) = {}
+  let called: HostedCallResult = hostedCall(guest: guest, entry: entry, args: noArgs)
+  if not called.ok {
+    guest.error = "{entry} failed: {called.failure}"
     guest.running = false
     ret false
   }
-  let answer: Int = wasmFirstValue(values: values)
+  let answer: Int = called.value
   if entry is "guestCreate" and answer < 1 {
     guest.error = "the guest's main ended before its mainLoop (exit code {-answer})"
   }
@@ -272,8 +484,8 @@ func hostedRun(guest: mod HostedGuest, frame: view HostedFrame, entry: view Stri
 
 # What the guest asked for in the frame it just ran
 func hostedGuestWishes(guest: view HostedGuest) ret HostedWishes {
-  if let answer: WasmMemoryView = wasmMemoryView(
-    instance: guest.instance
+  if let answer: WasmMemoryView = hostedMemoryView(
+    guest: guest
     address: guest.frameOut
     length: hostedFrameOutBytes
   ) {
@@ -291,12 +503,26 @@ func hostedGuestWishes(guest: view HostedGuest) ret HostedWishes {
 
 # What the guest wrote to its log since this was last asked
 func hostedGuestTakeLog(guest: view HostedGuest) ret String {
+  if hostedIsNative(guest: guest) {
+    let length: Int = hostedNativeCall(guest: guest, entry: "guestLogLength")
+    if length <= 0 {
+      ret ""
+    }
+    let address: Int = hostedNativeCall(guest: guest, entry: "guestLogTake")
+    ret String.fromBytes(bytes: nativeMemoryRead(address: address, count: length), count: length)
+  }
   ret wasmTakeLog(instance: guest.instance)
 }
 
+# The guest let go of: a module's instance destroyed; a native library is closed (its code goes,
+# and with it every address it gave)
 func hostedGuestClose(guest: mod HostedGuest) {
-  wasmDestroy(instance: guest.instance)
-  wasmUnload(module: guest.module)
+  if hostedIsNative(guest: guest) {
+    nativeLibraryClose(library: guest.library)
+  } else {
+    wasmDestroy(instance: guest.instance)
+    wasmUnload(module: guest.module)
+  }
   guest.running = false
 }
 

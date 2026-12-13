@@ -17,7 +17,7 @@
  * nowNs's clock by the two clocks read together in the handler, and the
  * handlers (on any of GCD's threads) write it on one shared lane. */
 #include <stdint.h>
-#if defined(__APPLE__) && defined(RAE_HAS_WEBGPU)
+#if defined(__APPLE__) && defined(RAE_HAS_WEBGPU) && !defined(RAE_HOSTED_GUEST)
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdatomic.h>

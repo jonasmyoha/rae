@@ -58,55 +58,61 @@ typedef struct RaeHostedFrameIn {
   int32_t padding;           /* 740 */
 } RaeHostedFrameIn;
 
-/* The answer. Version 1: 16 bytes; version 2: 88 bytes; version 3: 96 bytes. Addresses are in the
- * guest's memory;
- * a render list's batches and items are 8-byte Ints, its floats and clips 4-byte floats */
+/* The answer, version 4 (152 bytes). Every address and count is 8 bytes, so it holds a native
+ * library's pointers as well as a module's (a module's addresses are its memory's offsets, a native
+ * library's its own pointers in the host's process: `rae build --target hosted --native`). Versions
+ * 1 to 3 had 4-byte addresses; a host reads version 4 only (docs/hosted-target.md "The answer").
+ * A render list's batches and items are 8-byte Ints, its floats and clips 4-byte floats. */
 typedef struct RaeHostedFrameOut {
-  int32_t version;           /*  0 */
-  int32_t wantsFrame;        /*  4: 1: run the next frame as soon as the host can */
-  double wakeAtMs;           /*  8: the wall clock time to be run again at, 0 for none */
-  /* version 2: what Gpu2d drew (docs/gpu2d-render-list.md) */
-  int32_t listVersion;       /* 16: the render list's format version; 0: nothing drawn yet */
-  int32_t listDrawn;         /* 20: 1: this frame drew a new list; 0: the last one stands */
-  float listWidth;           /* 24: the surface the list was drawn for */
-  float listHeight;          /* 28 */
-  int32_t batches;           /* 32: address */
-  int32_t batchInts;         /* 36: count */
-  int32_t items;             /* 40 */
-  int32_t itemInts;          /* 44 */
-  int32_t floats;            /* 48 */
-  int32_t floatCount;        /* 52 */
-  int32_t clips;             /* 56 */
-  int32_t clipFloats;        /* 60 */
-  int32_t dropped;           /* 64: draws the list could not carry */
-  int32_t atlases;           /* 68: address of the font atlas table (RaeHostedAtlas each) */
-  int32_t atlasCount;        /* 72 */
-  int32_t images;            /* 76: address of the image table (RaeHostedImage each) */
-  int32_t imageCount;        /* 80 */
-  int32_t padding;           /* 84 */
-  /* version 3: the messages the guest sent this frame (lib/hosted/Messages: records of a kind, a
-   * length and its bytes), its sounds and its network requests among them */
-  int32_t outbox;            /* 88: address */
-  int32_t outboxLength;      /* 92: bytes */
+  int32_t version;           /*   0: 4 */
+  int32_t wantsFrame;        /*   4: 1: run the next frame as soon as the host can */
+  double wakeAtMs;           /*   8: the wall clock time to be run again at, 0 for none */
+  /* what Gpu2d drew (docs/gpu2d-render-list.md) */
+  int32_t listVersion;       /*  16: the render list's format version; 0: nothing drawn yet */
+  int32_t listDrawn;         /*  20: 1: this frame drew a new list; 0: the last one stands */
+  float listWidth;           /*  24: the surface the list was drawn for */
+  float listHeight;          /*  28 */
+  int64_t batches;           /*  32: address */
+  int64_t batchInts;         /*  40: count */
+  int64_t items;             /*  48 */
+  int64_t itemInts;          /*  56 */
+  int64_t floats;            /*  64 */
+  int64_t floatCount;        /*  72 */
+  int64_t clips;             /*  80 */
+  int64_t clipFloats;        /*  88 */
+  int64_t dropped;           /*  96: draws the list could not carry */
+  int64_t atlases;           /* 104: address of the font atlas table (RaeHostedAtlas each) */
+  int64_t atlasCount;        /* 112 */
+  int64_t images;            /* 120: address of the image table (RaeHostedImage each) */
+  int64_t imageCount;        /* 128 */
+  /* the messages the guest sent this frame (lib/hosted/Messages: records of a kind, a length and
+   * its bytes), its sounds and its network requests among them */
+  int64_t outbox;            /* 136: address */
+  int64_t outboxLength;      /* 144: bytes */
 } RaeHostedFrameOut;
 
+#define RAE_HOSTED_ANSWER_VERSION 4
+
 /* A font atlas the guest loaded (SdfText.loadAtlas): its handle is its index + 1, as a list's
- * text batches name it */
+ * text batches name it. 40 bytes. */
 typedef struct RaeHostedAtlas {
-  int32_t path;              /* address of its file's path, UTF-8 */
-  int32_t pathLength;
-  int32_t width;
-  int32_t height;
-  int32_t pixels;            /* address of its RGBA8 pixels */
+  int64_t path;              /*  0: address of its file's path, UTF-8 */
+  int64_t pathLength;        /*  8 */
+  int64_t width;             /* 16 */
+  int64_t height;            /* 24 */
+  int64_t pixels;            /* 32: address of its RGBA8 pixels */
 } RaeHostedAtlas;
 
-/* An image the guest's canvas holds: a list's image items name its handle */
+/* An image the guest's canvas holds: a list's image items name its handle. 32 bytes. */
 typedef struct RaeHostedImage {
-  int32_t handle;
-  int32_t width;
-  int32_t height;
-  int32_t pixels;            /* address of its RGBA8 pixels, width x 4 bytes a row */
+  int64_t handle;            /*  0 */
+  int64_t width;             /*  8 */
+  int64_t height;            /* 16 */
+  int64_t pixels;            /* 24: address of its RGBA8 pixels, width x 4 bytes a row */
 } RaeHostedImage;
+
+/* An address as the answer holds it */
+#define RAE_HOSTED_ADDRESS(pointer) ((int64_t)(intptr_t)(pointer))
 
 extern RaeHostedFrameIn rae_hosted_in;
 extern RaeHostedFrameOut rae_hosted_out;

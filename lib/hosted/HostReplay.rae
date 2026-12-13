@@ -93,8 +93,8 @@ func hostedSyncAssets(
   }
   loop let image: view HostedImage in images {
     if hostedMapped(from: assets.imageGuest, to: assets.imageHost, handle: image.handle) is 0 {
-      if let pixels: List(UInt8) = wasmMemoryRead(
-        instance: guest.instance
+      if let pixels: List(UInt8) = hostedMemoryRead(
+        guest: guest
         address: image.pixels
         count: image.width * image.height * 4
       ) {

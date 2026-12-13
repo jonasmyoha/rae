@@ -48,7 +48,7 @@
 /* Save w*h*4 top-down RGBA8 bytes to `path` as a PNG. Returns 0 on success. */
 static int rae_png_save_rgba32(const char* path, const unsigned char* rgba, int w, int h) {
     if (!path || !rgba || w <= 0 || h <= 0) return 1;
-    unsigned err = lodepng_encode32_file(path, rgba, (unsigned)w, (unsigned)h);
+    unsigned err = lodepng_encode32_file(RAE_GUEST_PATH(path), rgba, (unsigned)w, (unsigned)h);
     if (err) {
         fprintf(stderr, "[image] PNG encode failed: %s\n", lodepng_error_text(err));
         return (int)err;
@@ -92,7 +92,7 @@ int64_t* rae_ext_Image_loadPng(rae_String path, int64_t* w_out, int64_t* h_out) 
     if (!path.data) return NULL;
     unsigned char* rgba = NULL;
     unsigned uw = 0, uh = 0;
-    unsigned err = lodepng_decode32_file(&rgba, &uw, &uh, (const char*)path.data);
+    unsigned err = lodepng_decode32_file(&rgba, &uw, &uh, RAE_GUEST_PATH(path.data));
     if (err) {
         fprintf(stderr, "[image] PNG decode failed: %s\n", lodepng_error_text(err));
         return NULL;

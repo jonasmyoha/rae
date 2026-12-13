@@ -29,7 +29,7 @@
 #define RAE_FILES_CALL(expression) ((expression) == 0 ? 0 : -(int64_t)errno)
 #endif
 
-#define RAE_FILES_PATH(path) ((const char*)(path).data)
+#define RAE_FILES_PATH(path) RAE_GUEST_PATH((path).data)
 
 /* Open a file to read: never a link, never waiting for a pipe's writer */
 int64_t rae_ext_Files_openRead(rae_String path) {

@@ -15,7 +15,7 @@
  * encoder's state in a failed buffer (errorOptions EncoderExecutionStatus), and names each encoder by
  * the first pipeline it sets, so the error's lines name the guilty pass. */
 #include <stdint.h>
-#if defined(__APPLE__) && defined(RAE_HAS_WEBGPU)
+#if defined(__APPLE__) && defined(RAE_HAS_WEBGPU) && !defined(RAE_HOSTED_GUEST)
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdatomic.h>

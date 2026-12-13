@@ -93,6 +93,8 @@ typedef struct {
   bool no_implicit;
   /* --aot <cpu>: also compile the WASM module ahead of time with wamrc */
   const char* aot_cpu;
+  /* --native with --target hosted: the guest as a native shared library, not a WASM module */
+  bool hosted_native;
 } BuildOptions;
 
 typedef struct {
@@ -677,6 +679,7 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
   opts->profile = default_build_profile();
   opts->no_implicit = false;
   opts->aot_cpu = NULL;
+  opts->hosted_native = false;
 
   const char* entry_from_flag = NULL;
   const char* entry_positional = NULL;
@@ -791,6 +794,11 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
       i += 2;
       continue;
     }
+    if (strcmp(arg, "--native") == 0) {
+      opts->hosted_native = true;
+      i += 1;
+      continue;
+    }
     if (strcmp(arg, "--aot") == 0) {
       if (i + 1 >= argc || (strcmp(argv[i + 1], "arm64") != 0 && strcmp(argv[i + 1], "x86_64") != 0)) {
         fprintf(stderr, "error: --aot expects a CPU: arm64 or x86_64\n");
@@ -877,13 +885,25 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
     fprintf(stderr, "error: --aot compiles a WASM module: use it with --target wasm or --target hosted\n");
     return false;
   }
+  if (opts->hosted_native && opts->target != BUILD_TARGET_HOSTED) {
+    fprintf(stderr, "error: --native builds a hosted guest as a native library: use it with --target hosted\n");
+    return false;
+  }
+  if (opts->hosted_native && opts->aot_cpu) {
+    fprintf(stderr, "error: --native builds a native library and --aot a WASM module's AOT file: give one of them\n");
+    return false;
+  }
   if (!opts->out_path) {
     switch (opts->target) {
       case BUILD_TARGET_WASM:
         opts->out_path = "build/web/index.html";
         break;
       case BUILD_TARGET_HOSTED:
-        opts->out_path = "build/hosted/guest.wasm";
+#if defined(__APPLE__)
+        opts->out_path = opts->hosted_native ? "build/hosted/guest.dylib" : "build/hosted/guest.wasm";
+#else
+        opts->out_path = opts->hosted_native ? "build/hosted/guest.so" : "build/hosted/guest.wasm";
+#endif
         break;
       case BUILD_TARGET_COMPILED:
       default:
@@ -2692,7 +2712,9 @@ static void print_usage(const char* prog) {
           "                           (hosted: a mainLoop program as a WASM module a host runs\n"
           "                           frame by frame, docs/hosted-target.md)\n"
           "                           --aot <arm64|x86_64> (a wasm module also compiled\n"
-          "                           ahead of time by wamrc: <name>.<cpu>.aot next to it)\n");
+          "                           ahead of time by wamrc: <name>.<cpu>.aot next to it)\n"
+          "                           --native (with --target hosted: the guest as a native\n"
+          "                           shared library, .dylib or .so, not a WASM module)\n");
   fprintf(stderr,
           "                  --target compiled: with --emit-c the C at --out, else the\n"
           "                  program at --out (default build/app), compiled as `run` does\n"
@@ -3670,7 +3692,9 @@ static void hosted_requests_of(const char* entry_path, const char* project_root,
 
 /* The guest's custom section `rae.hosted` (JSON): the hosts it may send network requests to
  * (its pack's `hosted` target `hosts`), which its host reads (lib/hosted/Host), appended to its C */
-static bool hosted_append_section(const char* c_path, const char* hosts) {
+static bool hosted_append_native_section(const char* c_path, const char* hosts);
+static bool hosted_append_section(const char* c_path, const char* hosts, bool native) {
+  if (native) return hosted_append_native_section(c_path, hosts);
   FILE* c = fopen(c_path, "a");
   if (!c) return false;
   /* `.ascii "<json>"` inside a C string: each JSON quote is \\\" in the C literal */
@@ -3693,6 +3717,33 @@ static bool hosted_append_section(const char* c_path, const char* hosts) {
     }
   }
   fprintf(c, "]}\\\"\\n.text\\n\");\n");
+  fclose(c);
+  return true;
+}
+
+/* The same JSON in a native library: a string its export guestSection names (runtime_hosted.c) */
+static bool hosted_append_native_section(const char* c_path, const char* hosts) {
+  FILE* c = fopen(c_path, "a");
+  if (!c) return false;
+  fprintf(c, "\n/* the hosted guest's section (docs/hosted-target.md \"The native library\") */\n");
+  fprintf(c, "const char rae_hosted_section_text[] = \"{\\\"version\\\":1,\\\"hosts\\\":[");
+  int first = 1;
+  const char* p = hosts;
+  while (*p) {
+    while (*p == ',' || *p == ' ' || *p == '\t') p++;
+    const char* start = p;
+    while (*p && *p != ',' && *p != ' ' && *p != '\t') p++;
+    if (p > start) {
+      fprintf(c, "%s\\\"", first ? "" : ",");
+      for (const char* q = start; q < p; q++) {
+        if (*q == '"' || *q == '\\') continue;
+        fputc(*q, c);
+      }
+      fprintf(c, "\\\"");
+      first = 0;
+    }
+  }
+  fprintf(c, "]}\";\n");
   fclose(c);
   return true;
 }
@@ -3774,6 +3825,39 @@ static void hosted_raw_webgpu(const char* project_root, char* message, size_t ca
  * runtime with wasi-sdk's clang, as a WASI reactor (no main, `_initialize`
  * and the named exports). No --allow-undefined: a symbol the code uses and
  * nothing defines fails the link instead of becoming a host import. */
+/* A hosted guest as a native library (--target hosted --native, docs/hosted-target.md "The native
+ * library"): the program's C and its own Rae runtime in one shared library, compiled with the
+ * system's C compiler as a native program is, every symbol hidden but the guest functions
+ * (runtime_hosted.c's RAE_HOSTED_VISIBLE), so two Rae runtimes in one process never meet.
+ * `extra` holds the guest's defines (the same as a module's). */
+static bool hosted_link_native_library(const char* c_path, const char* out_path, int profile, const char* extra) {
+  if (!out_path || !*out_path) {
+    fprintf(stderr, "error: a native library needs --out <file>\n");
+    return false;
+  }
+  if (!ensure_parent_directory(out_path)) return false;
+  const char* opt_flags = profile == BUILD_PROFILE_DEV ? "-O0 -g -ffp-contract=off" : "-O2 -DNDEBUG -ffp-contract=off";
+  char system_flags[PATH_MAX + 128];
+#if defined(__APPLE__)
+  /* (the frameworks a native program's runtime links: the image decoders, the platform calls) */
+  const char* base = strrchr(out_path, '/');
+  snprintf(system_flags, sizeof system_flags, "-dynamiclib -Wl,-install_name,@rpath/%s "
+           "-framework Foundation -framework ImageIO -framework CoreGraphics", base ? base + 1 : out_path);
+#else
+  snprintf(system_flags, sizeof system_flags, "-shared -lm -lpthread -ldl");
+#endif
+  char cmd[PATH_MAX * 6];
+  snprintf(cmd, sizeof cmd,
+           "cc -std=c11 -fPIC -fvisibility=hidden %s -w -DRAE_HOSTED_NATIVE %s -I\"%s\" -I/opt/homebrew/include "
+           "\"%s\" \"%s/rae_runtime.c\" %s -o \"%s\"",
+           opt_flags, extra, RAE_RUNTIME_SOURCE_DIR, c_path, RAE_RUNTIME_SOURCE_DIR, system_flags, out_path);
+  if (system(cmd) != 0) {
+    fprintf(stderr, "error: building the native library failed\n");
+    return false;
+  }
+  return true;
+}
+
 static bool wasi_link_module_with(const char* c_path, const char* out_path, int profile, const char* extra);
 static bool wasi_link_module(const char* c_path, const char* out_path, int profile) {
   return wasi_link_module_with(c_path, out_path, profile, "");
@@ -5732,7 +5816,7 @@ static int run_command(const char* cmd, int argc, char** argv) {
         char refused[PATH_MAX + 512];
         hosted_refusals(temp_c, refused, sizeof(refused));
         if (!refused[0]) hosted_raw_webgpu(final_root, refused, sizeof(refused));
-        if (!refused[0] && !hosted_append_section(temp_c, hosted_hosts)) {
+        if (!refused[0] && !hosted_append_section(temp_c, hosted_hosts, build_opts.hosted_native)) {
           snprintf(refused, sizeof(refused), "cannot write the guest's section into %s", temp_c);
         }
         if (refused[0]) {
@@ -5754,6 +5838,11 @@ static int run_command(const char* cmd, int argc, char** argv) {
           }
           snprintf(hosted_flags, sizeof hosted_flags,
                    "-DRAE_HOSTED_GUEST -Dmain=rae_hosted_program_main -DRAE_HAS_WEBGPU -I\"%s/include\"", wg);
+        }
+        if (build_opts.hosted_native) {
+          bool linked = hosted_link_native_library(temp_c, build_opts.out_path, build_opts.profile, hosted_flags);
+          unlink(temp_c);
+          return linked ? 0 : 1;
         }
         bool built = wasi_link_module_with(temp_c, build_opts.out_path, build_opts.profile, hosted_flags);
         unlink(temp_c);

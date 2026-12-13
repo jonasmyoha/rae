@@ -6,7 +6,7 @@
 /* Read a whole file into a malloc'd buffer. Returns NULL on failure. */
 static unsigned char* rae_g2d_read_whole_file(const char* path, size_t* out_len) {
     if (!path || !out_len) return NULL;
-    FILE* f = fopen(path, "rb");
+    FILE* f = fopen(RAE_GUEST_PATH(path), "rb");
     if (!f) return NULL;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
     long sz = ftell(f);

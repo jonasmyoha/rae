@@ -1,0 +1,177 @@
+cheader "runtime_native_library.h"
+
+# NativeLibrary — a native shared library (.dylib, .so) opened in this program's process
+# (docs/hosted-target.md "The native library"): a function of it found by name and called, taking
+# none or one 8-byte Int and giving one, and memory at a native address read and written. The
+# library is native code in this process: it can do anything this program can, so open only one
+# you trust (hosted/Host opens a hosted guest's native library behind the same API as a module).
+# A WASM build and Windows have no loader: open answers why.
+#
+#   let library: NativeLibrary = nativeLibraryOpen(path: "build/hosted/guest.dylib")
+#   if library.handle is not 0 {
+#     let create: Int = nativeLibrarySymbol(library: library, name: "guestCreate")
+#     let answer: Int = nativeCall(function: create)
+#   }
+#   nativeLibraryClose(library: library)
+func rae_native_library_open(pathZ: Buffer(UInt8)) unsafe extern("rae_native_library_open") ret Int
+
+func rae_native_library_symbol(
+  library: Int
+  nameZ: Buffer(UInt8)
+) unsafe extern("rae_native_library_symbol") ret Int
+
+func rae_native_library_close(library: Int) unsafe extern("rae_native_library_close")
+
+func rae_native_library_error(
+  into: Buffer(UInt8)
+  cap: Int
+) unsafe extern("rae_native_library_error") ret Int
+
+func rae_native_call0(function: Int) unsafe extern("rae_native_call0") ret Int
+
+func rae_native_call1(function: Int, argument: Int) unsafe extern("rae_native_call1") ret Int
+
+func rae_native_pointer(address: Int) unsafe extern("rae_native_pointer") ret Ptr
+
+func rae_native_address(pointer: Ptr) unsafe extern("rae_native_address") ret Int
+
+func rae_native_text_length(address: Int) unsafe extern("rae_native_text_length") ret Int
+
+func rae_native_copy_in(
+  address: Int
+  bytes: Buffer(UInt8)
+  count: Int
+) unsafe extern("rae_native_copy_in")
+
+func rae_native_copy_out(
+  address: Int
+  into: Buffer(UInt8)
+  count: Int
+) unsafe extern("rae_native_copy_out")
+
+type NativeLibrary {
+  # 0 when it is not open
+  handle: Int = 0
+  # why it could not be opened, "" when it is
+  error: String = ""
+}
+
+func nativeTextZ(text: view String) ret List(UInt8) {
+  var bytes: List(UInt8) = List.create(UInt8, cap: text.length() + 1)
+  loop var i: Int = 0, i < text.length(), ++i {
+    bytes.add(value: text.byteAt(index: i) as UInt8)
+  }
+  bytes.add(value: 0)
+  ret bytes
+}
+
+func nativeZeroBytes(count: view Int) ret List(UInt8) {
+  var bytes: List(UInt8) = List.create(UInt8, cap: count)
+  loop var i: Int = 0, i < count, ++i {
+    bytes.add(value: 0)
+  }
+  ret bytes
+}
+
+# Why the last open or lookup on this thread failed
+func nativeLibraryLastError() ret String {
+  var length: Int = 0
+  var bytes: List(UInt8) = nativeZeroBytes(count: 1024)
+  unsafe {
+    length = rae_native_library_error(into: bytes.data, cap: 1024)
+  }
+  if length > 1024 {
+    length = 1024
+  }
+  ret String.fromBytes(bytes: bytes, count: length)
+}
+
+# The library at `path`, its symbols kept to itself; `error` says why when it could not be opened
+func nativeLibraryOpen(path: view String) ret NativeLibrary {
+  var pathZ: List(UInt8) = nativeTextZ(text: path)
+  var handle: Int = 0
+  unsafe {
+    handle = rae_native_library_open(pathZ: pathZ.data)
+  }
+  if handle is 0 {
+    ret NativeLibrary { error: "{path} could not be opened: {nativeLibraryLastError()}" }
+  }
+  ret NativeLibrary { handle: handle }
+}
+
+# The address of the library's function `name`, 0 when it has none
+func nativeLibrarySymbol(library: view NativeLibrary, name: view String) ret Int {
+  if library.handle is 0 {
+    ret 0
+  }
+  var nameZ: List(UInt8) = nativeTextZ(text: name)
+  unsafe {
+    ret rae_native_library_symbol(library: library.handle, nameZ: nameZ.data)
+  }
+}
+
+func nativeLibraryClose(library: mod NativeLibrary) {
+  if library.handle is not 0 {
+    unsafe {
+      rae_native_library_close(library: library.handle)
+    }
+    library.handle = 0
+  }
+}
+
+# The function at `function` (a symbol's address) called with no argument: its 8-byte Int, 0 for
+# no function. It must take nothing and give an int64_t.
+func nativeCall(function: view Int) ret Int {
+  unsafe {
+    ret rae_native_call0(function: function)
+  }
+}
+
+# The same with one 8-byte Int argument (an int64_t, an address)
+func nativeCallWith(function: view Int, argument: view Int) ret Int {
+  unsafe {
+    ret rae_native_call1(function: function, argument: argument)
+  }
+}
+
+# The native address as a Ptr (to read in place), and a buffer's native address
+func nativePointer(address: view Int) ret Ptr {
+  unsafe {
+    ret rae_native_pointer(address: address)
+  }
+}
+
+func nativeAddressOf(bytes: view List(UInt8)) ret Int {
+  unsafe {
+    ret rae_native_address(pointer: bytes.data as Ptr)
+  }
+}
+
+# `count` bytes at a native address, copied
+func nativeMemoryRead(address: view Int, count: view Int) ret List(UInt8) {
+  var bytes: List(UInt8) = nativeZeroBytes(count: count)
+  if address is not 0 and count > 0 {
+    unsafe {
+      rae_native_copy_out(address: address, into: bytes.data, count: count)
+    }
+  }
+  ret bytes
+}
+
+# `bytes` written at a native address
+func nativeMemoryWrite(address: view Int, bytes: view List(UInt8)) {
+  if address is not 0 and bytes.length > 0 {
+    unsafe {
+      rae_native_copy_in(address: address, bytes: bytes.data, count: bytes.length)
+    }
+  }
+}
+
+# The NUL-terminated UTF-8 text at a native address ("" for none)
+func nativeTextAt(address: view Int) ret String {
+  var length: Int = 0
+  unsafe {
+    length = rae_native_text_length(address: address)
+  }
+  ret String.fromBytes(bytes: nativeMemoryRead(address: address, count: length), count: length)
+}

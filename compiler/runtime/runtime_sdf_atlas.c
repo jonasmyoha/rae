@@ -78,7 +78,7 @@ int64_t rae_ext_SdfText_loadAtlas(rae_String path, int64_t w, int64_t h) {
     int64_t loaded = rae_sdf_atlas_find_locked((const char*)path.data, w, h);
     pthread_mutex_unlock(&g_sdf_atlas_lock);
     if (loaded) return loaded;
-    FILE* f = fopen((const char*)path.data, "rb");
+    FILE* f = fopen(RAE_GUEST_PATH(path.data), "rb");
     if (!f) { fprintf(stderr, "[sdf] cannot open %s\n", (const char*)path.data); return 0; }
     size_t bytes = (size_t)w * (size_t)h * 4;
     unsigned char magic[4] = {0};

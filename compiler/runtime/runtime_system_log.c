@@ -202,6 +202,12 @@ void rae_spawn(void* (*func)(void*), void* data) {
  * docs/runtime-c-audit.md row 12). Platform reason: writing to stdout. */
 void rae_ext_rae_log_write(rae_String text, rae_Bool newline) {
   RAE_REALTIME_GUARD("rae_ext_rae_log_write", "log");
+#ifdef RAE_HOSTED_NATIVE
+  /* a hosted guest's native library: its log is its host's to take, as a module's output is */
+  if (text.data && text.len > 0) rae_hosted_log_append(text.data, text.len);
+  if (newline) rae_hosted_log_append((const uint8_t*)"\n", 1);
+  return;
+#endif
   if (text.data && text.len > 0) fwrite(text.data, 1, (size_t)text.len, stdout);
   if (newline) fputc('\n', stdout);
   rae_flush_stdout();

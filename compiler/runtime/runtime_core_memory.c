@@ -294,6 +294,10 @@ void rae_thread_install_altstack(void) {
 
 __attribute__((constructor))
 static void rae_install_crash_handler(void) {
+#ifdef RAE_HOSTED_NATIVE
+  /* a hosted guest's native library runs in its host's process: the signals are the host's */
+  return;
+#endif
   /* Skip if user explicitly disables (e.g. when running under a debugger
    * that wants the raw signal). */
   if (getenv("RAE_NO_CRASH_HANDLER")) return;

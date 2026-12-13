@@ -298,6 +298,16 @@ typedef int8_t rae_Bool;
 
 /* A mainLoop's frame, for a window system that blocks the loop (rae_runtime.c) */
 void rae_set_live_frame(rae_Bool (*frame)(void*), void* state);
+/* A path the program gives the system: in a hosted guest's native library a relative one is inside
+ * the folder its host gave it (runtime_hosted.c; a module's are, through WASI's preopened folder),
+ * elsewhere it is as given */
+#ifdef RAE_HOSTED_NATIVE
+const char* rae_hosted_path(const char* path, char* into, size_t cap);
+void rae_hosted_log_append(const uint8_t* bytes, int64_t length);
+#define RAE_GUEST_PATH(path) rae_hosted_path((const char*)(path), (char[4096]){""}, 4096)
+#else
+#define RAE_GUEST_PATH(path) ((const char*)(path))
+#endif
 #ifdef RAE_HOSTED_GUEST
 /* A hosted guest's frame (runtime_hosted.c, docs/hosted-target.md): mainLoop hands it over */
 void rae_hosted_set_frame(rae_Bool (*tick)(void*), void* state);
