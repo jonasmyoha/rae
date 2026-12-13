@@ -52,6 +52,60 @@ func ensureImagePipeline(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
 }
 
 # Registers an uploaded RGBA8 texture (w x h) as the next 1-based handle.
+when Target.hostedGuest {
+  func rae_hosted_note_image(
+    handle: Int
+    width: Int
+    height: Int
+    pixels: Buffer(UInt8)
+  ) unsafe extern("rae_hosted_note_image")
+
+  func rae_hosted_forget_image(handle: Int) unsafe extern("rae_hosted_forget_image")
+}
+
+# A hosted guest's image (docs/hosted-target.md): no texture (a guest has no GPU), its pixels kept
+# (straight-alpha RGBA, rows from the top) and named to the host, which uploads them as its own
+# and maps the handle the guest's render list draws
+func hostedKeepImage(
+  canvas: mod Gpu2dCanvas
+  bytes: view List(UInt8)
+  width: view Int
+  height: view Int
+) ret Int {
+  if width <= 0 or height <= 0 or bytes.length is not width * height * 4 {
+    ret 0
+  }
+  let image: Gpu2dImage = {
+    texture: noTextureId()
+    textureView: noTextureViewId()
+    width: width
+    height: height
+    source: imageFromKept
+    kept: bytes
+  }
+  var handle: Int = 0
+  if canvas.imagesFree.length > 0 {
+    handle = canvas.imagesFree.pop()
+    canvas.images.set(index: handle - 1, value: image)
+  } else {
+    canvas.images.add(value: image)
+    handle = canvas.images.length
+  }
+  when Target.hostedGuest {
+    if let kept: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
+      unsafe {
+        rae_hosted_note_image(
+          handle: handle
+          width: width
+          height: height
+          pixels: kept.kept.data
+        )
+      }
+    }
+  }
+  ret handle
+}
+
 func registerImageTexture(
   canvas: mod Gpu2dCanvas
   resources: mod GpuResources
@@ -138,6 +192,9 @@ func canvasLoadImage(
   path: copy String
   compressed: copy Bool = true
 ) ret Int {
+  when Target.hostedGuest {
+    ret hostedLoadImage(canvas: canvas, path: path)
+  }
   ensureBoxResources(canvas: canvas)
   # the GPU-compressed form beside the PNG, where the device takes it (Compressed.rae)
   if compressed {
@@ -216,6 +273,33 @@ func canvasLoadImage(
   ret handle
 }
 
+# A hosted guest's image from its file, decoded and kept
+func hostedLoadImage(canvas: mod Gpu2dCanvas, path: view String) ret Int {
+  var bytes: List(UInt8) = {}
+  var width: Int = 0
+  var height: Int = 0
+  unsafe {
+    let rgba: Ptr = g2dDecodeImage(path: path)
+    if rgba is webgpuNull() {
+      ret 0
+    }
+    width = g2dDecodedWidth()
+    height = g2dDecodedHeight()
+    let pixels: Buffer(UInt8) = rgba as Buffer(UInt8)
+    bytes = List.create(UInt8, cap: width * height * 4)
+    loop var i: Int = 0, i < width * height * 4, ++i {
+      bytes.add(value: rae_ext_rae_buf_get(UInt8, buf: pixels, index: i))
+    }
+    g2dDecodeFree(rgba: rgba)
+  }
+  ret hostedKeepImage(
+    canvas: canvas
+    bytes: bytes
+    width: width
+    height: height
+  )
+}
+
 # Register an image from RGBA pixels generated in Rae (#539 procedural
 # textures): each Int is one packed pixel r | g<<8 | b<<16 | a<<24 (byte order
 # R,G,B,A, matching RGBA8Unorm). Returns a 1-based handle, 0 on failure.
@@ -227,6 +311,24 @@ func canvasRegisterImageRgba(
 ) ret Int {
   if width <= 0 or height <= 0 {
     ret 0
+  }
+  when Target.hostedGuest {
+    var kept: List(UInt8) = List.create(UInt8, cap: width * height * 4)
+    unsafe {
+      loop var i: Int = 0, i < width * height, ++i {
+        let packed: Int = rae_ext_rae_buf_get(buf: pixels, index: i)
+        kept.add(value: (packed % 256) as UInt8)
+        kept.add(value: ((packed / 256) % 256) as UInt8)
+        kept.add(value: ((packed / 65536) % 256) as UInt8)
+        kept.add(value: ((packed / 16777216) % 256) as UInt8)
+      }
+    }
+    ret hostedKeepImage(
+      canvas: canvas
+      bytes: kept
+      width: width
+      height: height
+    )
   }
   ensureBoxResources(canvas: canvas)
   var handle: Int = 0
@@ -282,6 +384,14 @@ func canvasRegisterImageBytes(
 ) ret Int {
   if width <= 0 or height <= 0 or bytes.length is not width * height * 4 {
     ret 0
+  }
+  when Target.hostedGuest {
+    ret hostedKeepImage(
+      canvas: canvas
+      bytes: bytes
+      width: width
+      height: height
+    )
   }
   ensureBoxResources(canvas: canvas)
   var handle: Int = 0
@@ -345,6 +455,11 @@ func imageKeepBytes(canvas: mod Gpu2dCanvas, handle: view Int, bytes: view List(
 func canvasReleaseImage(canvas: mod Gpu2dCanvas, handle: copy Int) {
   if canvasImageLive(canvas: canvas, handle: handle) is false {
     ret
+  }
+  when Target.hostedGuest {
+    unsafe {
+      rae_hosted_forget_image(handle: handle)
+    }
   }
   loop let waiting: copy Int in canvas.imagesReleasing {
     if waiting is handle {

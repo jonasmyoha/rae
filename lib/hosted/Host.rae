@@ -21,11 +21,11 @@ open wasm/WasmDirect
 open hosted/Guest
 
 # The frame block's version this host writes and its size (runtime_hosted.c RaeHostedFrameIn)
-const hostedFrameInVersion: Int = 1
+const hostedFrameInVersion: Int = 2
 
-const hostedFrameInBytes: Int = 64
+const hostedFrameInBytes: Int = 744
 
-const hostedFrameOutBytes: Int = 16
+const hostedFrameOutBytes: Int = 88
 
 type HostedGuest {
   module: WasmModule
@@ -51,6 +51,46 @@ type HostedFrame {
   surface: GuestSurface = {}
   # this frame is the wake the guest asked for
   woke: Bool = false
+  # the input that reached the guest's surface this frame (block version 2)
+  input: HostedInput = {}
+}
+
+# A finger on the guest's surface
+type HostedTouch {
+  id: Int = 0
+  x: Float = 0.0
+  y: Float = 0.0
+  # it went down this frame
+  pressed: Bool = false
+}
+
+# This frame's input, in the surface's design units, with Gpu2d's codes (a guest's Gpu2d and
+# lib/ui read it as they read a window's)
+type HostedInput {
+  pointerX: Float = 0.0
+  pointerY: Float = 0.0
+  pointerDown: Bool = false
+  pointerPressed: Bool = false
+  pointerReleased: Bool = false
+  # Gpu2d.pointerKind: 0 mouse, 1 touch, 2 pen
+  pointerKind: Int = 0
+  # bit b for mouse button b (1 left, 2 middle, 3 right)
+  buttonsDown: Int = 0
+  buttonsPressed: Int = 0
+  buttonsReleased: Int = 0
+  clicks: Int = 0
+  wheelX: Float = 0.0
+  wheelY: Float = 0.0
+  wheelKind: Int = 0
+  pinchScale: Float = 1.0
+  focused: Bool = true
+  touches: List(HostedTouch) = {}
+  # SDL scancodes
+  keysDown: List(Int) = {}
+  keysPressed: List(Int) = {}
+  keysRepeated: List(Int) = {}
+  # text typed this frame, UTF-8, at most 256 bytes
+  text: String = ""
 }
 
 # What the guest asked for in its last frame
@@ -74,8 +114,13 @@ func hostedFailed(message: view String) ret HostedGuest {
 }
 
 # The guest from its module's bytes, instantiated with the capabilities `granted` (of the minimal
-# WASI's: log, clock, random); its error says why when it could not be
-func hostedGuestLoad(bytes: view List(UInt8), granted: view List(String)) ret HostedGuest {
+# WASI's: log, clock, random, files) and, with `files`, reading the files under `folder` (its
+# assets: read only, nothing outside it); its error says why when it could not be
+func hostedGuestLoad(
+  bytes: view List(UInt8)
+  granted: view List(String)
+  folder: view String = ""
+) ret HostedGuest {
   var module: WasmModule = wasmLoad(bytes: bytes)
   if wasmFailed(error: module.error) {
     ret hostedFailed(message: "the guest's module did not load: {module.error.message}")
@@ -92,6 +137,9 @@ func hostedGuestLoad(bytes: view List(UInt8), granted: view List(String)) ret Ho
     ret hostedFailed(message: message)
   }
   var guest: HostedGuest = { module: module, instance: instance }
+  if folder.length() > 0 and not wasmGrantFolder(instance: guest.instance, folder: folder) {
+    guest.error = "{folder} is not a folder the guest can be given"
+  }
   guest.frameIn = hostedAddress(guest: guest, entry: "guestFrameIn")
   guest.frameOut = hostedAddress(guest: guest, entry: "guestFrameOut")
   if guest.frameIn <= 0 or guest.frameOut <= 0 {
@@ -213,6 +261,81 @@ func hostedWriteBlock(guest: mod HostedGuest, frame: view HostedFrame) {
     woke = 1
   }
   putInt(bytes: guest.block, value: woke, count: 4)
+  # version 2: the input
+  let input: view HostedInput = frame.input
+  putFloat(bytes: guest.block, value: input.pointerX)
+  putFloat(bytes: guest.block, value: input.pointerY)
+  putBool(bytes: guest.block, value: input.pointerDown)
+  putBool(bytes: guest.block, value: input.pointerPressed)
+  putBool(bytes: guest.block, value: input.pointerReleased)
+  putInt(bytes: guest.block, value: input.pointerKind, count: 4)
+  putInt(bytes: guest.block, value: input.buttonsDown, count: 4)
+  putInt(bytes: guest.block, value: input.buttonsPressed, count: 4)
+  putInt(bytes: guest.block, value: input.buttonsReleased, count: 4)
+  putInt(bytes: guest.block, value: input.clicks, count: 4)
+  putFloat(bytes: guest.block, value: input.wheelX)
+  putFloat(bytes: guest.block, value: input.wheelY)
+  putInt(bytes: guest.block, value: input.wheelKind, count: 4)
+  putFloat(bytes: guest.block, value: input.pinchScale)
+  putBool(bytes: guest.block, value: input.focused)
+  let touches: Int = Math.min(a: input.touches.length, b: hostedTouches)
+  putInt(bytes: guest.block, value: touches, count: 4)
+  loop var i: Int = 0, i < hostedTouches, ++i {
+    var touch: HostedTouch = {}
+    if i < touches {
+      if let held: view HostedTouch = input.touches.viewAt(index: i) {
+        touch = held
+      }
+    }
+    putInt(bytes: guest.block, value: touch.id, count: 4)
+    putFloat(bytes: guest.block, value: touch.x)
+    putFloat(bytes: guest.block, value: touch.y)
+    putBool(bytes: guest.block, value: touch.pressed)
+  }
+  putKeys(bytes: guest.block, keys: input.keysDown)
+  putKeys(bytes: guest.block, keys: input.keysPressed)
+  putKeys(bytes: guest.block, keys: input.keysRepeated)
+  let textLength: Int = Math.min(a: input.text.length(), b: hostedTextBytes)
+  putInt(bytes: guest.block, value: textLength, count: 4)
+  loop var i: Int = 0, i < hostedTextBytes, ++i {
+    var byte: Int = 0
+    if i < textLength {
+      byte = input.text.byteAt(index: i)
+    }
+    putInt(bytes: guest.block, value: byte, count: 1)
+  }
+  putInt(bytes: guest.block, value: 0, count: 4)
+}
+
+const hostedTouches: Int = 10
+
+const hostedKeyBytes: Int = 64
+
+const hostedTextBytes: Int = 256
+
+func putBool(bytes: mod List(UInt8), value: view Bool) {
+  var flag: Int = 0
+  if value {
+    flag = 1
+  }
+  putInt(bytes: bytes, value: flag, count: 4)
+}
+
+# A bit for each SDL scancode in `keys`, 512 bits
+func putKeys(bytes: mod List(UInt8), keys: view List(Int)) {
+  loop var byteIndex: Int = 0, byteIndex < hostedKeyBytes, ++byteIndex {
+    var byte: Int = 0
+    loop let key: view Int in keys {
+      if key / 8 is byteIndex and key >= 0 {
+        var bit: Int = 1
+        loop var shift: Int = 0, shift < key % 8, ++shift {
+          bit = bit * 2
+        }
+        byte = byte + bit
+      }
+    }
+    putInt(bytes: bytes, value: byte, count: 1)
+  }
 }
 
 # The low `count` bytes of `value`, least significant first

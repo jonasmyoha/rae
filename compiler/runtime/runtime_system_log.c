@@ -69,12 +69,25 @@ static void rae_now_setup(void) {
   g_now_offset_ms = start - rae_real_now_ms();
 }
 
+#ifdef RAE_HOSTED_GUEST
+/* A hosted guest's clocks are its host's (docs/hosted-target.md): the frame block's wall clock and
+ * monotonic seconds, which stand still within a frame (a host's test clock reaches the guest, and
+ * an animation runs on the host's frame time). Before the host wrote a block: the real clocks. */
+#include "runtime_hosted.h"
+#endif
+
 int64_t rae_ext_nowMs(void) {
+#ifdef RAE_HOSTED_GUEST
+  if (rae_hosted_in.version >= 1 && rae_hosted_in.wallMs > 0.0) return (int64_t)rae_hosted_in.wallMs;
+#endif
   pthread_once(&g_now_once, rae_now_setup);
   return rae_real_now_ms() + g_now_offset_ms;
 }
 
 int64_t rae_ext_nowNs(void) {
+#ifdef RAE_HOSTED_GUEST
+  if (rae_hosted_in.version >= 1) return (int64_t)(rae_hosted_in.seconds * 1000000000.0);
+#endif
 #ifdef __APPLE__
   /* Read per call, not cached in a static: any thread may ask for the time,
    * and a lazily filled static is a data race. mach_timebase_info only

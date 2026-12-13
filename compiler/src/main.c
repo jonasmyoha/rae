@@ -3647,9 +3647,10 @@ static void wasm_module_exports_of(const char* entry_path, const char* project_r
 }
 
 /* A hosted guest's capabilities (docs/hosted-target.md): its pack's `hosted` target's `requests`,
- * else log, clock and random (what every frame loop takes: its log, the time, a seed) */
+ * else log, clock, random and files (what a frame loop takes: its log, the time, a seed, reading
+ * its own assets in the folder its host grants) */
 static void hosted_requests_of(const char* entry_path, const char* project_root, char* requests, size_t cap) {
-  snprintf(requests, cap, "log, clock, random");
+  snprintf(requests, cap, "log, clock, random, files");
   char pack_path[PATH_MAX];
   if (!find_project_pack(entry_path, project_root, pack_path)) return;
   RaePack pack;
@@ -3685,10 +3686,55 @@ static void hosted_refusals(const char* c_path, char* message, size_t cap) {
       return;
     }
   }
-  if (c_output_includes(c_path, "webgpu/wgpu.h")) {
-    snprintf(message, cap, "Gpu2d and WebGPU are not in hosted guests yet: the hosted Gpu2d runtime (its record back end, input from the host) is the next step of docs/hosted-target.md");
-    return;
+}
+
+/* Whether one of the program's own .rae files (under `root`, not its packages or build
+ * folders) imports or opens a module of `prefix` (webgpu/ or gpu/): raw WebGPU, which a hosted
+ * guest has no device for. Gpu2d's own use of them, in lib/, is the record back end's. */
+static bool hosted_source_uses(const char* root, const char* prefix, char* file, size_t file_cap) {
+  DIR* dir = opendir(root);
+  if (!dir) return false;
+  struct dirent* entry;
+  bool found = false;
+  while (!found && (entry = readdir(dir)) != NULL) {
+    const char* name = entry->d_name;
+    if (name[0] == '.' || strcmp(name, "build") == 0 || strcmp(name, "node_modules") == 0) continue;
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", root, name);
+    struct stat st;
+    if (stat(path, &st) != 0) continue;
+    if (S_ISDIR(st.st_mode)) {
+      found = hosted_source_uses(path, prefix, file, file_cap);
+      continue;
+    }
+    size_t length = strlen(name);
+    if (length < 5 || strcmp(name + length - 4, ".rae") != 0) continue;
+    FILE* f = fopen(path, "r");
+    if (!f) continue;
+    char line[1024];
+    size_t prefix_length = strlen(prefix);
+    while (fgets(line, sizeof line, f)) {
+      const char* rest = NULL;
+      if (strncmp(line, "import ", 7) == 0) rest = line + 7;
+      else if (strncmp(line, "open ", 5) == 0) rest = line + 5;
+      if (rest && strncmp(rest, prefix, prefix_length) == 0) {
+        snprintf(file, file_cap, "%s", path);
+        found = true;
+        break;
+      }
+    }
+    fclose(f);
   }
+  closedir(dir);
+  return found;
+}
+
+/* A hosted guest's raw WebGPU, refused by name: "" or the message */
+static void hosted_raw_webgpu(const char* project_root, char* message, size_t cap) {
+  message[0] = '\0';
+  char file[PATH_MAX];
+  if (hosted_source_uses(project_root, "webgpu/", file, sizeof file) || hosted_source_uses(project_root, "gpu/", file, sizeof file))
+    snprintf(message, cap, "a hosted guest draws with Gpu2d, which records for its host; raw WebGPU (%s imports webgpu/ or gpu/) has no device in a guest (docs/hosted-target.md)", file);
 }
 
 /* Build a WASM module (docs/wasm-modules.md): the generated C and the Rae
@@ -5636,6 +5682,8 @@ static int run_command(const char* cmd, int argc, char** argv) {
          * up to its mainLoop, whose body is guestFrame */
         char temp_c[PATH_MAX];
         snprintf(temp_c, sizeof(temp_c), "/tmp/rae_hosted_%d.c", getpid());
+        /* --emit-c: the guest's C at --out, not compiled */
+        if (build_opts.emit_c) snprintf(temp_c, sizeof(temp_c), "%s", build_opts.out_path);
         char hosted_requests[1024];
         hosted_requests_of(build_opts.entry_path, final_root, hosted_requests, sizeof(hosted_requests));
         g_wasm_module_requests = hosted_requests;
@@ -5644,17 +5692,32 @@ static int run_command(const char* cmd, int argc, char** argv) {
         bool emitted = build_c_backend_output(build_opts.entry_path, final_root, temp_c, build_opts.no_implicit,
                                               &h_sdl3, &h_webgpu, NULL, PROGRESS_EMIT);
         progress_end(emitted);
-        if (g_target_check_only || g_print_target || g_report_waits) return emitted ? 0 : 1;
+        if (g_target_check_only || g_print_target || g_report_waits || build_opts.emit_c) return emitted ? 0 : 1;
         if (!emitted) return 1;
-        char refused[512];
+        char refused[PATH_MAX + 512];
         hosted_refusals(temp_c, refused, sizeof(refused));
+        if (!refused[0]) hosted_raw_webgpu(final_root, refused, sizeof(refused));
         if (refused[0]) {
           fprintf(stderr, "error: %s\n", refused);
           unlink(temp_c);
           return 1;
         }
-        bool built = wasi_link_module_with(temp_c, build_opts.out_path, build_opts.profile,
-                                           "-DRAE_HOSTED_GUEST -Dmain=rae_hosted_program_main");
+        /* a guest that draws: Gpu2d's canvas with WebGPU's types and no device
+         * (runtime_hosted_webgpu.c), its window and input from the host (runtime_hosted_gpu2d.c) */
+        char hosted_flags[PATH_MAX + 256];
+        snprintf(hosted_flags, sizeof hosted_flags, "-DRAE_HOSTED_GUEST -Dmain=rae_hosted_program_main");
+        if (c_output_includes(temp_c, "webgpu/wgpu.h")) {
+          const char* wg = getenv("WGPU_NATIVE");
+          char wg_default[PATH_MAX];
+          if (!wg || !*wg) {
+            const char* home = getenv("HOME"); if (!home) home = ".";
+            snprintf(wg_default, sizeof wg_default, "%s/.local/wgpu-native", home);
+            wg = wg_default;
+          }
+          snprintf(hosted_flags, sizeof hosted_flags,
+                   "-DRAE_HOSTED_GUEST -Dmain=rae_hosted_program_main -DRAE_HAS_WEBGPU -I\"%s/include\"", wg);
+        }
+        bool built = wasi_link_module_with(temp_c, build_opts.out_path, build_opts.profile, hosted_flags);
         unlink(temp_c);
         if (built && !wasm_module_check_imports(build_opts.out_path)) {
           unlink(build_opts.out_path);

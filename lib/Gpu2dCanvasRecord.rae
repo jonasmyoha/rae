@@ -85,6 +85,16 @@ func canvasRecordEnd(canvas: mod Gpu2dCanvas) ret RenderList {
   if not canvas.recordOn {
     ret RenderList {}
   }
+  canvasRecordFinish(canvas: canvas)
+  ret canvas.record
+}
+
+# canvasRecordEnd without the copy: the list stays the canvas's `record`, read in place (a hosted
+# guest's frame, lib/Gpu2d/Frame.rae), until the next canvasRecordBegin
+func canvasRecordFinish(canvas: mod Gpu2dCanvas) {
+  if not canvas.recordOn {
+    ret
+  }
   canvasFlush(canvas: canvas)
   let base: Int = canvas.recordClipBase
   loop var clip: Int = base, clip < canvas.clipFull.length, ++clip {
@@ -111,7 +121,6 @@ func canvasRecordEnd(canvas: mod Gpu2dCanvas) ret RenderList {
       "[gpu2d] the render list left out {canvas.record.dropped} flow-frame image(s): the record back end does not carry them"
     )
   }
-  ret canvas.record
 }
 
 # The list's index of the canvas's clip `clip`: 0 the whole surface, the guest's own after it

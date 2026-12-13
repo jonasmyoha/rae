@@ -71,6 +71,14 @@ func wasiMinimalCapabilities() ret List(WasmCapability) {
     value: wasiCapability(name: "clock", imports: { "clock_time_get", "clock_res_get" })
   )
   capabilities.add(value: wasiCapability(name: "random", imports: { "random_get" }))
+  # reading the files of one folder the host grants (wasm/WasmDirect wasmGrantFolder; direct
+  # calls only so far): opening, a file's size and time, a path's
+  capabilities.add(
+    value: wasiCapability(
+      name: "files"
+      imports: { "path_open", "path_filestat_get", "fd_filestat_get", "fd_fdstat_set_flags" }
+    )
+  )
   ret capabilities
 }
 

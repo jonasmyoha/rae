@@ -4,6 +4,26 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.265, 2026-12-13: Gpu2d and lib/ui in hosted guests
+
+- A Gpu2d and lib/ui program builds with `--target hosted` unchanged (docs/hosted-target.md "Gpu2d
+  in a guest"): its window, surface, time and input are the host's (frame block version 2: pointer,
+  buttons, touches, keys, typed text, wheel, pinch), WebGPU has no device (every function defined to
+  do nothing, generated from the pinned headers), `Gpu2d.beginFrame` records and `endFrame`
+  publishes the render list in the answer (version 2) with the font atlases and images the guest
+  holds, their pixels' addresses named. `nowMs`, `nowNs` and `Gpu2d.nowSeconds` are the host's
+  frame clocks in a guest. A drawn frame wants the next one, a `waitEvents` asks for a wake. A
+  program whose own files import `webgpu/` or `gpu/` is refused by name.
+- lib/hosted/Host's frames carry the input (`HostedInput`); lib/hosted/HostDraw reads a guest's list,
+  atlases and images.
+- lib/wasm: the `files` capability for direct calls, read only, inside one granted folder
+  (`wasmGrantFolder`; docs/wasm-embedding.md "Files"). A hosted guest's default requests include it.
+- Examples 104 and 105 run their frames as `mainLoop`s (natively the same).
+- The runtime: the MSDF atlas registry (runtime_sdf_atlas.c) and the image decode entry points
+  (runtime_image_decode.c) no longer need SDL3.
+- hosted-check builds 104 (and its AOT) and 105 hosted and runs them in a host: their lists
+  checked, a button's tap seen.
+
 ## 0.4.264, 2026-12-13: hosted guests, the first step
 
 - `rae build --target hosted` builds a `mainLoop` program as a WASM module a host runs frame by

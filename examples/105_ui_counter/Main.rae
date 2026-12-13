@@ -262,126 +262,165 @@ func main() ret Int {
     res: gpuUi
   )
 
-  var input: UiInput = createUiInput()
+  # Everything a frame needs, owned by the loop (docs/web-frame-loop.md §5): natively the loop
+  # runs it until the window closes; built hosted (docs/hosted-target.md) the host runs a frame
+  # at a time
+  var app: CounterApp = {
+    canvas: canvas
+    gpuUi: gpuUi
+    world: world
+    uiSystems: uiSystems
+    schedule: schedule
+    state: state
+    input: createUiInput()
+    frame: frame
+    pressFrame: pressFrame
+    renderedOnce: false
+    wokeUp: false
+    animating: false
+    lastFrameSeconds: Gpu2d.nowSeconds()
+  }
+  mainLoop app {
+    if counterFrame(app: app) is false {
+      break
+    }
+  }
+  ret 0
+}
+
+type CounterApp {
+  canvas: Gpu2dCanvas
+  gpuUi: Gpu2dUi
+  world: UiWorld
+  uiSystems: UiSystems
+  schedule: Schedule
+  state: CounterState
+  input: UiInput
+  frame: Int
+  # RAE_UI_COUNTER_PRESS's frame, -1 for none
+  pressFrame: Int
   # Has a frame actually reached the screen yet? A window is not presentable the
   # instant it is created, so the first pass through the loop draws whether or
   # not anything changed.
-  var renderedOnce: Bool = false
+  renderedOnce: Bool
   # Set when the idle wait returns, and consumed by the next iteration.
-  var wokeUp: Bool = false
+  wokeUp: Bool
   # Something in the scene is moving: the number's roll, or a button under the finger. Those frames
   # must come by themselves, or the motion stops wherever the last event left it.
-  var animating: Bool = false
-  var lastFrameSeconds: Float64 = Gpu2d.nowSeconds()
+  animating: Bool
+  lastFrameSeconds: Float64
+}
 
-  loop not Gpu2d.pollClose() {
-    # One call handles the whole resize: it consumes the event, converts pixels
-    # to POINTS (a UI laid out in pixels renders half-size on a retina display),
-    # re-points the design resolution and re-runs the systems.
-    var changed: Bool = resizeUiToWindow(world: world, uiSystems: uiSystems, res: gpuUi)
+# One frame. False once the window closed (the canvas and the window let go of).
+func counterFrame(app: mod CounterApp) ret Bool {
+  if Gpu2d.pollClose() {
+    canvasShutdown(canvas: app.canvas)
+    Gpu2d.closeWindow()
+    ret false
+  }
+  # One call handles the whole resize: it consumes the event, converts pixels
+  # to POINTS (a UI laid out in pixels renders half-size on a retina display),
+  # re-points the design resolution and re-runs the systems.
+  var changed: Bool = resizeUiToWindow(world: app.world, uiSystems: app.uiSystems, res: app.gpuUi)
 
-    updateUiInput(input: input, world: world, uiSystems: uiSystems)
-    let hadEvents: Bool = uiActionCount(world: world) > 0
-    let now: Float64 = Gpu2d.nowSeconds()
-    let pressing: Bool = buttonHoverScaleUpdate(
-      world: world
-      uiSystems: uiSystems
-      hovered: input.hoveredEntityId
-      deltaTime: (now - lastFrameSeconds) as Float
-    )
-    lastFrameSeconds = now
-    frame = frame + 1
-    if frame is pressFrame {
-      state.value = state.value + state.step
-      rememberValue(state: state, value: state.value)
-      syncUi(world: world, state: state)
-      changed = true
-    }
-
-    if applyActions(state: state, world: world) {
-      # A value change is what the history records. The step buttons report a
-      # change too, so the check is on the value itself, not on "something
-      # changed".
-      if state.history.length is 0 {
-        rememberValue(state: state, value: state.value)
-      } else {
-        if let head: Int = state.history.copyAt(index: 0) {
-          if head is not state.value {
-            rememberValue(state: state, value: state.value)
-          }
-        }
-      }
-      syncUi(world: world, state: state)
-      changed = true
-    }
-
-    if hadEvents or changed or animating or pressing {
-      # Layout, then transforms, then the visual bounds the renderer draws from.
-      # The order is not a detail: bounds computed before layout are last
-      # frame's bounds. The Schedule owns that order and skips layout/transform
-      # when their declared inputs did not change.
-      runScheduledUiSystems(
-        schedule: schedule
-        world: world
-        uiSystems: uiSystems
-        res: gpuUi
-      )
-    }
-
-    # DECIDED FRESH EVERY ITERATION, which is the whole point. An earlier
-    # version latched a `needsRender` flag false after drawing and then, in the
-    # idle branch, asked whether the `uiActions` queue was non-empty -- but it is
-    # filled by updateUiInput at the TOP of the loop, so after the wait it still
-    # held the previous pass's already-consumed events. A click was read on the
-    # next iteration, ran the systems, and never drew: the app presented exactly
-    # one frame and then went quiet for good. In the browser that looks fine,
-    # because a canvas keeps its last frame; on a real window the first present
-    # lands before the window is composited and it stays black.
-    # `wokeUp` carries a wake across to the next iteration, so anything the OS
-    # woke us for -- an expose after another window passed over this one, a
-    # move, a focus change -- results in a repaint.
-    animating = animationInFlight(world: world, uiSystems: uiSystems) or pressing
-    let needsRender: Bool = hadEvents or changed or wokeUp or animating or pressing or renderedOnce is false
-    wokeUp = false
-
-    if Gpu2d.shouldRenderFrame(appNeedsRender: needsRender) {
-      Gpu2d.beginFrame(
-        canvas: canvas
-        r: 0.03
-        g: 0.05
-        b: 0.08
-      )
-      renderSystemGpu2d(
-        world: world
-        uiSystems: uiSystems
-        res: gpuUi
-        canvas: canvas
-      )
-      Gpu2d.endFrame(canvas: canvas)
-      renderedOnce = true
-    } else {
-      # IDLE AT ~0% CPU. With nothing moving there is nothing to wake for except
-      # the OS: the loop blocks rather than redrawing an identical frame sixty
-      # times a second. The timeout is the shared policy from
-      # lib/ui/eventLoop.rae, not a number invented here; a hidden window with
-      # motion in flight gets a frame-length wait. See
-      # docs/ui-render-loop-performance.md.
-      Gpu2d.waitEvents(timeoutSeconds: nextWaitTimeoutSeconds(
-        visible: Gpu2d.renderableNow()
-        animating: animating
-        mouseDown: false
-        pollWatcher: false
-        frameSeconds: 0.016667
-        heartbeatSeconds: idleHeartbeatSeconds
-      ))
-      wokeUp = true
-    }
-    # Frame end: report the authored components no lib table matched (this app
-    # has no tables of its own) and recycle the indices of destroyed entities.
-    uiFrameEnd(world: world, uiSystems: uiSystems)
+  updateUiInput(input: app.input, world: app.world, uiSystems: app.uiSystems)
+  let hadEvents: Bool = uiActionCount(world: app.world) > 0
+  let now: Float64 = Gpu2d.nowSeconds()
+  let pressing: Bool = buttonHoverScaleUpdate(
+    world: app.world
+    uiSystems: app.uiSystems
+    hovered: app.input.hoveredEntityId
+    deltaTime: (now - app.lastFrameSeconds) as Float
+  )
+  app.lastFrameSeconds = now
+  app.frame = app.frame + 1
+  if app.frame is app.pressFrame {
+    app.state.value = app.state.value + app.state.step
+    rememberValue(state: app.state, value: app.state.value)
+    syncUi(world: app.world, state: app.state)
+    changed = true
   }
 
-  canvasShutdown(canvas: canvas)
-  Gpu2d.closeWindow()
-  ret 0
+  if applyActions(state: app.state, world: app.world) {
+    # A value change is what the history records. The step buttons report a
+    # change too, so the check is on the value itself, not on "something
+    # changed".
+    if app.state.history.length is 0 {
+      rememberValue(state: app.state, value: app.state.value)
+    } else {
+      if let head: Int = app.state.history.copyAt(index: 0) {
+        if head is not app.state.value {
+          rememberValue(state: app.state, value: app.state.value)
+        }
+      }
+    }
+    syncUi(world: app.world, state: app.state)
+    changed = true
+  }
+
+  if hadEvents or changed or app.animating or pressing {
+    # Layout, then transforms, then the visual bounds the renderer draws from.
+    # The order is not a detail: bounds computed before layout are last
+    # app.frame's bounds. The Schedule owns that order and skips layout/transform
+    # when their declared inputs did not change.
+    runScheduledUiSystems(
+      schedule: app.schedule
+      world: app.world
+      uiSystems: app.uiSystems
+      res: app.gpuUi
+    )
+  }
+
+  # DECIDED FRESH EVERY ITERATION, which is the whole point. An earlier
+  # version latched a `needsRender` flag false after drawing and then, in the
+  # idle branch, asked whether the `uiActions` queue was non-empty -- but it is
+  # filled by updateUiInput at the TOP of the loop, so after the wait it still
+  # held the previous pass's already-consumed events. A click was read on the
+  # next iteration, ran the systems, and never drew: the app presented exactly
+  # one app.frame and then went quiet for good. In the browser that looks fine,
+  # because a app.canvas keeps its last app.frame; on a real window the first present
+  # lands before the window is composited and it stays black.
+  # `app.wokeUp` carries a wake across to the next iteration, so anything the OS
+  # woke us for -- an expose after another window passed over this one, a
+  # move, a focus change -- results in a repaint.
+  app.animating = animationInFlight(world: app.world, uiSystems: app.uiSystems) or pressing
+  let needsRender: Bool = hadEvents or changed or app.wokeUp or app.animating or pressing or app.renderedOnce is false
+  app.wokeUp = false
+
+  if Gpu2d.shouldRenderFrame(appNeedsRender: needsRender) {
+    Gpu2d.beginFrame(
+      canvas: app.canvas
+      r: 0.03
+      g: 0.05
+      b: 0.08
+    )
+    renderSystemGpu2d(
+      world: app.world
+      uiSystems: app.uiSystems
+      res: app.gpuUi
+      canvas: app.canvas
+    )
+    Gpu2d.endFrame(canvas: app.canvas)
+    app.renderedOnce = true
+  } else {
+    # IDLE AT ~0% CPU. With nothing moving there is nothing to wake for except
+    # the OS: the loop blocks rather than redrawing an identical app.frame sixty
+    # times a second. The timeout is the shared policy from
+    # lib/ui/eventLoop.rae, not a number invented here; a hidden window with
+    # motion in flight gets a app.frame-length wait. See
+    # docs/ui-render-loop-performance.md.
+    Gpu2d.waitEvents(timeoutSeconds: nextWaitTimeoutSeconds(
+      visible: Gpu2d.renderableNow()
+      animating: app.animating
+      mouseDown: false
+      pollWatcher: false
+      frameSeconds: 0.016667
+      heartbeatSeconds: idleHeartbeatSeconds
+    ))
+    app.wokeUp = true
+  }
+  # Frame end: report the authored components no lib table matched (this app
+  # has no tables of its own) and recycle the indices of destroyed entities.
+  uiFrameEnd(world: app.world, uiSystems: app.uiSystems)
+  ret true
 }

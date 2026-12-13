@@ -88,6 +88,9 @@ int64_t rae_wasm_call_direct(int64_t instance, uint8_t* nameZ, int64_t count);
  * fd_write, 2 zero sizes, 3 success, 4 clock_time_get, 5 clock_res_get, 6
  * random_get, 7 proc_exit, 8 EBADF, 9 ENOTSUP, 10 refused with messageZ) */
 void rae_wasm_direct_answer(int64_t instance, int64_t index, int64_t answer, uint8_t* messageZ);
+/* The folder a direct call's file reads may open (the files capability, read only; "" none):
+ * 1, or 0 when it is not a folder */
+int64_t rae_wasm_grant_folder(int64_t instance, uint8_t* folderZ);
 /* What direct calls wrote to stdout and stderr, taken (emptied) */
 int64_t rae_wasm_log_length(int64_t instance);
 void rae_wasm_log_take(int64_t instance, uint8_t* into);

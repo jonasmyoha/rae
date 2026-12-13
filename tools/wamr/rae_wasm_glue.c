@@ -7,6 +7,10 @@
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #if defined(__linux__)
 #include <sys/random.h>
 #endif
@@ -69,7 +73,18 @@ enum {
   RAE_WASM_ANSWER_EXIT = 7,
   RAE_WASM_ANSWER_BAD_FILE = 8,
   RAE_WASM_ANSWER_NOT_SUPPORTED = 9,
-  RAE_WASM_ANSWER_REFUSED = 10
+  RAE_WASM_ANSWER_REFUSED = 10,
+  /* the files capability (rae_wasm_grant_folder): one folder, read only */
+  RAE_WASM_ANSWER_PRESTAT_GET = 11,
+  RAE_WASM_ANSWER_PRESTAT_DIR_NAME = 12,
+  RAE_WASM_ANSWER_PATH_OPEN = 13,
+  RAE_WASM_ANSWER_FD_READ = 14,
+  RAE_WASM_ANSWER_FD_SEEK = 15,
+  RAE_WASM_ANSWER_FD_CLOSE = 16,
+  RAE_WASM_ANSWER_FDSTAT_GET = 17,
+  RAE_WASM_ANSWER_FDSTAT_SET_FLAGS = 18,
+  RAE_WASM_ANSWER_FILESTAT_GET = 19,
+  RAE_WASM_ANSWER_PATH_FILESTAT_GET = 20
 };
 
 static wasm_module_t rae_wasm_load_bytes(RaeWasmModule* m) {
@@ -272,6 +287,9 @@ int64_t rae_wasm_link(int64_t handle) {
 
 /* ----- instances ----- */
 
+#define RAE_WASM_FILES 32
+#define RAE_WASM_PREOPEN_FD 3
+
 enum { RAE_WASM_IDLE, RAE_WASM_CALL, RAE_WASM_RUNNING, RAE_WASM_HOST, RAE_WASM_FINISHED, RAE_WASM_TRAPPED, RAE_WASM_QUIT };
 
 typedef struct RaeWasmInstance {
@@ -317,6 +335,10 @@ typedef struct RaeWasmInstance {
    * and over) */
   wasm_function_inst_t prepared;
   wasm_valkind_t prepared_kinds[RAE_WASM_MAX_VALUES];
+  /* the files capability: the folder granted (its real path, "" for none), which the guest sees
+   * as the preopened "." at fd 3, and the files it opened (guest fd 4 + i, -1 when free) */
+  char files_root[PATH_MAX];
+  int files[RAE_WASM_FILES];
 } RaeWasmInstance;
 
 static wasm_valkind_t rae_wasm_valkind(int64_t kind) {
@@ -406,6 +428,194 @@ static void rae_wasm_errno(uint64_t* args, int32_t code) { memcpy(&args[0], &cod
  * this glue is linked into): the same answer wasm/WasiMinimal gives */
 int64_t rae_ext_nowNs(void);
 
+/* ----- the files capability: one granted folder, read only (docs/wasm-embedding.md "Files") -----
+ * WASI preview1's errno codes: 8 EBADF, 28 EINVAL, 44 ENOENT, 76 ENOTCAPABLE, 2 EACCES */
+
+/* `path` (not NUL-terminated, `length` bytes) inside the granted folder, as a host path in `out`;
+ * 0 when it is not allowed: absolute, with a `..` part, or (followed) outside the folder */
+static int rae_wasm_file_path(RaeWasmInstance* c, const uint8_t* path, uint32_t length, char* out, size_t cap) {
+  if (!c->files_root[0] || length == 0 || length >= PATH_MAX - 1 || path[0] == '/') return 0;
+  char relative[PATH_MAX];
+  memcpy(relative, path, length);
+  relative[length] = '\0';
+  if (memchr(relative, '\0', length)) return 0;
+  for (char* part = relative; part && *part; ) {
+    char* slash = strchr(part, '/');
+    size_t part_length = slash ? (size_t)(slash - part) : strlen(part);
+    if (part_length == 2 && part[0] == '.' && part[1] == '.') return 0;
+    part = slash ? slash + 1 : NULL;
+  }
+  int written = snprintf(out, cap, "%s/%s", c->files_root, relative);
+  if (written < 0 || (size_t)written >= cap) return 0;
+  char real[PATH_MAX];
+  if (realpath(out, real)) {
+    size_t root_length = strlen(c->files_root);
+    if (strncmp(real, c->files_root, root_length) != 0 || (real[root_length] != '/' && real[root_length] != '\0')) return 0;
+  }
+  return 1;
+}
+
+static int rae_wasm_file_slot(RaeWasmInstance* c, int32_t fd) {
+  int slot = fd - RAE_WASM_PREOPEN_FD - 1;
+  return slot >= 0 && slot < RAE_WASM_FILES && c->files[slot] >= 0 ? slot : -1;
+}
+
+/* a WASI filestat (64 bytes) at `address` */
+static void rae_wasm_store_filestat(wasm_module_inst_t inst, uint32_t address, const struct stat* st) {
+  uint8_t* out;
+  if (!rae_wasm_app_bytes(inst, address, 64, &out)) return;
+  memset(out, 0, 64);
+  uint64_t value = (uint64_t)st->st_dev; memcpy(out, &value, 8);
+  value = (uint64_t)st->st_ino; memcpy(out + 8, &value, 8);
+  out[16] = S_ISDIR(st->st_mode) ? 3 : 4;
+  value = (uint64_t)st->st_nlink; memcpy(out + 24, &value, 8);
+  value = (uint64_t)st->st_size; memcpy(out + 32, &value, 8);
+  value = (uint64_t)st->st_mtime * 1000000000ull;
+  memcpy(out + 40, &value, 8); memcpy(out + 48, &value, 8); memcpy(out + 56, &value, 8);
+}
+
+static void rae_wasm_answer_file(RaeWasmInstance* c, wasm_module_inst_t inst, int answer, uint64_t* args) {
+  int32_t fd = (int32_t)args[0];
+  switch (answer) {
+    case RAE_WASM_ANSWER_PRESTAT_GET: {
+      if (fd != RAE_WASM_PREOPEN_FD || !c->files_root[0]) { rae_wasm_errno(args, 8); return; }
+      uint8_t* out;
+      if (!rae_wasm_app_bytes(inst, (uint32_t)args[1], 8, &out)) { rae_wasm_errno(args, 28); return; }
+      memset(out, 0, 8);
+      uint32_t name_length = 1;
+      memcpy(out + 4, &name_length, 4);
+      rae_wasm_errno(args, 0);
+      return;
+    }
+    case RAE_WASM_ANSWER_PRESTAT_DIR_NAME: {
+      if (fd != RAE_WASM_PREOPEN_FD || !c->files_root[0]) { rae_wasm_errno(args, 8); return; }
+      uint8_t* out;
+      if ((uint32_t)args[2] < 1 || !rae_wasm_app_bytes(inst, (uint32_t)args[1], 1, &out)) { rae_wasm_errno(args, 28); return; }
+      out[0] = '.';
+      rae_wasm_errno(args, 0);
+      return;
+    }
+    case RAE_WASM_ANSWER_PATH_OPEN: {
+      /* (dirfd, dirflags, path, path_len, oflags, rights_base, rights_inheriting, fdflags, fd_out) */
+      uint32_t oflags = (uint32_t)args[4], fdflags = (uint32_t)args[7];
+      if (fd != RAE_WASM_PREOPEN_FD || !c->files_root[0]) { rae_wasm_errno(args, 8); return; }
+      /* creat 1, excl 4, trunc 8; append 1, dsync 2, rsync 8, sync 16: writing, which is refused */
+      if ((oflags & (1 | 4 | 8)) || (fdflags & (1 | 2 | 8 | 16))) { rae_wasm_errno(args, 76); return; }
+      uint8_t* path;
+      uint32_t length = (uint32_t)args[3];
+      if (!rae_wasm_app_bytes(inst, (uint32_t)args[2], length, &path)) { rae_wasm_errno(args, 28); return; }
+      char host[PATH_MAX];
+      if (!rae_wasm_file_path(c, path, length, host, sizeof host)) { rae_wasm_errno(args, 76); return; }
+      int slot = -1;
+      for (int i = 0; i < RAE_WASM_FILES && slot < 0; i++) if (c->files[i] < 0) slot = i;
+      if (slot < 0) { rae_wasm_errno(args, 33); return; }  /* EMFILE */
+      int file = open(host, O_RDONLY | O_CLOEXEC);
+      if (file < 0) { rae_wasm_errno(args, 44); return; }
+      c->files[slot] = file;
+      rae_wasm_store_u32(inst, (uint32_t)args[8], (uint32_t)(RAE_WASM_PREOPEN_FD + 1 + slot));
+      rae_wasm_errno(args, 0);
+      return;
+    }
+    case RAE_WASM_ANSWER_FD_READ: {
+      int slot = rae_wasm_file_slot(c, fd);
+      if (slot < 0) { rae_wasm_errno(args, 8); return; }
+      uint32_t iovs = (uint32_t)args[1], count = (uint32_t)args[2], total = 0;
+      for (uint32_t i = 0; i < count; i++) {
+        uint8_t* entry;
+        if (!rae_wasm_app_bytes(inst, (uint64_t)iovs + (uint64_t)i * 8, 8, &entry)) { rae_wasm_errno(args, 28); return; }
+        uint32_t address, length;
+        memcpy(&address, entry, 4);
+        memcpy(&length, entry + 4, 4);
+        if (length == 0) continue;
+        uint8_t* bytes;
+        if (!rae_wasm_app_bytes(inst, address, length, &bytes)) { rae_wasm_errno(args, 28); return; }
+        ssize_t got = read(c->files[slot], bytes, length);
+        if (got < 0) { rae_wasm_errno(args, 29); return; }  /* EIO */
+        total += (uint32_t)got;
+        if ((uint32_t)got < length) break;
+      }
+      rae_wasm_store_u32(inst, (uint32_t)args[3], total);
+      rae_wasm_errno(args, 0);
+      return;
+    }
+    case RAE_WASM_ANSWER_FD_SEEK: {
+      int slot = rae_wasm_file_slot(c, fd);
+      if (slot < 0) { rae_wasm_errno(args, 8); return; }
+      int whence = (int)(uint8_t)args[2];
+      off_t at = lseek(c->files[slot], (off_t)(int64_t)args[1], whence == 1 ? SEEK_CUR : whence == 2 ? SEEK_END : SEEK_SET);
+      if (at < 0) { rae_wasm_errno(args, 28); return; }
+      rae_wasm_store_u64(inst, (uint32_t)args[3], (uint64_t)at);
+      rae_wasm_errno(args, 0);
+      return;
+    }
+    case RAE_WASM_ANSWER_FD_CLOSE: {
+      int slot = rae_wasm_file_slot(c, fd);
+      if (slot < 0) { rae_wasm_errno(args, 8); return; }
+      close(c->files[slot]);
+      c->files[slot] = -1;
+      rae_wasm_errno(args, 0);
+      return;
+    }
+    case RAE_WASM_ANSWER_FDSTAT_GET: {
+      int slot = rae_wasm_file_slot(c, fd);
+      int preopen = fd == RAE_WASM_PREOPEN_FD && c->files_root[0];
+      if (slot < 0 && !preopen) { rae_wasm_errno(args, 8); return; }
+      uint8_t* out;
+      if (!rae_wasm_app_bytes(inst, (uint32_t)args[1], 24, &out)) { rae_wasm_errno(args, 28); return; }
+      memset(out, 0, 24);
+      out[0] = preopen ? 3 : 4;
+      uint64_t rights = ~(uint64_t)0;
+      memcpy(out + 8, &rights, 8);
+      memcpy(out + 16, &rights, 8);
+      rae_wasm_errno(args, 0);
+      return;
+    }
+    case RAE_WASM_ANSWER_FDSTAT_SET_FLAGS:
+      rae_wasm_errno(args, rae_wasm_file_slot(c, fd) >= 0 ? 0 : 8);
+      return;
+    case RAE_WASM_ANSWER_FILESTAT_GET: {
+      int slot = rae_wasm_file_slot(c, fd);
+      struct stat st;
+      if (slot >= 0 ? fstat(c->files[slot], &st) != 0
+                    : !(fd == RAE_WASM_PREOPEN_FD && c->files_root[0] && stat(c->files_root, &st) == 0)) {
+        rae_wasm_errno(args, 8);
+        return;
+      }
+      rae_wasm_store_filestat(inst, (uint32_t)args[1], &st);
+      rae_wasm_errno(args, 0);
+      return;
+    }
+    case RAE_WASM_ANSWER_PATH_FILESTAT_GET: {
+      /* (dirfd, flags, path, path_len, buf) */
+      if (fd != RAE_WASM_PREOPEN_FD || !c->files_root[0]) { rae_wasm_errno(args, 8); return; }
+      uint8_t* path;
+      uint32_t length = (uint32_t)args[3];
+      if (!rae_wasm_app_bytes(inst, (uint32_t)args[2], length, &path)) { rae_wasm_errno(args, 28); return; }
+      char host[PATH_MAX];
+      struct stat st;
+      if (!rae_wasm_file_path(c, path, length, host, sizeof host)) { rae_wasm_errno(args, 76); return; }
+      if (stat(host, &st) != 0) { rae_wasm_errno(args, 44); return; }
+      rae_wasm_store_filestat(inst, (uint32_t)args[4], &st);
+      rae_wasm_errno(args, 0);
+      return;
+    }
+  }
+}
+
+/* Grant the instance the folder `folderZ` for its direct calls' file reads; "" takes it away.
+ * 0 when it is not a folder */
+int64_t rae_wasm_grant_folder(int64_t handle, uint8_t* folderZ) {
+  RaeWasmInstance* c = (RaeWasmInstance*)(intptr_t)handle;
+  if (!c) return 0;
+  c->files_root[0] = '\0';
+  if (!folderZ || !folderZ[0]) return 1;
+  char real[PATH_MAX];
+  struct stat st;
+  if (!realpath((const char*)folderZ, real) || stat(real, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+  snprintf(c->files_root, sizeof c->files_root, "%s", real);
+  return 1;
+}
+
 static void rae_wasm_answer_direct(RaeWasmInstance* c, wasm_module_inst_t inst, int64_t import, uint64_t* args) {
   int answer = c->answers ? c->answers[import] : RAE_WASM_ANSWER_NEEDS_HOST;
   switch (answer) {
@@ -476,6 +686,12 @@ static void rae_wasm_answer_direct(RaeWasmInstance* c, wasm_module_inst_t inst, 
     }
     case RAE_WASM_ANSWER_BAD_FILE: rae_wasm_errno(args, 8); return;
     case RAE_WASM_ANSWER_NOT_SUPPORTED: rae_wasm_errno(args, 52); return;
+    case RAE_WASM_ANSWER_PRESTAT_GET: case RAE_WASM_ANSWER_PRESTAT_DIR_NAME: case RAE_WASM_ANSWER_PATH_OPEN:
+    case RAE_WASM_ANSWER_FD_READ: case RAE_WASM_ANSWER_FD_SEEK: case RAE_WASM_ANSWER_FD_CLOSE:
+    case RAE_WASM_ANSWER_FDSTAT_GET: case RAE_WASM_ANSWER_FDSTAT_SET_FLAGS: case RAE_WASM_ANSWER_FILESTAT_GET:
+    case RAE_WASM_ANSWER_PATH_FILESTAT_GET:
+      rae_wasm_answer_file(c, inst, answer, args);
+      return;
     case RAE_WASM_ANSWER_REFUSED:
       wasm_runtime_set_exception(inst, c->answer_messages[import] ? c->answer_messages[import] : "refused");
       return;
@@ -538,6 +754,7 @@ int64_t rae_wasm_instantiate(int64_t handle, int64_t stackBytes, int64_t heapByt
   if (!m) return 0;
   RaeWasmInstance* c = (RaeWasmInstance*)calloc(1, sizeof *c);
   if (!c) return 0;
+  for (int i = 0; i < RAE_WASM_FILES; i++) c->files[i] = -1;
   c->module = m;
   c->stack_bytes = (uint32_t)stackBytes;
   char error[RAE_WASM_ERROR_BYTES] = "";
@@ -581,6 +798,7 @@ void rae_wasm_destroy(int64_t handle) {
   pthread_join(c->worker, NULL);
   if (c->direct_env) wasm_runtime_destroy_exec_env(c->direct_env);
   free(c->log);
+  for (int i = 0; i < RAE_WASM_FILES; i++) if (c->files[i] >= 0) close(c->files[i]);
   for (int32_t i = 0; c->answer_messages && i < c->module->import_count; i++) free(c->answer_messages[i]);
   free(c->answer_messages);
   free(c->answers);

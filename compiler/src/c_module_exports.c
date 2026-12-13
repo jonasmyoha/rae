@@ -58,6 +58,8 @@ static const StandardImport standard_imports[] = {
   { "log", "fd_write" },
   { "clock", "clock_time_get" }, { "clock", "clock_res_get" },
   { "random", "random_get" },
+  { "files", "path_open" }, { "files", "path_filestat_get" },
+  { "files", "fd_filestat_get" }, { "files", "fd_fdstat_set_flags" },
 };
 #define WASI_MODULE "wasi_snapshot_preview1"
 

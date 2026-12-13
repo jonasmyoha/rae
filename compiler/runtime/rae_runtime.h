@@ -305,6 +305,15 @@ int64_t rae_hosted_in_int(int64_t field);
 double rae_hosted_in_number(int64_t field);
 void rae_hosted_want_frame(rae_Bool wants);
 void rae_hosted_wake_at(double wallMs);
+#ifdef RAE_HAS_WEBGPU
+/* A guest's Gpu2d (runtime_hosted_gpu2d.c): the frame's render list and the canvas's images */
+void rae_hosted_publish_list(int64_t version, float width, float height,
+                             const int64_t* batches, int64_t batchInts, const int64_t* items, int64_t itemInts,
+                             const float* floats, int64_t floatCount, const float* clips, int64_t clipFloats,
+                             int64_t dropped);
+void rae_hosted_note_image(int64_t handle, int64_t width, int64_t height, const uint8_t* pixels);
+void rae_hosted_forget_image(int64_t handle);
+#endif
 #endif
 
 // Rae's owned-vs-borrowed String. `data` is the UTF-8 byte buffer

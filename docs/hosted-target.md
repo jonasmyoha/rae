@@ -49,32 +49,73 @@ rae build --target hosted --aot arm64 --out build/hosted/app.wasm Main.rae   # a
   guest's memory and the answer read where the guest left it.
 - **What a guest cannot use**, each refused by the build with its reason: a `main` without a
   `mainLoop`, `spawn` (a guest runs on its host's thread, a frame at a time), a package with its
-  own C (a module cannot carry it). Gpu2d and WebGPU are refused for now too (below).
+  own C (a module cannot carry it), raw WebGPU (below).
 - **The check:** `compiler/tools/hosted-check.sh` (one pre-suite case of every full run, `make
   hosted-check` alone): `compiler/tests/hostedGuest` built hosted and run by
   `compiler/tests/hostedHost` (created on a phone-sized surface, five frames on a test clock with
   its state kept, a wake it asked for answered with `woke`, its end seen), the same from its AOT
   build, the same program natively on its own, and the three refusals.
 
-## The next steps (SUMU's queue, [guest apps 5/12] split)
+## Gpu2d in a guest (0.4.265)
 
-1. **Gpu2d hosted.** The hosted runtime answers Gpu2d's window, surface and input functions from
-   the frame block (a version 2 adds pointer and touch events, keys, typed text, the wheel and
-   pinch); `Gpu2d.beginFrame` records (`canvasRecordBegin`, docs/gpu2d-render-list.md) and
-   `endFrame` publishes the list's four arrays in the answer, so the host reads them in place.
-   WebGPU itself is answered by a "no device" back end (the canvas's GPU paths are compiled in but
-   never reached: the surface is never ready). Font atlases are made by the guest (SdfText's C
-   reads the files) and named in the answer, so the host loads the same file and maps the guest's
-   atlas numbers to its own; images registered or decoded in the guest likewise, their pixels read
-   from the guest's memory. Raw WebGPU outside Gpu2d is refused then.
-2. **Files as a capability.** lib/wasm answers WASI's read-only file calls (path_open, fd_read,
-   fd_seek, fd_filestat_get, the preopened folder) inside a folder the host grants (the guest's
-   assets), for wasmCall and direct calls alike.
-3. **The host library's render list and the example host.** lib/hosted/Host replays a guest's list
-   (Gpu2d.replay with the atlas and image maps) into the host's canvas and feeds lib/ui-shaped
-   input; an example host runs examples 104 and 105 built hosted beside their native builds.
-4. **Sound and network.** The audio package's back end for guests: its calls as commands in the
-   answer, played by the host's engine; network requests by URL to the hosts the guest may reach,
-   answered in a later frame.
-5. **The native library** (`--target hosted --native`): the same exports in a .dylib or .so with
-   its own Rae runtime, only the guest functions visible; lib/hosted/Host loads it beside a module.
+A Gpu2d and lib/ui program builds hosted with its code unchanged (examples 104 and 105, whose
+loops are now `mainLoop`s). In such a build:
+
+- **The window is the host's surface.** `compiler/runtime/runtime_hosted_gpu2d.c` answers Gpu2d's
+  window, surface, time and input functions (in place of the stubs a build without a window gets):
+  the design size is the surface's (`setDesignResolution` is the host's to decide), the pixel
+  ratio its scale, the safe area and keyboard height its insets, and `initWindow` makes no device.
+- **The clocks are the host's.** `nowMs` and `nowNs` (lib/core: everything that times, animates or
+  reads the date) and `Gpu2d.nowSeconds` read the frame block's wall clock and seconds, which stand
+  still within a frame: a host's test clock reaches the guest, and an animation runs on the
+  host's frame time.
+- **The frame block, version 2** (744 bytes, after version 1's 64): the pointer (x, y, down,
+  pressed, released, kind), the mouse buttons as bit masks (down, pressed, released) and the
+  click count, the wheel (x, y, kind), the pinch scale, the keyboard focus, up to 10 touches (id,
+  x, y, pressed), the keys down, pressed and repeated (512 bits each, by SDL scancode) and up to 256
+  bytes of typed text, all in the surface's design units (runtime_hosted.h). lib/ui's input step
+  reads them as it reads a window's.
+- **WebGPU has no device.** The canvas's GPU paths are compiled in and never reached (the surface
+  is never ready); every WebGPU function is defined to do nothing (runtime_hosted_webgpu.c,
+  generated from the pinned wgpu-native headers by `compiler/tools/hosted/make-no-device-webgpu.py`),
+  so the module imports none. A program whose own files import `webgpu/` or `gpu/` (raw WebGPU) is
+  refused by the build, naming the file.
+- **The frame is a render list.** `Gpu2d.beginFrame` records (lib/Gpu2dCanvasRecord, the clear a
+  box over the surface) and `endFrame` publishes the list's four arrays in the answer, where the
+  canvas keeps them until the next frame begins: the host reads them in place.
+- **The answer, version 2** (88 bytes): the list's version (0 before the first), whether this
+  frame drew a new one, its surface size, the address and length of each array (batches and items
+  are 8-byte Ints, floats and clips 4-byte floats), the draws it dropped, and the addresses and
+  counts of two tables: the font atlases the guest loaded (its path's address and length, its
+  size, its RGBA8 pixels' address; handle = index + 1) and the images its canvas holds (handle,
+  size, pixels' address). A host loads or uploads them as its own and maps the guest's handles.
+- **Images keep their pixels.** An image a guest registers or decodes (lib/Gpu2dCanvasImage) gets
+  no texture: its pixels are kept and named in the image table; one let go of leaves it.
+- **Frame wishes.** A frame that drew wants the next one at once (as a window's loop goes on
+  after a present); `Gpu2d.waitEvents(t)` is the guest saying it is idle: a wait of about a frame
+  still wants the next one, a longer one asks to be woken after `t` (input wakes it before).
+- **Files.** A guest reads its own assets through the WASI files capability (`files`, in the
+  default requests): lib/wasm's direct calls answer the read-only file calls inside one folder the
+  host grants (`wasmGrantFolder`, which `hostedGuestLoad` takes as `folder`; docs/wasm-embedding.md
+  "Files"). The guest's relative paths are relative to that folder.
+- **The host's side.** lib/hosted/Host's `HostedFrame` carries a `HostedInput`;
+  lib/hosted/HostDraw reads the answer: `hostedGuestDrew`, `hostedGuestList` (a copy of the list),
+  `hostedGuestAtlases`, `hostedGuestImages`, `hostedGuestGrants`.
+- **Not yet in a guest:** the clipboard, the edit menu, dropped files, the window's own controls
+  (size, position, full screen, cursor, icon): answered as by a window that has none.
+- **The check:** hosted-check builds examples 104 (from its AOT build too) and 105 hosted and runs
+  them in `compiler/tests/hostedDrawHost` over a folder holding only their assets: the first
+  frame's list passes `renderListCheck` with the atlases the guest named, at rest (its appearing
+  animation over, on the host's clock) it draws boxes and text, a tap on a button changes what it
+  draws and a tap where there is nothing does not.
+
+## The next steps (SUMU's queue)
+
+1. **Files for wasmCall too** ([guest apps 5c/12]): the worker path's answers
+   (wasm/WasiMinimal) of the read-only folder the direct calls already have, and a case with a
+   module refused a file outside its folder.
+2. **The host replays a guest, and the example host** ([guest apps 5d/12]): lib/hosted/Host
+   replays a guest's list (Gpu2d.replay with its atlases and images mapped to the host's) and an
+   example host runs 104 and 105 hosted beside their native builds.
+3. **Sound and network** ([guest apps 5e/12]).
+4. **The native library** ([guest apps 5f/12]).

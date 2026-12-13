@@ -6,8 +6,8 @@
 # the host's output must be tests/hostedHost/expected.txt. With wamrc the same guest is built with
 # `--aot <this CPU>` and must print the same. The same program built natively runs its five frames
 # on its own (tests/hostedGuest/expected.txt). Then three programs a guest cannot be must fail to
-# build, naming why: one without a mainLoop, one that spawns, one that draws with Gpu2d (not in
-# hosted guests yet). SKIP without wasi-sdk ($WASI_SDK, default ~/.local/wasi-sdk) or without the
+# build, naming why: one without a mainLoop, one that spawns, one with raw WebGPU. Then examples
+# 104 and 105 (Gpu2d and lib/ui) built hosted and run by tests/hostedDrawHost. SKIP without wasi-sdk ($WASI_SDK, default ~/.local/wasi-sdk) or without the
 # WAMR library (tools/wamr/build.sh). One pre-suite case of every full run; `make hosted-check`
 # alone.
 set -u
@@ -92,20 +92,50 @@ func main() ret Int {
   }
   ret 0
 }' "cannot \`spawn\`"
-refused draws 'import Gpu2d
-open Gpu2dCanvas
+refused rawWebgpu 'open webgpu/Webgpu
 
 type Loop {
-  canvas: Gpu2dCanvas
+  frames: Int
 }
 
 func main() ret Int {
-  var state: Loop = { canvas: createGpu2dCanvas() }
+  var state: Loop = { frames: 0 }
   mainLoop state {
-    Gpu2d.beginFrame(canvas: state.canvas, r: 0.0, g: 0.0, b: 0.0)
-    Gpu2d.endFrame(canvas: state.canvas)
+    state.frames = state.frames + 1
   }
   ret 0
-}' "Gpu2d and WebGPU are not in hosted guests yet"
+}' "raw WebGPU"
 
-echo "PASS: hosted-check (a mainLoop program built --target hosted and run by a Rae host: created on the host's surface, five frames with its state kept, a wake, its end; $AOT; natively the same program on its own; no mainLoop, spawn and Gpu2d refused by name)"
+# Gpu2d and lib/ui in a guest: examples 104 and 105 built hosted, their assets in a folder the host
+# grants (read only), run by tests/hostedDrawHost: the first frame's render list passes
+# renderListCheck with the font atlases the guest named, at rest it draws boxes and text, a tap on a
+# button changes what it draws and a tap where there is nothing does not
+draws() {
+  local example="$1" press="$2" aot="$3"
+  mkdir -p "$TMP/$example/folder/examples/$example"
+  cp -R "../examples/$example/assets" "$TMP/$example/folder/examples/$example/"
+  local guest="$TMP/$example/guest.wasm"
+  local flags=""
+  [ -n "$aot" ] && flags="--aot $aot"
+  if ! run "$RAE" build --target hosted $flags --out "$guest" "../examples/$example/Main.rae" > "$TMP/$example/build.log" 2>&1; then
+    echo "FAIL: hosted-check ($example did not build hosted)"; tail -10 "$TMP/$example/build.log" | sed 's/^/    /'; exit 1
+  fi
+  [ -n "$aot" ] && guest="$TMP/$example/guest.$aot.aot"
+  for tap in "$press:changes" "3,3:same"; do
+    if ! RAE_HOSTED_GUEST="$guest" RAE_HOSTED_FOLDER="$TMP/$example/folder" RAE_HOSTED_PRESS="${tap%%:*}" \
+        RAE_HOSTED_EXPECT="${tap##*:}" run "$RAE" run tests/hostedDrawHost/Main.rae > "$TMP/$example/host.log" 2>&1; then
+      echo "FAIL: hosted-check ($example hosted, a tap at ${tap%%:*})"; grep -v '^@@RAE_' "$TMP/$example/host.log" | tail -8 | sed 's/^/    /'; exit 1
+    fi
+  done
+}
+WGPU_HEADERS="${WGPU_NATIVE:-$HOME/.local/wgpu-native}/include/webgpu/webgpu.h"
+DRAWS="Gpu2d skipped (no WebGPU headers at $WGPU_HEADERS)"
+if [ -f "$WGPU_HEADERS" ]; then
+  AOT_CPU=""
+  [ -n "$CPU" ] && [ -x "${RAE_WAMRC:-$HOME/.cache/rae/wamrc/install}/bin/wamrc" ] && AOT_CPU="$CPU"
+  draws 104_ui_hello 85,128 "$AOT_CPU"
+  draws 105_ui_counter 85,284 ""
+  DRAWS="examples 104 (from its AOT build where wamrc is) and 105 drawn hosted: their render lists checked, a button's tap seen and a tap on nothing not"
+fi
+
+echo "PASS: hosted-check (a mainLoop program built --target hosted and run by a Rae host: created on the host's surface, five frames with its state kept, a wake, its end; $AOT; natively the same program on its own; no mainLoop, spawn and raw WebGPU refused by name; $DRAWS)"

@@ -1,0 +1,188 @@
+# The draw host of compiler/tools/hosted-check.sh (docs/hosted-target.md "Gpu2d in a guest"): runs a
+# lib/ui program built with --target hosted (RAE_HOSTED_GUEST: examples 104 and 105), its assets
+# read from the folder RAE_HOSTED_FOLDER (granted read only), on a 440 x 880 surface at scale 2.
+# Its first frame must draw a render list that renderListCheck takes with the font atlases and
+# images the guest named, holding a box batch (its clear and its shapes) and text; its atlases'
+# files must be the guest's. Then a press and a release over the point RAE_HOSTED_PRESS ("x,y")
+# reach the guest as frame input: what it draws at rest afterwards must differ from before (or,
+# with RAE_HOSTED_EXPECT=same, a tap where there is nothing must leave it as it was).
+import Sys
+open hosted/Guest
+open hosted/Host
+open hosted/HostDraw
+open Gpu2dRenderList
+
+func surface() ret GuestSurface {
+  ret GuestSurface { width: 440.0, height: 880.0, scale: 2.0, shown: true }
+}
+
+# The batch kinds a list holds, in their first order: "boxes, text, ..."
+func kindsOf(list: view RenderList) ret String {
+  var seen: List(Int) = {}
+  loop var b: Int = 0, b < renderListBatchCount(list: list), ++b {
+    let kind: Int = renderListBatchPart(list: list, batch: b, part: 0)
+    if not renderListHas(handles: seen, handle: kind) {
+      seen.add(value: kind)
+    }
+  }
+  var text: String = ""
+  loop let kind: view Int in seen {
+    if text.length() > 0 {
+      text = "{text}, "
+    }
+    text = "{text}{renderListKindName(kind: kind)}"
+  }
+  ret text
+}
+
+# One frame with `input`: the list's floats it drew, or `last` when it drew nothing new
+func runFrame(
+  guest: mod HostedGuest
+  frame: mod HostedFrame
+  input: view HostedInput
+  last: view List(Float)
+  seconds: view Float64 = 0.016
+) ret List(Float) {
+  frame.seconds = frame.seconds + seconds
+  frame.wallMs = frame.wallMs + seconds * 1000.0
+  frame.input = input
+  let unusedGoing: Bool = hostedGuestFrame(guest: guest, frame: frame)
+  if hostedGuestDrew(guest: guest) {
+    if let list: RenderList = hostedGuestList(guest: guest) {
+      ret list.floats
+    }
+  }
+  ret last
+}
+
+func main() ret Int {
+  let path: String = Sys.getEnv(name: "RAE_HOSTED_GUEST")
+  let folder: String = Sys.getEnv(name: "RAE_HOSTED_FOLDER")
+  var bytes: List(UInt8) = {}
+  loop let value: view Int in Sys.readFileBytes(path: path) {
+    bytes.add(value: value as UInt8)
+  }
+  var guest: HostedGuest = hostedGuestLoad(
+    bytes: bytes
+    granted: { "log", "clock", "random", "files" }
+    folder: folder
+  )
+  var frame: HostedFrame = { wallMs: 1765000000000.0, seconds: 0.0, surface: surface() }
+  if guest.error.length() > 0 or not hostedGuestCreate(guest: guest, frame: frame) {
+    log(
+      "HOSTED DRAW FAILED: {guest.error}; the guest said: {hostedGuestTakeLog(guest: guest).trim()}"
+    )
+    ret 1
+  }
+  frame.seconds = 0.016
+  frame.wallMs = frame.wallMs + 16.0
+  let going: Bool = hostedGuestFrame(guest: guest, frame: frame)
+  if not going or not hostedGuestDrew(guest: guest) {
+    log(
+      "HOSTED DRAW FAILED: the first frame drew nothing ({guest.error}); the guest said: {hostedGuestTakeLog(
+        guest: guest
+      ).trim()}"
+    )
+    ret 1
+  }
+  var first: RenderList = {}
+  if let list: RenderList = hostedGuestList(guest: guest) {
+    first = list
+  } else {
+    log("HOSTED DRAW FAILED: the guest's render list is not in its memory")
+    ret 1
+  }
+  let grants: RenderListGrants = hostedGuestGrants(guest: guest)
+  let reason: String = renderListCheck(list: first, grants: grants, limits: RenderListLimits {})
+  var atlasFiles: String = ""
+  loop let atlas: view HostedAtlas in hostedGuestAtlases(guest: guest) {
+    atlasFiles = "{atlasFiles} {atlas.path} ({atlas.width} x {atlas.height})"
+  }
+  log(
+    "the first frame: a render list of version {first.version} for {first.width} x {first.height}"
+  )
+  log("its font atlases:{atlasFiles}; images {hostedGuestImages(guest: guest).length}")
+  if reason.length() > 0 {
+    log("HOSTED DRAW FAILED: renderListCheck refused the list: {reason}")
+    ret 1
+  }
+  # what it draws at rest: frames with no input until the list stops changing
+  var rest: List(Float) = first.floats
+  var restFrames: Int = 0
+  loop var settled: Bool = false, not settled and restFrames < 100, ++restFrames {
+    let next: List(Float) = runFrame(
+      guest: guest
+      frame: frame
+      input: HostedInput { pointerX: 3.0, pointerY: 3.0 }
+      last: rest
+    )
+    settled = next is rest
+    rest = next
+  }
+  # at rest (its appearing animation over, on the host's clock), it draws boxes and text, and the
+  # list still passes the check
+  if let settled: RenderList = hostedGuestList(guest: guest) {
+    log("at rest: {kindsOf(list: settled)}")
+    if not kindsOf(list: settled).contains(sub: "boxes") or not kindsOf(list: settled).contains(
+      sub: "text"
+    ) {
+      log("HOSTED DRAW FAILED: the list at rest has no boxes or no text")
+      ret 1
+    }
+    let settledReason: String = renderListCheck(
+      list: settled
+      grants: hostedGuestGrants(guest: guest)
+      limits: RenderListLimits {}
+    )
+    if settledReason.length() > 0 {
+      log("HOSTED DRAW FAILED: renderListCheck refused the list at rest: {settledReason}")
+      ret 1
+    }
+  }
+  # a tap at RAE_HOSTED_PRESS (down in one frame, up in the next), the pointer moved away, and
+  # frames until it is at rest again
+  let press: List(String) = Sys.getEnv(name: "RAE_HOSTED_PRESS").split(sep: ",")
+  let x: Float = press.copyAtDefault(index: 0).toFloat()
+  let y: Float = press.copyAtDefault(index: 1).toFloat()
+  var after: List(Float) = runFrame(
+    guest: guest
+    frame: frame
+    input: HostedInput {
+      pointerX: x
+      pointerY: y
+      pointerDown: true
+      pointerPressed: true
+      buttonsDown: 2
+      buttonsPressed: 2
+    }
+    last: rest
+  )
+  after = runFrame(
+    guest: guest
+    frame: frame
+    input: HostedInput { pointerX: x, pointerY: y, pointerReleased: true, buttonsReleased: 2 }
+    last: after
+  )
+  loop var i: Int = 0, i < 100, ++i {
+    after = runFrame(
+      guest: guest
+      frame: frame
+      input: HostedInput { pointerX: 3.0, pointerY: 3.0 }
+      last: after
+    )
+  }
+  let changed: Bool = not (after is rest)
+  log("at rest after {restFrames} frames; a tap at {x}, {y} changed what it draws: {changed}")
+  let expectChange: Bool = Sys.getEnv(name: "RAE_HOSTED_EXPECT") is not "same"
+  if changed is not expectChange {
+    log(
+      "HOSTED DRAW FAILED: the tap's effect is not what was expected ({Sys.getEnv(
+        name: "RAE_HOSTED_EXPECT"
+      )}); the guest said: {hostedGuestTakeLog(guest: guest).trim()}"
+    )
+    ret 1
+  }
+  hostedGuestClose(guest: guest)
+  log("HOSTED DRAW OK")
+  ret 0
+}

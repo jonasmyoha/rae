@@ -103,83 +103,117 @@ func main() ret Int {
     res: gpuUi
   )
 
-  var input: UiInput = createUiInput()
-  var renderedOnce: Bool = false
-  var wokeUp: Bool = false
-
-  var lastFrameSeconds: Float64 = Gpu2d.nowSeconds()
-  loop not Gpu2d.pollClose() {
-    var changed: Bool = resizeUiToWindow(world: world, uiSystems: uiSystems, res: gpuUi)
-
-    updateUiInput(input: input, world: world, uiSystems: uiSystems)
-    let hadEvents: Bool = uiActionCount(world: world) > 0
-
-    let next: Int = applyActions(value: value, world: world)
-    if next is not value {
-      value = next
-      setNodeText(world: world, nodeId: "ValueText", value: "Value: {value}!")
-      changed = true
+  # Everything a frame needs, owned by the loop (docs/web-frame-loop.md §5): natively the loop
+  # runs it until the window closes; built hosted (docs/hosted-target.md) the host runs a frame
+  # at a time
+  var app: HelloApp = {
+    canvas: canvas
+    gpuUi: gpuUi
+    world: world
+    uiSystems: uiSystems
+    schedule: schedule
+    input: createUiInput()
+    value: value
+    renderedOnce: false
+    wokeUp: false
+    lastFrameSeconds: Gpu2d.nowSeconds()
+  }
+  mainLoop app {
+    if helloFrame(app: app) is false {
+      break
     }
+  }
+  ret 0
+}
 
-    # A button under the finger dips (`pressable` in the scene)
-    let now: Float64 = Gpu2d.nowSeconds()
-    let pressing: Bool = buttonHoverScaleUpdate(
-      world: world
-      uiSystems: uiSystems
-      hovered: input.hoveredEntityId
-      deltaTime: (now - lastFrameSeconds) as Float
-    )
-    lastFrameSeconds = now
-    let moving: Bool = pressing or animationInFlight(world: world, uiSystems: uiSystems)
-    if hadEvents or changed or moving {
-      runScheduledUiSystems(
-        schedule: schedule
-        world: world
-        uiSystems: uiSystems
-        res: gpuUi
-      )
-    }
+type HelloApp {
+  canvas: Gpu2dCanvas
+  gpuUi: Gpu2dUi
+  world: UiWorld
+  uiSystems: UiSystems
+  schedule: Schedule
+  input: UiInput
+  value: Int
+  renderedOnce: Bool
+  wokeUp: Bool
+  lastFrameSeconds: Float64
+}
 
-    # Draw when something changed, when the OS woke us, and for the first frame
-    # — a window is not presentable the instant it is created, and a compositor
-    # does not promise to keep a frame that was presented once. Never while the
-    # window is hidden: shouldRenderFrame folds that rule in.
-    let needsRender: Bool = hadEvents or changed or moving or wokeUp or renderedOnce is false
-    if Gpu2d.shouldRenderFrame(appNeedsRender: needsRender) {
-      Gpu2d.beginFrame(
-        canvas: canvas
-        r: 0.03
-        g: 0.05
-        b: 0.08
-      )
-      renderSystemGpu2d(
-        world: world
-        uiSystems: uiSystems
-        res: gpuUi
-        canvas: canvas
-      )
-      Gpu2d.endFrame(canvas: canvas)
-      renderedOnce = true
-      wokeUp = false
-    } else {
-      # Idle at ~0% CPU: block until the OS has something to say. The timeout is
-      # the shared policy from lib/ui/eventLoop.rae.
-      Gpu2d.waitEvents(timeoutSeconds: nextWaitTimeoutSeconds(
-        visible: Gpu2d.renderableNow()
-        animating: moving
-        mouseDown: false
-        pollWatcher: false
-        frameSeconds: 0.016667
-        heartbeatSeconds: 0.5
-      ))
-      wokeUp = true
-    }
-    # Frame end: report the authored components no lib table matched (this app
-    # has no tables of its own) and recycle the indices of destroyed entities.
-    uiFrameEnd(world: world, uiSystems: uiSystems)
+# One frame: input, the value, the UI systems, and a draw when something changed. False once the
+# window closed (the canvas and the window let go of).
+func helloFrame(app: mod HelloApp) ret Bool {
+  if Gpu2d.pollClose() {
+    canvasShutdown(canvas: app.canvas)
+    Gpu2d.closeWindow()
+    ret false
+  }
+  var changed: Bool = resizeUiToWindow(world: app.world, uiSystems: app.uiSystems, res: app.gpuUi)
+
+  updateUiInput(input: app.input, world: app.world, uiSystems: app.uiSystems)
+  let hadEvents: Bool = uiActionCount(world: app.world) > 0
+
+  let next: Int = applyActions(value: app.value, world: app.world)
+  if next is not app.value {
+    app.value = next
+    setNodeText(world: app.world, nodeId: "ValueText", value: "Value: {app.value}!")
+    changed = true
   }
 
-  canvasShutdown(canvas: canvas)
-  Gpu2d.closeWindow()
-  ret 0
+  # A button under the finger dips (`pressable` in the scene)
+  let now: Float64 = Gpu2d.nowSeconds()
+  let pressing: Bool = buttonHoverScaleUpdate(
+    world: app.world
+    uiSystems: app.uiSystems
+    hovered: app.input.hoveredEntityId
+    deltaTime: (now - app.lastFrameSeconds) as Float
+  )
+  app.lastFrameSeconds = now
+  let moving: Bool = pressing or animationInFlight(world: app.world, uiSystems: app.uiSystems)
+  if hadEvents or changed or moving {
+    runScheduledUiSystems(
+      schedule: app.schedule
+      world: app.world
+      uiSystems: app.uiSystems
+      res: app.gpuUi
+    )
+  }
+
+  # Draw when something changed, when the OS woke us, and for the first frame
+  # — a window is not presentable the instant it is created, and a compositor
+  # does not promise to keep a frame that was presented once. Never while the
+  # window is hidden: shouldRenderFrame folds that rule in.
+  let needsRender: Bool = hadEvents or changed or moving or app.wokeUp or app.renderedOnce is false
+  if Gpu2d.shouldRenderFrame(appNeedsRender: needsRender) {
+    Gpu2d.beginFrame(
+      canvas: app.canvas
+      r: 0.03
+      g: 0.05
+      b: 0.08
+    )
+    renderSystemGpu2d(
+      world: app.world
+      uiSystems: app.uiSystems
+      res: app.gpuUi
+      canvas: app.canvas
+    )
+    Gpu2d.endFrame(canvas: app.canvas)
+    app.renderedOnce = true
+    app.wokeUp = false
+  } else {
+    # Idle at ~0% CPU: block until the OS has something to say. The timeout is
+    # the shared policy from lib/ui/eventLoop.rae.
+    let unusedWoke: Bool = Gpu2d.waitEvents(timeoutSeconds: nextWaitTimeoutSeconds(
+      visible: Gpu2d.renderableNow()
+      animating: moving
+      mouseDown: false
+      pollWatcher: false
+      frameSeconds: 0.016667
+      heartbeatSeconds: 0.5
+    ))
+    app.wokeUp = true
+  }
+  # Frame end: report the authored components no lib table matched (this app
+  # has no tables of its own) and recycle the indices of destroyed entities.
+  uiFrameEnd(world: app.world, uiSystems: app.uiSystems)
+  ret true
 }

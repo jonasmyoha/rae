@@ -144,6 +144,10 @@ void rae_set_live_frame(rae_Bool (*frame)(void*), void* state) {
 /* After the G-buffer: the pyramid, lighting and composite all read what it
  * produced, and reuse its targets' generation counter. */
 #include "runtime_gpu3d_deferred.c"
+#elif defined(RAE_HOSTED_GUEST)
+/* a hosted guest (docs/hosted-target.md): WebGPU with no device, Gpu2d from the host's frame */
+#include "runtime_hosted_webgpu.c"
+#include "runtime_hosted_gpu2d.c"
 #else
 #include "runtime_gpu2d_stubs.c"
 #endif /* RAE_HAS_SDL3 */

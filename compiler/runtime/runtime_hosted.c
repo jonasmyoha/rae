@@ -4,40 +4,19 @@
  * frame (rae_hosted_set_frame, the lowering in compiler/src/c_stmt.c emit_main_loop), and
  * guestFrame runs one frame. Two blocks in the module's memory cross: the frame block the host
  * writes before every call (RaeHostedFrameIn) and the answer the guest leaves (RaeHostedFrameOut),
- * at the addresses guestFrameIn and guestFrameOut give. Their layouts are fixed and versioned:
- * a field is only ever added at the end. */
+ * at the addresses guestFrameIn and guestFrameOut give (runtime_hosted.h). */
 
-/* The frame block, version 1: 64 bytes, little-endian */
-typedef struct RaeHostedFrameIn {
-  int32_t version;          /*  0: the block's version the host wrote (1) */
-  int32_t frame;            /*  4: the host's count of this guest's frames, 0 in guestCreate */
-  double wallMs;            /*  8: the wall clock, ms since 1970 (a self-test's test clock) */
-  double seconds;           /* 16: a monotonic clock, seconds */
-  float width;              /* 24: the surface, in its design units */
-  float height;             /* 28 */
-  float scale;              /* 32: design units to pixels */
-  float safeTop;            /* 36: the safe area's insets, design units */
-  float safeRight;          /* 40 */
-  float safeBottom;         /* 44 */
-  float safeLeft;           /* 48 */
-  float keyboardHeight;     /* 52: the on-screen keyboard over the surface's bottom, design units */
-  int32_t shown;            /* 56: 1 when the surface is on screen */
-  int32_t woke;             /* 60: 1 when this frame is the wake the guest asked for */
-} RaeHostedFrameIn;
+#include "runtime_hosted.h"
 
-/* The answer, version 1: 16 bytes */
-typedef struct RaeHostedFrameOut {
-  int32_t version;          /*  0: 1 */
-  int32_t wantsFrame;       /*  4: 1: run the next frame as soon as the host can (animating) */
-  double wakeAtMs;          /*  8: the wall clock time to be run again at, 0 for none */
-} RaeHostedFrameOut;
-
-static RaeHostedFrameIn rae_hosted_in;
-static RaeHostedFrameOut rae_hosted_out = { 1, 0, 0.0 };
+RaeHostedFrameIn rae_hosted_in;
+RaeHostedFrameOut rae_hosted_out = { 2 };
 static rae_Bool (*rae_hosted_tick)(void*) = NULL;
 static void* rae_hosted_state = NULL;
 
 int rae_hosted_program_main(int argc, char** argv);
+#ifdef RAE_HAS_WEBGPU
+void rae_hosted_note_tables(void);  /* runtime_hosted_gpu2d.c */
+#endif
 
 void rae_hosted_set_frame(rae_Bool (*tick)(void*), void* state) {
   rae_hosted_tick = tick;
@@ -57,10 +36,14 @@ __attribute__((export_name("guestFrameOut"))) int32_t rae_hosted_frame_out_addre
 __attribute__((export_name("guestCreate"))) int32_t rae_hosted_create(void) {
   static char name[] = "guest";
   static char* argv[] = { name, NULL };
-  rae_hosted_out.version = 1;
+  rae_hosted_out.version = 2;
+  rae_hosted_out.listDrawn = 0;
   rae_hosted_out.wantsFrame = 0;
   rae_hosted_out.wakeAtMs = 0.0;
   int code = rae_hosted_program_main(1, argv);
+#ifdef RAE_HAS_WEBGPU
+  rae_hosted_note_tables();
+#endif
   if (rae_hosted_tick) return 1;
   return code > 0 ? -code : code;
 }
@@ -68,10 +51,14 @@ __attribute__((export_name("guestCreate"))) int32_t rae_hosted_create(void) {
 /* One frame: 1 while the guest goes on, 0 once its loop has ended (its state is dropped) */
 __attribute__((export_name("guestFrame"))) int32_t rae_hosted_frame(void) {
   if (!rae_hosted_tick) return 0;
-  rae_hosted_out.version = 1;
+  rae_hosted_out.version = 2;
+  rae_hosted_out.listDrawn = 0;
   rae_hosted_out.wantsFrame = 0;
   rae_hosted_out.wakeAtMs = 0.0;
   rae_Bool going = rae_hosted_tick(rae_hosted_state);
+#ifdef RAE_HAS_WEBGPU
+  rae_hosted_note_tables();
+#endif
   if (!going) {
     rae_hosted_tick = NULL;
     rae_hosted_state = NULL;

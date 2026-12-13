@@ -32,6 +32,10 @@ func nativeInitWindow(
 ) mainThread unsafe extern("rae_ext_Gpu2d_initWindow")
 
 func initWindow(width: copy Int, height: copy Int, title: copy String) {
+  # a hosted guest's window is its host's surface (docs/hosted-target.md): no device, no icon
+  when Target.hostedGuest {
+    ret
+  }
   chooseDeviceFeatures()  # before the device exists (gpu/DeviceFeatures)
   unsafe {
     nativeInitWindow(width: width, height: height, title: title)

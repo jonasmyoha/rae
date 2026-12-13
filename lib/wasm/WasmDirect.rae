@@ -13,6 +13,8 @@
 #   clock_time_get, clock_res_get: the clock nowNs reads
 #   random_get: the system's random bytes
 #   args, environ: empty; sched_yield: done; proc_exit: a trap
+#   files: read only, inside the folder wasmGrantFolder gave (path_open, fd_read, fd_seek,
+#   fd_close, the stats; the preopened "." at fd 3), else no such file
 #   any other WASI file call: EBADF; another WASI call: ENOTSUP
 # An import of a capability that was requested but not granted traps as it
 # does in wasmCall. Any other import (the program's own) traps with
@@ -43,6 +45,11 @@ when hasWasmEngine {
     answer: Int
     messageZ: Buffer(UInt8)
   ) unsafe extern("rae_wasm_direct_answer")
+
+  func rae_wasm_grant_folder(
+    instance: Int
+    folderZ: Buffer(UInt8)
+  ) unsafe extern("rae_wasm_grant_folder") ret Int
 
   func rae_wasm_log_length(instance: Int) unsafe extern("rae_wasm_log_length") ret Int
 
@@ -94,6 +101,27 @@ const wasmDirectNotSupported: Int = 9
 
 const wasmDirectRefused: Int = 10
 
+# The files capability's calls (the glue answers them inside the granted folder, wasmGrantFolder)
+const wasmDirectPrestatGet: Int = 11
+
+const wasmDirectPrestatDirName: Int = 12
+
+const wasmDirectPathOpen: Int = 13
+
+const wasmDirectFdRead: Int = 14
+
+const wasmDirectFdSeek: Int = 15
+
+const wasmDirectFdClose: Int = 16
+
+const wasmDirectFdstatGet: Int = 17
+
+const wasmDirectFdstatSetFlags: Int = 18
+
+const wasmDirectFilestatGet: Int = 19
+
+const wasmDirectPathFilestatGet: Int = 20
+
 # How a direct call answers the import `module.name`: the minimal WASI's
 # answers (the same table as wasm/WasiMinimal wasiMinimalAnswer: change
 # both), anything else needs the program's host
@@ -122,10 +150,68 @@ func wasmDirectAnswerCode(module: view String, name: view String) ret Int {
   if name is "proc_exit" {
     ret wasmDirectExit
   }
+  let file: Int = wasmDirectFileCode(name: name)
+  if file > 0 {
+    ret file
+  }
   if name.startsWith(prefix: "fd_") {
     ret wasmDirectBadFile
   }
   ret wasmDirectNotSupported
+}
+
+# A file call's answer code (0: not one): read only, inside the granted folder. Without a folder
+# granted they answer as before (no such file).
+func wasmDirectFileCode(name: view String) ret Int {
+  if name is "fd_prestat_get" {
+    ret wasmDirectPrestatGet
+  }
+  if name is "fd_prestat_dir_name" {
+    ret wasmDirectPrestatDirName
+  }
+  if name is "path_open" {
+    ret wasmDirectPathOpen
+  }
+  if name is "fd_read" {
+    ret wasmDirectFdRead
+  }
+  if name is "fd_seek" {
+    ret wasmDirectFdSeek
+  }
+  if name is "fd_close" {
+    ret wasmDirectFdClose
+  }
+  if name is "fd_fdstat_get" {
+    ret wasmDirectFdstatGet
+  }
+  if name is "fd_fdstat_set_flags" {
+    ret wasmDirectFdstatSetFlags
+  }
+  if name is "fd_filestat_get" {
+    ret wasmDirectFilestatGet
+  }
+  if name is "path_filestat_get" {
+    ret wasmDirectPathFilestatGet
+  }
+  ret 0
+}
+
+# Let the instance's direct calls read the files under `folder` (the files capability, which must be
+# granted too): the module sees it as its preopened "." and opens paths relative to it; nothing
+# outside it opens (an absolute path, a `..`, a link that leads out), and nothing is written. ""
+# takes it away. False when `folder` is not a folder.
+func wasmGrantFolder(instance: view WasmInstance, folder: view String) ret Bool {
+  when hasWasmEngine {
+    if instance.handle is not 0 {
+      var folderZ: List(UInt8) = wasmBytesZ(text: folder)
+      var answer: Int = 0
+      unsafe {
+        answer = rae_wasm_grant_folder(instance: instance.handle, folderZ: folderZ.data)
+      }
+      ret answer is 1
+    }
+  }
+  ret false
 }
 
 # Tell the glue how this instance's direct calls answer each import (once)

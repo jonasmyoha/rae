@@ -1,4 +1,5 @@
 # Gpu2d: the idle wait of a hybrid loop, and the frame (lib/Gpu2d/ is one module, see Window.rae)
+import Math
 open Gpu2dCanvas
 open Gpu2dCanvasImage
 open Gpu2dCanvasClip
@@ -9,6 +10,8 @@ open webgpu/Context
 open gpu/FramePacer
 open gpu/DeviceFeatures
 open Gpu2dWindowIcon
+open Gpu2dCanvasRecord
+open Gpu2dRenderList
 
 # --- Idle wait (hybrid loop) ---------------------------------------------
 # Block up to `timeoutSeconds` for the next OS event (returns immediately if one is
@@ -103,6 +106,18 @@ func beginFrame(
   b: copy Float
   a: copy Float = 1.0
 ) {
+  # A hosted guest (docs/hosted-target.md) has no GPU: its frame is a render list for its host,
+  # the clear color its first box (the surface's size)
+  when Target.hostedGuest {
+    hostedFrameBegin(
+      canvas: canvas
+      r: r
+      g: g
+      b: b
+      a: a
+    )
+    ret
+  }
   g2dFrameReset()
   canvasFrameBegin(canvas: canvas)
   canvasOpenFrame(
@@ -136,6 +151,10 @@ func beginFrameLoad(canvas: mod Gpu2dCanvas) {
 # still platform glue) and retire the frame's per-run objects behind the
 # tracked submission.
 func endFrame(canvas: mod Gpu2dCanvas) {
+  when Target.hostedGuest {
+    hostedFrameEnd(canvas: canvas)
+    ret
+  }
   if endFrameSubmit(canvas: canvas) {
     endFramePresent(canvas: canvas)
   }
@@ -180,4 +199,75 @@ func lastPresentOk() ret Bool {
 # flush: boxes (the Rae box pass, #907), then images (#908), then text (#909).
 func flush(canvas: mod Gpu2dCanvas) {
   canvasFlush(canvas: canvas)
+}
+
+# --- A hosted guest's frame (docs/hosted-target.md "Gpu2d in a guest") ---------------
+when Target.hostedGuest {
+  func rae_hosted_publish_list(
+    version: Int
+    width: Float
+    height: Float
+    batches: Buffer(Int)
+    batchInts: Int
+    items: Buffer(Int)
+    itemInts: Int
+    floats: Buffer(Float)
+    floatCount: Int
+    clips: Buffer(Float)
+    clipFloats: Int
+    dropped: Int
+  ) unsafe extern("rae_hosted_publish_list")
+}
+
+# The frame begins recording for the guest's surface (the host's, in its design units); a clear
+# is a box over the whole surface, as the GPU's clear would be
+func hostedFrameBegin(
+  canvas: mod Gpu2dCanvas
+  r: view Float
+  g: view Float
+  b: view Float
+  a: view Float
+) {
+  canvasFrameBegin(canvas: canvas)
+  let width: Float = designWidth()
+  let height: Float = designHeight()
+  canvasRecordBegin(canvas: canvas, width: width, height: height)
+  let alpha: Int = (Math.clamp(val: a, low: 0.0, high: 1.0) * 255.0 + 0.5).toInt()
+  let red: Int = (Math.clamp(val: r, low: 0.0, high: 1.0) * 255.0 + 0.5).toInt()
+  let green: Int = (Math.clamp(val: g, low: 0.0, high: 1.0) * 255.0 + 0.5).toInt()
+  let blue: Int = (Math.clamp(val: b, low: 0.0, high: 1.0) * 255.0 + 0.5).toInt()
+  if alpha > 0 {
+    drawRect(
+      canvas: canvas
+      x: 0.0
+      y: 0.0
+      w: width
+      h: height
+      color: alpha * 16777216 + red * 65536 + green * 256 + blue
+    )
+  }
+}
+
+# The frame's render list, published in the answer where it lies (the canvas's record, until the
+# next frame begins)
+func hostedFrameEnd(canvas: mod Gpu2dCanvas) {
+  when Target.hostedGuest {
+    canvasRecordFinish(canvas: canvas)
+    unsafe {
+      rae_hosted_publish_list(
+        version: canvas.record.version
+        width: canvas.record.width
+        height: canvas.record.height
+        batches: canvas.record.batches.data
+        batchInts: canvas.record.batches.length
+        items: canvas.record.items.data
+        itemInts: canvas.record.items.length
+        floats: canvas.record.floats.data
+        floatCount: canvas.record.floats.length
+        clips: canvas.record.clips.data
+        clipFloats: canvas.record.clips.length
+        dropped: canvas.record.dropped
+      )
+    }
+  }
 }
