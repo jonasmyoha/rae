@@ -134,9 +134,41 @@ loops are now `mainLoop`s). In such a build:
   native builds run as their own programs: an example cannot hold another's native build in its
   window until the native library ([guest apps 5f/12]).
 
+## Sound and network (0.4.268)
+
+- **The message channel** (lib/hosted/Messages): records a guest and its host send each other: a
+  kind (4 bytes), a length (4 bytes) and that many bytes (an Int 8 bytes, a Float64 its bits, a text
+  its length and UTF-8; little-endian). A reader skips a kind it does not know, so a kind is only
+  ever added. The guest's messages go into its outbox (the runtime's, `rae_hosted_send`), named in
+  the answer, version 3 (96 bytes: its address and length at 88 and 92); the host's for the next
+  call are written into its inbox through the export `guestInbox(size)` (room for that many bytes)
+  before the call, and read by the guest that frame. lib/hosted/GuestMessages is the guest's side,
+  lib/hosted/HostMessages the host's (`hostedGuestMessages`, `hostedGuestPost`).
+- **Sound** (lib/hosted/GuestSound): `guestPlaySound(name, bus, gainDecibels, looping)` (a voice
+  number), `guestStopSound`, `guestFadeSound`, `guestSetBusGain`, as commands; the host plays them on
+  its own engine with the audio package's `HostedSound` (`hostedPlaySounds`): a sound loaded once by
+  its file's name in the guest's folder (nothing absolute, no `..`), on the bus it names (music,
+  effects, alerts, voice). A bus that is not one, a sound that does not load, a voice that is not
+  playing: the command is not played and the host is told why.
+- **Network** (lib/hosted/GuestNet): `guestHttpRequest(url, method, body)` (an id) and
+  `guestHttpResponses()` (this frame's); the host (lib/hosted/HostNet `hostedNetworkStep`) makes
+  the request on a worker with lib/net (a 15 s limit) and posts the response for a later frame,
+  but only to a host the guest's pack names: its `hosted` target's `hosts`
+  ("api.met.no, 127.0.0.1:8123": a name alone is its scheme's port), which the build writes into
+  the module's section `rae.hosted` and `hostedGuestLoad` reads (`HostedGuest.hosts`). Another URL
+  is answered at once, naming why, and nothing is sent. WebSockets later.
+- **Not yet:** the audio package's own API in a guest. An app that plays its sounds with the audio
+  package (an engine, its graph, its voices) is still refused hosted (a package with its own C);
+  its hosted back end, which turns that API into these commands, is its own step.
+- **The check:** hosted-check builds tests/hostedChannelGuest hosted and runs it in
+  tests/hostedChannelHost on an offline engine, with a file served on 127.0.0.1:47613: its tone
+  plays and, stopped, falls silent; a sound on a bus that is not one is refused; its request to its
+  host gets the file and one to example.com is refused by name. Case 1761 checks the records and
+  the URL rules without a guest.
+
 ## The next steps (SUMU's queue)
 
-1. **Sound and network** ([guest apps 5e/12]).
+1. **The audio package's own API in a guest**: its hosted back end on the sound commands.
 2. **The native library** ([guest apps 5f/12]), and then the example host shows a guest's native
    library beside its module.
 

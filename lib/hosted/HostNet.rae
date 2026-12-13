@@ -1,0 +1,103 @@
+# hosted/HostNet — a host makes its guest's network requests (docs/hosted-target.md "Sound and
+# network"): each request message the guest sent (hosted/GuestNet) whose URL's host its pack names
+# (HostedGuest.hosts) runs on a worker (lib/net's httpRequestString, a time limit), and its result
+# comes back on a channel the host drains each frame, posted to the guest as a response for its
+# next frame. A URL whose host the pack does not name is answered at once with why, and nothing is
+# sent.
+#
+#   var network: HostedNetwork = createHostedNetwork()
+#   ... each frame, after hostedGuestFrame:
+#   hostedNetworkStep(network: network, guest: guest, messages: hostedGuestMessages(guest: guest))
+#   ... at the end: hostedNetworkClose(network: network)
+open Channel
+open net/HttpGet
+open hosted/Host
+open hosted/HostMessages
+open hosted/Messages
+
+# A request's time limit
+const hostedHttpTimeoutMs: Int = 15000
+
+type HostedNetwork {
+  results: Channel(HostedHttpResponse)
+  workers: List(Task(Int))
+  # requests sent and not answered yet
+  inFlight: Int = 0
+}
+
+func createHostedNetwork() ret HostedNetwork {
+  ret HostedNetwork { results: createChannel(HostedHttpResponse), workers: List(Task(Int)) {} }
+}
+
+# One request on a worker: its response (or why there is none) on `results`
+func hostedHttpWorker(
+  request: own HostedHttpRequest
+  results: own Channel(HostedHttpResponse)
+) ret Int {
+  let headers: List(String) = {}
+  let result: HttpGetResult = httpRequestString(
+    method: request.method
+    url: request.url
+    headers: headers
+    body: request.body
+    timeoutMs: hostedHttpTimeoutMs
+  )
+  var response: HostedHttpResponse = { id: request.id, status: result.status, error: result.error }
+  if result.ok {
+    response.body = String.fromBytes(bytes: result.body, count: result.body.length)
+  } else if response.error.length() is 0 {
+    response.error = "no response"
+  }
+  channelSend(this: results, value: response)
+  ret 0
+}
+
+# The guest's new requests started (or refused), and the responses that came since posted to it
+func hostedNetworkStep(
+  network: mod HostedNetwork
+  guest: mod HostedGuest
+  messages: view List(HostedMessage)
+) {
+  loop let message: view HostedMessage in messages {
+    if let request: HostedHttpRequest = hostedRequestOf(message: message) {
+      if hostedUrlAllowed(url: request.url, hosts: guest.hosts) {
+        network.workers.add(
+          value: spawn hostedHttpWorker(request: request, results: network.results)
+        )
+        network.inFlight = network.inFlight + 1
+      } else {
+        hostedGuestPost(
+          guest: guest
+          message: hostedResponseMessage(
+            response: HostedHttpResponse {
+              id: request.id
+              error: "{hostedUrlHost(url: request.url)} is not one of the hosts the guest's pack names ({guest.hosts.length} named)"
+            }
+          )
+        )
+      }
+    }
+  }
+  loop pending(this: network.results) > 0 {
+    let response: HostedHttpResponse = receive(this: network.results)
+    network.inFlight = network.inFlight - 1
+    hostedGuestPost(guest: guest, message: hostedResponseMessage(response: response))
+  }
+  # every worker has answered: let them go
+  if network.inFlight is 0 and network.workers.length > 0 {
+    hostedNetworkJoin(network: network)
+  }
+}
+
+func hostedNetworkJoin(network: mod HostedNetwork) {
+  loop network.workers.length > 0 {
+    var worker: Task(Int) = network.workers.pop()
+    let unusedJoined: Int = worker.get()
+  }
+}
+
+# Wait for the requests still running (each has its time limit) and let the channel go
+func hostedNetworkClose(network: mod HostedNetwork) {
+  hostedNetworkJoin(network: network)
+  freeChannel(this: network.results)
+}

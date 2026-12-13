@@ -1,0 +1,59 @@
+# hosted/GuestMessages — a hosted guest's side of the message channel (hosted/Messages,
+# docs/hosted-target.md "Sound and network"): a message sent goes into this frame's outbox, which
+# the host reads after the frame; the host's messages for this frame are its inbox. Natively (a
+# program with no host) nothing is sent and nothing comes.
+open hosted/Messages
+
+when Target.hostedGuest {
+  func rae_hosted_send(
+    kind: Int
+    bytes: Buffer(UInt8)
+    length: Int
+  ) unsafe extern("rae_hosted_send")
+
+  func rae_hosted_next_id() unsafe extern("rae_hosted_next_id") ret Int
+
+  func rae_hosted_inbox_length() unsafe extern("rae_hosted_inbox_length") ret Int
+
+  func rae_hosted_inbox_copy(into: Buffer(UInt8)) unsafe extern("rae_hosted_inbox_copy")
+}
+
+# Send `message` to the host with this frame's answer
+func guestSend(message: view HostedMessage) {
+  when Target.hostedGuest {
+    unsafe {
+      rae_hosted_send(kind: message.kind, bytes: message.bytes.data, length: message.bytes.length)
+    }
+  }
+}
+
+# A number this guest has not used before (1, 2, ...)
+func guestNextId() ret Int {
+  when Target.hostedGuest {
+    unsafe {
+      ret rae_hosted_next_id()
+    }
+  }
+  ret 0
+}
+
+# The host's messages for this frame (every call in the frame sees the same ones)
+func guestInboxMessages() ret List(HostedMessage) {
+  when Target.hostedGuest {
+    var length: Int = 0
+    unsafe {
+      length = rae_hosted_inbox_length()
+    }
+    if length > 0 {
+      var bytes: List(UInt8) = List.create(UInt8, cap: length)
+      loop var i: Int = 0, i < length, ++i {
+        bytes.add(value: 0 as UInt8)
+      }
+      unsafe {
+        rae_hosted_inbox_copy(into: bytes.data)
+      }
+      ret hostedMessagesOf(bytes: bytes)
+    }
+  }
+  ret List(HostedMessage) {}
+}

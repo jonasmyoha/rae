@@ -1,0 +1,34 @@
+# hosted/GuestNet — a hosted guest's network requests, made by its host (docs/hosted-target.md
+# "Sound and network"): a request (by URL, to one of the hosts the guest's pack's `hosted` target
+# names in `hosts`) goes in the frame's answer, and its response arrives in a later frame's inbox,
+# by its id. The host refuses a URL whose host the pack does not name, with that reason in the
+# response. WebSockets come later. Natively (no host) a request is never answered: a native program
+# uses lib/net.
+open hosted/Messages
+open hosted/GuestMessages
+
+# Ask the host to make an HTTP request: its id, which its response carries
+func guestHttpRequest(
+  url: view String
+  method: view String = "GET"
+  body: view String = ""
+) ret Int {
+  let id: Int = guestNextId()
+  guestSend(
+    message: hostedRequestMessage(
+      request: HostedHttpRequest { id: id, method: method, url: url, body: body }
+    )
+  )
+  ret id
+}
+
+# The responses that arrived for this frame (read them once a frame)
+func guestHttpResponses() ret List(HostedHttpResponse) {
+  var responses: List(HostedHttpResponse) = {}
+  loop let message: view HostedMessage in guestInboxMessages() {
+    if let response: HostedHttpResponse = hostedResponseOf(message: message) {
+      responses.add(value: response)
+    }
+  }
+  ret responses
+}

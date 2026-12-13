@@ -1,0 +1,76 @@
+# lib/hosted/Messages without a guest (docs/hosted-target.md "Sound and network"): each message kind
+# written and read back the same, several records in one buffer split again, a record cut short
+# ending them, a kind a reader does not know skipped, and which URLs a guest's `hosts` let through.
+open hosted/Messages
+
+func main() {
+  let commands: List(HostedSoundCommand) = {
+    HostedSoundCommand {
+      kind: hostedSoundPlay
+      voice: 7
+      name: "sounds/tap.wav"
+      bus: "effects"
+      gainDecibels: -6.5
+      looping: true
+    }
+    HostedSoundCommand { kind: hostedSoundStop, voice: 7 }
+    HostedSoundCommand { kind: hostedSoundFade, voice: 8, seconds: 0.25 }
+    HostedSoundCommand { kind: hostedSoundBusGain, bus: "music", gainDecibels: -12.0 }
+  }
+  var messages: List(HostedMessage) = {}
+  loop let command: view HostedSoundCommand in commands {
+    messages.add(value: hostedSoundMessage(command: command))
+  }
+  messages.add(
+    value: hostedRequestMessage(
+      request: HostedHttpRequest {
+        id: 3
+        method: "POST"
+        url: "https://api.met.no/x?y=1"
+        body: "\{\"a\": \"ä\"\}"
+      }
+    )
+  )
+  messages.add(
+    value: hostedResponseMessage(response: HostedHttpResponse { id: 3, status: 200, body: "fine" })
+  )
+  messages.add(value: HostedMessage { kind: 99, bytes: { 1, 2, 3 } })
+  let bytes: List(UInt8) = hostedMessagesBytes(messages: messages)
+  log("{messages.length} messages in {bytes.length} bytes")
+  let read: List(HostedMessage) = hostedMessagesOf(bytes: bytes)
+  log("read back {read.length}")
+  loop let message: view HostedMessage in read {
+    if let command: HostedSoundCommand = hostedSoundCommandOf(message: message) {
+      log(
+        "sound {command.kind}: voice {command.voice} '{command.name}' bus '{command.bus}' {command.gainDecibels} dB looping {command.looping} {command.seconds} s"
+      )
+    } else if let request: HostedHttpRequest = hostedRequestOf(message: message) {
+      log("request {request.id}: {request.method} {request.url} body {request.body}")
+    } else if let response: HostedHttpResponse = hostedResponseOf(message: message) {
+      log("response {response.id}: {response.status} '{response.error}' {response.body}")
+    } else {
+      log("kind {message.kind} skipped ({message.bytes.length} bytes)")
+    }
+  }
+  var cut: List(UInt8) = bytes
+  loop var i: Int = 0, i < 5, ++i {
+    cut.removeLast()
+  }
+  log("cut short: {hostedMessagesOf(bytes: cut).length} whole records")
+  let hosts: List(String) = { "api.met.no", "127.0.0.1:47613" }
+  let urls: List(String) = {
+    "https://api.met.no/weather"
+    "http://api.met.no/weather"
+    "https://api.met.no:8443/weather"
+    "http://127.0.0.1:47613/hello.txt"
+    "http://127.0.0.1:47614/hello.txt"
+    "http://example.com/"
+    "https://user@api.met.no/"
+    "ftp://api.met.no/"
+  }
+  loop let url: view String in urls {
+    log(
+      "{url}: host '{hostedUrlHost(url: url)}', allowed {hostedUrlAllowed(url: url, hosts: hosts)}"
+    )
+  }
+}

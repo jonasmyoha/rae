@@ -1,0 +1,136 @@
+# HostedSound — a host plays its hosted guest's sounds (Rae docs/hosted-target.md "Sound and
+# network"): the sound commands the guest sent in its last frame (lib/hosted/GuestSound, as
+# lib/hosted/Messages records) played on the host's own AudioEngine: a sound loaded once by its
+# file's name in the guest's folder, played on the named bus (music, effects, alerts, voice) at its
+# gain, looping or once, under the guest's voice number; that voice stopped or faded out; a bus's
+# gain. The engine is the host's: its device, its mixer, its limits.
+#
+#   var sounds: HostedSounds = { folder: guestFolder }
+#   ... each frame, after hostedGuestFrame:
+#   let problem: String = hostedPlaySounds(engine: engine, sounds: sounds, messages:
+#   hostedGuestMessages(guest: guest))
+open audio/Audio
+open audio/AudioMixer
+open audio/AudioTypes
+open hosted/Messages
+
+type HostedSounds {
+  # the guest's folder on the host: its sounds' names are paths in it
+  folder: String = ""
+  # the sounds loaded, by name
+  names: List(String) = {}
+  sounds: List(Sound) = {}
+  # each playing guest voice beside the engine's
+  guestVoices: List(Int) = {}
+  hostVoices: List(VoiceId) = {}
+}
+
+# The bus a guest names: none for a name that is not one
+func hostedBus(name: view String) ret opt AudioBusKind {
+  if name is "music" {
+    ret AudioBusKind.music
+  }
+  if name is "effects" {
+    ret AudioBusKind.effects
+  }
+  if name is "alerts" {
+    ret AudioBusKind.alerts
+  }
+  if name is "voice" {
+    ret AudioBusKind.voice
+  }
+  ret none
+}
+
+func hostedSoundNamed(
+  engine: mod AudioEngine
+  sounds: mod HostedSounds
+  name: view String
+) ret opt Sound {
+  loop var i: Int = 0, i < sounds.names.length, ++i {
+    if sounds.names.copyAtDefault(index: i) is name {
+      ret sounds.sounds.copyAt(index: i)
+    }
+  }
+  # a name is a path inside the guest's folder: nothing absolute, no way up
+  if name.length() is 0 or name.startsWith(prefix: "/") or name.contains(sub: "..") {
+    ret none
+  }
+  var path: String = name
+  if sounds.folder.length() > 0 {
+    path = "{sounds.folder}/{name}"
+  }
+  let sound: Sound = engine.loadSound(path: path)
+  if sound.error.length() > 0 {
+    ret none
+  }
+  sounds.names.add(value: name)
+  sounds.sounds.add(value: sound)
+  ret sounds.sounds.copyAt(index: sounds.sounds.length - 1)
+}
+
+func hostedVoiceIndex(sounds: view HostedSounds, voice: view Int) ret Int {
+  loop var i: Int = 0, i < sounds.guestVoices.length, ++i {
+    if sounds.guestVoices.copyAtDefault(index: i) is voice {
+      ret i
+    }
+  }
+  ret -1
+}
+
+# Play the guest's sound commands among `messages`: "" when every one was played, else what was
+# wrong with the last that was not (a sound that does not load, a bus that is not one, a voice that
+# is not playing)
+func hostedPlaySounds(
+  engine: mod AudioEngine
+  sounds: mod HostedSounds
+  messages: view List(HostedMessage)
+) ret String {
+  var problem: String = ""
+  loop let message: view HostedMessage in messages {
+    if let command: HostedSoundCommand = hostedSoundCommandOf(message: message) {
+      if command.kind is hostedSoundPlay {
+        if let bus: AudioBusKind = hostedBus(name: command.bus) {
+          if let sound: Sound = hostedSoundNamed(engine: engine, sounds: sounds, name: command.name) {
+            let voice: VoiceId = engine.play(
+              sound: sound
+              bus: bus
+              gainDecibels: command.gainDecibels as Float
+              looping: command.looping
+            )
+            sounds.guestVoices.add(value: command.voice)
+            sounds.hostVoices.add(value: voice)
+          } else {
+            problem = "the guest's sound {command.name} did not load from its folder"
+          }
+        } else {
+          problem = "{command.bus} is not a bus (music, effects, alerts, voice)"
+        }
+      } else if command.kind is hostedSoundBusGain {
+        if let bus: AudioBusKind = hostedBus(name: command.bus) {
+          engine.setBusGain(bus: bus, gainDecibels: command.gainDecibels as Float)
+        } else {
+          problem = "{command.bus} is not a bus (music, effects, alerts, voice)"
+        }
+      } else {
+        let index: Int = hostedVoiceIndex(sounds: sounds, voice: command.voice)
+        if index < 0 {
+          problem = "the guest's voice {command.voice} is not playing"
+        } else {
+          let voice: VoiceId = sounds.hostVoices.copyAtFallback(
+            index: index
+            fallback: VoiceId { value: 0 }
+          )
+          if command.kind is hostedSoundStop {
+            engine.stopVoice(voiceId: voice)
+          } else {
+            engine.fadeOut(voiceId: voice, seconds: command.seconds as Float)
+          }
+          sounds.guestVoices.removeAt(index: index)
+          sounds.hostVoices.removeAt(index: index)
+        }
+      }
+    }
+  }
+  ret problem
+}

@@ -36,6 +36,9 @@ typedef struct RaePackTarget {
    * become WASM imports of the module `rae`, each in the named capability
    * (docs/wasm-interfaces.md §6) */
   Str imports;
+  /* `hosts: "api.met.no, 127.0.0.1:8123"` on the hosted target: the hosts a hosted guest may send
+   * network requests to, through its host (docs/hosted-target.md "Sound and network") */
+  Str hosts;
   RaePackSource* sources;
   size_t source_count;
   struct RaePackTarget* next;

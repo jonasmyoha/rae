@@ -9,7 +9,69 @@
 #include "runtime_hosted.h"
 
 RaeHostedFrameIn rae_hosted_in;
-RaeHostedFrameOut rae_hosted_out = { 2 };
+RaeHostedFrameOut rae_hosted_out = { 3 };
+
+/* The message channel (lib/hosted/Messages, docs/hosted-target.md "Sound and network"): what the
+ * guest sends in a frame (its outbox, named in the answer) and what the host sends it for the next
+ * one (its inbox, which the host writes through guestInbox before the call) */
+static uint8_t* g_hosted_outbox = NULL;
+static int64_t g_hosted_outbox_length = 0, g_hosted_outbox_cap = 0;
+static uint8_t* g_hosted_inbox = NULL;
+static int64_t g_hosted_inbox_length = 0, g_hosted_inbox_cap = 0;
+static int64_t g_hosted_next_id = 0;
+
+/* A message: its kind and `length` bytes, appended to this frame's outbox */
+void rae_hosted_send(int64_t kind, const uint8_t* bytes, int64_t length) {
+  if (length < 0) return;
+  int64_t need = g_hosted_outbox_length + 8 + length;
+  if (need > g_hosted_outbox_cap) {
+    int64_t cap = g_hosted_outbox_cap > 0 ? g_hosted_outbox_cap : 256;
+    while (cap < need) cap *= 2;
+    uint8_t* grown = (uint8_t*)realloc(g_hosted_outbox, (size_t)cap);
+    if (!grown) return;
+    g_hosted_outbox = grown;
+    g_hosted_outbox_cap = cap;
+  }
+  int32_t head[2] = { (int32_t)kind, (int32_t)length };
+  memcpy(g_hosted_outbox + g_hosted_outbox_length, head, 8);
+  if (length > 0) memcpy(g_hosted_outbox + g_hosted_outbox_length + 8, bytes, (size_t)length);
+  g_hosted_outbox_length = need;
+  rae_hosted_out.outbox = (int32_t)(intptr_t)g_hosted_outbox;
+  rae_hosted_out.outboxLength = (int32_t)g_hosted_outbox_length;
+}
+
+/* A number the guest has not used before (a sound's voice, a request's id) */
+int64_t rae_hosted_next_id(void) { return ++g_hosted_next_id; }
+
+/* The host's messages for this frame: their length, and a copy */
+int64_t rae_hosted_inbox_length(void) { return g_hosted_inbox_length; }
+void rae_hosted_inbox_copy(uint8_t* into) {
+  if (g_hosted_inbox_length > 0) memcpy(into, g_hosted_inbox, (size_t)g_hosted_inbox_length);
+}
+
+/* Room for `size` bytes of the host's messages for the next call: its address (0 when there is
+ * none); the host writes the records there */
+__attribute__((export_name("guestInbox"))) int32_t rae_hosted_inbox_room(int32_t size) {
+  if (size < 0) return 0;
+  if (size > g_hosted_inbox_cap) {
+    uint8_t* grown = (uint8_t*)realloc(g_hosted_inbox, (size_t)size);
+    if (!grown) return 0;
+    g_hosted_inbox = grown;
+    g_hosted_inbox_cap = size;
+  }
+  g_hosted_inbox_length = size;
+  return (int32_t)(intptr_t)g_hosted_inbox;
+}
+
+/* A call begins: last frame's outbox was read by the host */
+static void rae_hosted_call_begins(void) {
+  g_hosted_outbox_length = 0;
+  rae_hosted_out.outbox = (int32_t)(intptr_t)g_hosted_outbox;
+  rae_hosted_out.outboxLength = 0;
+}
+
+/* A call ended: the inbox was this frame's */
+static void rae_hosted_call_ends(void) { g_hosted_inbox_length = 0; }
 static rae_Bool (*rae_hosted_tick)(void*) = NULL;
 static void* rae_hosted_state = NULL;
 
@@ -36,11 +98,13 @@ __attribute__((export_name("guestFrameOut"))) int32_t rae_hosted_frame_out_addre
 __attribute__((export_name("guestCreate"))) int32_t rae_hosted_create(void) {
   static char name[] = "guest";
   static char* argv[] = { name, NULL };
-  rae_hosted_out.version = 2;
+  rae_hosted_out.version = 3;
   rae_hosted_out.listDrawn = 0;
   rae_hosted_out.wantsFrame = 0;
   rae_hosted_out.wakeAtMs = 0.0;
+  rae_hosted_call_begins();
   int code = rae_hosted_program_main(1, argv);
+  rae_hosted_call_ends();
 #ifdef RAE_HAS_WEBGPU
   rae_hosted_note_tables();
 #endif
@@ -51,11 +115,13 @@ __attribute__((export_name("guestCreate"))) int32_t rae_hosted_create(void) {
 /* One frame: 1 while the guest goes on, 0 once its loop has ended (its state is dropped) */
 __attribute__((export_name("guestFrame"))) int32_t rae_hosted_frame(void) {
   if (!rae_hosted_tick) return 0;
-  rae_hosted_out.version = 2;
+  rae_hosted_out.version = 3;
   rae_hosted_out.listDrawn = 0;
   rae_hosted_out.wantsFrame = 0;
   rae_hosted_out.wakeAtMs = 0.0;
+  rae_hosted_call_begins();
   rae_Bool going = rae_hosted_tick(rae_hosted_state);
+  rae_hosted_call_ends();
 #ifdef RAE_HAS_WEBGPU
   rae_hosted_note_tables();
 #endif

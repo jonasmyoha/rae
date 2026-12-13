@@ -1,0 +1,86 @@
+# The host of compiler/tools/hosted-check.sh's sound and network part (docs/hosted-target.md "Sound
+# and network"): runs the guest at RAE_HOSTED_GUEST (tests/hostedChannelGuest built hosted) with
+# its folder RAE_HOSTED_FOLDER (tone.wav), plays its sound commands on an offline audio engine
+# (audio/HostedSound) and makes its network requests (hosted/HostNet). After each frame it renders
+# 2048 frames of audio and says whether they were sound or silence when that changes. Its output
+# must be tests/hostedChannelHost/expected.txt.
+import Sys
+open audio/Audio
+open audio/HostedSound
+open hosted/Guest
+open hosted/Host
+open hosted/HostMessages
+open hosted/HostNet
+open hosted/Messages
+
+func main() ret Int {
+  var bytes: List(UInt8) = {}
+  loop let value: view Int in Sys.readFileBytes(path: Sys.getEnv(name: "RAE_HOSTED_GUEST")) {
+    bytes.add(value: value as UInt8)
+  }
+  let folder: String = Sys.getEnv(name: "RAE_HOSTED_FOLDER")
+  var guest: HostedGuest = hostedGuestLoad(
+    bytes: bytes
+    granted: { "log", "clock", "random", "files" }
+    folder: folder
+  )
+  log("the guest's hosts: {guest.hosts}")
+  var engine: AudioEngine = audioStartOffline(sampleRate: 48000, blockFrames: 256)
+  var sounds: HostedSounds = { folder: folder }
+  var network: HostedNetwork = createHostedNetwork()
+  var frame: HostedFrame = {
+    wallMs: 1765000000000.0
+    surface: GuestSurface { width: 100.0, height: 100.0 }
+  }
+  if not hostedGuestCreate(guest: guest, frame: frame) {
+    log("HOSTED CHANNEL FAILED: {guest.error}")
+    ret 1
+  }
+  var heard: String = "silence"
+  var going: Bool = true
+  loop going {
+    frame.wallMs = frame.wallMs + 16.0
+    frame.seconds = frame.seconds + 0.016
+    going = hostedGuestFrame(guest: guest, frame: frame)
+    let said: String = hostedGuestTakeLog(guest: guest).trim()
+    if said.length() > 0 {
+      log(said)
+    }
+    let messages: List(HostedMessage) = hostedGuestMessages(guest: guest)
+    let problem: String = hostedPlaySounds(engine: engine, sounds: sounds, messages: messages)
+    if problem.length() > 0 {
+      log("a sound was not played: {problem}")
+    }
+    hostedNetworkStep(network: network, guest: guest, messages: messages)
+    # until a response is there, a frame a few milliseconds apart (the request is on a worker)
+    if network.inFlight > 0 {
+      sleep(ms: 5)
+    }
+    var peak: Float = 0.0
+    loop let sample: view Float in engine.renderOffline(frames: 2048) {
+      if sample > peak {
+        peak = sample
+      }
+      if -sample > peak {
+        peak = -sample
+      }
+    }
+    var now: String = "silence"
+    if peak > 0.01 {
+      now = "sound"
+    }
+    if now is not heard {
+      log("frame {guest.frames}: {now}")
+      heard = now
+    }
+  }
+  if guest.error.length() > 0 {
+    log("HOSTED CHANNEL FAILED: {guest.error}")
+    ret 1
+  }
+  hostedNetworkClose(network: network)
+  let unusedStopped: Int = engine.stopAudio()
+  hostedGuestClose(guest: guest)
+  log("HOSTED CHANNEL OK")
+  ret 0
+}

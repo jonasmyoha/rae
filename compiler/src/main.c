@@ -3649,8 +3649,10 @@ static void wasm_module_exports_of(const char* entry_path, const char* project_r
 /* A hosted guest's capabilities (docs/hosted-target.md): its pack's `hosted` target's `requests`,
  * else log, clock, random and files (what a frame loop takes: its log, the time, a seed, reading
  * its own assets in the folder its host grants) */
-static void hosted_requests_of(const char* entry_path, const char* project_root, char* requests, size_t cap) {
+static void hosted_requests_of(const char* entry_path, const char* project_root, char* requests, size_t cap,
+                               char* hosts, size_t hosts_cap) {
   snprintf(requests, cap, "log, clock, random, files");
+  hosts[0] = '\0';
   char pack_path[PATH_MAX];
   if (!find_project_pack(entry_path, project_root, pack_path)) return;
   RaePack pack;
@@ -3661,7 +3663,38 @@ static void hosted_requests_of(const char* entry_path, const char* project_root,
   const RaePackTarget* target = raepack_find_target(&pack, str_from_cstr("hosted"));
   if (target && target->requests.len > 0)
     snprintf(requests, cap, "%.*s", (int)target->requests.len, target->requests.data);
+  if (target && target->hosts.len > 0)
+    snprintf(hosts, hosts_cap, "%.*s", (int)target->hosts.len, target->hosts.data);
   raepack_free(&pack);
+}
+
+/* The guest's custom section `rae.hosted` (JSON): the hosts it may send network requests to
+ * (its pack's `hosted` target `hosts`), which its host reads (lib/hosted/Host), appended to its C */
+static bool hosted_append_section(const char* c_path, const char* hosts) {
+  FILE* c = fopen(c_path, "a");
+  if (!c) return false;
+  /* `.ascii "<json>"` inside a C string: each JSON quote is \\\" in the C literal */
+  fprintf(c, "\n/* the hosted guest's section (docs/hosted-target.md) */\n");
+  fprintf(c, "__asm__(\".section .custom_section.rae.hosted,\\\"\\\",@\\n.ascii \\\"{\\\\\\\"version\\\\\\\":1,\\\\\\\"hosts\\\\\\\":[");
+  int first = 1;
+  const char* p = hosts;
+  while (*p) {
+    while (*p == ',' || *p == ' ' || *p == '\t') p++;
+    const char* start = p;
+    while (*p && *p != ',' && *p != ' ' && *p != '\t') p++;
+    if (p > start) {
+      fprintf(c, "%s\\\\\\\"", first ? "" : ",");
+      for (const char* q = start; q < p; q++) {
+        if (*q == '"' || *q == '\\') continue;
+        fputc(*q, c);
+      }
+      fprintf(c, "\\\\\\\"");
+      first = 0;
+    }
+  }
+  fprintf(c, "]}\\\"\\n.text\\n\");\n");
+  fclose(c);
+  return true;
 }
 
 static bool file_contains_text(const char* path, const char* needle);
@@ -5685,7 +5718,9 @@ static int run_command(const char* cmd, int argc, char** argv) {
         /* --emit-c: the guest's C at --out, not compiled */
         if (build_opts.emit_c) snprintf(temp_c, sizeof(temp_c), "%s", build_opts.out_path);
         char hosted_requests[1024];
-        hosted_requests_of(build_opts.entry_path, final_root, hosted_requests, sizeof(hosted_requests));
+        char hosted_hosts[2048];
+        hosted_requests_of(build_opts.entry_path, final_root, hosted_requests, sizeof(hosted_requests),
+                           hosted_hosts, sizeof(hosted_hosts));
         g_wasm_module_requests = hosted_requests;
         g_wasm_module_imports = "";
         bool h_sdl3 = false, h_webgpu = false;
@@ -5697,6 +5732,9 @@ static int run_command(const char* cmd, int argc, char** argv) {
         char refused[PATH_MAX + 512];
         hosted_refusals(temp_c, refused, sizeof(refused));
         if (!refused[0]) hosted_raw_webgpu(final_root, refused, sizeof(refused));
+        if (!refused[0] && !hosted_append_section(temp_c, hosted_hosts)) {
+          snprintf(refused, sizeof(refused), "cannot write the guest's section into %s", temp_c);
+        }
         if (refused[0]) {
           fprintf(stderr, "error: %s\n", refused);
           unlink(temp_c);

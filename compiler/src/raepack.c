@@ -555,6 +555,14 @@ static bool parse_target_block(RaePackParser* parser,
         return false;
       }
       target->requests = field->value.as.string;
+    } else if (str_eq_cstr(field->key, "hosts")) {
+      if (field->value.kind != RAEPACK_VALUE_STRING) {
+        diag_error(parser->file_path, (int)field->line, (int)field->column,
+                   "hosts must be a string of host names (\"api.met.no, 127.0.0.1:8123\")");
+        parser->had_error = true;
+        return false;
+      }
+      target->hosts = field->value.as.string;
     } else if (str_eq_cstr(field->key, "imports")) {
       if (field->value.kind != RAEPACK_VALUE_STRING) {
         diag_error(parser->file_path, (int)field->line, (int)field->column,

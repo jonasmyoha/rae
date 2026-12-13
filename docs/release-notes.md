@@ -4,6 +4,23 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.268, 2026-12-13: sound and network for hosted guests
+
+- A message channel between a hosted guest and its host (lib/hosted/Messages: versioned records): the
+  guest's outbox named in its answer (version 3), the host's messages written into its inbox through
+  the export `guestInbox` before the next call.
+- Sound: lib/hosted/GuestSound plays, stops and fades sounds by name and sets a bus's gain, as
+  commands; the audio package's `HostedSound` plays them on the host's engine.
+- Network: lib/hosted/GuestNet asks for HTTP requests and reads their responses in a later frame;
+  lib/hosted/HostNet makes them on workers, only to the hosts the guest's pack's `hosted` target
+  names in its new field `hosts` (kept in the module's section `rae.hosted`), and refuses any other
+  by name.
+- hosted-check plays a guest's sound on an offline engine and answers its requests from a local
+  server; case 1761 checks the records and the URL rules.
+- The audio package's own API is not yet usable in a guest (its hosted back end comes next).
+- examples/156_hosted_host lays out in the window's points with app3d/UiShell's
+  `syncDesignResolution` (it set its own design resolution, which the UI model gate refuses).
+
 ## 0.4.267, 2026-12-13: a host draws its hosted guests
 
 - lib/hosted/HostReplay: `hostedSyncAssets` makes a guest's font atlases (loaded from the same

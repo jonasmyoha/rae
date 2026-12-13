@@ -58,7 +58,8 @@ typedef struct RaeHostedFrameIn {
   int32_t padding;           /* 740 */
 } RaeHostedFrameIn;
 
-/* The answer. Version 1: 16 bytes; version 2: 88 bytes. Addresses are in the guest's memory;
+/* The answer. Version 1: 16 bytes; version 2: 88 bytes; version 3: 96 bytes. Addresses are in the
+ * guest's memory;
  * a render list's batches and items are 8-byte Ints, its floats and clips 4-byte floats */
 typedef struct RaeHostedFrameOut {
   int32_t version;           /*  0 */
@@ -83,6 +84,10 @@ typedef struct RaeHostedFrameOut {
   int32_t images;            /* 76: address of the image table (RaeHostedImage each) */
   int32_t imageCount;        /* 80 */
   int32_t padding;           /* 84 */
+  /* version 3: the messages the guest sent this frame (lib/hosted/Messages: records of a kind, a
+   * length and its bytes), its sounds and its network requests among them */
+  int32_t outbox;            /* 88: address */
+  int32_t outboxLength;      /* 92: bytes */
 } RaeHostedFrameOut;
 
 /* A font atlas the guest loaded (SdfText.loadAtlas): its handle is its index + 1, as a list's

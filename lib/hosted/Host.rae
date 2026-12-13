@@ -14,10 +14,12 @@
 #     loop hostedGuestFrame(guest: guest, frame: frame) { ... }
 #   }
 #   hostedGuestClose(guest: guest)
+import Json
 import Math
 open wasm/Wasm
 open wasm/WasiMinimal
 open wasm/WasmDirect
+open wasm/WasmAot
 open hosted/Guest
 
 # The frame block's version this host writes and its size (runtime_hosted.c RaeHostedFrameIn)
@@ -25,7 +27,7 @@ const hostedFrameInVersion: Int = 2
 
 const hostedFrameInBytes: Int = 744
 
-const hostedFrameOutBytes: Int = 88
+const hostedFrameOutBytes: Int = 96
 
 type HostedGuest {
   module: WasmModule
@@ -41,6 +43,11 @@ type HostedGuest {
   error: String = ""
   # the block's bytes, made again each frame in place
   block: List(UInt8) = {}
+  # the host's messages for the guest's next call (hosted/HostMessages hostedGuestPost)
+  inbox: List(UInt8) = {}
+  # the hosts the guest may send network requests to (its pack's `hosted` target `hosts`, from its
+  # module's section rae.hosted)
+  hosts: List(String) = {}
 }
 
 # What the host tells the guest for one frame
@@ -145,7 +152,13 @@ func hostedGuestLoad(
     wasmUnload(module: module)
     ret hostedFailed(message: message)
   }
-  var guest: HostedGuest = { module: module, instance: instance }
+  var guest: HostedGuest = {
+    module: module
+    instance: instance
+    hosts: hostedSectionHosts(
+      text: wasmModuleSectionText(module: module.handle, bytes: bytes, name: "rae.hosted")
+    )
+  }
   if folder.length() > 0 and not wasmGrantFolder(instance: guest.instance, folder: folder) {
     guest.error = "{folder} is not a folder the guest can be given"
   }
@@ -155,6 +168,28 @@ func hostedGuestLoad(
     guest.error = "the module is not a hosted guest (no guestFrameIn and guestFrameOut: build it with --target hosted)"
   }
   ret guest
+}
+
+# The hosts a guest's rae.hosted section names ({"version":1,"hosts":[...]})
+func hostedSectionHosts(text: view String) ret List(String) {
+  var hosts: List(String) = {}
+  if text.length() is 0 {
+    ret hosts
+  }
+  let doc: JsonDoc = Json.parseJson(source: text)
+  if doc.ok is false {
+    ret hosts
+  }
+  let index: Int = Json.field(doc: doc, this: Json.root(doc: doc), key: "hosts")
+  if index >= 0 {
+    let array: JsonValue = Json.jsonValueAt(doc: doc, idx: index)
+    loop var i: Int = 0, i < Json.arrayLen(this: array), ++i {
+      hosts.add(
+        value: Json.jsonString(this: Json.arrayAt(doc: doc, this: array, idx: i), fallback: "")
+      )
+    }
+  }
+  ret hosts
 }
 
 func hostedAddress(guest: mod HostedGuest, entry: view String) ret Int {
@@ -194,6 +229,26 @@ func hostedGuestFrame(guest: mod HostedGuest, frame: view HostedFrame) ret Bool 
 }
 
 func hostedRun(guest: mod HostedGuest, frame: view HostedFrame, entry: view String) ret Bool {
+  # the host's messages for this call, in the guest's inbox (room made by the guest)
+  if guest.inbox.length > 0 {
+    let room: List(WasmValue) = values,
+      let roomError: WasmError = error = wasmCallDirect(
+        instance: guest.instance
+        name: "guestInbox"
+        args: { wasmI32(value: guest.inbox.length) }
+      )
+    let address: Int = wasmFirstValue(values: room)
+    if wasmFailed(error: roomError) or address <= 0 or not wasmMemoryWrite(
+      instance: guest.instance
+      address: address
+      bytes: guest.inbox
+    ) {
+      guest.error = "the guest's inbox could not be written ({roomError.message})"
+      guest.running = false
+      ret false
+    }
+    guest.inbox.clear()
+  }
   hostedWriteBlock(guest: guest, frame: frame)
   if not wasmMemoryWrite(instance: guest.instance, address: guest.frameIn, bytes: guest.block) {
     guest.error = "the guest's frame block at {guest.frameIn} is outside its memory"

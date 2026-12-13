@@ -1,0 +1,301 @@
+# hosted/Messages — the messages a hosted guest and its host send each other (docs/hosted-target.md
+# "Sound and network"): the guest's in its answer's outbox, the host's written into its inbox
+# before the next call. A message is a record: its kind (4 bytes), its length (4 bytes) and that
+# many bytes; inside, an Int is 8 bytes and a Float64 its 8 bytes' bits (little-endian), a text 4
+# bytes of length and its UTF-8. A kind a reader does not know is skipped, so a kind is only ever
+# added. Pure: the guest's side (hosted/GuestSound, hosted/GuestNet) and the host's
+# (hosted/HostMessages, hosted/HostNet, the audio package's HostedSound) share it.
+import Math
+
+# A sound: play one (the guest's voice number, the sound's name, its bus, its gain, whether it
+# loops)
+const hostedSoundPlay: Int = 1
+
+# stop a voice, fade it out over seconds, a bus's gain
+const hostedSoundStop: Int = 2
+
+const hostedSoundFade: Int = 3
+
+const hostedSoundBusGain: Int = 4
+
+# A network request (its id, method, URL, body) and its response (its id, status, error, body)
+const hostedHttpRequest: Int = 10
+
+const hostedHttpResponse: Int = 11
+
+type HostedMessage {
+  kind: Int = 0
+  bytes: List(UInt8) = {}
+}
+
+# What a sound message says (the fields its kind has; the others stay as they are)
+type HostedSoundCommand {
+  kind: Int = 0
+  voice: Int = 0
+  name: String = ""
+  bus: String = ""
+  gainDecibels: Float64 = 0.0
+  looping: Bool = false
+  seconds: Float64 = 0.0
+}
+
+type HostedHttpRequest {
+  id: Int = 0
+  method: String = "GET"
+  url: String = ""
+  body: String = ""
+}
+
+type HostedHttpResponse {
+  id: Int = 0
+  # the HTTP status, 0 when there was no response
+  status: Int = 0
+  # why there was no response ("" when there was): not a host the guest may reach, a failure
+  error: String = ""
+  body: String = ""
+}
+
+# ----- writing -----
+func messageInt(bytes: mod List(UInt8), value: view Int, count: view Int = 8) {
+  var rest: Int = value
+  loop var i: Int = 0, i < count, ++i {
+    var low: Int = rest % 256
+    if low < 0 {
+      low = low + 256
+    }
+    bytes.add(value: low as UInt8)
+    rest = (rest - low) / 256
+  }
+}
+
+func messageFloat64(bytes: mod List(UInt8), value: view Float64) {
+  messageInt(bytes: bytes, value: Math.float64Bits(value: value))
+}
+
+func messageText(bytes: mod List(UInt8), text: view String) {
+  messageInt(bytes: bytes, value: text.length(), count: 4)
+  loop var i: Int = 0, i < text.length(), ++i {
+    bytes.add(value: text.byteAt(index: i) as UInt8)
+  }
+}
+
+# The messages as records, one after another (an inbox's bytes)
+func hostedMessagesBytes(messages: view List(HostedMessage)) ret List(UInt8) {
+  var bytes: List(UInt8) = {}
+  loop let message: view HostedMessage in messages {
+    messageInt(bytes: bytes, value: message.kind, count: 4)
+    messageInt(bytes: bytes, value: message.bytes.length, count: 4)
+    loop let byte: view UInt8 in message.bytes {
+      bytes.add(value: byte)
+    }
+  }
+  ret bytes
+}
+
+func hostedSoundMessage(command: view HostedSoundCommand) ret HostedMessage {
+  var bytes: List(UInt8) = {}
+  messageInt(bytes: bytes, value: command.voice)
+  if command.kind is hostedSoundPlay {
+    messageText(bytes: bytes, text: command.name)
+    messageText(bytes: bytes, text: command.bus)
+    messageFloat64(bytes: bytes, value: command.gainDecibels)
+    var looping: Int = 0
+    if command.looping {
+      looping = 1
+    }
+    messageInt(bytes: bytes, value: looping)
+  } else if command.kind is hostedSoundFade {
+    messageFloat64(bytes: bytes, value: command.seconds)
+  } else if command.kind is hostedSoundBusGain {
+    messageText(bytes: bytes, text: command.bus)
+    messageFloat64(bytes: bytes, value: command.gainDecibels)
+  }
+  ret HostedMessage { kind: command.kind, bytes: bytes }
+}
+
+func hostedRequestMessage(request: view HostedHttpRequest) ret HostedMessage {
+  var bytes: List(UInt8) = {}
+  messageInt(bytes: bytes, value: request.id)
+  messageText(bytes: bytes, text: request.method)
+  messageText(bytes: bytes, text: request.url)
+  messageText(bytes: bytes, text: request.body)
+  ret HostedMessage { kind: hostedHttpRequest, bytes: bytes }
+}
+
+func hostedResponseMessage(response: view HostedHttpResponse) ret HostedMessage {
+  var bytes: List(UInt8) = {}
+  messageInt(bytes: bytes, value: response.id)
+  messageInt(bytes: bytes, value: response.status)
+  messageText(bytes: bytes, text: response.error)
+  messageText(bytes: bytes, text: response.body)
+  ret HostedMessage { kind: hostedHttpResponse, bytes: bytes }
+}
+
+# ----- reading -----
+
+# A message's bytes read in order; `ok` false once a read ran past its end
+type MessageReader {
+  bytes: List(UInt8) = {}
+  at: Int = 0
+  ok: Bool = true
+}
+
+func readerInt(reader: mod MessageReader, count: view Int = 8) ret Int {
+  if reader.at + count > reader.bytes.length {
+    reader.ok = false
+    ret 0
+  }
+  var value: Int = 0
+  loop var i: Int = count - 1, i >= 0, --i {
+    value = value * 256 + reader.bytes.copyAtFallback(index: reader.at + i, fallback: 0) as Int
+  }
+  # a 4-byte field is signed
+  if count is 4 and value >= 2147483648 {
+    value = value - 4294967296
+  }
+  reader.at = reader.at + count
+  ret value
+}
+
+func readerFloat64(reader: mod MessageReader) ret Float64 {
+  ret Math.float64FromBits(bits: readerInt(reader: reader))
+}
+
+func readerText(reader: mod MessageReader) ret String {
+  let length: Int = readerInt(reader: reader, count: 4)
+  if length < 0 or reader.at + length > reader.bytes.length {
+    reader.ok = false
+    ret ""
+  }
+  let text: String = String.fromBytes(bytes: reader.bytes, start: reader.at, count: length)
+  reader.at = reader.at + length
+  ret text
+}
+
+# The records in `bytes` (an outbox's or an inbox's); a record cut short ends them
+func hostedMessagesOf(bytes: view List(UInt8)) ret List(HostedMessage) {
+  var messages: List(HostedMessage) = {}
+  var reader: MessageReader = { bytes: bytes }
+  loop reader.at + 8 <= bytes.length {
+    let kind: Int = readerInt(reader: reader, count: 4)
+    let length: Int = readerInt(reader: reader, count: 4)
+    if length < 0 or reader.at + length > bytes.length {
+      ret messages
+    }
+    var message: HostedMessage = { kind: kind }
+    loop var i: Int = 0, i < length, ++i {
+      message.bytes.add(value: bytes.copyAtFallback(index: reader.at + i, fallback: 0))
+    }
+    reader.at = reader.at + length
+    messages.add(value: message)
+  }
+  ret messages
+}
+
+func hostedSoundCommandOf(message: view HostedMessage) ret opt HostedSoundCommand {
+  if message.kind < hostedSoundPlay or message.kind > hostedSoundBusGain {
+    ret none
+  }
+  var reader: MessageReader = { bytes: message.bytes }
+  var command: HostedSoundCommand = { kind: message.kind, voice: readerInt(reader: reader) }
+  if message.kind is hostedSoundPlay {
+    command.name = readerText(reader: reader)
+    command.bus = readerText(reader: reader)
+    command.gainDecibels = readerFloat64(reader: reader)
+    command.looping = readerInt(reader: reader) is 1
+  } else if message.kind is hostedSoundFade {
+    command.seconds = readerFloat64(reader: reader)
+  } else if message.kind is hostedSoundBusGain {
+    command.bus = readerText(reader: reader)
+    command.gainDecibels = readerFloat64(reader: reader)
+  }
+  if not reader.ok {
+    ret none
+  }
+  ret command
+}
+
+func hostedRequestOf(message: view HostedMessage) ret opt HostedHttpRequest {
+  if message.kind is not hostedHttpRequest {
+    ret none
+  }
+  var reader: MessageReader = { bytes: message.bytes }
+  let request: HostedHttpRequest = {
+    id: readerInt(reader: reader)
+    method: readerText(reader: reader)
+    url: readerText(reader: reader)
+    body: readerText(reader: reader)
+  }
+  if not reader.ok {
+    ret none
+  }
+  ret request
+}
+
+func hostedResponseOf(message: view HostedMessage) ret opt HostedHttpResponse {
+  if message.kind is not hostedHttpResponse {
+    ret none
+  }
+  var reader: MessageReader = { bytes: message.bytes }
+  let response: HostedHttpResponse = {
+    id: readerInt(reader: reader)
+    status: readerInt(reader: reader)
+    error: readerText(reader: reader)
+    body: readerText(reader: reader)
+  }
+  if not reader.ok {
+    ret none
+  }
+  ret response
+}
+
+# The host and port a URL names ("example.com:443" style: the port written or the scheme's), ""
+# when it is not an http:// or https:// URL
+func hostedUrlHost(url: view String) ret String {
+  var rest: String = ""
+  var port: String = ""
+  if url.startsWith(prefix: "http://") {
+    rest = url.sub(start: 7, len: url.length() - 7)
+    port = "80"
+  } else if url.startsWith(prefix: "https://") {
+    rest = url.sub(start: 8, len: url.length() - 8)
+    port = "443"
+  } else {
+    ret ""
+  }
+  var end: Int = rest.length()
+  loop var i: Int = 0, i < rest.length(), ++i {
+    let byte: Int = rest.byteAt(index: i)
+    if byte is 47 or byte is 63 or byte is 35 {
+      end = i
+      break
+    }
+  }
+  let authority: String = rest.sub(start: 0, len: end)
+  if authority.length() is 0 or authority.contains(sub: "@") {
+    ret ""
+  }
+  if authority.contains(sub: ":") {
+    ret authority
+  }
+  ret "{authority}:{port}"
+}
+
+# Whether `url`'s host is one of `hosts` (a pack's `hosts`: "name:port" for that port, "name" for
+# the scheme's own, 80 for http and 443 for https)
+func hostedUrlAllowed(url: view String, hosts: view List(String)) ret Bool {
+  let host: String = hostedUrlHost(url: url)
+  if host.length() is 0 {
+    ret false
+  }
+  var defaultPort: String = "80"
+  if url.startsWith(prefix: "https://") {
+    defaultPort = "443"
+  }
+  loop let allowed: view String in hosts {
+    if allowed is host or "{allowed}:{defaultPort}" is host {
+      ret true
+    }
+  }
+  ret false
+}

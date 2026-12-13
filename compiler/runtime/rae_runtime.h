@@ -305,6 +305,11 @@ int64_t rae_hosted_in_int(int64_t field);
 double rae_hosted_in_number(int64_t field);
 void rae_hosted_want_frame(rae_Bool wants);
 void rae_hosted_wake_at(double wallMs);
+/* The message channel (runtime_hosted.c) */
+void rae_hosted_send(int64_t kind, const uint8_t* bytes, int64_t length);
+int64_t rae_hosted_next_id(void);
+int64_t rae_hosted_inbox_length(void);
+void rae_hosted_inbox_copy(uint8_t* into);
 #ifdef RAE_HAS_WEBGPU
 /* A guest's Gpu2d (runtime_hosted_gpu2d.c): the frame's render list and the canvas's images */
 void rae_hosted_publish_list(int64_t version, float width, float height,

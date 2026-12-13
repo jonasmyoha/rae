@@ -18,6 +18,7 @@
 # builds (RAE_HOSTED_CHECK).
 import Gpu2d
 import Sys
+open app3d/UiShell
 open hosted/Guest
 open hosted/Host
 open hosted/HostDraw
@@ -188,6 +189,7 @@ func hostedHostFrame(app: mod HostApp) ret Bool {
     ret false
   }
   app.frame = app.frame + 1
+  syncDesignResolution()
   if app.check {
     stepRun(run: app.hello, input: checkInput(frame: app.frame, x: 85.0, y: 128.0))
     stepRun(run: app.counter, input: checkInput(frame: app.frame, x: 85.0, y: 284.0))
@@ -330,7 +332,8 @@ func compareHalf(
 
 func main() ret Int {
   Gpu2d.initWindow(width: designW, height: designH, title: "156: two hosted guests")
-  Gpu2d.setDesignResolution(width: designW.toFloat(), height: designH.toFloat(), fit: 0)
+  # design units are the window's points (the guests' surfaces are 440 points wide)
+  syncDesignResolution()
   var folder: String = Sys.getEnv(name: "RAE_HOSTED_FOLDER")
   if folder.length() is 0 {
     folder = "."

@@ -1,0 +1,49 @@
+# The guest of compiler/tools/hosted-check.sh's sound and network part (docs/hosted-target.md
+# "Sound and network"), built with --target hosted. Its pack names one host, 127.0.0.1:47613. In
+# its first frame it plays tone.wav (from its folder) on the effects bus, asks for
+# http://127.0.0.1:47613/hello.txt (its host) and http://example.com/ (not one), and a sound on a
+# bus that is not one; in frame 6 it stops the tone. It logs each response as it arrives and ends
+# once it has both and has run 10 frames, or after 200 frames.
+open hosted/Guest
+open hosted/GuestNet
+open hosted/GuestSound
+open hosted/Messages
+
+type Channel {
+  frames: Int
+  voice: Int
+  answered: Int
+}
+
+func step(state: mod Channel) ret Bool {
+  state.frames = state.frames + 1
+  if state.frames is 1 {
+    state.voice = guestPlaySound(name: "tone.wav", bus: "effects", gainDecibels: -6.0)
+    let unusedWrongBus: Int = guestPlaySound(name: "tone.wav", bus: "nowhere")
+    let unusedOwn: Int = guestHttpRequest(url: "http://127.0.0.1:47613/hello.txt")
+    let unusedOther: Int = guestHttpRequest(url: "http://example.com/")
+    log("frame 1: playing voice {state.voice}, two requests sent")
+  }
+  if state.frames is 6 {
+    guestStopSound(voice: state.voice)
+    log("frame 6: stopped voice {state.voice}")
+  }
+  loop let response: view HostedHttpResponse in guestHttpResponses() {
+    state.answered = state.answered + 1
+    log(
+      "response to request {response.id}: status {response.status}, error '{response.error}', body '{response.body.trim()}'"
+    )
+  }
+  guestWantFrame(wants: true)
+  ret (state.answered < 2 or state.frames < 10) and state.frames < 200
+}
+
+func main() ret Int {
+  var state: Channel = { frames: 0, voice: 0, answered: 0 }
+  mainLoop state {
+    if step(state: state) is false {
+      break
+    }
+  }
+  ret 0
+}

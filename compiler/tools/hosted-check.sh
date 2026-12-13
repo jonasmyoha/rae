@@ -138,4 +138,48 @@ if [ -f "$WGPU_HEADERS" ]; then
   DRAWS="examples 104 (from its AOT build where wamrc is) and 105 drawn hosted: their render lists checked, a button's tap seen and a tap on nothing not"
 fi
 
-echo "PASS: hosted-check (a mainLoop program built --target hosted and run by a Rae host: created on the host's surface, five frames with its state kept, a wake, its end; $AOT; natively the same program on its own; no mainLoop, spawn and raw WebGPU refused by name; $DRAWS)"
+# Sound and network (docs/hosted-target.md "Sound and network"): tests/hostedChannelGuest built hosted
+# (its pack names one host, 127.0.0.1:47613) and run by tests/hostedChannelHost: its tone.wav played on
+# an offline audio engine and stopped (sound, then silence), a sound on a bus that is not one refused,
+# its request to its host answered with the served file and its request to another host refused by
+# name; the host's output must be tests/hostedChannelHost/expected.txt. Skipped without python3 (it
+# makes the tone and serves the file), or when the port is taken.
+CHANNEL="sound and network skipped (no python3)"
+if command -v python3 > /dev/null 2>&1; then
+  mkdir -p "$TMP/channel/folder" "$TMP/channel/served"
+  python3 -c "
+import math, struct, wave
+w = wave.open('$TMP/channel/folder/tone.wav', 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
+w.writeframes(b''.join(struct.pack('<h', int(12000 * math.sin(2 * math.pi * 440 * i / 48000))) for i in range(48000)))
+w.close()"
+  echo "hello from the host's network" > "$TMP/channel/served/hello.txt"
+  if python3 -c "import socket; s = socket.socket(); s.bind(('127.0.0.1', 47613)); s.close()" 2> /dev/null; then
+    (cd "$TMP/channel/served" && exec python3 -m http.server 47613 --bind 127.0.0.1) > "$TMP/channel/server.log" 2>&1 &
+    SERVER=$!
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      python3 -c "import socket; socket.create_connection(('127.0.0.1', 47613), 0.2).close()" 2> /dev/null && break
+      sleep 0.2
+    done
+    status=0
+    if ! run "$RAE" build --target hosted --project tests/hostedChannelGuest --out "$TMP/channel/guest.wasm" \
+        tests/hostedChannelGuest/Main.rae > "$TMP/channel/build.log" 2>&1; then
+      status=1; echo "FAIL: hosted-check (the channel guest did not build)"; tail -8 "$TMP/channel/build.log" | sed 's/^/    /'
+    elif ! RAE_HOSTED_GUEST="$TMP/channel/guest.wasm" RAE_HOSTED_FOLDER="$TMP/channel/folder" \
+        run "$RAE" run --project tests/hostedChannelHost tests/hostedChannelHost/Main.rae > "$TMP/channel/host.raw" 2>&1; then
+      status=1; echo "FAIL: hosted-check (the channel host failed)"; tail -8 "$TMP/channel/host.raw" | sed 's/^/    /'
+    else
+      grep -v '^@@RAE_' "$TMP/channel/host.raw" > "$TMP/channel/host.txt"
+      if ! diff -q "$TMP/channel/host.txt" tests/hostedChannelHost/expected.txt > /dev/null; then
+        status=1; echo "FAIL: hosted-check (the channel host's output differs from tests/hostedChannelHost/expected.txt)"
+        diff "$TMP/channel/host.txt" tests/hostedChannelHost/expected.txt | head -12 | sed 's/^/    /'
+      fi
+    fi
+    kill "$SERVER" 2> /dev/null; wait "$SERVER" 2> /dev/null
+    [ "$status" -eq 0 ] || exit 1
+    CHANNEL="a guest's sound played and stopped on the host's audio engine, its request to its host answered and one to another host refused"
+  else
+    CHANNEL="sound and network skipped (port 47613 is taken)"
+  fi
+fi
+
+echo "PASS: hosted-check (a mainLoop program built --target hosted and run by a Rae host: created on the host's surface, five frames with its state kept, a wake, its end; $AOT; natively the same program on its own; no mainLoop, spawn and raw WebGPU refused by name; $DRAWS; $CHANNEL)"

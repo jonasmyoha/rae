@@ -1,0 +1,50 @@
+# hosted/GuestSound — a hosted guest's sounds, played by its host (docs/hosted-target.md "Sound and
+# network"): each call is a command in the frame's answer (hosted/Messages), which the host plays
+# with its own audio engine (the audio package's HostedSound): a sound by its file's name in the
+# guest's folder, on a bus (music, effects, alerts or voice) at a gain in decibels, looping or once;
+# a voice stopped or faded out; a bus's gain. Natively (no host) nothing plays: a native program
+# plays its sounds with the audio package itself.
+open hosted/Messages
+open hosted/GuestMessages
+
+# Play the sound file `name` (in the guest's folder); the voice, to stop or fade it later
+func guestPlaySound(
+  name: view String
+  bus: view String = "effects"
+  gainDecibels: view Float64 = 0.0
+  looping: view Bool = false
+) ret Int {
+  let voice: Int = guestNextId()
+  guestSend(message: hostedSoundMessage(command: HostedSoundCommand {
+    kind: hostedSoundPlay
+    voice: voice
+    name: name
+    bus: bus
+    gainDecibels: gainDecibels
+    looping: looping
+  }))
+  ret voice
+}
+
+func guestStopSound(voice: view Int) {
+  guestSend(
+    message: hostedSoundMessage(command: HostedSoundCommand { kind: hostedSoundStop, voice: voice })
+  )
+}
+
+# Fade `voice` out over `seconds`, then stop it
+func guestFadeSound(voice: view Int, seconds: view Float64) {
+  guestSend(
+    message: hostedSoundMessage(
+      command: HostedSoundCommand { kind: hostedSoundFade, voice: voice, seconds: seconds }
+    )
+  )
+}
+
+func guestSetBusGain(bus: view String, gainDecibels: view Float64) {
+  guestSend(
+    message: hostedSoundMessage(
+      command: HostedSoundCommand { kind: hostedSoundBusGain, bus: bus, gainDecibels: gainDecibels }
+    )
+  )
+}
