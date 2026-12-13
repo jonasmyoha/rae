@@ -1,0 +1,352 @@
+# WasmDirect — a call into a module on the caller's own thread, and the
+# module's memory read where it lies (docs/wasm-embedding.md "Direct calls").
+#
+# wasmCall runs a call on the instance's worker thread so that the program's
+# host (its wasmHostCall, Rae) can answer each import while the call waits:
+# a hand-off each way, several microseconds a call. A program that calls a
+# module once a frame (a hosted app's frame, its input and output as bytes in
+# memory) needs no host of its own during the call. wasmCallDirect runs the
+# export on the calling thread, one WAMR call, and answers the imports
+# lib/wasm can answer itself, the minimal WASI's, with the same answers
+# wasm/WasiMinimal gives through wasmCall:
+#   fd_write to stdout and stderr: collected on the instance (wasmTakeLog)
+#   clock_time_get, clock_res_get: the clock nowNs reads
+#   random_get: the system's random bytes
+#   args, environ: empty; sched_yield: done; proc_exit: a trap
+#   any other WASI file call: EBADF; another WASI call: ENOTSUP
+# An import of a capability that was requested but not granted traps as it
+# does in wasmCall. Any other import (the program's own) traps with
+# "<module>.<name> needs the program's host": call that export with wasmCall.
+# A direct call has no time limit of its own; wasmStop(instance.handle) from
+# another thread still stops it.
+#
+# wasmMemoryView lends a range of the memory in place: its native address
+# (a Ptr a GPU upload takes, gpu/GpuRenderTransfer writeBufferFromPtr) and
+# reads of the values in it, bounds-checked, with no copy. A view is valid
+# until the next call into the instance (a call may grow the memory, which
+# moves it).
+import String
+open wasm/Wasm
+open wasm/WasmBytes
+cheader "runtime_wasm_embed.h"
+
+when hasWasmEngine {
+  func rae_wasm_call_direct(
+    instance: Int
+    nameZ: Buffer(UInt8)
+    count: Int
+  ) unsafe extern("rae_wasm_call_direct") ret Int
+
+  func rae_wasm_direct_answer(
+    instance: Int
+    index: Int
+    answer: Int
+    messageZ: Buffer(UInt8)
+  ) unsafe extern("rae_wasm_direct_answer")
+
+  func rae_wasm_log_length(instance: Int) unsafe extern("rae_wasm_log_length") ret Int
+
+  func rae_wasm_log_take(instance: Int, into: Buffer(UInt8)) unsafe extern("rae_wasm_log_take")
+
+  func rae_wasm_memory_valid(
+    instance: Int
+    address: Int
+    count: Int
+  ) unsafe extern("rae_wasm_memory_valid") ret Int
+
+  func rae_wasm_memory_pointer(
+    instance: Int
+    address: Int
+    count: Int
+  ) unsafe extern("rae_wasm_memory_pointer") ret Ptr
+
+  func rae_wasm_view_u8(pointer: Ptr, offset: Int) unsafe extern("rae_wasm_view_u8") ret Int
+
+  func rae_wasm_view_i32(pointer: Ptr, offset: Int) unsafe extern("rae_wasm_view_i32") ret Int
+
+  func rae_wasm_view_i64(pointer: Ptr, offset: Int) unsafe extern("rae_wasm_view_i64") ret Int
+
+  func rae_wasm_view_f32(pointer: Ptr, offset: Int) unsafe extern("rae_wasm_view_f32") ret Float64
+
+  func rae_wasm_view_f64(pointer: Ptr, offset: Int) unsafe extern("rae_wasm_view_f64") ret Float64
+}
+
+# How a direct call answers an import (the glue's RAE_WASM_ANSWER_*)
+const wasmDirectNeedsHost: Int = 0
+
+const wasmDirectFdWrite: Int = 1
+
+const wasmDirectZeroSizes: Int = 2
+
+const wasmDirectSuccess: Int = 3
+
+const wasmDirectClockTime: Int = 4
+
+const wasmDirectClockRes: Int = 5
+
+const wasmDirectRandom: Int = 6
+
+const wasmDirectExit: Int = 7
+
+const wasmDirectBadFile: Int = 8
+
+const wasmDirectNotSupported: Int = 9
+
+const wasmDirectRefused: Int = 10
+
+# How a direct call answers the import `module.name`: the minimal WASI's
+# answers (the same table as wasm/WasiMinimal wasiMinimalAnswer: change
+# both), anything else needs the program's host
+func wasmDirectAnswerCode(module: view String, name: view String) ret Int {
+  if module is not "wasi_snapshot_preview1" {
+    ret wasmDirectNeedsHost
+  }
+  if name is "fd_write" {
+    ret wasmDirectFdWrite
+  }
+  if name is "args_sizes_get" or name is "environ_sizes_get" {
+    ret wasmDirectZeroSizes
+  }
+  if name is "args_get" or name is "environ_get" or name is "sched_yield" {
+    ret wasmDirectSuccess
+  }
+  if name is "clock_time_get" {
+    ret wasmDirectClockTime
+  }
+  if name is "clock_res_get" {
+    ret wasmDirectClockRes
+  }
+  if name is "random_get" {
+    ret wasmDirectRandom
+  }
+  if name is "proc_exit" {
+    ret wasmDirectExit
+  }
+  if name.startsWith(prefix: "fd_") {
+    ret wasmDirectBadFile
+  }
+  ret wasmDirectNotSupported
+}
+
+# Tell the glue how this instance's direct calls answer each import (once)
+func wasmDirectPrepare(instance: mod WasmInstance) {
+  if instance.directReady {
+    ret
+  }
+  when hasWasmEngine {
+    loop var i: Int = 0, i < instance.imports.length, ++i {
+      if let wasmImport: view WasmImport = instance.imports.viewAt(index: i) {
+        let capability: String = instance.denied.copyAtFallback(index: i, fallback: "")
+        var answer: Int = wasmDirectAnswerCode(module: wasmImport.module, name: wasmImport.name)
+        var message: String = ""
+        if capability.length() > 0 {
+          answer = wasmDirectRefused
+          message = "capability {capability} is not granted"
+        }
+        var messageZ: List(UInt8) = wasmBytesZ(text: message)
+        unsafe {
+          rae_wasm_direct_answer(
+            instance: instance.handle
+            index: i
+            answer: answer
+            messageZ: messageZ.data
+          )
+        }
+      }
+    }
+  }
+  instance.directReady = true
+}
+
+# Call the export `name` on this thread (see the top of this file): its
+# results, or an error (`trap` with the module's or lib/wasm's message,
+# `noSuchFunction`, `wrongArguments`, `busy` while a wasmCall runs)
+func wasmCallDirect(
+  instance: mod WasmInstance
+  name: view String
+  args: view List(WasmValue)
+) ret values: List(WasmValue), error: WasmError {
+  if instance.handle is 0 {
+    ret wasmCallFailed(
+      kind: WasmErrorKind.instantiate
+      message: "the instance was not made: {instance.error.message}"
+    )
+  }
+  when hasWasmEngine {
+    wasmDirectPrepare(instance: instance)
+    # a frame calls the same export over and over: its C text is made once
+    if name is not instance.directName {
+      instance.directName = "{name}"
+      instance.directNameZ = wasmBytesZ(text: name)
+    }
+    var ended: Int = 0
+    unsafe {
+      loop var i: Int = 0, i < args.length, ++i {
+        if let value: view WasmValue = args.viewAt(index: i) {
+          rae_wasm_arg(
+            instance: instance.handle
+            index: i
+            kind: wasmKindCode(kind: value.kind)
+            integer: value.integer
+            real: value.real
+          )
+        }
+      }
+      ended = rae_wasm_call_direct(
+        instance: instance.handle
+        nameZ: instance.directNameZ.data
+        count: args.length
+      )
+    }
+    if ended is 2 {
+      ret wasmFinishedResult(instance: instance)
+    }
+    if ended is 3 {
+      ret wasmTrappedResult(
+        instance: instance
+        name: name
+        stopped: false
+        timeoutMs: 0
+      )
+    }
+    if ended is -1 {
+      ret wasmCallFailed(kind: WasmErrorKind.noSuchFunction, message: "no exported function {name}")
+    }
+    if ended is -2 {
+      ret wasmCallFailed(
+        kind: WasmErrorKind.wrongArguments
+        message: "{name} does not take {args.length} argument(s) of these kinds"
+      )
+    }
+    if ended is -3 {
+      ret wasmCallFailed(kind: WasmErrorKind.busy, message: "a call is running on this instance")
+    }
+    ret wasmCallFailed(
+      kind: WasmErrorKind.instantiate
+      message: "no execution environment for a direct call on this thread"
+    )
+  }
+  ret values: List.create(WasmValue, cap: 0), error: wasmUnsupported()
+}
+
+# What direct calls wrote to stdout and stderr since it was last taken
+func wasmTakeLog(instance: view WasmInstance) ret String {
+  when hasWasmEngine {
+    if instance.handle is not 0 {
+      var length: Int = 0
+      unsafe {
+        length = rae_wasm_log_length(instance: instance.handle)
+      }
+      if length > 0 {
+        var bytes: List(UInt8) = wasmZeroBytes(count: length)
+        unsafe {
+          rae_wasm_log_take(instance: instance.handle, into: bytes.data)
+        }
+        ret String.fromBytes(bytes: bytes, count: length)
+      }
+    }
+  }
+  ret ""
+}
+
+# A range of an instance's memory, lent in place (see the top of this file)
+type WasmMemoryView {
+  # Its first byte's native address
+  pointer: Ptr
+  # Where it starts in the module's memory, and its length in bytes
+  address: Int
+  length: Int
+}
+
+# `length` bytes of the instance's memory from `address`, in place; none when
+# the range is outside the memory
+func wasmMemoryView(
+  instance: view WasmInstance
+  address: view Int
+  length: view Int
+) ret opt WasmMemoryView {
+  when hasWasmEngine {
+    if instance.handle is not 0 and address >= 0 and length >= 0 {
+      var valid: Int = 0
+      unsafe {
+        valid = rae_wasm_memory_valid(instance: instance.handle, address: address, count: length)
+      }
+      if valid is 1 {
+        unsafe {
+          ret WasmMemoryView {
+            pointer: rae_wasm_memory_pointer(
+              instance: instance.handle
+              address: address
+              count: length
+            )
+            address: address
+            length: length
+          }
+        }
+      }
+    }
+  }
+  ret none
+}
+
+# Is `count` bytes at `offset` inside the view?
+func wasmViewHolds(memoryView: view WasmMemoryView, offset: view Int, count: view Int) ret Bool {
+  ret offset >= 0 and count >= 0 and offset + count <= memoryView.length
+}
+
+# The value at `offset` bytes into the view (little-endian, as WASM stores
+# it); none outside the view
+func wasmViewByte(memoryView: view WasmMemoryView, offset: view Int) ret opt Int {
+  when hasWasmEngine {
+    if wasmViewHolds(memoryView: memoryView, offset: offset, count: 1) {
+      unsafe {
+        ret rae_wasm_view_u8(pointer: memoryView.pointer, offset: offset)
+      }
+    }
+  }
+  ret none
+}
+
+func wasmViewInt32(memoryView: view WasmMemoryView, offset: view Int) ret opt Int {
+  when hasWasmEngine {
+    if wasmViewHolds(memoryView: memoryView, offset: offset, count: 4) {
+      unsafe {
+        ret rae_wasm_view_i32(pointer: memoryView.pointer, offset: offset)
+      }
+    }
+  }
+  ret none
+}
+
+func wasmViewInt64(memoryView: view WasmMemoryView, offset: view Int) ret opt Int {
+  when hasWasmEngine {
+    if wasmViewHolds(memoryView: memoryView, offset: offset, count: 8) {
+      unsafe {
+        ret rae_wasm_view_i64(pointer: memoryView.pointer, offset: offset)
+      }
+    }
+  }
+  ret none
+}
+
+func wasmViewFloat32(memoryView: view WasmMemoryView, offset: view Int) ret opt Float {
+  when hasWasmEngine {
+    if wasmViewHolds(memoryView: memoryView, offset: offset, count: 4) {
+      unsafe {
+        ret rae_wasm_view_f32(pointer: memoryView.pointer, offset: offset) as Float
+      }
+    }
+  }
+  ret none
+}
+
+func wasmViewFloat64(memoryView: view WasmMemoryView, offset: view Int) ret opt Float64 {
+  when hasWasmEngine {
+    if wasmViewHolds(memoryView: memoryView, offset: offset, count: 8) {
+      unsafe {
+        ret rae_wasm_view_f64(pointer: memoryView.pointer, offset: offset)
+      }
+    }
+  }
+  ret none
+}

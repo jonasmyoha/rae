@@ -6,6 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
+#include <time.h>
+#if defined(__linux__)
+#include <sys/random.h>
+#endif
 
 #include "wasm_export.h"
 #include "runtime_wasm_embed.h"
@@ -49,6 +53,24 @@ typedef struct RaeWasmModule {
   int64_t* granted;
   int32_t import_count;
 } RaeWasmModule;
+
+/* How a direct call (rae_wasm_call_direct, on the caller's thread) answers an
+ * import: lib/wasm decides by its name (wasm/Wasm wasmDirectAnswerCode, the
+ * same answers wasm/WasiMinimal gives through wasmCall); NEEDS_HOST traps,
+ * as only wasmCall can ask the program's host. */
+enum {
+  RAE_WASM_ANSWER_NEEDS_HOST = 0,
+  RAE_WASM_ANSWER_FD_WRITE = 1,
+  RAE_WASM_ANSWER_ZERO_SIZES = 2,
+  RAE_WASM_ANSWER_SUCCESS = 3,
+  RAE_WASM_ANSWER_CLOCK_TIME = 4,
+  RAE_WASM_ANSWER_CLOCK_RES = 5,
+  RAE_WASM_ANSWER_RANDOM = 6,
+  RAE_WASM_ANSWER_EXIT = 7,
+  RAE_WASM_ANSWER_BAD_FILE = 8,
+  RAE_WASM_ANSWER_NOT_SUPPORTED = 9,
+  RAE_WASM_ANSWER_REFUSED = 10
+};
 
 static wasm_module_t rae_wasm_load_bytes(RaeWasmModule* m) {
   char error[RAE_WASM_ERROR_BYTES] = "";
@@ -243,6 +265,24 @@ typedef struct RaeWasmInstance {
   uint32_t host_result_count;
   int host_trap;
   char host_message[RAE_WASM_ERROR_BYTES];
+  /* a direct call: its execution environment, made on (and only used on) the
+   * thread that made it; set while one runs; what it wrote to stdout and
+   * stderr, until lib/wasm takes it */
+  wasm_exec_env_t direct_env;
+  pthread_t direct_thread;
+  int direct;
+  /* how a direct call answers each import (RAE_WASM_ANSWER_*), and the trap
+   * text of one that is refused; set by lib/wasm (rae_wasm_direct_answer) */
+  int8_t* answers;
+  char** answer_messages;
+  char* log;
+  size_t log_length;
+  size_t log_capacity;
+  /* the export the last call prepared, and its parameters' kinds: the next
+   * call of the same name skips the lookup (a frame calls one export over
+   * and over) */
+  wasm_function_inst_t prepared;
+  wasm_valkind_t prepared_kinds[RAE_WASM_MAX_VALUES];
 } RaeWasmInstance;
 
 static wasm_valkind_t rae_wasm_valkind(int64_t kind) {
@@ -292,6 +332,131 @@ static void* rae_wasm_worker(void* argument) {
   return NULL;
 }
 
+/* ----- a direct call's answers (on the caller's thread, no Rae host) ----- */
+
+static void rae_wasm_log_append(RaeWasmInstance* c, const uint8_t* bytes, size_t count) {
+  if (c->log_length + count > c->log_capacity) {
+    size_t capacity = c->log_capacity ? c->log_capacity * 2 : 256;
+    while (capacity < c->log_length + count) capacity *= 2;
+    char* grown = (char*)realloc(c->log, capacity);
+    if (!grown) return;
+    c->log = grown;
+    c->log_capacity = capacity;
+  }
+  memcpy(c->log + c->log_length, bytes, count);
+  c->log_length += count;
+}
+
+static int rae_wasm_app_bytes(wasm_module_inst_t inst, uint64_t address, uint64_t count, uint8_t** native) {
+  if (!wasm_runtime_validate_app_addr(inst, address, count)) {
+    wasm_runtime_clear_exception(inst);
+    return 0;
+  }
+  *native = (uint8_t*)wasm_runtime_addr_app_to_native(inst, address);
+  return 1;
+}
+
+static void rae_wasm_store_u32(wasm_module_inst_t inst, uint64_t address, uint32_t value) {
+  uint8_t* native;
+  if (rae_wasm_app_bytes(inst, address, 4, &native)) memcpy(native, &value, 4);
+}
+
+static void rae_wasm_store_u64(wasm_module_inst_t inst, uint64_t address, uint64_t value) {
+  uint8_t* native;
+  if (rae_wasm_app_bytes(inst, address, 8, &native)) memcpy(native, &value, 8);
+}
+
+static void rae_wasm_errno(uint64_t* args, int32_t code) { memcpy(&args[0], &code, sizeof code); }
+
+/* The clock Rae's nowNs reads (the runtime's rae_ext_nowNs, in the program
+ * this glue is linked into): the same answer wasm/WasiMinimal gives */
+int64_t rae_ext_nowNs(void);
+
+static void rae_wasm_answer_direct(RaeWasmInstance* c, wasm_module_inst_t inst, int64_t import, uint64_t* args) {
+  int answer = c->answers ? c->answers[import] : RAE_WASM_ANSWER_NEEDS_HOST;
+  switch (answer) {
+    case RAE_WASM_ANSWER_FD_WRITE: {
+      int32_t fd = (int32_t)args[0];
+      uint32_t iovs = (uint32_t)args[1], count = (uint32_t)args[2], written = (uint32_t)args[3];
+      if (fd != 1 && fd != 2) { rae_wasm_errno(args, 8); return; }
+      uint32_t total = 0;
+      for (uint32_t i = 0; i < count; i++) {
+        uint8_t* entry;
+        if (!rae_wasm_app_bytes(inst, (uint64_t)iovs + (uint64_t)i * 8, 8, &entry)) {
+          wasm_runtime_set_exception(inst, "fd_write: an iovec outside the memory");
+          return;
+        }
+        uint32_t address, length;
+        memcpy(&address, entry, 4);
+        memcpy(&length, entry + 4, 4);
+        if (length == 0) continue;
+        uint8_t* bytes;
+        if (!rae_wasm_app_bytes(inst, address, length, &bytes)) {
+          wasm_runtime_set_exception(inst, "fd_write: an iovec outside the memory");
+          return;
+        }
+        rae_wasm_log_append(c, bytes, length);
+        total += length;
+      }
+      rae_wasm_store_u32(inst, written, total);
+      rae_wasm_errno(args, 0);
+      return;
+    }
+    case RAE_WASM_ANSWER_ZERO_SIZES:
+      rae_wasm_store_u32(inst, (uint32_t)args[0], 0);
+      rae_wasm_store_u32(inst, (uint32_t)args[1], 0);
+      rae_wasm_errno(args, 0);
+      return;
+    case RAE_WASM_ANSWER_SUCCESS: rae_wasm_errno(args, 0); return;
+    case RAE_WASM_ANSWER_CLOCK_TIME:
+      rae_wasm_store_u64(inst, (uint32_t)args[2], (uint64_t)rae_ext_nowNs());
+      rae_wasm_errno(args, 0);
+      return;
+    case RAE_WASM_ANSWER_CLOCK_RES:
+      rae_wasm_store_u64(inst, (uint32_t)args[1], 1000);
+      rae_wasm_errno(args, 0);
+      return;
+    case RAE_WASM_ANSWER_RANDOM: {
+      uint8_t* bytes;
+      uint32_t length = (uint32_t)args[1];
+      if (!rae_wasm_app_bytes(inst, (uint32_t)args[0], length, &bytes)) {
+        wasm_runtime_set_exception(inst, "random_get: outside the memory");
+        return;
+      }
+#if defined(__APPLE__)
+      arc4random_buf(bytes, length);
+#else
+      if (getrandom(bytes, length, 0) != (ssize_t)length) {
+        wasm_runtime_set_exception(inst, "random_get: no random bytes");
+        return;
+      }
+#endif
+      rae_wasm_errno(args, 0);
+      return;
+    }
+    case RAE_WASM_ANSWER_EXIT: {
+      char message[64];
+      snprintf(message, sizeof message, "exit %d", (int32_t)args[0]);
+      wasm_runtime_set_exception(inst, message);
+      return;
+    }
+    case RAE_WASM_ANSWER_BAD_FILE: rae_wasm_errno(args, 8); return;
+    case RAE_WASM_ANSWER_NOT_SUPPORTED: rae_wasm_errno(args, 52); return;
+    case RAE_WASM_ANSWER_REFUSED:
+      wasm_runtime_set_exception(inst, c->answer_messages[import] ? c->answer_messages[import] : "refused");
+      return;
+    default: {
+      char message[RAE_WASM_ERROR_BYTES];
+      wasm_import_t type;
+      wasm_runtime_get_import_type(c->module->module, (int32_t)import, &type);
+      snprintf(message, sizeof message, "%s.%s needs the program's host: call it with wasmCall, not wasmCallDirect",
+               type.module_name, type.name);
+      wasm_runtime_set_exception(inst, message);
+      return;
+    }
+  }
+}
+
 /* A granted import called: post the host call and wait for Rae's answer */
 static void rae_wasm_trampoline(wasm_exec_env_t exec_env, uint64_t* args) {
   wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
@@ -303,6 +468,10 @@ static void rae_wasm_trampoline(wasm_exec_env_t exec_env, uint64_t* args) {
   }
   if (!c || import < 0) {
     wasm_runtime_set_exception(inst, "an import that was not granted was called");
+    return;
+  }
+  if (c->direct) {
+    rae_wasm_answer_direct(c, inst, import, args);
     return;
   }
   uint32_t params = (uint32_t)rae_wasm_import_param_count((int64_t)(intptr_t)c->module, import);
@@ -376,6 +545,11 @@ void rae_wasm_destroy(int64_t handle) {
   pthread_cond_broadcast(&c->changed);
   pthread_mutex_unlock(&c->lock);
   pthread_join(c->worker, NULL);
+  if (c->direct_env) wasm_runtime_destroy_exec_env(c->direct_env);
+  free(c->log);
+  for (int32_t i = 0; c->answer_messages && i < c->module->import_count; i++) free(c->answer_messages[i]);
+  free(c->answer_messages);
+  free(c->answers);
   wasm_runtime_deinstantiate(c->inst);
   pthread_mutex_destroy(&c->lock);
   pthread_cond_destroy(&c->changed);
@@ -395,6 +569,49 @@ void rae_wasm_arg(int64_t handle, int64_t index, int64_t kind, int64_t integer, 
   }
 }
 
+/* Look up the export and fit the arguments set by rae_wasm_arg to its
+ * parameters (with c->lock held): 0, or -1 no such function, -2 wrong
+ * arguments */
+static int64_t rae_wasm_prepare(RaeWasmInstance* c, uint8_t* nameZ, int64_t count, wasm_function_inst_t* found) {
+  wasm_function_inst_t function = NULL;
+  if (c->prepared && strcmp(c->function, (const char*)nameZ) == 0) {
+    function = c->prepared;
+    if ((int64_t)c->arg_count != count) return -2;
+  } else {
+    function = wasm_runtime_lookup_function(c->inst, (const char*)nameZ);
+    if (!function) return -1;
+    uint32_t params = wasm_func_get_param_count(function, c->inst);
+    uint32_t results = wasm_func_get_result_count(function, c->inst);
+    if ((int64_t)params != count || params > RAE_WASM_MAX_VALUES || results > RAE_WASM_MAX_VALUES) return -2;
+    wasm_func_get_param_types(function, c->inst, c->prepared_kinds);
+    wasm_valkind_t result_kinds[RAE_WASM_MAX_VALUES];
+    wasm_func_get_result_types(function, c->inst, result_kinds);
+    for (uint32_t i = 0; i < results; i++) c->results[i].kind = result_kinds[i];
+    snprintf(c->function, sizeof c->function, "%s", (const char*)nameZ);
+    c->arg_count = params;
+    c->result_count = results;
+    c->prepared = function;
+  }
+  for (uint32_t i = 0; i < c->arg_count; i++) {
+    wasm_valkind_t kind = c->prepared_kinds[i];
+    if (kind != c->args[i].kind) {
+      /* the caller's number in the kind the function takes */
+      wasm_val_t value = c->args[i];
+      double real = value.kind == WASM_F32 ? value.of.f32 : value.kind == WASM_F64 ? value.of.f64 : 0;
+      int64_t integer = value.kind == WASM_I32 ? value.of.i32 : value.kind == WASM_I64 ? value.of.i64 : (int64_t)real;
+      if (value.kind == WASM_I32 || value.kind == WASM_I64) real = (double)integer;
+      c->args[i].kind = kind;
+      if (kind == WASM_I32) c->args[i].of.i32 = (int32_t)integer;
+      else if (kind == WASM_I64) c->args[i].of.i64 = integer;
+      else if (kind == WASM_F32) c->args[i].of.f32 = (float)real;
+      else c->args[i].of.f64 = real;
+    }
+  }
+  c->error[0] = '\0';
+  *found = function;
+  return 0;
+}
+
 int64_t rae_wasm_call_start(int64_t handle, uint8_t* nameZ, int64_t count) {
   RaeWasmInstance* c = (RaeWasmInstance*)(intptr_t)handle;
   if (!c) return -1;
@@ -403,41 +620,96 @@ int64_t rae_wasm_call_start(int64_t handle, uint8_t* nameZ, int64_t count) {
     pthread_mutex_unlock(&c->lock);
     return -3;
   }
-  wasm_function_inst_t function = wasm_runtime_lookup_function(c->inst, (const char*)nameZ);
-  if (!function) { pthread_mutex_unlock(&c->lock); return -1; }
-  uint32_t params = wasm_func_get_param_count(function, c->inst);
-  uint32_t results = wasm_func_get_result_count(function, c->inst);
-  if ((int64_t)params != count || params > RAE_WASM_MAX_VALUES || results > RAE_WASM_MAX_VALUES) {
-    pthread_mutex_unlock(&c->lock);
-    return -2;
-  }
-  wasm_valkind_t kinds[RAE_WASM_MAX_VALUES];
-  wasm_func_get_param_types(function, c->inst, kinds);
-  for (uint32_t i = 0; i < params; i++) {
-    if (kinds[i] != c->args[i].kind) {
-      /* the caller's number in the kind the function takes */
-      wasm_val_t value = c->args[i];
-      double real = value.kind == WASM_F32 ? value.of.f32 : value.kind == WASM_F64 ? value.of.f64 : 0;
-      int64_t integer = value.kind == WASM_I32 ? value.of.i32 : value.kind == WASM_I64 ? value.of.i64 : (int64_t)real;
-      if (value.kind == WASM_I32 || value.kind == WASM_I64) real = (double)integer;
-      c->args[i].kind = kinds[i];
-      if (kinds[i] == WASM_I32) c->args[i].of.i32 = (int32_t)integer;
-      else if (kinds[i] == WASM_I64) c->args[i].of.i64 = integer;
-      else if (kinds[i] == WASM_F32) c->args[i].of.f32 = (float)real;
-      else c->args[i].of.f64 = real;
-    }
-  }
-  wasm_valkind_t result_kinds[RAE_WASM_MAX_VALUES];
-  wasm_func_get_result_types(function, c->inst, result_kinds);
-  for (uint32_t i = 0; i < results; i++) c->results[i].kind = result_kinds[i];
-  snprintf(c->function, sizeof c->function, "%s", (const char*)nameZ);
-  c->arg_count = params;
-  c->result_count = results;
-  c->error[0] = '\0';
+  wasm_function_inst_t function;
+  int64_t prepared = rae_wasm_prepare(c, nameZ, count, &function);
+  if (prepared != 0) { pthread_mutex_unlock(&c->lock); return prepared; }
   c->state = RAE_WASM_CALL;
   pthread_cond_broadcast(&c->changed);
   pthread_mutex_unlock(&c->lock);
   return 0;
+}
+
+/* How a direct call on this instance answers import `index`
+ * (RAE_WASM_ANSWER_*), and the trap text when it is refused */
+void rae_wasm_direct_answer(int64_t handle, int64_t index, int64_t answer, uint8_t* messageZ) {
+  RaeWasmInstance* c = (RaeWasmInstance*)(intptr_t)handle;
+  if (!c || index < 0 || index >= c->module->import_count) return;
+  size_t count = (size_t)(c->module->import_count > 0 ? c->module->import_count : 1);
+  if (!c->answers) c->answers = (int8_t*)calloc(count, sizeof(int8_t));
+  if (!c->answer_messages) c->answer_messages = (char**)calloc(count, sizeof(char*));
+  if (!c->answers || !c->answer_messages) return;
+  c->answers[index] = (int8_t)answer;
+  free(c->answer_messages[index]);
+  c->answer_messages[index] = strdup(messageZ ? (const char*)messageZ : "");
+}
+
+/* WAMR's per-thread state, made once on each thread that calls directly */
+static __thread int rae_wasm_thread_ready = 0;
+
+/* Run the export on the caller's thread: no worker, no hand-off, no
+ * watchdog (rae_wasm_terminate still stops it from another thread). Imports
+ * are answered here as lib/wasm set (rae_wasm_direct_answer). 2 finished, 3
+ * trapped (the results and the error as after rae_wasm_call_wait), or -1 no
+ * such function, -2 wrong arguments, -3 a call is running, -4 no execution
+ * environment for this thread. */
+int64_t rae_wasm_call_direct(int64_t handle, uint8_t* nameZ, int64_t count) {
+  RaeWasmInstance* c = (RaeWasmInstance*)(intptr_t)handle;
+  if (!c) return -1;
+  pthread_mutex_lock(&c->lock);
+  if (c->state == RAE_WASM_CALL || c->state == RAE_WASM_RUNNING || c->state == RAE_WASM_HOST) {
+    pthread_mutex_unlock(&c->lock);
+    return -3;
+  }
+  wasm_function_inst_t function;
+  int64_t prepared = rae_wasm_prepare(c, nameZ, count, &function);
+  if (prepared != 0) { pthread_mutex_unlock(&c->lock); return prepared; }
+  c->state = RAE_WASM_RUNNING;
+  pthread_mutex_unlock(&c->lock);
+  if (!rae_wasm_thread_ready) {
+    wasm_runtime_init_thread_env();
+    rae_wasm_thread_ready = 1;
+  }
+  if (c->direct_env && !pthread_equal(c->direct_thread, pthread_self())) {
+    wasm_runtime_destroy_exec_env(c->direct_env);
+    c->direct_env = NULL;
+  }
+  if (!c->direct_env) {
+    c->direct_env = wasm_runtime_create_exec_env(c->inst, c->stack_bytes);
+    c->direct_thread = pthread_self();
+  }
+  if (!c->direct_env) {
+    pthread_mutex_lock(&c->lock);
+    c->state = RAE_WASM_IDLE;
+    pthread_mutex_unlock(&c->lock);
+    return -4;
+  }
+  c->direct = 1;
+  int ok = wasm_runtime_call_wasm_a(c->direct_env, function, c->result_count, c->results, c->arg_count, c->args);
+  c->direct = 0;
+  pthread_mutex_lock(&c->lock);
+  if (ok) {
+    c->state = RAE_WASM_FINISHED;
+  } else {
+    const char* exception = wasm_runtime_get_exception(c->inst);
+    snprintf(c->error, sizeof c->error, "%s", exception ? exception : "the call failed");
+    wasm_runtime_clear_exception(c->inst);
+    c->state = RAE_WASM_TRAPPED;
+  }
+  int state = c->state;
+  pthread_mutex_unlock(&c->lock);
+  return state == RAE_WASM_FINISHED ? 2 : 3;
+}
+
+/* What direct calls wrote to stdout and stderr since it was last taken */
+int64_t rae_wasm_log_length(int64_t handle) {
+  RaeWasmInstance* c = (RaeWasmInstance*)(intptr_t)handle;
+  return c ? (int64_t)c->log_length : 0;
+}
+void rae_wasm_log_take(int64_t handle, uint8_t* into) {
+  RaeWasmInstance* c = (RaeWasmInstance*)(intptr_t)handle;
+  if (!c) return;
+  if (c->log_length > 0) memcpy(into, c->log, c->log_length);
+  c->log_length = 0;
 }
 
 int64_t rae_wasm_call_wait(int64_t handle, int64_t timeoutMs) {
@@ -567,3 +839,52 @@ int64_t rae_wasm_memory_write(int64_t handle, int64_t address, uint8_t* from, in
   memcpy(wasm_runtime_addr_app_to_native(c->inst, (uint64_t)address), from + offset, (size_t)count);
   return 0;
 }
+
+/* 1 when `count` bytes at `address` are inside the instance's memory */
+int64_t rae_wasm_memory_valid(int64_t handle, int64_t address, int64_t count) {
+  RaeWasmInstance* c = (RaeWasmInstance*)(intptr_t)handle;
+  if (!c || address < 0 || count < 0) return 0;
+  if (!wasm_runtime_validate_app_addr(c->inst, (uint64_t)address, (uint64_t)(count > 0 ? count : 1))) {
+    wasm_runtime_clear_exception(c->inst);
+    return 0;
+  }
+  return 1;
+}
+
+/* A view of `count` bytes of the memory at `address`, read in place: its
+ * native address (valid until the next call into the instance, which may
+ * grow the memory), or 0 when the range is outside the memory */
+void* rae_wasm_memory_pointer(int64_t handle, int64_t address, int64_t count) {
+  RaeWasmInstance* c = (RaeWasmInstance*)(intptr_t)handle;
+  if (!c || address < 0 || count < 0) return NULL;
+  if (!wasm_runtime_validate_app_addr(c->inst, (uint64_t)address, (uint64_t)(count > 0 ? count : 1))) {
+    wasm_runtime_clear_exception(c->inst);
+    return NULL;
+  }
+  return wasm_runtime_addr_app_to_native(c->inst, (uint64_t)address);
+}
+
+/* One value at `offset` bytes into a view's native address (lib/wasm checks
+ * the offset against the view's length first) */
+int64_t rae_wasm_view_u8(void* pointer, int64_t offset) { return ((const uint8_t*)pointer)[offset]; }
+int64_t rae_wasm_view_i32(void* pointer, int64_t offset) {
+  int32_t value;
+  memcpy(&value, (const uint8_t*)pointer + offset, 4);
+  return value;
+}
+int64_t rae_wasm_view_i64(void* pointer, int64_t offset) {
+  int64_t value;
+  memcpy(&value, (const uint8_t*)pointer + offset, 8);
+  return value;
+}
+double rae_wasm_view_f32(void* pointer, int64_t offset) {
+  float value;
+  memcpy(&value, (const uint8_t*)pointer + offset, 4);
+  return value;
+}
+double rae_wasm_view_f64(void* pointer, int64_t offset) {
+  double value;
+  memcpy(&value, (const uint8_t*)pointer + offset, 8);
+  return value;
+}
+

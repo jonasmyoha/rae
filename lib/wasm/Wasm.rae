@@ -295,6 +295,11 @@ type WasmInstance {
   # A typed import's answer that did not fit the module's buffer, until the
   # module fetches it (rae.raeTakeAnswer; wasm/WasmInterface wasmAnswerBytes)
   pendingAnswer: List(UInt8)
+  # How a direct call answers each import has been set, and the last direct
+  # call's export name with its C text, kept for the next (wasm/WasmDirect)
+  directReady: Bool = false
+  directName: String = ""
+  directNameZ: List(UInt8) = {}
 }
 
 # A capability (docs/wasm-interfaces.md §4): a named set of imports, each

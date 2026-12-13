@@ -4,6 +4,19 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.261, 2026-12-13: direct calls into a WASM module, and its memory read in place
+
+- `wasm/WasmDirect`: `wasmCallDirect(instance, name, args)` runs an export on the calling thread,
+  with no worker and no host type; lib/wasm answers the minimal WASI itself (the same answers as
+  `wasm/WasiMinimal`; stdout and stderr collected on the instance, `wasmTakeLog`), and an import
+  that needs the program's own host traps with a message that says to use `wasmCall`. A crossing
+  in costs about 0.42 µs and an import out about 0.07 µs, against about 4 µs for `wasmCall`
+  (M1 Max). `wasmMemoryView(instance, address, length)` lends a range of the module's memory in
+  place, bounds-checked: its native `pointer` (for a GPU upload) and `wasmViewFloat32` and the
+  like, with no copy; valid until the next call into the instance. `WasmInstance` gains three
+  defaulted fields; `wasmCall` is unchanged. docs/wasm-embedding.md "Direct calls"; cases 1756
+  (on the TSan gate), 1757 and 1758. For SUMU's hosted apps (its docs/GUEST_APPS_PLAN.md).
+
 ## 0.4.260, 2026-12-12: haptics on Android
 
 - `lib/Haptics` plays on Android: `hapticImpact` (light, medium, heavy, soft, rigid),

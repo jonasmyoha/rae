@@ -1,0 +1,112 @@
+# lib/wasm's memory views (wasm/WasmDirect, docs/wasm-embedding.md "Direct
+# calls"): a module fills an array of floats in its memory (as a hosted app's
+# Gpu2d leaves its vertices) and answers where; the host reads it in place
+# through a WasmMemoryView, with no copy: every value read back, the view's
+# native address the same each time while nothing ran in between (no copy was
+# made), reads past its end and views outside the memory refused, and a new
+# fill seen through a new view.
+open wasm/Wasm
+open wasm/WasiMinimal
+open wasm/WasmDirect
+open crypto/CryptoBytes
+
+const moduleHex: String = "0061736d01000000012c0860037f7e7f017f60047f7f7f7f017f60027f7f017f60017f017f6000006000017e6000017f60027f7d017f027c0416776173695f736e617073686f745f70726576696577310e636c6f636b5f74696d655f676574000016776173695f736e617073686f745f70726576696577310866645f7772697465000116776173695f736e617073686f745f70726576696577310a72616e646f6d5f676574000204686f73740574776963650003030706040506060703040501700101010504010102400608017f01418080040b073507066d656d6f72790200046e6f6f700004036e6f7700050373617900060672616e646f6d00070466696c6c000805747769636500090aac030602000b4202017f017e23808080800041106b22002480808080002000420037030841014201200041086a1080808080001a20002903082101200041106a24808080800020010b5301027f23808080800041106b2200248080808000200041002903a080848000370308200041003602044101200041086a4101200041046a1081808080001a20002802042101200041106a24808080800020010b100041b08084800041101082808080000bf30101037f024020004101480d0020004180202000418020481b2202410371210341002104024020004104480d00200241fc3f7121024100210441c0808480002100034020002004b3430000003f942001923802002000410c6a200441036ab3430000003f94200192380200200041086a200441026ab3430000003f94200192380200200041046a200441016ab3430000003f94200192380200200041106a2100200441046a22042002470d000b2003450d010b200441027441c0808480006a2100034020002004b3430000003f94200192380200200041046a2100200441016a21042003417f6a22030d000b0b41c0808480000b0a0020001083808080000b0b300100418080040b2868656c6c6f2066726f6d2061206469726563742063616c6c0a000000000000000000010019000000"
+
+const vertexCount: Int = 1000
+
+func main() {
+  var bytes: List(UInt8) = List.create(UInt8, cap: 0)
+  if let decoded: List(UInt8) = bytesOfHex(hex: moduleHex) {
+    bytes = own decoded
+  }
+  var module: WasmModule = wasmLoad(bytes: bytes)
+  var exposed: List(WasmCapability) = wasiMinimalCapabilities()
+  exposed.add(value: WasmCapability { name: "host", imports: { "host.twice" } })
+  var instance: WasmInstance = wasmInstantiate(
+    module: module
+    exposed: exposed
+    granted: { "log", "clock", "random", "host" }
+    limits: WasmLimits { stackBytes: 1048576, heapBytes: 0, maxMemoryPages: 0 }
+  )
+  log("instance: {instance.error.kind}")
+  let fillArgs: List(WasmValue) = { wasmI32(value: vertexCount), wasmF32(value: 10.0) }
+  let filled: List(WasmValue) = values,
+    let fillError: WasmError = error = wasmCallDirect(
+      instance: instance
+      name: "fill"
+      args: fillArgs
+    )
+  let address: Int = filled.copyAtFallback(index: 0, fallback: wasmI32(value: 0)).integer
+  log(
+    "fill: {fillError.kind}, the array inside the memory: {address > 0 and address + vertexCount * 4 <= wasmMemorySize(
+      instance: instance
+    )}"
+  )
+
+  if let vertices: WasmMemoryView = wasmMemoryView(
+    instance: instance
+    address: address
+    length: vertexCount * 4
+  ) {
+    var matching: Int = 0
+    loop var i: Int = 0, i < vertexCount, ++i {
+      if let value: Float = wasmViewFloat32(memoryView: vertices, offset: i * 4) {
+        if value is 10.0 + (i as Float) * 0.5 {
+          matching = matching + 1
+        }
+      }
+    }
+    log("read in place: {matching} of {vertexCount} values as written")
+    log(
+      "the first and the last: {wasmViewFloat32(memoryView: vertices, offset: 0)}, {wasmViewFloat32(
+        memoryView: vertices
+        offset: (vertexCount - 1) * 4
+      )}"
+    )
+    log("past its end: {wasmViewFloat32(memoryView: vertices, offset: vertexCount * 4)}")
+    log(
+      "a byte, an Int32 at its start: {wasmViewByte(memoryView: vertices, offset: 0) is not none}, {wasmViewInt32(
+        memoryView: vertices
+        offset: 0
+      ) is not none}"
+    )
+    # No copy: a second view of the same range lends the same native address
+    if let again: WasmMemoryView = wasmMemoryView(
+      instance: instance
+      address: address
+      length: vertexCount * 4
+    ) {
+      var same: Bool = false
+      unsafe {
+        same = again.pointer is vertices.pointer
+      }
+      log("the same memory, not a copy: {same}")
+    }
+  }
+  log(
+    "a view outside the memory: {wasmMemoryView(
+      instance: instance
+      address: wasmMemorySize(instance: instance) - 4
+      length: 8
+    ) is none}"
+  )
+  log("a negative address: {wasmMemoryView(instance: instance, address: -1, length: 4) is none}")
+
+  # The module writes again: a new view sees it
+  let refillArgs: List(WasmValue) = { wasmI32(value: vertexCount), wasmF32(value: 100.0) }
+  let refilled: List(WasmValue) = values,
+    let refillError: WasmError = error = wasmCallDirect(
+      instance: instance
+      name: "fill"
+      args: refillArgs
+    )
+  if let fresh: WasmMemoryView = wasmMemoryView(
+    instance: instance
+    address: address
+    length: vertexCount * 4
+  ) {
+    log("after another fill: {wasmViewFloat32(memoryView: fresh, offset: 4)}")
+  }
+  wasmDestroy(instance: instance)
+  wasmUnload(module: module)
+}

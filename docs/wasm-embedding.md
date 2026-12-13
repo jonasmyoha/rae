@@ -69,6 +69,53 @@ wasmUnload(module: module)
   `wasiMinimalAnswer` from `wasmHostCall`. (`wasm/WasmMemory` reads and
   writes the little-endian integers WASI's pointer arguments need.)
 
+## Direct calls and memory views: `wasm/WasmDirect`
+
+`wasmCall` runs a call on the instance's worker thread so that the program's
+host (`wasmHostCall`, Rae) can answer each import while the call waits: a
+hand-off each way, about 4 µs an empty call on an M1 Max. A program that calls
+a module once a frame, with the frame's input and output as bytes in memory
+(SUMU's hosted apps), needs no host of its own during the call:
+
+```rae
+let values: List(WasmValue) = values, let error: WasmError = error = wasmCallDirect(instance: instance, name: "frame", args: args)
+let log: String = wasmTakeLog(instance: instance)      # what it wrote to stdout and stderr
+if let vertices: WasmMemoryView = wasmMemoryView(instance: instance, address: address, length: bytes) {
+  let x: opt Float = wasmViewFloat32(memoryView: vertices, offset: 0)   # read in place
+  # vertices.pointer: the native address, for a GPU upload (writeBufferFromPtr)
+}
+```
+
+- **`wasmCallDirect(instance, name, args)`** runs the export on the calling
+  thread: one WAMR call, no worker, no host type. lib/wasm answers the
+  minimal WASI itself, with the answers `wasm/WasiMinimal` gives through
+  `wasmCall`: `fd_write` to stdout and stderr collected on the instance
+  (`wasmTakeLog`), the clock `nowNs` reads, the system's random bytes, empty
+  arguments and environment, EBADF for another file call, ENOTSUP for
+  another WASI call, `proc_exit` a trap (the table is `wasmDirectAnswerCode`;
+  keep it and `wasiMinimalAnswer` the same). An import of a capability that
+  was requested but not granted traps as in `wasmCall`; any other import (the
+  program's own) traps with `<module>.<name> needs the program's host`: call
+  that export with `wasmCall`. There is no time limit of its own;
+  `wasmStop(instance.handle)` from another thread still stops it. A direct
+  call while a `wasmCall` runs on the instance answers `busy`.
+- **The cost** (case 1758, M1 Max, the best average of 20 rounds): a crossing
+  in (an empty direct call) about 0.42 µs, a crossing out (what one WASI
+  import adds) about 0.07 µs; an empty `wasmCall` about 4 µs. Most of the
+  crossing in is WAMR's own call into its interpreter; the glue keeps the
+  last export's lookup and lib/wasm the export name's C text, so a call made
+  over and over does neither again.
+- **`wasmMemoryView(instance, address, length)`** lends a range of the
+  memory in place, bounds-checked (none outside the memory): its native
+  `pointer` and `wasmViewByte`, `wasmViewInt32`, `wasmViewInt64`,
+  `wasmViewFloat32`, `wasmViewFloat64` at a byte offset (none past its end).
+  No copy is made. A view is valid until the next call into the instance: a
+  call may grow the memory, which moves it.
+- In the glue, the trampoline of a direct call answers the import on the
+  calling thread from a table lib/wasm sets on the instance before its first
+  direct call (`rae_wasm_direct_answer`); a direct call keeps its own WAMR
+  execution environment for the thread that made it.
+
 ## Typed calls: `wasm/WasmInterface`
 
 A module built by `rae build --target wasm` describes its exports in its
@@ -173,5 +220,13 @@ app that does (the device's or the simulator's library by SDK).
   call traps and the host's function never runs. A module built
   from an `AppFrameIn` with one field more is refused by `wasmCheckExport`
   before any call.
+- Case 1756 (on the TSan gate) makes direct calls: the minimal WASI answered
+  on the calling thread (the log taken, the clock, random bytes), the
+  program's own import refused there and answered by `wasmCall` on the same
+  instance, a direct call after it. Case 1757 reads 1,000 floats a module
+  wrote, in place through a view, refuses reads past it and views outside
+  the memory, and sees a second view lend the same address. Case 1758 holds
+  the cost: a crossing in and a crossing out each under 0.5 µs, a direct
+  call under a fifth of `wasmCall`'s.
 - An iPhone build of case 1292's program (gen-ios, xcodebuild for iphoneos
   without signing) links WAMR's iOS library.

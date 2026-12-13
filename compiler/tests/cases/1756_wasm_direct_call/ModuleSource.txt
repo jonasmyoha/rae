@@ -1,0 +1,43 @@
+/* The module cases 1756 and 1757 run in lib/wasm's direct calls (its bytes
+ * are the hex in Main.rae; this C is a .txt so a case does not compile it into
+ * the program). Rebuild with wasi-sdk:
+ *   clang --target=wasm32 -nostdlib -O2 -Wl,--no-entry -Wl,--strip-all -Wl,--allow-undefined \
+ *     -Wl,--initial-memory=131072 -Wl,--max-memory=4194304 -x c -o module.wasm ModuleSource.txt
+ *   xxd -p module.wasm | tr -d '\n'
+ * Imports: three of the minimal WASI (clock_time_get, fd_write, random_get)
+ * and one the program answers (host.twice). */
+__attribute__((import_module("wasi_snapshot_preview1"), import_name("clock_time_get")))
+int wasi_clock_time_get(int id, long long precision, long long* time);
+__attribute__((import_module("wasi_snapshot_preview1"), import_name("fd_write")))
+int wasi_fd_write(int fd, const void* iovs, int count, int* written);
+__attribute__((import_module("wasi_snapshot_preview1"), import_name("random_get")))
+int wasi_random_get(void* bytes, int length);
+__attribute__((import_module("host"), import_name("twice"))) int host_twice(int value);
+
+/* A render list's vertex array, as a hosted app's Gpu2d would leave it */
+static float vertices[4096];
+static unsigned char noise[16];
+
+struct iovec { const char* base; int length; };
+
+__attribute__((export_name("noop"))) void noop(void) {}
+__attribute__((export_name("now"))) long long now(void) {
+  long long time = 0;
+  wasi_clock_time_get(1, 1, &time);
+  return time;
+}
+__attribute__((export_name("say"))) int say(void) {
+  static const char text[] = "hello from a direct call\n";
+  struct iovec iov = { text, sizeof text - 1 };
+  int written = 0;
+  wasi_fd_write(1, &iov, 1, &written);
+  return written;
+}
+__attribute__((export_name("random"))) int random_bytes(void) {
+  return wasi_random_get(noise, sizeof noise);
+}
+__attribute__((export_name("fill"))) int fill(int count, float base) {
+  for (int i = 0; i < count && i < 4096; i++) vertices[i] = base + (float)i * 0.5f;
+  return (int)(long)vertices;
+}
+__attribute__((export_name("twice"))) int twice(int value) { return host_twice(value); }

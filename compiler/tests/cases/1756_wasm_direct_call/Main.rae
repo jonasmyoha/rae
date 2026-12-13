@@ -1,0 +1,133 @@
+# lib/wasm's direct calls (wasm/WasmDirect, docs/wasm-embedding.md "Direct
+# calls"): an export called on this thread with no worker, the minimal WASI
+# answered by lib/wasm itself (the clock, random bytes, stdout collected on
+# the instance), the program's own import refused there and answered through
+# wasmCall instead. On the TSan gate (a direct call and the worker's on one
+# instance); what a crossing costs is case 1758.
+open wasm/Wasm
+open wasm/WasiMinimal
+open wasm/WasmDirect
+open crypto/CryptoBytes
+
+const moduleHex: String = "0061736d01000000012c0860037f7e7f017f60047f7f7f7f017f60027f7f017f60017f017f6000006000017e6000017f60027f7d017f027c0416776173695f736e617073686f745f70726576696577310e636c6f636b5f74696d655f676574000016776173695f736e617073686f745f70726576696577310866645f7772697465000116776173695f736e617073686f745f70726576696577310a72616e646f6d5f676574000204686f73740574776963650003030706040506060703040501700101010504010102400608017f01418080040b073507066d656d6f72790200046e6f6f700004036e6f7700050373617900060672616e646f6d00070466696c6c000805747769636500090aac030602000b4202017f017e23808080800041106b22002480808080002000420037030841014201200041086a1080808080001a20002903082101200041106a24808080800020010b5301027f23808080800041106b2200248080808000200041002903a080848000370308200041003602044101200041086a4101200041046a1081808080001a20002802042101200041106a24808080800020010b100041b08084800041101082808080000bf30101037f024020004101480d0020004180202000418020481b2202410371210341002104024020004104480d00200241fc3f7121024100210441c0808480002100034020002004b3430000003f942001923802002000410c6a200441036ab3430000003f94200192380200200041086a200441026ab3430000003f94200192380200200041046a200441016ab3430000003f94200192380200200041106a2100200441046a22042002470d000b2003450d010b200441027441c0808480006a2100034020002004b3430000003f94200192380200200041046a2100200441016a21042003417f6a22030d000b0b41c0808480000b0a0020001083808080000b0b300100418080040b2868656c6c6f2066726f6d2061206469726563742063616c6c0a000000000000000000010019000000"
+
+type Host {
+  output: WasiOutput
+  twiceCalls: Int
+}
+
+func wasmHostCall(
+  host: mod Host
+  instance: mod WasmInstance
+  call: view WasmHostCall
+) ret WasmHostAnswer {
+  if let answer: WasmHostAnswer = wasiMinimalAnswer(
+    instance: instance
+    call: call
+    output: host.output
+  ) {
+    ret answer
+  }
+  host.twiceCalls = host.twiceCalls + 1
+  let value: Int = call.args.copyAtFallback(index: 0, fallback: wasmI32(value: 0)).integer
+  let results: List(WasmValue) = { wasmI32(value: value * 2) }
+  ret wasmAnswer(results: results)
+}
+
+func main() {
+  var bytes: List(UInt8) = List.create(UInt8, cap: 0)
+  if let decoded: List(UInt8) = bytesOfHex(hex: moduleHex) {
+    bytes = own decoded
+  }
+  var module: WasmModule = wasmLoad(bytes: bytes)
+  log("loaded: {module.error.kind}, {module.imports.length} imports")
+  var exposed: List(WasmCapability) = wasiMinimalCapabilities()
+  exposed.add(value: WasmCapability { name: "host", imports: { "host.twice" } })
+  var instance: WasmInstance = wasmInstantiate(
+    module: module
+    exposed: exposed
+    granted: { "log", "clock", "random", "host" }
+    limits: WasmLimits { stackBytes: 1048576, heapBytes: 0, maxMemoryPages: 0 }
+  )
+  log("instance: {instance.error.kind}")
+  var host: Host = { output: createWasiOutput(), twiceCalls: 0 }
+  let noArgs: List(WasmValue) = {}
+
+  let noop: List(WasmValue) = values,
+    let noopError: WasmError = error = wasmCallDirect(
+      instance: instance
+      name: "noop"
+      args: noArgs
+    )
+  log("noop: {noopError.kind}, {noop.length} results")
+  let said: List(WasmValue) = values,
+    let sayError: WasmError = error = wasmCallDirect(instance: instance, name: "say", args: noArgs)
+  log(
+    "say: {sayError.kind}, wrote {said.copyAtFallback(index: 0, fallback: wasmI32(value: 0)).integer}"
+  )
+  log("the log: {wasmTakeLog(instance: instance).trim()}")
+  log("the log after it was taken: '{wasmTakeLog(instance: instance)}'")
+  let random: List(WasmValue) = values,
+    let randomError: WasmError = error = wasmCallDirect(
+      instance: instance
+      name: "random"
+      args: noArgs
+    )
+  log(
+    "random: {randomError.kind}, errno {random.copyAtFallback(
+      index: 0
+      fallback: wasmI32(value: -1)
+    ).integer}"
+  )
+  let before: Int = nowNs()
+  let clock: List(WasmValue) = values,
+    let clockError: WasmError = error = wasmCallDirect(
+      instance: instance
+      name: "now"
+      args: noArgs
+    )
+  let read: Int = clock.copyAtFallback(index: 0, fallback: wasmI64(value: 0)).integer
+  log("now: {clockError.kind}, the clock nowNs reads: {read >= before and read <= nowNs()}")
+
+  # The program's own import: refused on this thread, answered through wasmCall
+  let one: List(WasmValue) = { wasmI32(value: 21) }
+  let direct: List(WasmValue) = values,
+    let directError: WasmError = error = wasmCallDirect(
+      instance: instance
+      name: "twice"
+      args: one
+    )
+  log("twice, direct: {directError.kind}: {directError.message}")
+  let worker: List(WasmValue) = values,
+    let workerError: WasmError = error = wasmCall(
+      Host
+      host: host
+      instance: instance
+      name: "twice"
+      args: one
+      timeoutMs: 1000
+    )
+  log(
+    "twice, wasmCall: {workerError.kind}, {worker.copyAtFallback(
+      index: 0
+      fallback: wasmI32(value: 0)
+    ).integer}, host calls {host.twiceCalls}"
+  )
+  let after: List(WasmValue) = values,
+    let afterError: WasmError = error = wasmCallDirect(
+      instance: instance
+      name: "noop"
+      args: noArgs
+    )
+  log("a direct call after it: {afterError.kind}")
+  let missing: List(WasmValue) = values,
+    let missingError: WasmError = error = wasmCallDirect(
+      instance: instance
+      name: "nothing"
+      args: noArgs
+    )
+  log("no such export: {missingError.kind}")
+
+  wasmDestroy(instance: instance)
+  wasmUnload(module: module)
+}
