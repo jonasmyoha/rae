@@ -10,7 +10,7 @@
 # make and a C compiler. A failed build leaves nothing
 # behind but its log.
 #
-#   tools/toolchain-prepare.sh --deps <home> <name> [box3d sqlite wamr ios android]
+#   tools/toolchain-prepare.sh --deps <home> <name> [box3d sqlite wamr wamrc ios android]
 #
 # The shared builds of a toolchain, in <home>/deps/<dep>/<pin>. The pin is a hash of the files
 # that decide the build, read from that toolchain's own commit, so two versions with another
@@ -56,6 +56,7 @@ dep_inputs() {
     box3d) echo "tools/box3d/build.sh tools/box3d" ;;
     sqlite) echo "tools/sqlite/build.sh tools/sqlite" ;;
     wamr) echo "tools/wamr/build.sh tools/wamr compiler/runtime/runtime_wasm_embed.h" ;;
+    wamrc) echo "tools/wamr/build-wamrc.sh tools/wamr/pin" ;;
     ios) echo "tools/ios/build-sdl3-ios.sh tools/ios/build-wgpu-ios.sh" ;;
     android) echo "tools/android/build-sdl3-android.sh tools/android/build-wgpu-android.sh tools/android/env.sh" ;;
     *) return 1 ;;
@@ -75,7 +76,7 @@ dep_folder() {
 # <toolchain>/.deps and the links. The caller's own value of a variable wins.
 write_deps() {
   : > "$dir/.deps.tmp"
-  for dep in box3d sqlite wamr; do
+  for dep in box3d sqlite wamr wamrc; do
     folder=$(dep_folder "$dep")
     [ -n "$folder" ] || continue
     mkdir -p "$folder"
@@ -97,6 +98,7 @@ write_deps() {
 build_dep() {
   case $1 in
     box3d | sqlite | wamr) bash "$dir/tools/$1/build.sh" ;;
+    wamrc) bash "$dir/tools/wamr/build-wamrc.sh" ;;
     ios) sh "$dir/tools/ios/build-sdl3-ios.sh" && sh "$dir/tools/ios/build-wgpu-ios.sh" ;;
     android) sh "$dir/tools/android/build-sdl3-android.sh" && sh "$dir/tools/android/build-wgpu-android.sh" ;;
   esac
@@ -108,7 +110,7 @@ if [ "$mode" = deps ]; then
   dir=$home/toolchains/$name
   write_deps
   if [ $# -eq 0 ]; then
-    for dep in box3d sqlite wamr ios android; do
+    for dep in box3d sqlite wamr wamrc ios android; do
       folder=$(dep_folder "$dep")
       if [ -z "$folder" ]; then echo "$dep: not in this version"
       elif [ -f "$folder/.ready" ]; then echo "$dep: built, $folder"
@@ -119,7 +121,7 @@ if [ "$mode" = deps ]; then
   . "$dir/.deps"
   for dep in "$@"; do
     if ! dep_inputs "$dep" >/dev/null; then
-      echo "rae: no shared build is called $dep: box3d, sqlite, wamr, ios or android" >&2
+      echo "rae: no shared build is called $dep: box3d, sqlite, wamr, wamrc, ios or android" >&2
       exit 1
     fi
     folder=$(dep_folder "$dep")

@@ -13,7 +13,9 @@
 # types (the `frames` package, tests/wasmFrames), it checks the module's
 # rae.interface, runs 1000 encoded frames in bounded memory, and refuses a
 # module built from a changed AppFrameIn before calling it (skipped without
-# tools/wamr/build.sh's library). Then three bad packs must be refused: an
+# tools/wamr/build.sh's library); then the module and the changed one built
+# with `--aot <this CPU>` must give that host the same output (skipped
+# without wamrc). Then three bad packs must be refused: an
 # export that names no function, a `mod` parameter, and a struct holding a
 # Ptr; and a module whose `requests` miss `clock` must fail to build, naming
 # clock_time_get, and one whose requests miss `game` must fail naming its
@@ -75,6 +77,34 @@ if [ -f "$WAMR_LIB" ]; then
     diff "$TMP/host.txt" tests/wasmEmbedHost/expected.txt | head -12 | sed 's/^/    /'; exit 1
   fi
   EMBEDDED="run in a Rae host through lib/wasm (1000 typed frames, a typed host import granted and denied)"
+
+  # the same two modules compiled ahead of time (`--aot`, docs/wasm-modules.md
+  # "AOT") for this Mac's or Linux machine's CPU, run by the same host: its
+  # output must be the same expected.txt, every answer as interpreted (needs
+  # wamrc and a WAMR library with the AOT loader, macOS and Linux)
+  case "$(uname -m)" in arm64|aarch64) CPU=arm64 ;; x86_64) CPU=x86_64 ;; *) CPU="" ;; esac
+  WAMRC="${RAE_WAMRC:-$HOME/.cache/rae/wamrc/install}/bin/wamrc"
+  if [ -n "$CPU" ] && [ -x "$WAMRC" ]; then
+    for name in module changed; do
+      project="$FIXTURE"; [ "$name" = changed ] && project="$TMP/changed/wasmModule"
+      if ! perl -e 'alarm shift; exec @ARGV' 300 "$RAE" build --target wasm --aot "$CPU" --project "$project" \
+          --out "$TMP/$name.wasm" "$project/Main.rae" > "$TMP/aot-$name.log" 2>&1 || [ ! -f "$TMP/$name.$CPU.aot" ]; then
+        echo "FAIL: wasm-module-check (the $name module did not build with --aot $CPU)"; tail -10 "$TMP/aot-$name.log" | sed 's/^/    /'; exit 1
+      fi
+    done
+    if ! RAE_WASM_MODULE="$TMP/module.$CPU.aot" RAE_WASM_CHANGED_MODULE="$TMP/changed.$CPU.aot" perl -e 'alarm shift; exec @ARGV' 300 "$RAE" run tests/wasmEmbedHost/Main.rae \
+        > "$TMP/aot.raw" 2>&1; then
+      echo "FAIL: wasm-module-check (the Rae host failed on the AOT modules)"; tail -10 "$TMP/aot.raw" | sed 's/^/    /'; exit 1
+    fi
+    grep -v '^@@RAE_' "$TMP/aot.raw" > "$TMP/aot.txt"
+    if ! diff -q "$TMP/aot.txt" tests/wasmEmbedHost/expected.txt > /dev/null; then
+      echo "FAIL: wasm-module-check (the AOT modules' answers differ from the interpreted ones, tests/wasmEmbedHost/expected.txt)"
+      diff "$TMP/aot.txt" tests/wasmEmbedHost/expected.txt | head -12 | sed 's/^/    /'; exit 1
+    fi
+    EMBEDDED="$EMBEDDED, and the same answers from it compiled AOT for $CPU"
+  else
+    EMBEDDED="$EMBEDDED (AOT skipped: no wamrc at $WAMRC, ./rae toolchain deps wamrc)"
+  fi
 fi
 
 # two packs a module build refuses

@@ -91,6 +91,8 @@ typedef struct {
   int target;
   int profile;
   bool no_implicit;
+  /* --aot <cpu>: also compile the WASM module ahead of time with wamrc */
+  const char* aot_cpu;
 } BuildOptions;
 
 typedef struct {
@@ -667,6 +669,7 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
   opts->target = BUILD_TARGET_COMPILED;
   opts->profile = default_build_profile();
   opts->no_implicit = false;
+  opts->aot_cpu = NULL;
 
   const char* entry_from_flag = NULL;
   const char* entry_positional = NULL;
@@ -778,6 +781,15 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
       i += 2;
       continue;
     }
+    if (strcmp(arg, "--aot") == 0) {
+      if (i + 1 >= argc || (strcmp(argv[i + 1], "arm64") != 0 && strcmp(argv[i + 1], "x86_64") != 0)) {
+        fprintf(stderr, "error: --aot expects a CPU: arm64 or x86_64\n");
+        return false;
+      }
+      opts->aot_cpu = argv[i + 1];
+      i += 2;
+      continue;
+    }
     if (strcmp(arg, "--profile") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "error: --profile expects dev or release\n");
@@ -849,6 +861,10 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
   opts->entry_path = entry_from_flag ? entry_from_flag : entry_positional;
   if (!opts->entry_path) {
     fprintf(stderr, "error: build command requires an entry file argument\n");
+    return false;
+  }
+  if (opts->aot_cpu && opts->target != BUILD_TARGET_WASM) {
+    fprintf(stderr, "error: --aot compiles a WASM module: use it with --target wasm\n");
     return false;
   }
   if (!opts->out_path) {
@@ -2659,7 +2675,9 @@ static void print_usage(const char* prog) {
   fprintf(stderr,
           "                  Options: --entry <file>, --project <dir>, --out <file>\n");
   fprintf(stderr,
-          "                           --target <compiled|wasm>, --profile <dev|release>\n");
+          "                           --target <compiled|wasm>, --profile <dev|release>\n"
+          "                           --aot <arm64|x86_64> (a wasm module also compiled\n"
+          "                           ahead of time by wamrc: <name>.<cpu>.aot next to it)\n");
   fprintf(stderr,
           "                  --target compiled: with --emit-c the C at --out, else the\n"
           "                  program at --out (default build/app), compiled as `run` does\n"
@@ -3649,6 +3667,59 @@ static bool wasi_link_module(const char* c_path, const char* out_path, int profi
   int rc = system(cmd);
   if (rc != 0) {
     fprintf(stderr, "error: building the WASM module failed\n");
+    return false;
+  }
+  return true;
+}
+
+/* --aot <cpu> (docs/wasm-modules.md "AOT"): the module at `wasm_path`
+ * compiled ahead of time for `cpu` by WAMR's wamrc, written next to it as
+ * <name>.<cpu>.aot (a name without .wasm gets .<cpu>.aot added). wamrc is
+ * tools/wamr/build-wamrc.sh's ($RAE_WAMRC, default ~/.cache/rae/wamrc/install;
+ * ./rae toolchain deps wamrc), built without WAMR's native libraries: one that
+ * has them compiles WASI calls in a convention lib/wasm does not answer, so
+ * its COMMIT must say raw-imports. The module's `rae.interface` is kept. */
+static bool wamrc_compile_module(const char* wasm_path, const char* cpu) {
+  const char* configured = getenv("RAE_WAMRC");
+  char root[PATH_MAX];
+  if (configured && *configured) {
+    snprintf(root, sizeof root, "%s", configured);
+  } else {
+    const char* home = getenv("HOME"); if (!home) home = ".";
+    snprintf(root, sizeof root, "%s/.cache/rae/wamrc/install", home);
+  }
+  char wamrc[PATH_MAX + 16], commit_path[PATH_MAX + 16], commit[128] = "";
+  snprintf(wamrc, sizeof wamrc, "%s/bin/wamrc", root);
+  snprintf(commit_path, sizeof commit_path, "%s/COMMIT", root);
+  struct stat st;
+  if (stat(wamrc, &st) != 0) {
+    fprintf(stderr, "error: --aot needs wamrc, missing at %s; run ./rae toolchain deps wamrc (or tools/wamr/build-wamrc.sh, or set RAE_WAMRC)\n", wamrc);
+    return false;
+  }
+  FILE* commit_file = fopen(commit_path, "r");
+  if (commit_file) {
+    if (!fgets(commit, sizeof commit, commit_file)) commit[0] = '\0';
+    fclose(commit_file);
+  }
+  if (!strstr(commit, "raw-imports")) {
+    fprintf(stderr, "error: the wamrc at %s was built with WAMR's native libraries, whose WASI calls lib/wasm cannot answer; rebuild it with tools/wamr/build-wamrc.sh\n", wamrc);
+    return false;
+  }
+  char aot_path[PATH_MAX];
+  size_t length = strlen(wasm_path);
+  if (length > 5 && strcmp(wasm_path + length - 5, ".wasm") == 0)
+    snprintf(aot_path, sizeof aot_path, "%.*s.%s.aot", (int)(length - 5), wasm_path, cpu);
+  else
+    snprintf(aot_path, sizeof aot_path, "%s.%s.aot", wasm_path, cpu);
+  /* no WASM SIMD: Rae's modules have none, and the runtime is built without it */
+  const char* target = strcmp(cpu, "arm64") == 0 ? "aarch64v8" : "x86_64";
+  char cmd[PATH_MAX * 4];
+  snprintf(cmd, sizeof cmd,
+           "\"%s\" --target=%s --disable-simd --emit-custom-sections=rae.interface -o \"%s\" \"%s\" > /dev/null",
+           wamrc, target, aot_path, wasm_path);
+  if (system(cmd) != 0) {
+    fprintf(stderr, "error: wamrc could not compile %s for %s\n", wasm_path, cpu);
+    unlink(aot_path);
     return false;
   }
   return true;
@@ -5520,7 +5591,12 @@ static int run_command(const char* cmd, int argc, char** argv) {
             unlink(build_opts.out_path);
             return 1;
           }
+          if (built && build_opts.aot_cpu) built = wamrc_compile_module(build_opts.out_path, build_opts.aot_cpu);
           return built ? 0 : 1;
+        }
+        if (build_opts.aot_cpu) {
+          fprintf(stderr, "error: --aot compiles a WASM module, and this wasm target has no `exports` (docs/wasm-modules.md)\n");
+          return 1;
         }
         bool b_sdl3 = false, b_webgpu = false;
         bool okc = build_c_backend_output(build_opts.entry_path,
@@ -5938,7 +6014,7 @@ static void toolchain_usage(void) {
           "  update            pin the newest version, only if the project still builds:\n"
           "                    the pack's rae { check } command, else every compiled target\n"
           "  path              the folder of the toolchain this project pins\n"
-          "  deps [box3d sqlite wamr ios android]\n"
+          "  deps [box3d sqlite wamr wamrc ios android]\n"
           "                    build these for the pinned Rae, shared per version; alone, what is built\n"
           "  gc [--dry-run]    remove the toolchains and shared builds no project uses\n"
           "                    (toolchains come back on demand)\n"

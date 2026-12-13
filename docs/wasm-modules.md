@@ -104,11 +104,45 @@ The section is written with an assembler `.section .custom_section.` directive
 `host.mjs` under Node: only WASI imports, the exports present and no
 `main`/`_start`, `add`, `greet` with a Unicode name and an empty result, 2000
 calls in bounded memory; then a pack exporting a missing function and one
-exporting a `List` parameter must fail with a diagnostic. It skips without
+exporting a `List` parameter must fail with a diagnostic. With wamrc it also
+builds the module with `--aot` for this machine's CPU and runs it in the same
+Rae host, which must print the same answers as interpreted. It skips without
 wasi-sdk or Node.
 
 `compiler/tools/wasm_build.sh` still builds whole WASI programs (a `_start`
 that runs `main`).
+
+## AOT: the module compiled ahead of time
+
+`rae build --target wasm --aot <cpu> --out m.wasm` also writes `m.<cpu>.aot`
+next to it: the same module compiled to that CPU's machine code by WAMR's
+`wamrc` (`arm64` or `x86_64`; no WASM SIMD, which Rae's modules do not use).
+lib/wasm's `wasmLoad` takes either file (docs/wasm-embedding.md "AOT"); the
+`.aot` keeps the module's `rae.interface` (`--emit-custom-sections`), so
+typed calls check it the same way.
+
+- **Speed.** SUMU's game host spike (a frame of 300 tweened sprites and 20
+  labels as 14,000 floats; its docs/GAME_HOST_PLAN.md) takes 12 µs natively
+  and 12–14 µs as this `.aot` through lib/wasm on an M1 Max, against 231 µs
+  in WAMR's fast interpreter: about 1.1 times native.
+- **wamrc** is a build tool, never shipped: `./rae toolchain deps wamrc`
+  (a toolchain's shared build) or `tools/wamr/build-wamrc.sh` (into
+  `~/.cache/rae/wamrc`; `RAE_WAMRC` points the compiler elsewhere). It builds
+  the pinned WAMR's `wamr-compiler` in seconds against an LLVM 18 that is
+  already built (`brew install llvm@18`, `llvm-18-dev`, or `RAE_LLVM`). WAMR's
+  own prebuilt wamrc is not used: its release has none for arm64 macOS, and
+  its x86_64 one loads Homebrew's Intel zstd from `/usr/local`.
+- **Built without WAMR's native libraries** (libc-wasi, pthread,
+  wasi-threads). A wamrc that has them compiles a WASI call as a direct call
+  in WAMR's plain native convention, which lib/wasm does not answer (it
+  answers every import through one raw trampoline): the program would get an
+  unidentified import. The script marks its build `raw-imports` and the
+  compiler refuses any other wamrc. libc-builtin stays, since WAMR 2.4.5's
+  wamr-compiler does not build without it; it covers only the module `env`,
+  which the import check above never lets a Rae module import.
+- **An `.aot` is native code for one CPU and one WAMR version.** Rebuild it
+  when the pin in `tools/wamr/pin` moves. It is as trusted as a native
+  library: WAMR's AOT loader checks its format, not what its code does.
 
 ## The stack
 

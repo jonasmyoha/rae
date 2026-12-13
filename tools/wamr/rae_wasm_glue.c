@@ -79,7 +79,13 @@ static wasm_module_t rae_wasm_load_bytes(RaeWasmModule* m) {
   if (!m->loaded) { rae_wasm_set_error("out of memory"); return NULL; }
   memcpy(m->loaded, m->bytes, m->size);
   wasm_module_t module = wasm_runtime_load(m->loaded, m->size, error, sizeof error);
-  if (!module) rae_wasm_set_error(error);
+  if (!module) {
+#if !defined(WASM_ENABLE_AOT) || WASM_ENABLE_AOT == 0
+    if (m->size >= 4 && memcmp(m->loaded, "\0aot", 4) == 0)
+      snprintf(error, sizeof error, "an AOT module, and this program's WASM runtime has no AOT loader (an iOS build interprets the .wasm)");
+#endif
+    rae_wasm_set_error(error);
+  }
   return module;
 }
 
@@ -225,6 +231,34 @@ int64_t rae_wasm_grant(int64_t handle, int64_t index) {
   if (!m || !rae_wasm_import(handle, index, &import) || import.kind != WASM_IMPORT_EXPORT_KIND_FUNC) return -1;
   m->granted[index] = rae_wasm_register(import.module_name, import.name);
   return m->granted[index] >= 0 ? 0 : -1;
+}
+
+/* The custom section `name` of a loaded module, as WAMR keeps it: an AOT
+ * module's are the ones wamrc was told to emit (--emit-custom-sections). Its
+ * length, -1 when the module has none of that name or WAMR keeps none (a
+ * build without the AOT loader keeps none: lib/wasm reads a .wasm's itself) */
+int64_t rae_wasm_section_length(int64_t handle, uint8_t* nameZ) {
+  RaeWasmModule* m = (RaeWasmModule*)(intptr_t)handle;
+  uint32_t length = 0;
+  if (!m || !m->module) return -1;
+#if WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
+  const uint8_t* section = wasm_runtime_get_custom_section(m->module, (const char*)nameZ, &length);
+  return section ? (int64_t)length : -1;
+#else
+  (void)nameZ; (void)length;
+  return -1;
+#endif
+}
+void rae_wasm_section_copy(int64_t handle, uint8_t* nameZ, uint8_t* into) {
+  RaeWasmModule* m = (RaeWasmModule*)(intptr_t)handle;
+  uint32_t length = 0;
+  if (!m || !m->module) return;
+#if WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
+  const uint8_t* section = wasm_runtime_get_custom_section(m->module, (const char*)nameZ, &length);
+  if (section && length > 0) memcpy(into, section, length);
+#else
+  (void)nameZ; (void)into; (void)length;
+#endif
 }
 
 int64_t rae_wasm_link(int64_t handle) {

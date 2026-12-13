@@ -310,9 +310,10 @@ with point 3 and was not rejected. Dropping it later is one field.
   on demand).
 - Shared builds are stored **per version**: iOS frameworks, Android, SQLite, Box3D and WAMR, in
   `deps/<name>/<pin>`. The pin is a hash of the files that decide that build, read from the toolchain's own
-  commit: the `tools/box3d`, `tools/sqlite` and `tools/wamr` folders (WAMR also its runtime header), and the
+  commit: the `tools/box3d`, `tools/sqlite` and `tools/wamr` folders (WAMR also its runtime header; wamrc, the
+  AOT compiler, its script and the WAMR pin), and the
   iOS and Android build scripts. So two versions with another Box3D use two folders, and two with the same
-  one share a folder. Each toolchain has a `.deps` file with `RAE_BOX3D`, `RAE_SQLITE`, `RAE_WAMR` and their
+  one share a folder. Each toolchain has a `.deps` file with `RAE_BOX3D`, `RAE_SQLITE`, `RAE_WAMR`, `RAE_WAMRC` and their
   `_CACHE` forms, which `./rae` reads, so old compilers and old build scripts use the store too. A variable
   someone already set wins. `tools/ios/frameworks` and `tools/android/deps` are links into the store.
 - `./rae toolchain deps box3d` builds one, because these builds need more than a C compiler. Alone, it says

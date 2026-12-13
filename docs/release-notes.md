@@ -4,6 +4,23 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.262, 2026-12-13: WASM modules compiled ahead of time
+
+- `rae build --target wasm --aot <arm64|x86_64>` also writes `<name>.<cpu>.aot` next to the
+  module: the same module compiled to machine code by WAMR's `wamrc`, keeping its `rae.interface`.
+  `wasmLoad` takes it as it takes a `.wasm` (`wasm/WasmAot`: `wasmIsAot`, the interface read
+  through WAMR), and everything after it is unchanged. SUMU's game-host frame runs in 12–14 µs
+  against 12 µs native and 231 µs interpreted (M1 Max). `tools/wamr/build.sh` builds the host
+  library (macOS, Linux) with WAMR's AOT loader; iOS stays interpreter-only and says so when
+  given an `.aot`. A hardened-runtime Mac program needs `com.apple.security.cs.allow-jit`
+  (WAMR maps the code with MAP_JIT). docs/wasm-modules.md and docs/wasm-embedding.md "AOT".
+- wamrc is a toolchain shared build: `./rae toolchain deps wamrc`, or `tools/wamr/build-wamrc.sh`
+  (`RAE_WAMRC`), built from the pinned WAMR in seconds against an already-built LLVM 18
+  (`brew install llvm@18`). It is built without WAMR's native libraries, so that every import,
+  WASI's too, reaches lib/wasm's trampoline; the compiler refuses a wamrc built otherwise.
+- `compiler/tools/wasm-module-check.sh` builds its module with `--aot` for this machine's CPU and
+  runs it in the same Rae host, which must print the same answers as interpreted.
+
 ## 0.4.261, 2026-12-13: direct calls into a WASM module, and its memory read in place
 
 - `wasm/WasmDirect`: `wasmCallDirect(instance, name, args)` runs an export on the calling thread,

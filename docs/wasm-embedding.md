@@ -3,7 +3,8 @@
 `lib/wasm` (`wasm/Wasm`, `wasm/WasiMinimal`) lets a native Rae program (macOS,
 iOS, Linux) run a downloaded WASM module without a JIT: SUMU's hosted apps
 (its docs/HOSTED_APPS_PLAN.md §2). The engine is WAMR's fast interpreter
-(Apache-2.0 with the LLVM exception); the API is small enough that a WASM
+(Apache-2.0 with the LLVM exception), and on macOS and Linux also its AOT
+loader for a module compiled ahead of time ("AOT" below); the API is small enough that a WASM
 interpreter written in Rae (docs/raepack-v2-and-packages.md §11) can replace it
 behind the same functions.
 
@@ -175,6 +176,36 @@ encoded answer into the module's buffer. When it does not fit, it keeps the
 answer on the instance (`pendingAnswer`), and lib/wasm answers the module's
 `rae.raeTakeAnswer` with it, never the host.
 
+## AOT: modules compiled ahead of time
+
+`rae build --target wasm --aot <cpu>` writes `<name>.<cpu>.aot` next to the
+module's `.wasm` (docs/wasm-modules.md "AOT"). `wasmLoad` takes its bytes as
+it takes a `.wasm`'s and tells them apart by their first four bytes
+(`wasm/WasmAot` `wasmIsAot`); the instance, grants, `wasmCall`,
+`wasmCallDirect`, memory views and the interface checks are the same, and so
+are the answers (wasm-module-check runs one host on both). The program's own
+code is unchanged: the same frame is about 1.1 times native instead of about
+19 times in the interpreter.
+
+- **Executable memory.** WAMR maps an AOT module's code executable; on
+  macOS arm64 with `MAP_JIT`, switching the thread between writing it and
+  running it (`pthread_jit_write_protect_np`). A program signed with the
+  hardened runtime needs the entitlement
+  `com.apple.security.cs.allow-jit`; an unsigned or ad-hoc signed one (a
+  `rae run`, a dev build) needs nothing.
+- **Bounds checks.** wamrc's default on a 64-bit CPU: the module's memory is
+  reserved with guard pages and an access outside it faults into a trap,
+  so loads and stores carry no checks of their own.
+- **Where.** `tools/wamr/build.sh` builds the host library (macOS, Linux)
+  with the AOT loader; the iOS libraries stay interpreter-only, and an `.aot`
+  given to them fails `wasmLoad` with a message that says so.
+- **Its interface.** The `.aot` keeps the module's `rae.interface`
+  section; for an AOT module `WasmModule.interfaceText` comes from what WAMR
+  kept (`rae_wasm_section_length`, `rae_wasm_section_copy`), for a `.wasm`
+  from its bytes as before.
+- **WAMR's LLVM JIT** was not tried again: it stopped with SIGTRAP at start
+  in SUMU's spike, and AOT gives the same code without compiling at run time.
+
 ## How it runs
 
 Rae cannot hand C a function to call, so a host function cannot be a C
@@ -189,8 +220,9 @@ The glue is `tools/wamr/rae_wasm_glue.c` (prototypes in
 `compiler/runtime/runtime_wasm_embed.h`, the module's `cheader`); platform
 reason: WAMR is a C library used as a library. `tools/wamr/pin` pins
 WAMR-2.4.5; `tools/wamr/build.sh` clones it into `~/.cache/rae/wamr` and builds
-`librae_wamr.a` (fast interpreter, no AOT, no JIT, no libc of its own, the
-thread manager for terminate) for this machine, iPhone and the iOS simulator.
+`librae_wamr.a` (fast interpreter, no JIT, no libc of its own, the thread
+manager for terminate) for this machine with the AOT loader, and for iPhone
+and the iOS simulator without it.
 `make setup` builds it. The compiler links it only into a program whose C
 includes the glue header; `tools/ios/gen-ios.sh` links the iOS build into an
 app that does (the device's or the simulator's library by SDK).

@@ -35,6 +35,10 @@ int64_t rae_wasm_init(void);
 /* A module from `count` bytes (copied): its handle, or 0 with the reason in
  * rae_wasm_last_error */
 int64_t rae_wasm_load(uint8_t* bytes, int64_t offset, int64_t count);
+/* A loaded module's custom section as WAMR keeps it (an AOT module's: the
+ * ones wamrc emitted): its length or -1, and a copy of it */
+int64_t rae_wasm_section_length(int64_t module, uint8_t* nameZ);
+void rae_wasm_section_copy(int64_t module, uint8_t* nameZ, uint8_t* into);
 int64_t rae_wasm_last_error_length(void);
 void rae_wasm_last_error_copy(uint8_t* into);
 void rae_wasm_unload(int64_t module);

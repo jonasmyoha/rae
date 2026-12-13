@@ -1,0 +1,69 @@
+# WasmAot — modules compiled ahead of time (docs/wasm-embedding.md "AOT").
+# `rae build --target wasm --aot <cpu>` writes, next to the .wasm, the same
+# module compiled to that CPU's machine code by WAMR's wamrc (<name>.<cpu>.aot).
+# wasmLoad takes either file's bytes and tells them apart by their first four
+# bytes; everything after it (instances, grants, wasmCall, wasmCallDirect, the
+# interface checks) is the same for both. WAMR maps an AOT module's code
+# executable (on macOS arm64 with MAP_JIT: a hardened-runtime build needs the
+# entitlement com.apple.security.cs.allow-jit). A runtime without the AOT
+# loader (an iOS build) refuses an AOT module's bytes with a load error.
+import String
+open wasm/WasmBytes
+cheader "runtime_wasm_embed.h"
+
+when hasWasmEngine {
+  func rae_wasm_section_length(
+    module: Int
+    nameZ: Buffer(UInt8)
+  ) unsafe extern("rae_wasm_section_length") ret Int
+
+  func rae_wasm_section_copy(
+    module: Int
+    nameZ: Buffer(UInt8)
+    into: Buffer(UInt8)
+  ) unsafe extern("rae_wasm_section_copy")
+}
+
+# Do these bytes hold an AOT module (WAMR's magic "\0aot") rather than a .wasm
+# ("\0asm")?
+func wasmIsAot(bytes: view List(UInt8)) ret Bool {
+  if bytes.length < 4 {
+    ret false
+  }
+  ret bytes.copyAtFallback(index: 0, fallback: 1) as Int is 0 and bytes.copyAtFallback(
+    index: 1
+    fallback: 0
+  ) as Int is 97 and bytes.copyAtFallback(index: 2, fallback: 0) as Int is 111 and bytes.copyAtFallback(
+    index: 3
+    fallback: 0
+  ) as Int is 116
+}
+
+# The text of the custom section `name` of the module loaded from `bytes`
+# (`module`: its handle), "" when it has none. A .wasm's is read from its
+# bytes (wasmCustomSectionText); an AOT module's from what WAMR kept of the
+# sections wamrc emitted.
+func wasmModuleSectionText(
+  module: view Int
+  bytes: view List(UInt8)
+  name: view String
+) ret String {
+  if wasmIsAot(bytes: bytes) is false {
+    ret wasmCustomSectionText(bytes: bytes, name: name)
+  }
+  when hasWasmEngine {
+    var nameZ: List(UInt8) = wasmBytesZ(text: name)
+    var length: Int = -1
+    unsafe {
+      length = rae_wasm_section_length(module: module, nameZ: nameZ.data)
+    }
+    if length > 0 {
+      var section: List(UInt8) = wasmZeroBytes(count: length)
+      unsafe {
+        rae_wasm_section_copy(module: module, nameZ: nameZ.data, into: section.data)
+      }
+      ret String.fromBytes(bytes: section, count: length)
+    }
+  }
+  ret ""
+}

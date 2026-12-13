@@ -6,14 +6,17 @@
 #   - Clones the pinned WAMR (tools/wamr/pin, Apache-2.0 with LLVM exception)
 #     into a cache OUTSIDE the repo ($RAE_WAMR_CACHE, default
 #     ~/.cache/rae/wamr). No WAMR source enters this repository.
-#   - Builds its fast interpreter (no AOT, no JIT) with lib/wasm's glue
-#     (tools/wamr/rae_wasm_glue.c) into the install directory ($RAE_WAMR,
+#   - Builds its fast interpreter with lib/wasm's glue
+#     (tools/wamr/rae_wasm_glue.c), and for this machine (macOS, Linux) its AOT
+#     loader too (the iOS libraries: the interpreter only), no JIT, into the
+#     install directory ($RAE_WAMR,
 #     default <cache>/install), which `rae` links when a program imports
 #     wasm/...:
 #       lib/librae_wamr.a               this machine (macOS or Linux)
 #       lib/ios/librae_wamr.a           iPhone (arm64), when Xcode is there
 #       lib/ios-simulator/librae_wamr.a the iOS simulator (arm64)
 #     plus COMMIT. The glue's prototypes are compiler/runtime/runtime_wasm_embed.h.
+#     The AOT compiler, wamrc, is tools/wamr/build-wamrc.sh.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/pin"
@@ -57,7 +60,7 @@ case "$(uname -m)" in
   x86_64|amd64) target=X86_64 ;;
   *) echo "wamr: no WAMR target for $(uname -m)" >&2; exit 1 ;;
 esac
-build "$INSTALL/lib" -DWAMR_BUILD_PLATFORM=$platform -DWAMR_BUILD_TARGET=$target
+build "$INSTALL/lib" -DWAMR_BUILD_PLATFORM=$platform -DWAMR_BUILD_TARGET=$target -DRAE_WAMR_AOT=ON
 
 if [ "$platform" = darwin ]; then
   developer="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"

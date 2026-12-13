@@ -16,6 +16,7 @@
 # wasm/WasiMinimal answers the few WASI imports a module built by
 # `rae build --target wasm` makes.
 import String
+open wasm/WasmAot
 open wasm/WasmBytes
 cheader "runtime_wasm_embed.h"
 
@@ -405,7 +406,7 @@ func wasmLoad(bytes: view List(UInt8)) ret WasmModule {
       handle: handle
       imports: wasmReadImports(module: handle)
       error: wasmOk()
-      interfaceText: wasmCustomSectionText(bytes: bytes, name: "rae.interface")
+      interfaceText: wasmModuleSectionText(module: handle, bytes: bytes, name: "rae.interface")
     }
   }
   ret WasmModule {

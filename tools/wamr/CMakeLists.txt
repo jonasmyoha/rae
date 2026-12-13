@@ -1,12 +1,20 @@
-# librae_wamr.a: WAMR's fast interpreter (no AOT, no JIT, no libc of its own:
-# a module's imports are host functions lib/wasm grants) and lib/wasm's glue.
-# Configured by tools/wamr/build.sh.
+# librae_wamr.a: WAMR's fast interpreter, and with RAE_WAMR_AOT its AOT
+# loader (the code wamrc compiled ahead of time, mapped executable), no JIT, no
+# libc of its own (a module's imports are host functions lib/wasm grants), and
+# lib/wasm's glue. Configured by tools/wamr/build.sh.
 cmake_minimum_required(VERSION 3.14)
 project(rae_wamr C ASM)
 
 set(WAMR_BUILD_INTERP 1)
 set(WAMR_BUILD_FAST_INTERP 1)
-set(WAMR_BUILD_AOT 0)
+option(RAE_WAMR_AOT "WAMR's AOT loader (macOS, Linux)" OFF)
+if(RAE_WAMR_AOT)
+  set(WAMR_BUILD_AOT 1)
+  # an AOT module's `rae.interface`, which lib/wasm reads through WAMR
+  set(WAMR_BUILD_LOAD_CUSTOM_SECTION 1)
+else()
+  set(WAMR_BUILD_AOT 0)
+endif()
 set(WAMR_BUILD_JIT 0)
 set(WAMR_BUILD_FAST_JIT 0)
 set(WAMR_BUILD_LIBC_BUILTIN 0)
