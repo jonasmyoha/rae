@@ -1,0 +1,183 @@
+# hosted/HostReplay — a host draws its hosted guest (docs/hosted-target.md "The host draws a
+# guest"):
+# the guest's font atlases and images made the host's own (an atlas loaded from the same file in the
+# guest's folder, an image uploaded from the guest's memory), the guest's render list mapped to
+# those
+# handles, and replayed into a rectangle of the host's frame (Gpu2d.replay: checked first, refused
+# whole with a reason).
+#
+#   var assets: HostedAssets = { folder: guestFolder }
+#   ... each frame, after hostedGuestFrame:
+#   let refused: String = hostedReplay(guest: guest, assets: assets, canvas: canvas, x: 0.0, y:
+#   0.0, scale: 1.0)
+import Gpu2d
+import SdfText
+open wasm/Wasm
+open hosted/Host
+open hosted/HostDraw
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+open Gpu2dRenderList
+
+# The guest's atlases and images as the host's: each guest handle beside the host's for it
+type HostedAssets {
+  # the guest's folder on the host: its atlases' paths are relative to it
+  folder: String = ""
+  atlasGuest: List(Int) = {}
+  atlasHost: List(Int) = {}
+  imageGuest: List(Int) = {}
+  imageHost: List(Int) = {}
+  # each mapped image's pixels' address in the guest's memory: another one is another image
+  imagePixels: List(Int) = {}
+}
+
+func hostedMapped(from: view List(Int), to: view List(Int), handle: view Int) ret Int {
+  loop var i: Int = 0, i < from.length, ++i {
+    if from.copyAtFallback(index: i, fallback: -1) is handle {
+      ret to.copyAtFallback(index: i, fallback: 0)
+    }
+  }
+  ret 0
+}
+
+# Make the guest's atlases and images the host's: an atlas not mapped yet is loaded from its file in
+# the guest's folder (the same file the guest loaded; the host's atlas registry finds it again when
+# the host has it already), an image new or changed (its pixels elsewhere) is uploaded from the
+# guest's memory, and one the guest let go of is let go of. "" or why something could not be.
+func hostedSyncAssets(
+  guest: view HostedGuest
+  assets: mod HostedAssets
+  canvas: mod Gpu2dCanvas
+) ret String {
+  var problem: String = ""
+  loop let atlas: view HostedAtlas in hostedGuestAtlases(guest: guest) {
+    if hostedMapped(from: assets.atlasGuest, to: assets.atlasHost, handle: atlas.handle) is 0 {
+      var path: String = atlas.path
+      if assets.folder.length() > 0 {
+        path = "{assets.folder}/{atlas.path}"
+      }
+      let handle: Int = SdfText.loadAtlas(path: path, w: atlas.width, h: atlas.height)
+      if handle > 0 {
+        assets.atlasGuest.add(value: atlas.handle)
+        assets.atlasHost.add(value: handle)
+      } else {
+        problem = "the guest's font atlas {atlas.path} did not load from {path}"
+      }
+    }
+  }
+  let images: List(HostedImage) = hostedGuestImages(guest: guest)
+  # let go of what the guest no longer has, or now has elsewhere
+  var i: Int = 0
+  loop i < assets.imageGuest.length {
+    let guestHandle: Int = assets.imageGuest.copyAtFallback(index: i, fallback: 0)
+    var kept: Bool = false
+    loop let image: view HostedImage in images {
+      if image.handle is guestHandle and image.pixels is assets.imagePixels.copyAtFallback(
+        index: i
+        fallback: 0
+      ) {
+        kept = true
+      }
+    }
+    if kept {
+      i = i + 1
+    } else {
+      canvasReleaseImage(
+        canvas: canvas
+        handle: assets.imageHost.copyAtFallback(index: i, fallback: 0)
+      )
+      assets.imageGuest.removeAt(index: i)
+      assets.imageHost.removeAt(index: i)
+      assets.imagePixels.removeAt(index: i)
+    }
+  }
+  loop let image: view HostedImage in images {
+    if hostedMapped(from: assets.imageGuest, to: assets.imageHost, handle: image.handle) is 0 {
+      if let pixels: List(UInt8) = wasmMemoryRead(
+        instance: guest.instance
+        address: image.pixels
+        count: image.width * image.height * 4
+      ) {
+        let handle: Int = canvasRegisterImageBytes(
+          canvas: canvas
+          bytes: pixels
+          width: image.width
+          height: image.height
+        )
+        if handle > 0 {
+          assets.imageGuest.add(value: image.handle)
+          assets.imageHost.add(value: handle)
+          assets.imagePixels.add(value: image.pixels)
+        } else {
+          problem = "the guest's image {image.handle} could not be uploaded"
+        }
+      } else {
+        problem = "the guest's image {image.handle} is outside its memory"
+      }
+    }
+  }
+  ret problem
+}
+
+# The guest's list with its handles the host's (a handle not mapped becomes 0, which the check
+# refuses)
+func hostedMapList(list: mod RenderList, assets: view HostedAssets) {
+  loop var b: Int = 0, b < renderListBatchCount(list: list), ++b {
+    let at: Int = b * renderListBatchInts
+    if list.batches.copyAtFallback(index: at, fallback: 0) is renderListText {
+      let atlas: Int = list.batches.copyAtFallback(index: at + 3, fallback: 0)
+      list.batches.set(
+        index: at + 3
+        value: hostedMapped(from: assets.atlasGuest, to: assets.atlasHost, handle: atlas)
+      )
+    }
+  }
+  loop var i: Int = 0, i < list.items.length / renderListItemInts, ++i {
+    let at: Int = i * renderListItemInts
+    let image: Int = list.items.copyAtFallback(index: at + 1, fallback: 0)
+    if image is not 0 {
+      list.items.set(
+        index: at + 1
+        value: hostedMapped(from: assets.imageGuest, to: assets.imageHost, handle: image)
+      )
+    }
+    let mask: Int = list.items.copyAtFallback(index: at + 2, fallback: 0)
+    if mask is not 0 {
+      list.items.set(
+        index: at + 2
+        value: hostedMapped(from: assets.imageGuest, to: assets.imageHost, handle: mask)
+      )
+    }
+  }
+}
+
+# Draw the guest's latest render list into this frame: its surface at (x, y), `scale` host units to
+# one of the guest's. Its assets synced first. "" when drawn (or when it has drawn nothing yet),
+# else why nothing of it was.
+func hostedReplay(
+  guest: view HostedGuest
+  assets: mod HostedAssets
+  canvas: mod Gpu2dCanvas
+  x: view Float
+  y: view Float
+  scale: view Float
+) ret String {
+  let synced: String = hostedSyncAssets(guest: guest, assets: assets, canvas: canvas)
+  if synced.length() > 0 {
+    ret synced
+  }
+  if let guestList: RenderList = hostedGuestList(guest: guest) {
+    var list: RenderList = guestList
+    hostedMapList(list: list, assets: assets)
+    let grants: RenderListGrants = { images: assets.imageHost, atlases: assets.atlasHost }
+    ret Gpu2d.replay(
+      canvas: canvas
+      list: list
+      grants: grants
+      x: x
+      y: y
+      scale: scale
+    )
+  }
+  ret ""
+}

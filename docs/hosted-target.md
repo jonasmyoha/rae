@@ -109,12 +109,35 @@ loops are now `mainLoop`s). In such a build:
   animation over, on the host's clock) it draws boxes and text, a tap on a button changes what it
   draws and a tap where there is nothing does not.
 
+## The host draws a guest (0.4.267)
+
+- **Its assets as the host's** (lib/hosted/HostReplay `hostedSyncAssets`): each font atlas the
+  guest names is loaded by the host from the same file in the guest's folder (the host's atlas
+  registry finds one it has already), each image the guest holds is uploaded from the guest's memory
+  (again when its pixels move, let go of when the guest lets go of it); `HostedAssets` keeps each
+  guest handle beside the host's.
+- **Its list replayed** (`hostedReplay`): the guest's latest list, its text batches' atlases and its
+  items' images and masks mapped to the host's handles, drawn with `Gpu2d.replay` into the guest's
+  rectangle (checked first: a list naming a handle the host did not map is refused whole).
+- **Its input** (lib/hosted/HostInput `hostedInputFromWindow`): the host window's pointer, buttons,
+  wheel, pinch, touches, keys and typed text, in the guest's units; a press that begins on the
+  surface is the guest's until it is let go, keys and text go to the surface pressed last.
+  `hostedSurfaceAt` is the surface a place gives (its size, the window's pixel ratio times the
+  place's scale, the keyboard).
+- **Memory:** `hostedGuestLoad` takes the guest's `WasmLimits`; by default 256 MB (4096 pages), as
+  a lib/ui guest decodes its fonts' atlases in its own memory (Rae's icon font is 16 MB).
+- **examples/156_hosted_host** runs examples 104 and 105 hosted side by side in one window, both
+  clickable. **checks/hostedReplay/run.sh** builds them hosted and natively and runs it headless:
+  each half against its native build's picture (104 matched to the pixel; 105 on all but 50
+  glyph-edge pixels, by at most 3: the guest's text is placed by WASM's math library; the tolerance
+  is 0.1% of the pixels by at most 4), then a click on a button of each changes what it draws. The
+  native builds run as their own programs: an example cannot hold another's native build in its
+  window until the native library ([guest apps 5f/12]).
+
 ## The next steps (SUMU's queue)
 
-1. **The host replays a guest, and the example host** ([guest apps 5d/12]): lib/hosted/Host
-   replays a guest's list (Gpu2d.replay with its atlases and images mapped to the host's) and an
-   example host runs 104 and 105 hosted beside their native builds.
-2. **Sound and network** ([guest apps 5e/12]).
-3. **The native library** ([guest apps 5f/12]).
+1. **Sound and network** ([guest apps 5e/12]).
+2. **The native library** ([guest apps 5f/12]), and then the example host shows a guest's native
+   library beside its module.
 
 Files on wasmCall's worker path landed in 0.4.266 (docs/wasm-embedding.md "Files", case 1760).

@@ -236,13 +236,15 @@ func hostedFrameBegin(
   let red: Int = (Math.clamp(val: r, low: 0.0, high: 1.0) * 255.0 + 0.5).toInt()
   let green: Int = (Math.clamp(val: g, low: 0.0, high: 1.0) * 255.0 + 0.5).toInt()
   let blue: Int = (Math.clamp(val: b, low: 0.0, high: 1.0) * 255.0 + 0.5).toInt()
+  # a unit past each edge: the box's smoothed edge falls outside the surface, which replay cuts to,
+  # so its edges are as sharp as a cleared target's
   if alpha > 0 {
     drawRect(
       canvas: canvas
-      x: 0.0
-      y: 0.0
-      w: width
-      h: height
+      x: -1.0
+      y: -1.0
+      w: width + 2.0
+      h: height + 2.0
       color: alpha * 16777216 + red * 65536 + green * 256 + blue
     )
   }

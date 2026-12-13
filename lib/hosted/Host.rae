@@ -113,6 +113,14 @@ func hostedFailed(message: view String) ret HostedGuest {
   }
 }
 
+# What a guest may use by default: lib/wasm's stack, and up to 256 MB of memory (4096 pages): a
+# lib/ui
+# guest decodes its fonts' atlases in its own memory (Rae's icon font alone is 16 MB), so a module's
+# default of 16 MB is too little. A host passes its own budget to hostedGuestLoad.
+func hostedDefaultLimits() ret WasmLimits {
+  ret WasmLimits { stackBytes: 1048576, heapBytes: 0, maxMemoryPages: 4096 }
+}
+
 # The guest from its module's bytes, instantiated with the capabilities `granted` (of the minimal
 # WASI's: log, clock, random, files) and, with `files`, reading the files under `folder` (its
 # assets: read only, nothing outside it); its error says why when it could not be
@@ -120,6 +128,7 @@ func hostedGuestLoad(
   bytes: view List(UInt8)
   granted: view List(String)
   folder: view String = ""
+  limits: view WasmLimits = WasmLimits { stackBytes: 1048576, heapBytes: 0, maxMemoryPages: 4096 }
 ) ret HostedGuest {
   var module: WasmModule = wasmLoad(bytes: bytes)
   if wasmFailed(error: module.error) {
@@ -129,7 +138,7 @@ func hostedGuestLoad(
     module: module
     exposed: wasiMinimalCapabilities()
     granted: granted
-    limits: wasmDefaultLimits()
+    limits: limits
   )
   if wasmFailed(error: instance.error) {
     let message: String = "the guest was not instantiated: {instance.error.message}"

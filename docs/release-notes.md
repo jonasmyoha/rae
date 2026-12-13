@@ -4,6 +4,21 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.267, 2026-12-13: a host draws its hosted guests
+
+- lib/hosted/HostReplay: `hostedSyncAssets` makes a guest's font atlases (loaded from the same
+  files in its folder) and images (uploaded from its memory) the host's, and `hostedReplay` draws
+  the guest's latest render list into its rectangle with those handles (Gpu2d.replay, checked
+  first). lib/hosted/HostInput: `hostedInputFromWindow` gives a guest the host window's pointer,
+  buttons, wheel, pinch, touches, keys and text in its units, a press it began held as its own;
+  `hostedSurfaceAt` its surface. `hostedGuestLoad` takes the guest's limits, 256 MB of memory by
+  default (a lib/ui guest's font atlases are decoded in its memory).
+- examples/156_hosted_host: examples 104 and 105 hosted, side by side, both clickable.
+  checks/hostedReplay/run.sh: each half against its native build's picture (104 exact, 105 within
+  50 glyph-edge pixels) and a click on each.
+- A guest's clear reaches a unit past its surface, so replay's cut leaves it as sharp as a cleared
+  target (its edges were smoothed against the host's background).
+
 ## 0.4.266, 2026-12-13: a module's files on wasmCall too
 
 - lib/wasm's files capability (one granted folder, read only; docs/wasm-embedding.md "Files")

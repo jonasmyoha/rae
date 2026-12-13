@@ -1,0 +1,147 @@
+# hosted/HostInput — the host's window input for a hosted guest's surface (docs/hosted-target.md
+# "The host draws a guest"): the pointer, the mouse buttons, the wheel and pinch, the touches, the
+# keys and the typed text the host's Gpu2d window has this frame, in the guest's design units
+# (the surface at (x, y), `scale` host units to one of the guest's). A press that begins on the
+# surface is the guest's until it is let go (its capture), wherever the pointer goes meanwhile; a
+# press that begins elsewhere is not. Keys and text go to the guest that has the focus (the last
+# surface pressed), which the host keeps.
+import Gpu2d
+import Math
+import Sdl3
+open Gpu2dGestures
+open Gpu2dTextInput
+open Gpu2dWheel
+open hosted/Guest
+open hosted/Host
+
+# Where a guest's surface is in the host's window, and its press
+type HostedSurfacePlace {
+  x: Float = 0.0
+  y: Float = 0.0
+  # the surface's own size, in its units
+  width: Float = 0.0
+  height: Float = 0.0
+  # host units to one of the guest's
+  scale: Float = 1.0
+  # a press began on the surface and is not let go yet
+  captured: Bool = false
+  # the guest has the keyboard's focus
+  focused: Bool = false
+}
+
+# Whether a host point is on the surface
+func hostedOnSurface(place: view HostedSurfacePlace, x: view Float, y: view Float) ret Bool {
+  ret x >= place.x and y >= place.y and x < place.x + place.width * place.scale and y < place.y + place.height * place.scale
+}
+
+func hostedButtons(down: view Bool, middle: view Bool, secondary: view Bool) ret Int {
+  var mask: Int = 0
+  if down {
+    mask = mask + 2
+  }
+  if middle {
+    mask = mask + 4
+  }
+  if secondary {
+    mask = mask + 8
+  }
+  ret mask
+}
+
+# This frame's input for the guest at `place` (its capture and focus kept there)
+func hostedInputFromWindow(place: mod HostedSurfacePlace) ret HostedInput {
+  let hostX: Float = Gpu2d.pointerX()
+  let hostY: Float = Gpu2d.pointerY()
+  let scale: Float = Math.max(a: place.scale, b: 0.000001)
+  let on: Bool = hostedOnSurface(place: place, x: hostX, y: hostY)
+  if Gpu2d.pointerPressed() {
+    place.captured = on
+    place.focused = on
+  }
+  # the pointer is the guest's while it is over the surface or holds a press that began there
+  let ours: Bool = on or place.captured
+  var input: HostedInput = {
+    pointerX: (hostX - place.x) / scale
+    pointerY: (hostY - place.y) / scale
+    focused: place.focused
+  }
+  if ours {
+    input.pointerDown = Gpu2d.pointerDown() and place.captured
+    input.pointerPressed = Gpu2d.pointerPressed() and place.captured
+    input.pointerReleased = Gpu2d.pointerReleased() and place.captured
+    input.buttonsDown = hostedButtons(
+      down: Gpu2d.buttonDown(button: PointerButton.primary) and place.captured
+      middle: Gpu2d.buttonDown(button: PointerButton.middle) and place.captured
+      secondary: Gpu2d.buttonDown(button: PointerButton.secondary) and place.captured
+    )
+    input.buttonsPressed = hostedButtons(
+      down: Gpu2d.buttonPressed(button: PointerButton.primary) and place.captured
+      middle: Gpu2d.buttonPressed(button: PointerButton.middle) and place.captured
+      secondary: Gpu2d.buttonPressed(button: PointerButton.secondary) and place.captured
+    )
+    input.buttonsReleased = hostedButtons(
+      down: Gpu2d.buttonReleased(button: PointerButton.primary) and place.captured
+      middle: Gpu2d.buttonReleased(button: PointerButton.middle) and place.captured
+      secondary: Gpu2d.buttonReleased(button: PointerButton.secondary) and place.captured
+    )
+    input.clicks = Gpu2d.buttonClicks(button: PointerButton.primary)
+    if on {
+      input.wheelX = wheelMoveX()
+      input.wheelY = Gpu2d.wheelMove()
+      input.wheelKind = wheelKind()
+      input.pinchScale = pinchScale()
+    }
+  } else {
+    # elsewhere: the pointer is away (far outside the surface), nothing pressed
+    input.pointerX = -100000.0
+    input.pointerY = -100000.0
+  }
+  loop var i: Int = 0, i < Gpu2d.touchCount(), ++i {
+    let touchX: Float = Gpu2d.touchX(index: i)
+    let touchY: Float = Gpu2d.touchY(index: i)
+    if hostedOnSurface(place: place, x: touchX, y: touchY) {
+      input.touches.add(
+        value: HostedTouch {
+          id: Gpu2d.touchId(index: i)
+          x: (touchX - place.x) / scale
+          y: (touchY - place.y) / scale
+          pressed: Gpu2d.touchPressed(index: i)
+        }
+      )
+    }
+  }
+  if input.touches.length > 0 {
+    input.pointerKind = 1
+  }
+  if Gpu2d.pointerReleased() {
+    place.captured = false
+  }
+  if place.focused {
+    loop var key: Int = 0, key < 512, ++key {
+      if Sdl3.isKeyDown(key: key) {
+        input.keysDown.add(value: key)
+      }
+      let pressed: Bool = Sdl3.isKeyPressed(key: key)
+      if pressed {
+        input.keysPressed.add(value: key)
+      }
+      if Sdl3.isKeyTyped(key: key) and not pressed {
+        input.keysRepeated.add(value: key)
+      }
+    }
+    input.text = textInput()
+  }
+  ret input
+}
+
+# The surface a guest is given at `place`: its size, the host's pixel ratio times the place's
+# scale, no safe area (a window has none), the host's keyboard
+func hostedSurfaceAt(place: view HostedSurfacePlace) ret GuestSurface {
+  ret GuestSurface {
+    width: place.width
+    height: place.height
+    scale: Gpu2d.dpr() * place.scale
+    keyboardHeight: keyboardHeight() / Math.max(a: place.scale, b: 0.000001)
+    shown: true
+  }
+}

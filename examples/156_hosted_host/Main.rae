@@ -1,0 +1,370 @@
+# 156: a host that runs two hosted guests side by side (docs/hosted-target.md "The host draws a
+# guest"): examples 104 (hello) and 105 (counter), each built with `rae build --target hosted`, run
+# frame by frame through lib/wasm and drawn into its half of this window by replaying its render
+# list (lib/hosted/HostReplay). Both are clickable: this window's pointer, buttons, wheel, touches,
+# keys and text reach the guest whose surface they are on (lib/hosted/HostInput), in its units.
+#
+# From the repository root:
+#
+#   compiler/bin/rae build --target hosted --out build/hosted/104_ui_hello.wasm
+#   examples/104_ui_hello/Main.rae
+#   compiler/bin/rae build --target hosted --out build/hosted/105_ui_counter.wasm
+#   examples/105_ui_counter/Main.rae
+#   compiler/bin/rae run examples/156_hosted_host/Main.rae
+#
+# RAE_HOSTED_HELLO and RAE_HOSTED_COUNTER name other builds (an .aot too), RAE_HOSTED_FOLDER the
+# folder the guests read their assets from (read only; the repository root by default, where their
+# paths start). checks/hostedReplay/run.sh runs it headless against the two examples' native
+# builds (RAE_HOSTED_CHECK).
+import Gpu2d
+import Sys
+open hosted/Guest
+open hosted/Host
+open hosted/HostDraw
+open hosted/HostInput
+open hosted/HostReplay
+open Gpu2dCanvas
+open Gpu2dRenderList
+
+const designW: Int = 880
+
+const designH: Int = 880
+
+# A guest's surface, in its own units: the size both examples are made for
+const guestW: Float = 440.0
+
+const guestH: Float = 880.0
+
+# One guest: its instance, its assets as the host's, where it sits, and what the check keeps
+type GuestRun {
+  name: String
+  guest: HostedGuest
+  assets: HostedAssets
+  place: HostedSurfacePlace
+  # why it is not drawn, said once
+  refused: String = ""
+  # the check: its list's floats at rest before its click
+  rest: List(Float) = {}
+}
+
+type HostApp {
+  canvas: Gpu2dCanvas
+  hello: GuestRun
+  counter: GuestRun
+  frame: Int = 0
+  # the check (RAE_HOSTED_CHECK): the frame whose picture is compared, the frame of the clicks
+  check: Bool = false
+  failures: Int = 0
+}
+
+const checkCompareFrame: Int = 150
+
+const checkClickFrame: Int = 160
+
+const checkEndFrame: Int = 220
+
+func loadRun(
+  name: view String
+  path: view String
+  folder: view String
+  x: view Float
+) ret GuestRun {
+  var bytes: List(UInt8) = {}
+  loop let value: view Int in Sys.readFileBytes(path: path) {
+    bytes.add(value: value as UInt8)
+  }
+  var run: GuestRun = {
+    name: name
+    guest: hostedGuestLoad(
+      bytes: bytes
+      granted: { "log", "clock", "random", "files" }
+      folder: folder
+    )
+    assets: HostedAssets { folder: folder }
+    place: HostedSurfacePlace {
+      x: x
+      y: 0.0
+      width: guestW
+      height: guestH
+      scale: 1.0
+    }
+  }
+  if bytes.length is 0 {
+    run.guest.error = "no module at {path} (build it hosted first: see the top of examples/156_hosted_host/Main.rae)"
+  }
+  ret run
+}
+
+func hostFrame(run: view GuestRun, input: view HostedInput) ret HostedFrame {
+  ret HostedFrame {
+    wallMs: nowMs() as Float64
+    seconds: Gpu2d.nowSeconds()
+    surface: hostedSurfaceAt(place: run.place)
+    input: input
+  }
+}
+
+# What the guest wrote to its log, each line under its name
+func sayLog(run: view GuestRun) {
+  loop let line: view String in hostedGuestTakeLog(guest: run.guest).split(sep: "\n") {
+    if line.trim().length() > 0 {
+      log("[{run.name}] {line}")
+    }
+  }
+}
+
+# Create a guest on its surface; its failure said once
+func createRun(run: mod GuestRun) {
+  if run.guest.error.length() is 0 {
+    let frame: HostedFrame = hostFrame(run: run, input: HostedInput {})
+    let created: Bool = hostedGuestCreate(guest: run.guest, frame: frame)
+  }
+  sayLog(run: run)
+  if run.guest.error.length() > 0 {
+    log("[{run.name}] {run.guest.error}")
+  }
+}
+
+# One frame of a guest with `input`
+func stepRun(run: mod GuestRun, input: view HostedInput) {
+  if run.guest.running {
+    let going: Bool = hostedGuestFrame(guest: run.guest, frame: hostFrame(run: run, input: input))
+    sayLog(run: run)
+    if not going and run.guest.error.length() > 0 {
+      log("[{run.name}] stopped: {run.guest.error}")
+    }
+  }
+}
+
+func drawRun(run: mod GuestRun, canvas: mod Gpu2dCanvas) {
+  let refused: String = hostedReplay(
+    guest: run.guest
+    assets: run.assets
+    canvas: canvas
+    x: run.place.x
+    y: run.place.y
+    scale: run.place.scale
+  )
+  if refused.length() > 0 and refused is not run.refused {
+    log("[{run.name}] not drawn: {refused}")
+  }
+  run.refused = refused
+}
+
+# The check's input for a guest at `frame`: a tap at (x, y) in its units over two frames, the
+# pointer
+# far away otherwise
+func checkInput(frame: view Int, x: view Float, y: view Float) ret HostedInput {
+  if frame is checkClickFrame {
+    ret HostedInput {
+      pointerX: x
+      pointerY: y
+      pointerDown: true
+      pointerPressed: true
+      buttonsDown: 2
+      buttonsPressed: 2
+    }
+  }
+  if frame is checkClickFrame + 1 {
+    ret HostedInput { pointerX: x, pointerY: y, pointerReleased: true, buttonsReleased: 2 }
+  }
+  ret HostedInput { pointerX: -100000.0, pointerY: -100000.0 }
+}
+
+func runFloats(run: view GuestRun) ret List(Float) {
+  if let list: RenderList = hostedGuestList(guest: run.guest) {
+    ret list.floats
+  }
+  ret List(Float) {}
+}
+
+# One frame of the window: the guests' frames, then both replayed. False once it closes.
+func hostedHostFrame(app: mod HostApp) ret Bool {
+  if Gpu2d.pollClose() {
+    hostedGuestClose(guest: app.hello.guest)
+    hostedGuestClose(guest: app.counter.guest)
+    canvasShutdown(canvas: app.canvas)
+    Gpu2d.closeWindow()
+    ret false
+  }
+  app.frame = app.frame + 1
+  if app.check {
+    stepRun(run: app.hello, input: checkInput(frame: app.frame, x: 85.0, y: 128.0))
+    stepRun(run: app.counter, input: checkInput(frame: app.frame, x: 85.0, y: 284.0))
+  } else {
+    stepRun(run: app.hello, input: hostedInputFromWindow(place: app.hello.place))
+    stepRun(run: app.counter, input: hostedInputFromWindow(place: app.counter.place))
+  }
+  Gpu2d.beginFrame(
+    canvas: app.canvas
+    r: 0.0
+    g: 0.0
+    b: 0.0
+  )
+  drawRun(run: app.hello, canvas: app.canvas)
+  drawRun(run: app.counter, canvas: app.canvas)
+  Gpu2d.endFrame(canvas: app.canvas)
+  if app.check {
+    ret checkStep(app: app)
+  }
+  ret true
+}
+
+# The check's steps (checks/hostedReplay/run.sh): the picture of the compare frame against the
+# native builds' (read on the next frame, when the screenshot holds it), each guest's list at rest
+# before its click and after it
+func checkStep(app: mod HostApp) ret Bool {
+  if app.frame is checkCompareFrame + 1 {
+    let shot: List(Int) = Sys.readFileBytes(path: Sys.getEnv(name: "RAE_GPU2D_SCREENSHOT"))
+    app.failures = app.failures + compareHalf(
+      shot: shot
+      native: Sys.readFileBytes(path: Sys.getEnv(name: "RAE_HOSTED_NATIVE_HELLO"))
+      x: 0
+      name: "hello"
+    )
+    app.failures = app.failures + compareHalf(
+      shot: shot
+      native: Sys.readFileBytes(path: Sys.getEnv(name: "RAE_HOSTED_NATIVE_COUNTER"))
+      x: guestW.toInt()
+      name: "counter"
+    )
+  }
+  if app.frame is checkClickFrame - 1 {
+    app.hello.rest = runFloats(run: app.hello)
+    app.counter.rest = runFloats(run: app.counter)
+  }
+  if app.frame >= checkEndFrame {
+    let helloChanged: Bool = not (runFloats(run: app.hello) is app.hello.rest)
+    let counterChanged: Bool = not (runFloats(run: app.counter) is app.counter.rest)
+    log("a click on hello's button changed it: {helloChanged}; on counter's: {counterChanged}")
+    if not helloChanged or not counterChanged {
+      app.failures = app.failures + 1
+    }
+    if app.failures > 0 {
+      log("HOSTED HOST FAILED: {app.failures} failure(s) above")
+      Sys.exit(code: 1)
+    }
+    log("HOSTED HOST OK")
+    Sys.exit(code: 0)
+  }
+  ret true
+}
+
+func readLe(bytes: view List(Int), at: view Int, count: view Int) ret Int {
+  var value: Int = 0
+  loop var i: Int = count - 1, i >= 0, --i {
+    value = value * 256 + bytes.copyAtFallback(index: at + i, fallback: 0)
+  }
+  ret value
+}
+
+# The window's half from design x `x` (440 x 880 design units) against a native build's whole
+# picture of the same size: 0 when they match, else 1. The tolerance is checks/gpu2dRecordReplay's
+# share (at most 0.1% of the pixels differ) with up to 4 of 255 a channel: the replay is exact (104
+# matched to the pixel, measured 2026-12-13), but the guest's layout and animation run on WASM's
+# math library and the native build's on the system's, so text can sit a hair's breadth elsewhere
+# (105: 50 pixels on glyph edges, by at most 3)
+func compareHalf(
+  shot: view List(Int)
+  native: view List(Int)
+  x: view Int
+  name: view String
+) ret Int {
+  if shot.length < 54 or native.length < 54 {
+    log("HOSTED HOST FAILED: no picture for {name} ({shot.length} and {native.length} bytes)")
+    ret 1
+  }
+  let shotOffset: Int = readLe(bytes: shot, at: 10, count: 4)
+  let shotW: Int = readLe(bytes: shot, at: 18, count: 4)
+  let shotH: Int = readLe(bytes: shot, at: 22, count: 4)
+  let nativeOffset: Int = readLe(bytes: native, at: 10, count: 4)
+  let nativeW: Int = readLe(bytes: native, at: 18, count: 4)
+  let nativeH: Int = readLe(bytes: native, at: 22, count: 4)
+  let ratio: Int = Math.max(a: 1, b: shotW / designW)
+  let w: Int = guestW.toInt() * ratio
+  let h: Int = guestH.toInt() * ratio
+  if nativeW is not w or nativeH is not h or shotH is not h {
+    log("HOSTED HOST FAILED: {name}'s native picture is {nativeW} x {nativeH}, its half {w} x {h}")
+    ret 1
+  }
+  var differ: Int = 0
+  var most: Int = 0
+  var drawn: Int = 0
+  loop var py: Int = 0, py < h, ++py {
+    loop var px: Int = 0, px < w, ++px {
+      let a: Int = shotOffset + (py * shotW + x * ratio + px) * 4
+      let b: Int = nativeOffset + (py * nativeW + px) * 4
+      var pixel: Int = 0
+      loop var c: Int = 0, c < 3, ++c {
+        pixel = Math.max(
+          a: pixel
+          b: Math.abs(
+            value: shot.copyAtFallback(index: a + c, fallback: 0) - native.copyAtFallback(
+              index: b + c
+              fallback: 0
+            )
+          )
+        )
+      }
+      if native.copyAtFallback(index: b, fallback: 0) + native.copyAtFallback(
+        index: b + 1
+        fallback: 0
+      ) > 20 {
+        drawn = drawn + 1
+      }
+      if pixel > 0 {
+        differ = differ + 1
+      }
+      most = Math.max(a: most, b: pixel)
+    }
+  }
+  log(
+    "{name} hosted against native: {differ} of {w * h} pixels differ, by at most {most}; {drawn} drawn"
+  )
+  if most > 4 or differ * 1000 > w * h or drawn * 4 < w * h {
+    log("HOSTED HOST FAILED: {name} hosted is not its native build's picture")
+    ret 1
+  }
+  ret 0
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: designW, height: designH, title: "156: two hosted guests")
+  Gpu2d.setDesignResolution(width: designW.toFloat(), height: designH.toFloat(), fit: 0)
+  var folder: String = Sys.getEnv(name: "RAE_HOSTED_FOLDER")
+  if folder.length() is 0 {
+    folder = "."
+  }
+  var hello: String = Sys.getEnv(name: "RAE_HOSTED_HELLO")
+  if hello.length() is 0 {
+    hello = "build/hosted/104_ui_hello.wasm"
+  }
+  var counter: String = Sys.getEnv(name: "RAE_HOSTED_COUNTER")
+  if counter.length() is 0 {
+    counter = "build/hosted/105_ui_counter.wasm"
+  }
+  var app: HostApp = {
+    canvas: createGpu2dCanvas()
+    hello: loadRun(
+      name: "hello"
+      path: hello
+      folder: folder
+      x: 0.0
+    )
+    counter: loadRun(
+      name: "counter"
+      path: counter
+      folder: folder
+      x: guestW
+    )
+    check: Sys.getEnv(name: "RAE_HOSTED_CHECK") is "1"
+  }
+  createRun(run: app.hello)
+  createRun(run: app.counter)
+  mainLoop app {
+    if hostedHostFrame(app: app) is false {
+      break
+    }
+  }
+  ret 0
+}
