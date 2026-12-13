@@ -1,0 +1,54 @@
+/* The module of case 1760 (lib/wasm's files capability), built with wasi-sdk:
+ *   clang --target=wasm32-wasip1 -nostdlib -O2 -Wl,--no-entry -o module.wasm module.c
+ * and inlined in Main.rae as hex. It calls WASI's file functions itself (no libc), so each
+ * export is one question: open a path, read it, say what came back. */
+#include <stdint.h>
+#define WASI(name) __attribute__((import_module("wasi_snapshot_preview1"), import_name(#name)))
+WASI(fd_prestat_get) int32_t fd_prestat_get(int32_t fd, uint8_t* prestat);
+WASI(path_open) int32_t path_open(int32_t fd, int32_t dirflags, const char* path, int32_t length,
+                                  int32_t oflags, int64_t rights, int64_t inheriting, int32_t fdflags,
+                                  int32_t* opened);
+WASI(fd_read) int32_t fd_read(int32_t fd, const uint32_t* iovs, int32_t count, int32_t* read);
+WASI(fd_seek) int32_t fd_seek(int32_t fd, int64_t offset, int32_t whence, int64_t* at);
+WASI(fd_filestat_get) int32_t fd_filestat_get(int32_t fd, uint8_t* filestat);
+WASI(fd_close) int32_t fd_close(int32_t fd);
+
+static uint8_t buffer[256];
+
+/* The preopened folder: its fd's prestat name length (1 for "."), or -errno */
+__attribute__((export_name("preopen"))) int32_t preopen(void) {
+  uint8_t prestat[8];
+  int32_t error = fd_prestat_get(3, prestat);
+  return error ? -error : (int32_t)prestat[4];
+}
+
+/* Open `path` (in this module's memory, `length` bytes) in the preopened folder with `oflags`, read
+ * it, seek back to its start: -errno at the first step that failed, else its size from its stat
+ * times 1000 plus its first byte */
+static int32_t opened(const char* path, int32_t length, int32_t oflags) {
+  int32_t fd = -1;
+  int32_t error = path_open(3, 1, path, length, oflags, -1, -1, 0, &fd);
+  if (error) return -error;
+  uint32_t iov[2] = { (uint32_t)(uintptr_t)buffer, sizeof buffer };
+  int32_t got = 0;
+  error = fd_read(fd, iov, 1, &got);
+  if (error) return -error;
+  int64_t at = -1;
+  error = fd_seek(fd, 0, 0, &at);
+  if (error || at != 0) return -1000;
+  uint8_t stat[64];
+  error = fd_filestat_get(fd, stat);
+  if (error) return -error;
+  fd_close(fd);
+  int64_t size = 0;
+  for (int i = 7; i >= 0; i--) size = size * 256 + stat[32 + i];
+  return (int32_t)(size * 1000 + (got > 0 ? buffer[0] : 0));
+}
+
+__attribute__((export_name("granted"))) int32_t granted(void) { return opened("hello.txt", 9, 0); }
+__attribute__((export_name("dotdot"))) int32_t dotdot(void) { return opened("../secret.txt", 13, 0); }
+__attribute__((export_name("absolute"))) int32_t absolute(void) { return opened("/etc/hosts", 10, 0); }
+__attribute__((export_name("linkOut"))) int32_t linkOut(void) { return opened("out", 3, 0); }
+__attribute__((export_name("missing"))) int32_t missing(void) { return opened("nothing.txt", 11, 0); }
+/* creat (1) and trunc (8): writing, which is refused */
+__attribute__((export_name("create"))) int32_t create(void) { return opened("new.txt", 7, 1 | 8); }

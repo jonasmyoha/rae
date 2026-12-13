@@ -724,6 +724,17 @@ static void rae_wasm_trampoline(wasm_exec_env_t exec_env, uint64_t* args) {
     rae_wasm_answer_direct(c, inst, import, args);
     return;
   }
+  /* The files capability answers here on the worker's thread too, with the direct calls' answers
+   * (one implementation): a folder is granted (wasmGrantFolder, which also gives the instance its
+   * answer table) and this import is one of the file calls. Without a folder the program's host
+   * answers them (wasm/WasiMinimal: no such file). */
+  if (c->files_root[0] && c->answers) {
+    int answer = c->answers[import];
+    if (answer >= RAE_WASM_ANSWER_PRESTAT_GET && answer <= RAE_WASM_ANSWER_PATH_FILESTAT_GET) {
+      rae_wasm_answer_file(c, inst, answer, args);
+      return;
+    }
+  }
   uint32_t params = (uint32_t)rae_wasm_import_param_count((int64_t)(intptr_t)c->module, import);
   uint32_t results = (uint32_t)rae_wasm_import_result_count((int64_t)(intptr_t)c->module, import);
   pthread_mutex_lock(&c->lock);

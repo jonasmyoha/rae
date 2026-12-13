@@ -111,11 +111,10 @@ loops are now `mainLoop`s). In such a build:
 
 ## The next steps (SUMU's queue)
 
-1. **Files for wasmCall too** ([guest apps 5c/12]): the worker path's answers
-   (wasm/WasiMinimal) of the read-only folder the direct calls already have, and a case with a
-   module refused a file outside its folder.
-2. **The host replays a guest, and the example host** ([guest apps 5d/12]): lib/hosted/Host
+1. **The host replays a guest, and the example host** ([guest apps 5d/12]): lib/hosted/Host
    replays a guest's list (Gpu2d.replay with its atlases and images mapped to the host's) and an
    example host runs 104 and 105 hosted beside their native builds.
-3. **Sound and network** ([guest apps 5e/12]).
-4. **The native library** ([guest apps 5f/12]).
+2. **Sound and network** ([guest apps 5e/12]).
+3. **The native library** ([guest apps 5f/12]).
+
+Files on wasmCall's worker path landed in 0.4.266 (docs/wasm-embedding.md "Files", case 1760).

@@ -154,7 +154,7 @@ func wasmDirectAnswerCode(module: view String, name: view String) ret Int {
   if file > 0 {
     ret file
   }
-  if name.startsWith(prefix: "fd_") {
+  if name.startsWith(prefix: "fd_") or name.startsWith(prefix: "path_") {
     ret wasmDirectBadFile
   }
   ret wasmDirectNotSupported
@@ -196,13 +196,16 @@ func wasmDirectFileCode(name: view String) ret Int {
   ret 0
 }
 
-# Let the instance's direct calls read the files under `folder` (the files capability, which must be
-# granted too): the module sees it as its preopened "." and opens paths relative to it; nothing
-# outside it opens (an absolute path, a `..`, a link that leads out), and nothing is written. ""
-# takes it away. False when `folder` is not a folder.
-func wasmGrantFolder(instance: view WasmInstance, folder: view String) ret Bool {
+# Let the instance read the files under `folder` (the files capability, which must be granted too),
+# in its direct calls and its wasmCall calls alike (the glue answers them on either thread, before
+# the program's host would see them): the module sees it as its preopened "." and opens paths
+# relative to it; nothing outside it opens (an absolute path, a `..`, a link that leads out), and
+# nothing is written. "" takes it away. False when `folder` is not a folder.
+func wasmGrantFolder(instance: mod WasmInstance, folder: view String) ret Bool {
   when hasWasmEngine {
     if instance.handle is not 0 {
+      # the answer table the glue reads for every file call, made once
+      wasmDirectPrepare(instance: instance)
       var folderZ: List(UInt8) = wasmBytesZ(text: folder)
       var answer: Int = 0
       unsafe {

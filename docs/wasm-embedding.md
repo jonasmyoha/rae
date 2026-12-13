@@ -179,14 +179,19 @@ answer on the instance (`pendingAnswer`), and lib/wasm answers the module's
 ## Files: one folder, read only
 
 A module that reads files (a hosted guest's assets) gets them through WASI's file calls, which
-lib/wasm answers for direct calls (`wasm/WasmDirect`) inside ONE folder the host grants:
+lib/wasm answers, on direct calls (`wasm/WasmDirect`) and on wasmCall's worker alike, inside ONE
+folder the host grants:
 `wasmGrantFolder(instance, folder)`, with the capability `files` (path_open, path_filestat_get,
 fd_filestat_get, fd_fdstat_set_flags) granted too. The module sees the folder as its preopened
 `.` (fd 3) and opens paths relative to it; an absolute path, a `..` part, or a path whose real
 location (links followed) is outside the folder is refused (ENOTCAPABLE), and so is anything that
 writes (create, truncate, append, sync). fd_read, fd_seek, fd_close and the stats work on what it
-opened (32 files at once). Without a folder the calls answer as before: no such file. wasmCall's
-worker path (wasm/WasiMinimal) does not answer them yet.
+opened (32 files at once). Without a folder the calls answer EBADF (no such file) on both paths.
+One implementation answers both: the glue's (tools/wamr/rae_wasm_glue.c rae_wasm_answer_file), on
+the thread the call runs on, before the program's host would see the call; wasmGrantFolder gives
+the instance the answer table it reads. Case 1760 (on the TSan gate): a module that calls WASI's
+file functions itself reads a granted file on both paths and is refused a `..`, an absolute path, a
+link out of its folder and a create, and traps when `files` was requested but not granted.
 
 ## AOT: modules compiled ahead of time
 

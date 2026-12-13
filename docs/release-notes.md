@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.266, 2026-12-13: a module's files on wasmCall too
+
+- lib/wasm's files capability (one granted folder, read only; docs/wasm-embedding.md "Files")
+  answers on wasmCall's worker as on direct calls, with the one implementation in the glue, before
+  the program's host sees the call. `wasmGrantFolder` takes the instance `mod` (it gives it the
+  answer table). Without a folder, `path_open` and `path_filestat_get` answer EBADF on both paths
+  (the worker's WasiMinimal said ENOTSUP).
+- Case 1760 (on the TSan gate): a module that calls WASI's file functions itself reads a granted
+  file on both paths (open, read, seek, stat) and is refused a `..`, an absolute path, a link out of
+  its folder and a create; a module whose `files` was requested but not granted traps naming it.
+
 ## 0.4.265, 2026-12-13: Gpu2d and lib/ui in hosted guests
 
 - A Gpu2d and lib/ui program builds with `--target hosted` unchanged (docs/hosted-target.md "Gpu2d

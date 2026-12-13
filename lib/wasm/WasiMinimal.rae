@@ -47,6 +47,9 @@ func wasiCapability(name: view String, imports: view List(String)) ret WasmCapab
 #   log      fd_write to stdout and stderr, collected in WasiOutput
 #   clock    clock_time_get, clock_res_get
 #   random   random_get
+#   files    reading one folder's files (path_open, the stats): answered by lib/wasm's glue on
+#            both paths once the host grants a folder (wasm/WasmDirect wasmGrantFolder); without
+#            one, EBADF here
 func wasiMinimalCapabilities() ret List(WasmCapability) {
   var capabilities: List(WasmCapability) = List.create(WasmCapability, cap: 4)
   capabilities.add(value: wasiCapability(
@@ -203,7 +206,9 @@ func wasiMinimalAnswer(
   if name is "proc_exit" {
     ret wasmTrap(message: "exit {wasiArg(call: call, index: 0)}")
   }
-  if name.startsWith(prefix: "fd_") {
+  # a file call with no folder granted (with one, lib/wasm's glue answers it before the host sees
+  # it: wasm/WasmDirect wasmGrantFolder): no such file, as on a direct call
+  if name.startsWith(prefix: "fd_") or name.startsWith(prefix: "path_") {
     ret wasiErrno(code: wasiBadFile)
   }
   ret wasiErrno(code: wasiNotSupported)
