@@ -47,6 +47,8 @@ open Gpu2dCanvasImage
 open Gpu2dCanvasClip
 open Gpu2dCanvasBackdrop
 open Gpu2dCanvasCache
+open Gpu2dRenderList
+open Gpu2dCanvasRecord
 
 func nativeG2dBoxFormat() unsafe extern("rae_g2d_format") ret Int
 
@@ -341,6 +343,14 @@ type Gpu2dCanvas {
   textPipeMade: Bool
   textPipeline: RenderPipelineId
   textAtlases: List(Gpu2dTextAtlas)  # index = atlas handle - 1, sized to the C atlas max
+  # --- record mode (Gpu2dCanvasRecord): between canvasRecordBegin and canvasRecordEnd every flush
+  # goes into `record`, a render list (Gpu2dRenderList), and nothing reaches the GPU ---
+  recordOn: Bool = false
+  record: RenderList = {}
+  # the clip table's length when recording began: the guest's clips are the ones after it
+  recordClipBase: Int = 0
+  # the host's drawing state, put back when recording ends
+  recordSaved: Gpu2dRecordSaved = {}
 }
 
 # A frame draws at most this many images (one uniform and one bind group each, kept for the next

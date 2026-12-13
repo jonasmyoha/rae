@@ -1,0 +1,40 @@
+# Gpu2d: the record back end and replay (lib/Gpu2d/ is one module, see Window.rae;
+# docs/gpu2d-render-list.md). A program that runs as a guest draws its frame between beginRecord
+# and endRecord and hands the render list to its host; the host draws it into a rectangle of its own
+# frame with replay.
+open Gpu2dCanvas
+open Gpu2dCanvasRecord
+open Gpu2dCanvasReplay
+open Gpu2dRenderList
+
+# Record from here: everything drawn on `canvas` goes into a render list for a surface `width` x
+# `height` (design units), not to the GPU. Works with or without a frame open on the canvas.
+func beginRecord(canvas: mod Gpu2dCanvas, width: view Float, height: view Float) {
+  canvasRecordBegin(canvas: canvas, width: width, height: height)
+}
+
+# Stop recording: the frame's render list
+func endRecord(canvas: mod Gpu2dCanvas) ret RenderList {
+  ret canvasRecordEnd(canvas: canvas)
+}
+
+# Draw a render list into this frame with its surface at (x, y), `scale` design units to one of
+# the list's, cut to that rectangle; `grants` are the images and font atlases the list may use.
+# "" when it was drawn; else the reason it was refused, and nothing of it was drawn.
+func replay(
+  canvas: mod Gpu2dCanvas
+  list: view RenderList
+  grants: view RenderListGrants
+  x: view Float
+  y: view Float
+  scale: view Float = 1.0
+) ret String {
+  ret canvasReplayRenderList(
+    canvas: canvas
+    list: list
+    grants: grants
+    x: x
+    y: y
+    scale: scale
+  )
+}

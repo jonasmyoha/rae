@@ -4,6 +4,29 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.263, 2026-12-13: Gpu2d's record back end and the render list
+
+- A Gpu2d canvas can record: between `Gpu2d.beginRecord` and `Gpu2d.endRecord` everything drawn
+  on it (shapes, images, nine-slices, text, clips, layers, a lib/ui world's paint, a backdrop
+  blur) goes into a `RenderList` (`lib/Gpu2dRenderList`) instead of the GPU: four flat arrays
+  (batches in painter order, items with their clip and image handles, the canvas's own instance
+  floats, clips) and a version. It records on a guest's canvas with no GPU frame, or on a host's in
+  the middle of its frame. `Gpu2d.replay(canvas, list, grants, x, y, scale)` draws a list into a
+  rectangle of the host's frame with the host's pipelines, cut to that rectangle, after
+  `renderListCheck` (pure) refuses a bad one whole with a reason: the version, the limits, the
+  ranges, a float that is not a number, a clip or an image, mask or font atlas the host did not
+  give. Not carried yet: cached drawings (drawn as they are while recording) and flow-frame images
+  (counted as dropped). docs/gpu2d-render-list.md; case 1759 (the check and the arithmetic, no
+  GPU); `checks/gpu2dRecordReplay` (two scenes native against replayed, read back: scale 1 the same
+  pixels but for float rounding, 0.5 within 0.5%). For SUMU's hosted apps (its
+  docs/GUEST_APPS_PLAN.md §5).
+- Fixed: a frame whose backdrop blurs needed both copy sizes (a blur of 32 pixels or more takes an
+  eighth, a smaller one a quarter) went black: the second copy let go of the textures the first one's
+  draws still read. Each size now keeps its own pair, and each copy in a frame its own three
+  uniforms (before, two copies in a frame both blurred with the last one's step).
+- `compiler/tests/checkTargets` imports `wasm/WasmDirect` and `wasm/WasmAot` (0.4.261 and 0.4.262
+  added them without, and the check-targets gate failed).
+
 ## 0.4.262, 2026-12-13: WASM modules compiled ahead of time
 
 - `rae build --target wasm --aot <arm64|x86_64>` also writes `<name>.<cpu>.aot` next to the

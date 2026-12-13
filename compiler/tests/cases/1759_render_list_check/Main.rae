@@ -1,0 +1,339 @@
+# Gpu2d's render list (lib/Gpu2dRenderList, docs/gpu2d-render-list.md) without a GPU: a list built
+# by hand passes the check a host runs before it draws one, and each way a list can be wrong is
+# refused with its reason (the version, the surface, whole records, the limits, a kind this version
+# does not have, batches that skip or overrun items and floats, a float that is not a number, a
+# clip that is not the list's, an image, mask or font atlas the host did not give, a backdrop with
+# more than one item). Then replay's arithmetic: a box, an image, a glyph and two clips placed at
+# scale 2 and (10, 20) under a layer of half opacity, a clip cut to the rectangle.
+open Gpu2dRenderList
+
+func fill(list: mod RenderList, count: view Int, value: view Float) {
+  loop var i: Int = 0, i < count, ++i {
+    list.floats.add(value: value)
+  }
+}
+
+# A list with every kind: a box, two images (one masked), a glyph, a layer and a backdrop, and a
+# clip of its own
+func goodList() ret RenderList {
+  var list: RenderList = {}
+  renderListStart(list: list, width: 100.0, height: 50.0)
+  renderListAddClip(
+    list: list
+    x: 10.0
+    y: 10.0
+    w: 40.0
+    h: 20.0
+    radius: 4.0
+    frame: {
+      10.0
+      10.0
+      40.0
+      20.0
+      1.0
+      0.0
+      0.0
+      1.0
+    }
+    full: false
+  )
+  renderListAddBatch(
+    list: list
+    kind: renderListBoxes
+    count: 1
+    handle: 0
+  )
+  renderListAddItem(
+    list: list
+    clip: 1
+    image: 0
+    mask: 0
+  )
+  fill(list: list, count: renderListBoxFloats, value: 1.0)
+  renderListAddBatch(
+    list: list
+    kind: renderListImages
+    count: 2
+    handle: 0
+  )
+  renderListAddItem(
+    list: list
+    clip: 0
+    image: 3
+    mask: 0
+  )
+  renderListAddItem(
+    list: list
+    clip: 1
+    image: 3
+    mask: 4
+  )
+  fill(list: list, count: renderListImageFloats * 2, value: 0.5)
+  renderListAddBatch(
+    list: list
+    kind: renderListText
+    count: 1
+    handle: 1
+  )
+  renderListAddItem(
+    list: list
+    clip: 0
+    image: 0
+    mask: 0
+  )
+  fill(list: list, count: renderListGlyphFloats, value: 0.25)
+  renderListAddBatch(
+    list: list
+    kind: renderListBackdropLayer
+    count: 0
+    handle: 0
+  )
+  renderListAddBatch(
+    list: list
+    kind: renderListBackdrop
+    count: 1
+    handle: 0
+  )
+  renderListAddItem(
+    list: list
+    clip: 0
+    image: 0
+    mask: 0
+  )
+  fill(list: list, count: renderListBackdropFloats, value: 2.0)
+  ret list
+}
+
+func grants() ret RenderListGrants {
+  ret RenderListGrants { images: { 3, 4 }, atlases: { 1 } }
+}
+
+func checked(label: view String, list: view RenderList) {
+  let reason: String = renderListCheck(list: list, grants: grants(), limits: RenderListLimits {})
+  if reason.length() is 0 {
+    log("{label}: drawn")
+  } else {
+    log("{label}: refused, {reason}")
+  }
+}
+
+func floatsText(values: view List(Float), from: view Int, count: view Int) ret String {
+  var text: String = ""
+  loop var i: Int = from, i < from + count, ++i {
+    if i > from {
+      text = "{text} "
+    }
+    text = "{text}{values.copyAtFallback(index: i, fallback: -1.0)}"
+  }
+  ret text
+}
+
+func main() {
+  checked(label: "the whole list", list: goodList())
+  var list: RenderList = goodList()
+  list.version = 2
+  checked(label: "version 2", list: list)
+  list = goodList()
+  list.width = 0.0
+  checked(label: "no surface", list: list)
+  list = goodList()
+  list.items.add(value: 0)
+  checked(label: "an item cut short", list: list)
+  list = goodList()
+  list.batches.set(index: 0, value: 9)
+  checked(label: "kind 9", list: list)
+  list = goodList()
+  list.batches.set(index: 5, value: 0)
+  checked(label: "images from item 0 again", list: list)
+  list = goodList()
+  list.batches.set(index: 6, value: 40)
+  checked(label: "40 images", list: list)
+  list = goodList()
+  list.floats.removeLast()
+  checked(label: "a float short", list: list)
+  list = goodList()
+  list.floats.add(value: 0.0)
+  checked(label: "a float over", list: list)
+  list = goodList()
+  var zero: Float = 0.0
+  list.floats.set(index: 3, value: zero / zero)
+  checked(label: "not a number", list: list)
+  list = goodList()
+  list.floats.set(index: 3, value: 1.0 / zero)
+  checked(label: "infinite", list: list)
+  list = goodList()
+  list.clips.set(index: renderListClipFloats + 2, value: 1.0 / zero)
+  checked(label: "an infinite clip", list: list)
+  list = goodList()
+  list.items.set(index: 0, value: 2)
+  checked(label: "clip 2", list: list)
+  list = goodList()
+  list.items.set(index: renderListItemInts + 1, value: 7)
+  checked(label: "image 7", list: list)
+  list = goodList()
+  list.items.set(index: renderListItemInts * 2 + 2, value: 8)
+  checked(label: "mask 8", list: list)
+  list = goodList()
+  list.batches.set(index: renderListBatchInts * 2 + 3, value: 2)
+  checked(label: "font atlas 2", list: list)
+  list = goodList()
+  list.batches.set(index: 3, value: 5)
+  checked(label: "a box batch with a handle", list: list)
+  list = goodList()
+  list.items.set(index: 1, value: 3)
+  checked(label: "a box naming an image", list: list)
+  let small: RenderListLimits = { items: 4 }
+  log(
+    "over the item limit: refused, {renderListCheck(
+      list: goodList()
+      grants: grants()
+      limits: small
+    )}"
+  )
+  # the arithmetic: scale 2 at (10, 20), under a layer of half opacity
+  let place: RenderListPlace = { scale: 2.0, x: 10.0, y: 20.0, alpha: 0.5 }
+  var box: List(Float) = {}
+  # rect, radius, fill, border, params (border width, angle, mode, gradient angle), grad
+  let boxIn: List(Float) = {
+    1.0
+    2.0
+    30.0
+    40.0
+    5.0
+    5.0
+    6.0
+    6.0
+    1.0
+    0.5
+    0.25
+    1.0
+    0.8
+    0.8
+    0.8
+    0.8
+    3.0
+    0.7
+    0.0
+    0.0
+    0.0
+    0.0
+    0.0
+    0.0
+  }
+  placeBoxFloats(
+    floats: boxIn
+    at: 0
+    place: place
+    out: box
+  )
+  log("box: {floatsText(values: box, from: 0, count: 24)}")
+  # a radial gradient (mode 3) keeps its border, which is fractions of the box
+  var radialIn: List(Float) = boxIn
+  radialIn.set(index: 18, value: 3.0)
+  var radial: List(Float) = {}
+  placeBoxFloats(
+    floats: radialIn
+    at: 0
+    place: place
+    out: radial
+  )
+  log("radial's border: {floatsText(values: radial, from: 12, count: 4)}")
+  # a curve (mode 4): its points in radius and border scale, grad.x (its pieces) stays
+  var curveIn: List(Float) = boxIn
+  curveIn.set(index: 18, value: 4.0)
+  curveIn.set(index: 20, value: 16.0)
+  var curve: List(Float) = {}
+  placeBoxFloats(
+    floats: curveIn
+    at: 0
+    place: place
+    out: curve
+  )
+  log(
+    "curve's points and pieces: {floatsText(values: curve, from: 4, count: 4)} | {floatsText(
+      values: curve
+      from: 12
+      count: 4
+    )} | {curve.copyAtFallback(index: 20, fallback: -1.0)}"
+  )
+  var imageIn: List(Float) = {}
+  loop var k: Int = 0, k < renderListImageFloats, ++k {
+    imageIn.add(value: k.toFloat())
+  }
+  var image: List(Float) = {}
+  placeImageFloats(
+    floats: imageIn
+    at: 0
+    place: place
+    out: image
+  )
+  log(
+    "image's rect, tint alpha and radius: {floatsText(values: image, from: 0, count: 4)} | {image.copyAtFallback(
+      index: 7
+      fallback: -1.0
+    )} | {image.copyAtFallback(index: 8, fallback: -1.0)}"
+  )
+  log(
+    "image's uv and mask rect: {floatsText(values: image, from: 12, count: 4)} | {floatsText(
+      values: image
+      from: 32
+      count: 4
+    )}"
+  )
+  log("image's nine-slice borders: {floatsText(values: image, from: 36, count: 8)}")
+  var glyphIn: List(Float) = {}
+  loop var k: Int = 0, k < renderListGlyphFloats, ++k {
+    glyphIn.add(value: k.toFloat())
+  }
+  var glyph: List(Float) = {}
+  placeGlyphFloats(
+    floats: glyphIn
+    at: 0
+    place: place
+    out: glyph
+  )
+  log("glyph: {floatsText(values: glyph, from: 0, count: 20)}")
+  # the clips into a rectangle of the host: (10, 20) 200 x 100, cut on the right to 150
+  let clipped: RenderList = goodList()
+  var whole: List(Float) = {}
+  placeClipFloats(
+    list: clipped
+    clip: 0
+    place: place
+    boxX: 10.0
+    boxY: 20.0
+    boxW: 150.0
+    boxH: 100.0
+    out: whole
+  )
+  log("clip 0: {floatsText(values: whole, from: 0, count: 14)}")
+  var ownClip: List(Float) = {}
+  placeClipFloats(
+    list: clipped
+    clip: 1
+    place: place
+    boxX: 10.0
+    boxY: 20.0
+    boxW: 60.0
+    boxH: 100.0
+    out: ownClip
+  )
+  log("clip 1, cut at x 70: {floatsText(values: ownClip, from: 0, count: 14)}")
+  var turned: RenderList = goodList()
+  turned.clips.set(index: renderListClipFloats + 9, value: 0.0)
+  turned.clips.set(index: renderListClipFloats + 10, value: 1.0)
+  turned.clips.set(index: renderListClipFloats + 11, value: -1.0)
+  turned.clips.set(index: renderListClipFloats + 12, value: 0.0)
+  var turnedOut: List(Float) = {}
+  placeClipFloats(
+    list: turned
+    clip: 1
+    place: place
+    boxX: 10.0
+    boxY: 20.0
+    boxW: 200.0
+    boxH: 100.0
+    out: turnedOut
+  )
+  log("a turned clip: {floatsText(values: turnedOut, from: 0, count: 14)}")
+}

@@ -256,6 +256,36 @@ func canvasPushClipFrame(
   canvas.currentClip = canvas.clipFull.length - 1
 }
 
+# Keep the first `count` clips (a recording's end lets go of the guest's, Gpu2dCanvasRecord)
+func canvasTruncateClips(canvas: mod Gpu2dCanvas, count: view Int) {
+  if count >= canvas.clipFull.length {
+    ret
+  }
+  canvas.clipX.truncate(len: count)
+  canvas.clipY.truncate(len: count)
+  canvas.clipW.truncate(len: count)
+  canvas.clipH.truncate(len: count)
+  canvas.clipRadius.truncate(len: count)
+  canvas.clipFrames.truncate(len: count * 8)
+  canvas.clipFull.truncate(len: count)
+}
+
+# A clip added from its 14 floats at `at` in `floats` (a render list's clip as replay placed it,
+# Gpu2dRenderList placeClipFloats: box, radius, frame, full): its index. Not pushed: an item names
+# it.
+func canvasAppendClip(canvas: mod Gpu2dCanvas, floats: view List(Float), at: view Int) ret Int {
+  canvas.clipX.add(value: floats.copyAtFallback(index: at, fallback: 0.0))
+  canvas.clipY.add(value: floats.copyAtFallback(index: at + 1, fallback: 0.0))
+  canvas.clipW.add(value: floats.copyAtFallback(index: at + 2, fallback: 0.0))
+  canvas.clipH.add(value: floats.copyAtFallback(index: at + 3, fallback: 0.0))
+  canvas.clipRadius.add(value: floats.copyAtFallback(index: at + 4, fallback: 0.0))
+  loop var part: Int = 5, part < 13, ++part {
+    canvas.clipFrames.add(value: floats.copyAtFallback(index: at + part, fallback: 0.0))
+  }
+  canvas.clipFull.add(value: floats.copyAtFallback(index: at + 13, fallback: 0.0) > 0.5)
+  ret canvas.clipFull.length - 1
+}
+
 func canvasPopClip(canvas: mod Gpu2dCanvas) {
   if canvas.clipStack.length > 0 {
     if let parent: Int = canvas.clipStack.copyAt(index: canvas.clipStack.length - 1) {

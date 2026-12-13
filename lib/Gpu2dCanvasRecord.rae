@@ -1,0 +1,323 @@
+# Gpu2dCanvasRecord — the canvas's record back end (docs/gpu2d-render-list.md): between
+# canvasRecordBegin and canvasRecordEnd everything drawn through the canvas (Gpu2d's shapes, images,
+# text, clips, layers, a lib/ui world's paint) goes into a render list (Gpu2dRenderList) instead of
+# the GPU. Each flush, where the GPU back end would draw its boxes, images and text font by font,
+# appends those batches to the list, so the list keeps the painter order the GPU frame would have.
+#
+# A canvas records with or without a frame of its own: a guest (a hosted app, SUMU's
+# docs/GUEST_APPS_PLAN.md) has no GPU and only records; a host may record a world in the middle of
+# its own frame (what it queued so far is drawn first, and its clips, stage, layers and the rest of
+# its drawing state are put back at the end). The guest starts with none of those: no clip, no
+# stage, no layer, no rotation, no image color or mask.
+#
+# What the record back end does not carry: a cached drawing (canvasCacheBegin answers -1, so
+# lib/ui draws such a subtree as it is, and an isolated layer fades draw by draw), and a
+# flow-frame image (left out, counted in the list's `dropped`).
+open Gpu2dCanvas
+open Gpu2dCanvasFrame
+open Gpu2dCanvasImage
+open Gpu2dCanvasText
+open Gpu2dCanvasClip
+open Gpu2dRenderList
+
+# The host's drawing state while a world is recorded on its canvas
+type Gpu2dRecordSaved {
+  currentClip: Int = 0
+  clipStack: List(Int) = {}
+  stageScale: Float = 1.0
+  stageX: Float = 0.0
+  stageY: Float = 0.0
+  stageStack: List(Float) = {}
+  layerAlpha: Float = 1.0
+  layerStack: List(Float) = {}
+  saturation: Float = 1.0
+  saturationStack: List(Float) = {}
+  spinAngle: Float = 0.0
+  spinPivotX: Float = 0.0
+  spinPivotY: Float = 0.0
+  imageHueRadians: Float = 0.0
+  imageBrightness: Float = 1.0
+  imageMask: Int = 0
+  imageMaskX: Float = 0.0
+  imageMaskY: Float = 0.0
+  imageMaskW: Float = 0.0
+  imageMaskH: Float = 0.0
+  imageMaskLuminance: Bool = false
+}
+
+func canvasRecording(canvas: view Gpu2dCanvas) ret Bool {
+  ret canvas.recordOn
+}
+
+# Record from here: a surface `width` x `height` in the guest's design units. What the canvas had
+# queued is drawn first (dropped when it has no frame open, as a frame begin would drop it).
+func canvasRecordBegin(canvas: mod Gpu2dCanvas, width: view Float, height: view Float) {
+  if canvas.recordOn {
+    ret
+  }
+  if canvasFrameActive(canvas: canvas) {
+    canvasFlush(canvas: canvas)
+  } else {
+    canvas.batchLevel = -1
+    canvas.batchAtlas = -1
+    clearBoxBatch(canvas: canvas)
+    clearImageQueue(canvas: canvas)
+    clearTextBatches(canvas: canvas)
+    if canvas.clipFull.length is 0 {
+      clipReset(canvas: canvas)
+    }
+  }
+  recordSaveHost(canvas: canvas)
+  canvas.recordClipBase = canvas.clipFull.length
+  canvas.currentClip = 0
+  canvas.clipStack.clear()
+  canvasClearStage(canvas: canvas)
+  canvasClearRotation(canvas: canvas)
+  canvasClearImageColor(canvas: canvas)
+  canvasClearImageMask(canvas: canvas)
+  renderListStart(list: canvas.record, width: width, height: height)
+  canvas.recordOn = true
+}
+
+# Stop recording: the last batches flushed into the list, the guest's clips copied into it, and the
+# host's drawing state back. The list.
+func canvasRecordEnd(canvas: mod Gpu2dCanvas) ret RenderList {
+  if not canvas.recordOn {
+    ret RenderList {}
+  }
+  canvasFlush(canvas: canvas)
+  let base: Int = canvas.recordClipBase
+  loop var clip: Int = base, clip < canvas.clipFull.length, ++clip {
+    var frame: List(Float) = List.create(Float, cap: 8)
+    loop var part: Int = 0, part < 8, ++part {
+      frame.add(value: clipFrameAt(canvas: canvas, clip: clip, part: part))
+    }
+    renderListAddClip(
+      list: canvas.record
+      x: clipFloatAt(list: canvas.clipX, index: clip)
+      y: clipFloatAt(list: canvas.clipY, index: clip)
+      w: clipFloatAt(list: canvas.clipW, index: clip)
+      h: clipFloatAt(list: canvas.clipH, index: clip)
+      radius: clipFloatAt(list: canvas.clipRadius, index: clip)
+      frame: frame
+      full: false
+    )
+  }
+  canvasTruncateClips(canvas: canvas, count: base)
+  recordRestoreHost(canvas: canvas)
+  canvas.recordOn = false
+  if canvas.record.dropped > 0 {
+    log(
+      "[gpu2d] the render list left out {canvas.record.dropped} flow-frame image(s): the record back end does not carry them"
+    )
+  }
+  ret canvas.record
+}
+
+# The list's index of the canvas's clip `clip`: 0 the whole surface, the guest's own after it
+func recordClipIndex(canvas: view Gpu2dCanvas, clip: view Int) ret Int {
+  if clip < canvas.recordClipBase {
+    ret 0
+  }
+  ret clip - canvas.recordClipBase + 1
+}
+
+# A flush while recording (Gpu2dCanvasFrame canvasFlush): the batches into the list, in the order
+# the GPU back end draws them (boxes, images, text font by font), and the queues emptied
+func recordFlush(canvas: mod Gpu2dCanvas) {
+  let boxes: Int = canvas.primClips.length
+  if boxes > 0 {
+    renderListAddBatch(
+      list: canvas.record
+      kind: renderListBoxes
+      count: boxes
+      handle: 0
+    )
+    loop var i: Int = 0, i < boxes, ++i {
+      renderListAddItem(
+        list: canvas.record
+        clip: recordClipIndex(
+          canvas: canvas
+          clip: canvas.primClips.copyAtFallback(index: i, fallback: 0)
+        )
+        image: 0
+        mask: 0
+      )
+    }
+    loop let value: view Float in canvas.prims {
+      canvas.record.floats.add(value: value)
+    }
+    clearBoxBatch(canvas: canvas)
+  }
+  recordFlushImages(canvas: canvas)
+  loop var ai: Int = 0, ai < canvas.textAtlases.length, ++ai {
+    var glyphs: Int = 0
+    if let atlas: view Gpu2dTextAtlas = canvas.textAtlases.viewAt(index: ai) {
+      glyphs = atlas.glyphClips.length
+    }
+    if glyphs > 0 {
+      renderListAddBatch(
+        list: canvas.record
+        kind: renderListText
+        count: glyphs
+        handle: ai + 1
+      )
+      if let atlas: mod Gpu2dTextAtlas = canvas.textAtlases.modAt(index: ai) {
+        loop var i: Int = 0, i < glyphs, ++i {
+          renderListAddItem(
+            list: canvas.record
+            clip: recordClipIndex(
+              canvas: canvas
+              clip: atlas.glyphClips.copyAtFallback(index: i, fallback: 0)
+            )
+            image: 0
+            mask: 0
+          )
+        }
+        loop let value: view Float in atlas.glyphs {
+          canvas.record.floats.add(value: value)
+        }
+        atlas.glyphs.clear()
+        atlas.glyphClips.clear()
+      }
+    }
+  }
+}
+
+func recordFlushImages(canvas: mod Gpu2dCanvas) {
+  let queued: Int = canvas.imageCommandHandles.length
+  var kept: Int = 0
+  loop var i: Int = 0, i < queued, ++i {
+    if canvas.imageCommandFlows.copyAtFallback(index: i, fallback: -1) < 0 {
+      kept = kept + 1
+    }
+  }
+  canvas.record.dropped = canvas.record.dropped + queued - kept
+  if kept > 0 {
+    renderListAddBatch(
+      list: canvas.record
+      kind: renderListImages
+      count: kept
+      handle: 0
+    )
+    loop var i: Int = 0, i < queued, ++i {
+      if canvas.imageCommandFlows.copyAtFallback(index: i, fallback: -1) < 0 {
+        renderListAddItem(
+          list: canvas.record
+          clip: recordClipIndex(
+            canvas: canvas
+            clip: canvas.imageCommandClips.copyAtFallback(index: i, fallback: 0)
+          )
+          image: canvas.imageCommandHandles.copyAtFallback(index: i, fallback: 0)
+          mask: canvas.imageCommandMasks.copyAtFallback(index: i, fallback: 0)
+        )
+        let at: Int = i * renderListImageFloats
+        loop var k: Int = 0, k < renderListImageFloats, ++k {
+          canvas.record.floats.add(
+            value: canvas.imageCommands.copyAtFallback(index: at + k, fallback: 0.0)
+          )
+        }
+      }
+    }
+  }
+  clearImageQueue(canvas: canvas)
+}
+
+# A frosted-glass draw while recording (Gpu2dCanvasBackdrop canvasBackdropBlur): what was queued
+# goes first, then the backdrop, in the window's points of the guest (its stage applied) with the
+# alpha its layer draws at
+func recordBackdrop(
+  canvas: mod Gpu2dCanvas
+  x: view Float
+  y: view Float
+  w: view Float
+  h: view Float
+  radius: view Float
+  blurRadius: view Float
+  alpha: view Float
+) {
+  canvasFlush(canvas: canvas)
+  renderListAddBatch(
+    list: canvas.record
+    kind: renderListBackdrop
+    count: 1
+    handle: 0
+  )
+  renderListAddItem(
+    list: canvas.record
+    clip: recordClipIndex(canvas: canvas, clip: canvas.currentClip)
+    image: 0
+    mask: 0
+  )
+  canvas.record.floats.add(value: stageX(canvas: canvas, x: x))
+  canvas.record.floats.add(value: stageY(canvas: canvas, y: y))
+  canvas.record.floats.add(value: stageLength(canvas: canvas, length: w))
+  canvas.record.floats.add(value: stageLength(canvas: canvas, length: h))
+  canvas.record.floats.add(value: stageLength(canvas: canvas, length: radius))
+  canvas.record.floats.add(value: stageLength(canvas: canvas, length: blurRadius))
+  canvas.record.floats.add(value: alpha * canvas.layerAlpha)
+}
+
+# A new UI layer while recording (canvasBackdropLayer): marked in the list after what came before
+func recordBackdropLayer(canvas: mod Gpu2dCanvas) {
+  canvasFlush(canvas: canvas)
+  renderListAddBatch(
+    list: canvas.record
+    kind: renderListBackdropLayer
+    count: 0
+    handle: 0
+  )
+}
+
+func recordSaveHost(canvas: mod Gpu2dCanvas) {
+  canvas.recordSaved = Gpu2dRecordSaved {
+    currentClip: canvas.currentClip
+    clipStack: canvas.clipStack
+    stageScale: canvas.stageScale
+    stageX: canvas.stageX
+    stageY: canvas.stageY
+    stageStack: canvas.stageStack
+    layerAlpha: canvas.layerAlpha
+    layerStack: canvas.layerStack
+    saturation: canvas.saturation
+    saturationStack: canvas.saturationStack
+    spinAngle: canvas.spinAngle
+    spinPivotX: canvas.spinPivotX
+    spinPivotY: canvas.spinPivotY
+    imageHueRadians: canvas.imageHueRadians
+    imageBrightness: canvas.imageBrightness
+    imageMask: canvas.imageMask
+    imageMaskX: canvas.imageMaskX
+    imageMaskY: canvas.imageMaskY
+    imageMaskW: canvas.imageMaskW
+    imageMaskH: canvas.imageMaskH
+    imageMaskLuminance: canvas.imageMaskLuminance
+  }
+}
+
+func recordRestoreHost(canvas: mod Gpu2dCanvas) {
+  let saved: view Gpu2dRecordSaved = canvas.recordSaved
+  canvas.currentClip = saved.currentClip
+  canvas.clipStack = saved.clipStack
+  canvas.stageScale = saved.stageScale
+  canvas.stageX = saved.stageX
+  canvas.stageY = saved.stageY
+  canvas.stageStack = saved.stageStack
+  canvas.layerAlpha = saved.layerAlpha
+  canvas.layerStack = saved.layerStack
+  canvas.saturation = saved.saturation
+  canvas.saturationStack = saved.saturationStack
+  canvas.spinAngle = saved.spinAngle
+  canvas.spinPivotX = saved.spinPivotX
+  canvas.spinPivotY = saved.spinPivotY
+  canvas.imageHueRadians = saved.imageHueRadians
+  canvas.imageBrightness = saved.imageBrightness
+  canvas.imageMask = saved.imageMask
+  canvas.imageMaskX = saved.imageMaskX
+  canvas.imageMaskY = saved.imageMaskY
+  canvas.imageMaskW = saved.imageMaskW
+  canvas.imageMaskH = saved.imageMaskH
+  canvas.imageMaskLuminance = saved.imageMaskLuminance
+  canvas.batchLevel = -1
+  canvas.batchAtlas = -1
+}

@@ -28,6 +28,7 @@ open gpu/Surface
 open Gpu2dCanvas
 open Gpu2dCanvasFrame
 open Gpu2dCanvasImage
+open Gpu2dCanvasRecord
 
 func nativeG2dSurfaceBindable() unsafe extern("rae_g2d_surface_bindable") ret Int
 
@@ -48,7 +49,8 @@ type Gpu2dBackdrop {
   shrink: Int = 4
   blur: RenderPipelineId = noRenderPipelineId()
   sampler: SamplerId = noSamplerId()
-  # The passes' uniforms: the shrink, a blur across, a blur down
+  # The passes' uniforms, three for each copy a frame makes (the shrink, a blur across, a blur
+  # down): a frame's copies are written to the GPU before it runs, so each copy keeps its own
   uniforms: List(BufferId) = List.create(BufferId, cap: 3)
   scratch: List(Float) = List.create(Float, cap: 4)
   # The copy (A) and the blur's other half (B), and A's image handle for the nodes to draw
@@ -59,6 +61,18 @@ type Gpu2dBackdrop {
   width: Int = 0
   height: Int = 0
   handle: Int = 0
+  # the shrink these textures were made for, and the other shrink's pair, kept: a frame whose
+  # backdrops blur at both shrinks (a replayed list at another scale) must not let go of textures
+  # its earlier draws read
+  setShrink: Int = 0
+  otherShrink: Int = 0
+  otherTextureA: TextureId = noTextureId()
+  otherViewA: TextureViewId = noTextureViewId()
+  otherTextureB: TextureId = noTextureId()
+  otherViewB: TextureViewId = noTextureViewId()
+  otherWidth: Int = 0
+  otherHeight: Int = 0
+  otherHandle: Int = 0
   # This frame: a copy exists, something was drawn since it, a layer began since it
   copied: Bool = false
   drawnSince: Bool = true
@@ -163,6 +177,10 @@ func backdropSignFlush(canvas: mod Gpu2dCanvas) {
 # The render system begins another layer (a page, a dialog): its BackdropBlur nodes see what the
 # layers under it drew
 func canvasBackdropLayer(canvas: mod Gpu2dCanvas) {
+  if canvas.recordOn {
+    recordBackdropLayer(canvas: canvas)
+    ret
+  }
   canvas.backdrop.newLayer = true
 }
 
@@ -234,7 +252,7 @@ func ensureBackdropResources(backdrop: mod Gpu2dBackdrop, resources: mod GpuReso
   ret isValidRenderPipeline(resources: resources, id: backdrop.down) and isValidRenderPipeline(
     resources: resources
     id: backdrop.down8
-  ) and isValidRenderPipeline(resources: resources, id: backdrop.blur) and backdrop.uniforms.length is 3
+  ) and isValidRenderPipeline(resources: resources, id: backdrop.blur) and backdrop.uniforms.length >= 3
 }
 
 # The copy's two textures at a quarter of the frame's size; the copy is the image `handle`
@@ -245,12 +263,31 @@ func ensureBackdropTextures(
 ) ret Bool {
   let width: Int = Math.max(a: 1, b: canvas.offscreenWidth / shrink)
   let height: Int = Math.max(a: 1, b: canvas.offscreenHeight / shrink)
-  if width is canvas.backdrop.width and height is canvas.backdrop.height and isValidTextureView(
+  if canvas.backdrop.setShrink is not shrink and canvas.backdrop.otherShrink is shrink {
+    swapBackdropPairs(backdrop: canvas.backdrop)
+  }
+  if canvas.backdrop.setShrink is shrink and width is canvas.backdrop.width and height is canvas.backdrop.height and isValidTextureView(
     resources: resources
     id: canvas.backdrop.viewA
   ) {
     ret true
   }
+  if canvas.backdrop.setShrink is not shrink and isValidTextureView(
+    resources: resources
+    id: canvas.backdrop.viewA
+  ) {
+    # the pair of the other shrink is kept for it (this frame's earlier draws may read it)
+    retireBackdropOther(backdrop: canvas.backdrop, resources: resources)
+    swapBackdropPairs(backdrop: canvas.backdrop)
+    canvas.backdrop.textureA = noTextureId()
+    canvas.backdrop.viewA = noTextureViewId()
+    canvas.backdrop.textureB = noTextureId()
+    canvas.backdrop.viewB = noTextureViewId()
+    canvas.backdrop.width = 0
+    canvas.backdrop.height = 0
+    canvas.backdrop.handle = 0
+  }
+  canvas.backdrop.setShrink = shrink
   let unusedViewA: Bool = retireTextureView(resources: resources, id: canvas.backdrop.viewA)
   let unusedA: Bool = retireTexture(resources: resources, id: canvas.backdrop.textureA)
   let unusedViewB: Bool = retireTextureView(resources: resources, id: canvas.backdrop.viewB)
@@ -318,6 +355,48 @@ func ensureBackdropTextures(
     markImageBatchBindsStale(canvas: canvas, handle: canvas.backdrop.handle)
   }
   ret true
+}
+
+# The kept pair and the current one change places (each keeps its shrink, size and image handle)
+func swapBackdropPairs(backdrop: mod Gpu2dBackdrop) {
+  let shrink: Int = backdrop.setShrink
+  let textureA: TextureId = backdrop.textureA
+  let viewA: TextureViewId = backdrop.viewA
+  let textureB: TextureId = backdrop.textureB
+  let viewB: TextureViewId = backdrop.viewB
+  let width: Int = backdrop.width
+  let height: Int = backdrop.height
+  let handle: Int = backdrop.handle
+  backdrop.setShrink = backdrop.otherShrink
+  backdrop.textureA = backdrop.otherTextureA
+  backdrop.viewA = backdrop.otherViewA
+  backdrop.textureB = backdrop.otherTextureB
+  backdrop.viewB = backdrop.otherViewB
+  backdrop.width = backdrop.otherWidth
+  backdrop.height = backdrop.otherHeight
+  backdrop.handle = backdrop.otherHandle
+  backdrop.otherShrink = shrink
+  backdrop.otherTextureA = textureA
+  backdrop.otherViewA = viewA
+  backdrop.otherTextureB = textureB
+  backdrop.otherViewB = viewB
+  backdrop.otherWidth = width
+  backdrop.otherHeight = height
+  backdrop.otherHandle = handle
+}
+
+func retireBackdropOther(backdrop: mod Gpu2dBackdrop, resources: mod GpuResources) {
+  let unusedViewA: Bool = retireTextureView(resources: resources, id: backdrop.otherViewA)
+  let unusedA: Bool = retireTexture(resources: resources, id: backdrop.otherTextureA)
+  let unusedViewB: Bool = retireTextureView(resources: resources, id: backdrop.otherViewB)
+  let unusedB: Bool = retireTexture(resources: resources, id: backdrop.otherTextureB)
+  backdrop.otherTextureA = noTextureId()
+  backdrop.otherViewA = noTextureViewId()
+  backdrop.otherTextureB = noTextureId()
+  backdrop.otherViewB = noTextureViewId()
+  backdrop.otherWidth = 0
+  backdrop.otherHeight = 0
+  backdrop.otherShrink = 0
 }
 
 func writeBackdropUniform(
@@ -465,10 +544,23 @@ func backdropCopy(canvas: mod Gpu2dCanvas, blurRadius: view Float) ret Bool {
     let frameHeight: Float = canvas.offscreenHeight.toFloat()
     let copyWidth: Float = canvas.backdrop.width.toFloat()
     let copyHeight: Float = canvas.backdrop.height.toFloat()
+    # this copy's three uniforms (the frame's earlier copies keep theirs)
+    let first: Int = canvas.backdrop.copies * 3
+    loop canvas.backdrop.uniforms.length < first + 3 {
+      if let uniform: BufferId = createBuffer(
+        resources: resources
+        size: 16
+        usage: WGPUBufferUsage_Uniform + WGPUBufferUsage_CopyDst
+      ) {
+        canvas.backdrop.uniforms.add(value: uniform)
+      } else {
+        ret false
+      }
+    }
     writeBackdropUniform(
       backdrop: canvas.backdrop
       resources: resources
-      index: 0
+      index: first
       x: 1.0 / frameWidth
       y: 1.0 / frameHeight
       z: 0.0
@@ -477,7 +569,7 @@ func backdropCopy(canvas: mod Gpu2dCanvas, blurRadius: view Float) ret Bool {
     writeBackdropUniform(
       backdrop: canvas.backdrop
       resources: resources
-      index: 1
+      index: first + 1
       x: 1.0 / copyWidth
       y: 1.0 / copyHeight
       z: step
@@ -486,7 +578,7 @@ func backdropCopy(canvas: mod Gpu2dCanvas, blurRadius: view Float) ret Bool {
     writeBackdropUniform(
       backdrop: canvas.backdrop
       resources: resources
-      index: 2
+      index: first + 2
       x: 1.0 / copyWidth
       y: 1.0 / copyHeight
       z: 0.0
@@ -509,7 +601,7 @@ func backdropCopy(canvas: mod Gpu2dCanvas, blurRadius: view Float) ret Bool {
         recording: recording
         resources: resources
         pipeline: down
-        uniform: 0
+        uniform: first
         source: source
         target: viewA
       )
@@ -518,7 +610,7 @@ func backdropCopy(canvas: mod Gpu2dCanvas, blurRadius: view Float) ret Bool {
         recording: recording
         resources: resources
         pipeline: blur
-        uniform: 1
+        uniform: first + 1
         source: textureViewRef(id: viewA)
         target: viewB
       )
@@ -527,7 +619,7 @@ func backdropCopy(canvas: mod Gpu2dCanvas, blurRadius: view Float) ret Bool {
         recording: recording
         resources: resources
         pipeline: blur
-        uniform: 2
+        uniform: first + 2
         source: textureViewRef(id: viewB)
         target: viewA
       )
@@ -577,6 +669,20 @@ func canvasBackdropBlur(
   blurRadius: copy Float
   alpha: copy Float
 ) ret Bool {
+  if canvas.recordOn and w > 0.0 and h > 0.0 {
+    # record mode (Gpu2dCanvasRecord): the host blurs what it drew under the list when it replays it
+    recordBackdrop(
+      canvas: canvas
+      x: x
+      y: y
+      w: w
+      h: h
+      radius: radius
+      blurRadius: blurRadius
+      alpha: alpha
+    )
+    ret true
+  }
   if not canvasFrameActive(canvas: canvas) or w <= 0.0 or h <= 0.0 {
     ret false
   }
@@ -635,6 +741,7 @@ func backdropShutdown(backdrop: mod Gpu2dBackdrop, resources: mod GpuResources) 
   let unusedA: Bool = retireTexture(resources: resources, id: backdrop.textureA)
   let unusedViewB: Bool = retireTextureView(resources: resources, id: backdrop.viewB)
   let unusedB: Bool = retireTexture(resources: resources, id: backdrop.textureB)
+  retireBackdropOther(backdrop: backdrop, resources: resources)
   let unusedDown: Bool = retireRenderPipeline(resources: resources, id: backdrop.down)
   let unusedDown8: Bool = retireRenderPipeline(resources: resources, id: backdrop.down8)
   let unusedBlur: Bool = retireRenderPipeline(resources: resources, id: backdrop.blur)

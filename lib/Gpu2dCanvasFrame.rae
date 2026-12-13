@@ -26,6 +26,7 @@ open Gpu2dCanvasBackdrop
 open Gpu2dBindCache
 open Gpu2dCanvasCache
 open Gpu2dCanvasRemake
+open Gpu2dCanvasRecord
 
 # ----- frame (#915) ----------------------------------------------------------
 
@@ -174,6 +175,11 @@ func canvasKeepOrder(canvas: mod Gpu2dCanvas, level: view Int, atlas: view Int) 
 func canvasFlush(canvas: mod Gpu2dCanvas) {
   canvas.batchLevel = -1
   canvas.batchAtlas = -1
+  # record mode (Gpu2dCanvasRecord): the batches into the render list, nothing to the GPU
+  if canvas.recordOn {
+    recordFlush(canvas: canvas)
+    ret
+  }
   if not canvasFrameActive(canvas: canvas) {
     ret
   }

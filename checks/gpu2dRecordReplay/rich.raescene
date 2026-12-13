@@ -1,0 +1,59 @@
+{
+ "type": "Scene",
+ "version": 2,
+ "root": "Page",
+ "nodes": {
+  "Page": {
+   "Rect": { "x": 0, "y": 0, "w": 320, "h": 360 },
+   "Shape": { "kind": "Rect", "fill": "#101418" },
+   "Children": [ "Stripes", "Frost", "Photo", "Panel", "Window", "Caption" ]
+  },
+  "Stripes": {
+   "Rect": { "x": 16, "y": 16, "w": 288, "h": 120 },
+   "Children": [ "S1", "S2", "S3", "S4", "S5", "S6", "S7" ]
+  },
+  "S1": { "Rect": { "x": 0, "y": 0, "w": 20, "h": 120 }, "Shape": { "kind": "Rect", "fill": "#FFFFFF" } },
+  "S2": { "Rect": { "x": 40, "y": 0, "w": 20, "h": 120 }, "Shape": { "kind": "Rect", "fill": "#FFFFFF" } },
+  "S3": { "Rect": { "x": 80, "y": 0, "w": 20, "h": 120 }, "Shape": { "kind": "Rect", "fill": "#FF4040" } },
+  "S4": { "Rect": { "x": 120, "y": 0, "w": 20, "h": 120 }, "Shape": { "kind": "Rect", "fill": "#FFFFFF" } },
+  "S5": { "Rect": { "x": 160, "y": 0, "w": 20, "h": 120 }, "Shape": { "kind": "Rect", "fill": "#40FF40" } },
+  "S6": { "Rect": { "x": 200, "y": 0, "w": 20, "h": 120 }, "Shape": { "kind": "Rect", "fill": "#FFFFFF" } },
+  "S7": { "Rect": { "x": 240, "y": 0, "w": 20, "h": 120 }, "Shape": { "kind": "Rect", "fill": "#4040FF" } },
+  "Frost": {
+   "Rect": { "x": 56, "y": 40, "w": 208, "h": 72 },
+   "BackdropBlur": { "radius": 16, "tint": "#FFFFFF20" },
+   "Shape": { "kind": "RoundedRect", "fill": "#00000000", "radius": 20 },
+   "Children": [ "FrostText" ]
+  },
+  "FrostText": {
+   "Rect": { "x": 16, "y": 20, "w": 176, "h": 32 },
+   "Text": { "text": "Frosted", "styleId": "button" }
+  },
+  "Photo": {
+   "Rect": { "x": 16, "y": 152, "w": 136, "h": 96 },
+   "Sprite": { "textureKey": "photo" }
+  },
+  "Panel": {
+   "Rect": { "x": 168, "y": 152, "w": 136, "h": 96 },
+   "Sprite": { "textureKey": "panel", "scaleMode": "Stretch", "nineSlice": { "l": 8, "t": 8, "r": 8, "b": 8 }, "hasNineSlice": true }
+  },
+  "Window": {
+   "Rect": { "x": 16, "y": 264, "w": 180, "h": 80 },
+   "Shape": { "kind": "RoundedRect", "fill": "surfaceAlt", "radius": 14 },
+   "Overflow": { "mode": "Clip" },
+   "Children": [ "Inside", "InsideText" ]
+  },
+  "Inside": {
+   "Rect": { "x": 120, "y": -20, "w": 120, "h": 70 },
+   "Shape": { "kind": "RoundedRect", "fill": "accent", "radius": 20 }
+  },
+  "InsideText": {
+   "Rect": { "x": 12, "y": 40, "w": 260, "h": 30 },
+   "Text": { "text": "Clipped text runs past the edge", "styleId": "button" }
+  },
+  "Caption": {
+   "Rect": { "x": 212, "y": 270, "w": 96, "h": 70 },
+   "Text": { "text": "Images", "styleId": "button" }
+  }
+ }
+}

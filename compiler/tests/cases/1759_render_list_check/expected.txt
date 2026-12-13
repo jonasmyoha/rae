@@ -1,0 +1,29 @@
+the whole list: drawn
+version 2: refused, the render list is version 2; this host draws version 1
+no surface: refused, the render list's surface is 0 x 50
+an item cut short: refused, the render list's arrays are not whole records (20 batch ints, 16 item ints, 28 clip floats)
+kind 9: refused, batch 0 is of kind 9, which version 1 does not have
+images from item 0 again: refused, batch 1 (images) covers items 0 to 2, not the next ones from 1 of 5
+40 images: refused, batch 1 (images) covers items 1 to 41, not the next ones from 1 of 5
+a float short: refused, batch 4 (backdrop) needs floats up to 139, past the 138 there are
+a float over: refused, the batches take 139 of the 140 floats
+not a number: refused, float 3 is not a number within 1e+07
+infinite: refused, float 3 is not a number within 1e+07
+an infinite clip: refused, clip 1 holds a value that is not a number within 1e+07
+clip 2: refused, item 0 has clip 2, not one of the list's 2
+image 7: refused, item 1 draws image 7, which this host did not give
+mask 8: refused, item 2 is masked by image 8, which this host did not give
+font atlas 2: refused, batch 2 draws text with font atlas 2, which this host did not give
+a box batch with a handle: refused, batch 0 (boxes) names handle 5
+a box naming an image: refused, item 0 (boxes) names image 3 and mask 0
+over the item limit: refused, 5 items, over the limit of 4
+box: 12 24 60 80 10 10 12 12 0.5 0.25 0.125 0.5 0.4 0.4 0.4 0.4 6 0.7 0 0 0 0 0 0
+radial's border: 0.8 0.8 0.8 0.8
+curve's points and pieces: 10 10 12 12 | 1.6 1.6 1.6 1.6 | 16
+image's rect, tint alpha and radius: 10 22 4 6 | 3.5 | 16
+image's uv and mask rect: 12 13 14 15 | 74 86 68 70
+image's nine-slice borders: 72 74 76 78 40 41 42 43
+glyph: 10 22 4 6 4 5 6 7 8 9 10 5.5 24 13 14 15 16 17 18 9.5
+clip 0: 10 20 150 100 0 10 20 150 100 1 0 0 1 0
+clip 1, cut at x 70: 30 40 40 40 8 30 40 80 40 1 0 0 1 0
+a turned clip: 30 40 80 40 4 30 40 40 20 0 0.5 -0.5 0 0

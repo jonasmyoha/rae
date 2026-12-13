@@ -281,7 +281,8 @@ func cacheSlotOfSize(
 # From here to canvasCacheEnd every draw lands in `key`'s slot (cleared first) instead of the
 # frame; the slot, or -1 when it cannot (no frame open, no texture): then draw as usual
 func canvasCacheBegin(canvas: mod Gpu2dCanvas, key: view Int) ret Int {
-  if not canvasFrameActive(canvas: canvas) or canvas.caches.capturing >= 0 {
+  # record mode (Gpu2dCanvasRecord) keeps no pictures: the caller draws the subtree as it is
+  if not canvasFrameActive(canvas: canvas) or canvas.caches.capturing >= 0 or canvas.recordOn {
     ret -1
   }
   ret cacheCaptureOpen(canvas: canvas, slot: canvasCacheSlot(canvas: canvas, key: key))
@@ -296,7 +297,8 @@ func canvasCacheBegin(
   width: view Int
   height: view Int
 ) ret Int {
-  if not canvasFrameActive(canvas: canvas) or canvas.caches.capturing >= 0 {
+  # record mode (Gpu2dCanvasRecord) keeps no pictures: the caller draws the subtree as it is
+  if not canvasFrameActive(canvas: canvas) or canvas.caches.capturing >= 0 or canvas.recordOn {
     ret -1
   }
   ret cacheCaptureOpen(

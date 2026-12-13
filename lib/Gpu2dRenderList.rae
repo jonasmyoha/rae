@@ -1,0 +1,540 @@
+# Gpu2dRenderList — what a 2D frame drew, as data (docs/gpu2d-render-list.md): the render list a
+# canvas in record mode ends its frame with (Gpu2dCanvasRecord) instead of WebGPU calls, and that
+# a host's canvas checks and replays into a rectangle (Gpu2dCanvasReplay). A program that runs as
+# a guest (a hosted app, SUMU's docs/GUEST_APPS_PLAN.md §5) draws with Gpu2d as any program does
+# and hands this to its host each frame.
+#
+# Four flat arrays, so a host can read them where the guest wrote them (each is one block of
+# memory):
+#   batches  renderListBatchInts Ints each: the kind, the first item, how many items, a handle
+#            (a text batch's font atlas; 0 otherwise)
+#   items    renderListItemInts Ints each: the item's clip (an index into `clips`), its image
+#            handle and its mask's image handle (images; 0 otherwise)
+#   floats   each item's floats, as many as its kind takes (renderListKindFloats), batch after
+#            batch: the canvas's own instance data (box primitives, image blocks, glyphs), in the
+#            guest's design units, its layers' opacity and offset already applied
+#   clips    renderListClipFloats Floats each: the clip's box (x, y, w, h), its radius, its node's
+#            frame (origin, size, the 2x2 from a design offset into the frame) and 1 when it is
+#            the whole surface; clip 0 is the whole surface
+# Batches are in painter order. Pipelines are the host's own, named by the batch's kind; images
+# and font atlases are handles the host gave the guest. No pixels and no shaders are in a list.
+#
+# A host checks a list before it draws any of it (renderListCheck): a bad list is refused whole,
+# with a reason, and nothing of it is drawn.
+import Math
+
+# The format's version: a host draws the versions it knows (this one), and refuses another by name
+const renderListVersion: Int = 1
+
+# The kinds of batch
+const renderListBoxes: Int = 1
+
+const renderListImages: Int = 2
+
+const renderListText: Int = 3
+
+# a frosted-glass draw (Gpu2dCanvasBackdrop): what the host drew under it so far, blurred; one item
+# of renderListBackdropFloats: x, y, w, h, radius, the blur's reach, alpha
+const renderListBackdrop: Int = 4
+
+# the start of a UI layer: a later backdrop sees what was drawn before it (canvasBackdropLayer); no
+# items
+const renderListBackdropLayer: Int = 5
+
+const renderListBatchInts: Int = 4
+
+const renderListItemInts: Int = 3
+
+const renderListClipFloats: Int = 14
+
+# An item's floats: a box primitive (Gpu2dCanvas boxPrimFloats), an image block
+# (imageUniformFloats),
+# a glyph (textGlyphFloats), a backdrop
+const renderListBoxFloats: Int = 24
+
+const renderListImageFloats: Int = 44
+
+const renderListGlyphFloats: Int = 20
+
+const renderListBackdropFloats: Int = 7
+
+type RenderList {
+  version: Int = renderListVersion
+  # the surface it was drawn for, in the guest's design units
+  width: Float = 0.0
+  height: Float = 0.0
+  batches: List(Int) = {}
+  items: List(Int) = {}
+  floats: List(Float) = {}
+  clips: List(Float) = {}
+  # draws the record back end cannot carry (a flow-frame image), left out and counted
+  dropped: Int = 0
+}
+
+# What a host lets one list hold
+type RenderListLimits {
+  batches: Int = 20000
+  items: Int = 200000
+  floats: Int = 8000000
+  clips: Int = 20000
+  # every float's size: a coordinate, a size or a color
+  magnitude: Float = 10000000.0
+}
+
+# The handles a host gave this guest: the images (and masks) and font atlases it may draw
+type RenderListGrants {
+  images: List(Int) = {}
+  atlases: List(Int) = {}
+}
+
+# How many floats an item of `kind` takes; -1 for a kind this version does not know
+func renderListKindFloats(kind: view Int) ret Int {
+  if kind is renderListBoxes {
+    ret renderListBoxFloats
+  }
+  if kind is renderListImages {
+    ret renderListImageFloats
+  }
+  if kind is renderListText {
+    ret renderListGlyphFloats
+  }
+  if kind is renderListBackdrop {
+    ret renderListBackdropFloats
+  }
+  if kind is renderListBackdropLayer {
+    ret 0
+  }
+  ret -1
+}
+
+func renderListKindName(kind: view Int) ret String {
+  if kind is renderListBoxes {
+    ret "boxes"
+  }
+  if kind is renderListImages {
+    ret "images"
+  }
+  if kind is renderListText {
+    ret "text"
+  }
+  if kind is renderListBackdrop {
+    ret "backdrop"
+  }
+  if kind is renderListBackdropLayer {
+    ret "backdrop layer"
+  }
+  ret "kind {kind}"
+}
+
+# An empty list for a surface `width` x `height`, with clip 0, the whole surface
+func renderListStart(list: mod RenderList, width: view Float, height: view Float) {
+  list.version = renderListVersion
+  list.width = width
+  list.height = height
+  list.batches.clear()
+  list.items.clear()
+  list.floats.clear()
+  list.clips.clear()
+  list.dropped = 0
+  renderListAddClip(
+    list: list
+    x: 0.0
+    y: 0.0
+    w: width
+    h: height
+    radius: 0.0
+    frame: {
+      0.0
+      0.0
+      width
+      height
+      1.0
+      0.0
+      0.0
+      1.0
+    }
+    full: true
+  )
+}
+
+func renderListAddClip(
+  list: mod RenderList
+  x: view Float
+  y: view Float
+  w: view Float
+  h: view Float
+  radius: view Float
+  frame: view List(Float)
+  full: view Bool
+) {
+  list.clips.add(value: x)
+  list.clips.add(value: y)
+  list.clips.add(value: w)
+  list.clips.add(value: h)
+  list.clips.add(value: radius)
+  loop var i: Int = 0, i < 8, ++i {
+    list.clips.add(value: frame.copyAtFallback(index: i, fallback: 0.0))
+  }
+  var fullFlag: Float = 0.0
+  if full {
+    fullFlag = 1.0
+  }
+  list.clips.add(value: fullFlag)
+}
+
+# A batch of `count` items of `kind` begins at the list's next item, with `handle`
+func renderListAddBatch(
+  list: mod RenderList
+  kind: view Int
+  count: view Int
+  handle: view Int
+) {
+  list.batches.add(value: kind)
+  list.batches.add(value: list.items.length / renderListItemInts)
+  list.batches.add(value: count)
+  list.batches.add(value: handle)
+}
+
+func renderListAddItem(
+  list: mod RenderList
+  clip: view Int
+  image: view Int
+  mask: view Int
+) {
+  list.items.add(value: clip)
+  list.items.add(value: image)
+  list.items.add(value: mask)
+}
+
+func renderListBatchCount(list: view RenderList) ret Int {
+  ret list.batches.length / renderListBatchInts
+}
+
+func renderListClipCount(list: view RenderList) ret Int {
+  ret list.clips.length / renderListClipFloats
+}
+
+func renderListBatchPart(list: view RenderList, batch: view Int, part: view Int) ret Int {
+  ret list.batches.copyAtFallback(index: batch * renderListBatchInts + part, fallback: 0)
+}
+
+func renderListItemPart(list: view RenderList, item: view Int, part: view Int) ret Int {
+  ret list.items.copyAtFallback(index: item * renderListItemInts + part, fallback: 0)
+}
+
+func renderListClipPart(list: view RenderList, clip: view Int, part: view Int) ret Float {
+  ret list.clips.copyAtFallback(index: clip * renderListClipFloats + part, fallback: 0.0)
+}
+
+# Whether `value` is a number no bigger than `limit` either way (not NaN, not infinite)
+func renderListFinite(value: view Float, limit: view Float) ret Bool {
+  ret value >= -limit and value <= limit
+}
+
+func renderListHas(handles: view List(Int), handle: view Int) ret Bool {
+  loop let granted: view Int in handles {
+    if granted is handle {
+      ret true
+    }
+  }
+  ret false
+}
+
+# "" when a host may draw `list`, else why not: the version, the arrays' shapes and the limits,
+# every batch's kind and range inside the arrays (items one after another, floats as many as the
+# kinds take), every float a number within the limits' magnitude, every clip an index of the list's
+# clips, and every handle one in `grants`. Nothing is drawn of a list this refuses.
+func renderListCheck(
+  list: view RenderList
+  grants: view RenderListGrants
+  limits: view RenderListLimits
+) ret String {
+  if list.version is not renderListVersion {
+    ret "the render list is version {list.version}; this host draws version {renderListVersion}"
+  }
+  if not renderListFinite(value: list.width, limit: limits.magnitude) or not renderListFinite(
+    value: list.height
+    limit: limits.magnitude
+  ) or list.width <= 0.0 or list.height <= 0.0 {
+    ret "the render list's surface is {list.width} x {list.height}"
+  }
+  if list.batches.length % renderListBatchInts is not 0 or list.items.length % renderListItemInts is not 0 or list.clips.length % renderListClipFloats is not 0 {
+    ret "the render list's arrays are not whole records ({list.batches.length} batch ints, {list.items.length} item ints, {list.clips.length} clip floats)"
+  }
+  let batchCount: Int = renderListBatchCount(list: list)
+  let itemCount: Int = list.items.length / renderListItemInts
+  let clipCount: Int = renderListClipCount(list: list)
+  if batchCount > limits.batches {
+    ret "{batchCount} batches, over the limit of {limits.batches}"
+  }
+  if itemCount > limits.items {
+    ret "{itemCount} items, over the limit of {limits.items}"
+  }
+  if list.floats.length > limits.floats {
+    ret "{list.floats.length} floats, over the limit of {limits.floats}"
+  }
+  if clipCount > limits.clips {
+    ret "{clipCount} clips, over the limit of {limits.clips}"
+  }
+  if clipCount < 1 {
+    ret "the render list has no clip 0 (the whole surface)"
+  }
+  loop var i: Int = 0, i < list.floats.length, ++i {
+    if not renderListFinite(
+      value: list.floats.copyAtFallback(index: i, fallback: 0.0)
+      limit: limits.magnitude
+    ) {
+      ret "float {i} is not a number within {limits.magnitude}"
+    }
+  }
+  loop var i: Int = 0, i < list.clips.length, ++i {
+    if not renderListFinite(
+      value: list.clips.copyAtFallback(index: i, fallback: 0.0)
+      limit: limits.magnitude
+    ) {
+      ret "clip {i / renderListClipFloats} holds a value that is not a number within {limits.magnitude}"
+    }
+  }
+  var nextItem: Int = 0
+  var nextFloat: Int = 0
+  loop var b: Int = 0, b < batchCount, ++b {
+    let kind: Int = renderListBatchPart(list: list, batch: b, part: 0)
+    let first: Int = renderListBatchPart(list: list, batch: b, part: 1)
+    let count: Int = renderListBatchPart(list: list, batch: b, part: 2)
+    let handle: Int = renderListBatchPart(list: list, batch: b, part: 3)
+    let floatsEach: Int = renderListKindFloats(kind: kind)
+    if floatsEach < 0 {
+      ret "batch {b} is of kind {kind}, which version {renderListVersion} does not have"
+    }
+    if first is not nextItem or count < 0 or first + count > itemCount {
+      ret "batch {b} ({renderListKindName(kind: kind)}) covers items {first} to {first + count}, not the next ones from {nextItem} of {itemCount}"
+    }
+    if kind is renderListBackdrop and count is not 1 {
+      ret "batch {b} is a backdrop with {count} items, not one"
+    }
+    if kind is renderListBackdropLayer and count is not 0 {
+      ret "batch {b} is a backdrop layer with {count} items"
+    }
+    if kind is renderListText and not renderListHas(handles: grants.atlases, handle: handle) {
+      ret "batch {b} draws text with font atlas {handle}, which this host did not give"
+    }
+    if kind is not renderListText and handle is not 0 {
+      ret "batch {b} ({renderListKindName(kind: kind)}) names handle {handle}"
+    }
+    nextFloat = nextFloat + count * floatsEach
+    if nextFloat > list.floats.length {
+      ret "batch {b} ({renderListKindName(kind: kind)}) needs floats up to {nextFloat}, past the {list.floats.length} there are"
+    }
+    loop var i: Int = first, i < first + count, ++i {
+      let clip: Int = renderListItemPart(list: list, item: i, part: 0)
+      let image: Int = renderListItemPart(list: list, item: i, part: 1)
+      let mask: Int = renderListItemPart(list: list, item: i, part: 2)
+      if clip < 0 or clip >= clipCount {
+        ret "item {i} has clip {clip}, not one of the list's {clipCount}"
+      }
+      if kind is renderListImages {
+        if not renderListHas(handles: grants.images, handle: image) {
+          ret "item {i} draws image {image}, which this host did not give"
+        }
+        if mask is not 0 and not renderListHas(handles: grants.images, handle: mask) {
+          ret "item {i} is masked by image {mask}, which this host did not give"
+        }
+      } else if image is not 0 or mask is not 0 {
+        ret "item {i} ({renderListKindName(kind: kind)}) names image {image} and mask {mask}"
+      }
+    }
+    nextItem = first + count
+  }
+  if nextItem is not itemCount {
+    ret "the batches cover {nextItem} of the {itemCount} items"
+  }
+  if nextFloat is not list.floats.length {
+    ret "the batches take {nextFloat} of the {list.floats.length} floats"
+  }
+  ret ""
+}
+
+# ----- replay's arithmetic: the list's design units into the host's ------------------------------
+# A point of the list lands at offset + scale * point, a length at scale * length; colors keep their
+# value but for `alpha`, the host layer's opacity they are drawn under (premultiplied colors in all
+# four channels, straight ones in their alpha). Pure, so a case checks it without a GPU.
+type RenderListPlace {
+  scale: Float = 1.0
+  x: Float = 0.0
+  y: Float = 0.0
+  alpha: Float = 1.0
+}
+
+func placeX(place: view RenderListPlace, x: view Float) ret Float {
+  ret place.x + place.scale * x
+}
+
+func placeY(place: view RenderListPlace, y: view Float) ret Float {
+  ret place.y + place.scale * y
+}
+
+# A box primitive's 24 floats (gpu2d_box.wgsl: rect, radius, fill, border, params, grad), placed
+# into `out`. The radii scale; a curve's (mode 4) points, in radius and border, scale with them; a
+# radial gradient's border is fractions of the box and stays; params.x (a border's width, a ring's
+# thickness, a stroke's width) scales.
+func placeBoxFloats(
+  floats: view List(Float)
+  at: view Int
+  place: view RenderListPlace
+  out: mod List(Float)
+) {
+  let mode: Float = floats.copyAtFallback(index: at + 18, fallback: 0.0)
+  let curve: Bool = mode > 3.5
+  let radial: Bool = mode > 2.5 and mode <= 3.5
+  loop var k: Int = 0, k < renderListBoxFloats, ++k {
+    var value: Float = floats.copyAtFallback(index: at + k, fallback: 0.0)
+    if k is 0 {
+      value = placeX(place: place, x: value)
+    } else if k is 1 {
+      value = placeY(place: place, y: value)
+    } else if k < 8 or k is 16 {
+      # the rect's size, the radii (a curve's first two points), params.x
+      value = value * place.scale
+    } else if k < 12 {
+      # fill, premultiplied
+      value = value * place.alpha
+    } else if k < 16 {
+      # a curve's last two points; a radial gradient's fractions; else the border's color
+      if curve {
+        value = value * place.scale
+      } else if not radial {
+        value = value * place.alpha
+      }
+    } else if k >= 20 and not curve {
+      # grad, premultiplied (a curve's grad.x is its count of pieces)
+      value = value * place.alpha
+    }
+    out.add(value: value)
+  }
+}
+
+# An image block's 44 floats (gpu2d_image.wgsl uImg), placed into `out`: its rect, radius, mask rect
+# and a nine-slice's drawn borders; its tint's alpha times the host layer's. Its clip (uImg[4],
+# uImg[5].xy, uImg[6]) is the host's to write (replay writes the clip it maps the item's to).
+func placeImageFloats(
+  floats: view List(Float)
+  at: view Int
+  place: view RenderListPlace
+  out: mod List(Float)
+) {
+  loop var k: Int = 0, k < renderListImageFloats, ++k {
+    var value: Float = floats.copyAtFallback(index: at + k, fallback: 0.0)
+    if k is 0 or k is 32 {
+      value = placeX(place: place, x: value)
+    } else if k is 1 or k is 33 {
+      value = placeY(place: place, y: value)
+    } else if k is 2 or k is 3 or k is 8 or k is 34 or k is 35 or (k >= 36 and k < 40) {
+      value = value * place.scale
+    } else if k is 7 {
+      value = value * place.alpha
+    }
+    out.add(value: value)
+  }
+}
+
+# A glyph's 20 floats (gpu2d_text.wgsl: rect, uv, color, params, outline color), placed into `out`:
+# its rect and its distance range (screen pixels, in proportion to the quad) scale; the alphas of
+# its color and outline times the host layer's
+func placeGlyphFloats(
+  floats: view List(Float)
+  at: view Int
+  place: view RenderListPlace
+  out: mod List(Float)
+) {
+  loop var k: Int = 0, k < renderListGlyphFloats, ++k {
+    var value: Float = floats.copyAtFallback(index: at + k, fallback: 0.0)
+    if k is 0 {
+      value = placeX(place: place, x: value)
+    } else if k is 1 {
+      value = placeY(place: place, y: value)
+    } else if k is 2 or k is 3 or k is 12 {
+      value = value * place.scale
+    } else if k is 11 or k is 19 {
+      value = value * place.alpha
+    }
+    out.add(value: value)
+  }
+}
+
+# A clip of the list placed: its box moved and scaled, then cut to the rectangle (boxX, boxY, boxW,
+# boxH) in the host's units. A plain clip (its frame upright at unit scale) stays plain, its frame
+# the box and its radius scaled; a turned or scaled one keeps its frame's size and radius in its
+# node's units and its 2x2 divided by the scale. 14 floats into `out`, the last 0 (a placed clip is
+# never the whole surface).
+func placeClipFloats(
+  list: view RenderList
+  clip: view Int
+  place: view RenderListPlace
+  boxX: view Float
+  boxY: view Float
+  boxW: view Float
+  boxH: view Float
+  out: mod List(Float)
+) {
+  var x0: Float = boxX
+  var y0: Float = boxY
+  var x1: Float = boxX + boxW
+  var y1: Float = boxY + boxH
+  let full: Bool = renderListClipPart(list: list, clip: clip, part: 13) > 0.5
+  if not full {
+    let clipX: Float = placeX(place: place, x: renderListClipPart(list: list, clip: clip, part: 0))
+    let clipY: Float = placeY(place: place, y: renderListClipPart(list: list, clip: clip, part: 1))
+    x0 = Math.max(a: x0, b: clipX)
+    y0 = Math.max(a: y0, b: clipY)
+    x1 = Math.min(
+      a: x1
+      b: clipX + renderListClipPart(list: list, clip: clip, part: 2) * place.scale
+    )
+    y1 = Math.min(
+      a: y1
+      b: clipY + renderListClipPart(list: list, clip: clip, part: 3) * place.scale
+    )
+  }
+  let w: Float = Math.max(a: 0.0, b: x1 - x0)
+  let h: Float = Math.max(a: 0.0, b: y1 - y0)
+  out.add(value: x0)
+  out.add(value: y0)
+  out.add(value: w)
+  out.add(value: h)
+  if full {
+    out.add(value: 0.0)
+    out.add(value: x0)
+    out.add(value: y0)
+    out.add(value: w)
+    out.add(value: h)
+    out.add(value: 1.0)
+    out.add(value: 0.0)
+    out.add(value: 0.0)
+    out.add(value: 1.0)
+    out.add(value: 0.0)
+    ret
+  }
+  let m00: Float = renderListClipPart(list: list, clip: clip, part: 9)
+  let m01: Float = renderListClipPart(list: list, clip: clip, part: 10)
+  let m10: Float = renderListClipPart(list: list, clip: clip, part: 11)
+  let m11: Float = renderListClipPart(list: list, clip: clip, part: 12)
+  let plain: Bool = Math.abs(value: m00 - 1.0) < 0.0001 and Math.abs(value: m01) < 0.0001 and Math.abs(
+    value: m10
+  ) < 0.0001 and Math.abs(value: m11 - 1.0) < 0.0001
+  var lengthScale: Float = place.scale
+  var matrixScale: Float = 1.0
+  if not plain {
+    lengthScale = 1.0
+    matrixScale = 1.0 / Math.max(a: place.scale, b: 0.000001)
+  }
+  out.add(value: renderListClipPart(list: list, clip: clip, part: 4) * lengthScale)
+  out.add(value: placeX(place: place, x: renderListClipPart(list: list, clip: clip, part: 5)))
+  out.add(value: placeY(place: place, y: renderListClipPart(list: list, clip: clip, part: 6)))
+  out.add(value: renderListClipPart(list: list, clip: clip, part: 7) * lengthScale)
+  out.add(value: renderListClipPart(list: list, clip: clip, part: 8) * lengthScale)
+  out.add(value: m00 * matrixScale)
+  out.add(value: m01 * matrixScale)
+  out.add(value: m10 * matrixScale)
+  out.add(value: m11 * matrixScale)
+  out.add(value: 0.0)
+}

@@ -1,0 +1,422 @@
+# Gpu2d's record back end and replay (docs/gpu2d-render-list.md): two lib/ui scenes, each drawn
+# natively and recorded into a render list (Gpu2d.beginRecord / endRecord) on the same canvas, the
+# list then replayed (Gpu2d.replay) beside the native drawing, in one frame:
+#
+#   plain.raescene  rounded rects, a border, text
+#   rich.raescene   stripes under a backdrop blur with text on it, an image, a nine-slice, a
+#                   rounded clip with a box and text running past it
+#
+#   | native, scale 1 | replayed, scale 1 | native in a stage of 0.5 above the list replayed at 0.5
+#   |
+#
+# The frame is written as a BMP (RAE_GPU2D_SCREENSHOT; a file in the temp folder when it is not set)
+# and read back. At scale 1 the replayed region must be the native one but for float rounding: the
+# same floats reach the GPU, 320 points to the right, where an edge's smoothing can round one step
+# the other way (at most 1 of 255 in a channel, on at most 0.1% of the pixels; measured 2026-12-13:
+# the rich scene exact, the plain one 101 pixels by 1). At 0.5 it must match the native drawing in
+# a stage of 0.5 within a tolerance (at most 0.5% of the pixels differ, by a mean of at most 0.05 a
+# channel): the backdrop's blur reaches past its region, and the two half-size copies have other
+# neighbors there (measured: 118 pixels, a mean of 0.014). A list whose image the host did not
+# grant is refused with a reason and
+# draws nothing. Exit 0 when all of that holds.
+#
+#   compiler/bin/rae run checks/gpu2dRecordReplay/Main.rae
+import Gpu2d
+import Math
+import Sys
+open app3d/UiShell
+open ecs/Entity
+open ecs/Schedule
+open ui/Ecs
+open ui/Pipeline
+open ui/RenderSystem
+open ui/SceneFile
+open ui/SceneLoader
+open ui/UiSystems
+open Gpu2dCanvas
+open Gpu2dCanvasText
+open Gpu2dRenderList
+
+# One scene's surface, in design units (a design unit is a pixel of the window)
+const sceneW: Int = 320
+
+const sceneH: Int = 360
+
+const designW: Int = 800
+
+const designH: Int = 720
+
+# At scale 1: the most a channel may differ, and the share of the pixels that may
+const oneChannelLimit: Int = 1
+
+const oneShareLimit: Float = 0.001
+
+# At 0.5: the mean difference a channel and the share of the pixels that may differ
+const halfMeanLimit: Float = 0.05
+
+const halfShareLimit: Float = 0.005
+
+func readLe(bytes: view List(Int), at: view Int, count: view Int) ret Int {
+  var value: Int = 0
+  loop var i: Int = count - 1, i >= 0, --i {
+    value = value * 256 + bytes.copyAtFallback(index: at + i, fallback: 0)
+  }
+  ret value
+}
+
+# How two regions of the 32-bit BMP (rows stored bottom-up) differ, in its pixels: `ax, ay` and
+# `bx, by` are design-unit corners of regions `w` x `h` design units
+type RegionDiff {
+  pixels: Int
+  differ: Int
+  maxChannel: Int
+  sum: Int
+}
+
+func regionDiff(
+  bytes: view List(Int)
+  ax: view Int
+  ay: view Int
+  bx: view Int
+  by: view Int
+  w: view Int
+  h: view Int
+) ret RegionDiff {
+  let offset: Int = readLe(bytes: bytes, at: 10, count: 4)
+  let width: Int = readLe(bytes: bytes, at: 18, count: 4)
+  let height: Int = readLe(bytes: bytes, at: 22, count: 4)
+  let ratio: Int = Math.max(a: 1, b: width / designW)
+  var diff: RegionDiff = { pixels: 0, differ: 0, maxChannel: 0, sum: 0 }
+  loop var py: Int = 0, py < h * ratio, ++py {
+    loop var px: Int = 0, px < w * ratio, ++px {
+      let rowA: Int = height - 1 - (ay * ratio + py)
+      let rowB: Int = height - 1 - (by * ratio + py)
+      let atA: Int = offset + (rowA * width + ax * ratio + px) * 4
+      let atB: Int = offset + (rowB * width + bx * ratio + px) * 4
+      var most: Int = 0
+      loop var c: Int = 0, c < 3, ++c {
+        let delta: Int = Math.abs(
+          value: bytes.copyAtFallback(index: atA + c, fallback: 0) - bytes.copyAtFallback(
+            index: atB + c
+            fallback: 0
+          )
+        )
+        most = Math.max(a: most, b: delta)
+        diff.sum = diff.sum + delta
+      }
+      diff.pixels = diff.pixels + 1
+      if most > 0 {
+        diff.differ = diff.differ + 1
+      }
+      diff.maxChannel = Math.max(a: diff.maxChannel, b: most)
+    }
+  }
+  ret diff
+}
+
+# How many of a region's pixels are not the frame's black clear color (a region drawn is mostly not)
+func drawnPixels(
+  bytes: view List(Int)
+  x: view Int
+  y: view Int
+  w: view Int
+  h: view Int
+) ret Int {
+  let offset: Int = readLe(bytes: bytes, at: 10, count: 4)
+  let width: Int = readLe(bytes: bytes, at: 18, count: 4)
+  let height: Int = readLe(bytes: bytes, at: 22, count: 4)
+  let ratio: Int = Math.max(a: 1, b: width / designW)
+  var drawn: Int = 0
+  loop var py: Int = 0, py < h * ratio, ++py {
+    loop var px: Int = 0, px < w * ratio, ++px {
+      let at: Int = offset + ((height - 1 - (y * ratio + py)) * width + x * ratio + px) * 4
+      if bytes.copyAtFallback(index: at, fallback: 0) + bytes.copyAtFallback(
+        index: at + 1
+        fallback: 0
+      ) + bytes.copyAtFallback(index: at + 2, fallback: 0) > 0 {
+        drawn = drawn + 1
+      }
+    }
+  }
+  ret drawn
+}
+
+func diffText(diff: view RegionDiff) ret String {
+  let mean: Float = diff.sum.toFloat() / Math.max(a: 1, b: diff.pixels * 3).toFloat()
+  ret "{diff.differ} of {diff.pixels} pixels differ, by at most {diff.maxChannel}, a mean of {mean} a channel"
+}
+
+type SceneRun {
+  world: UiWorld
+  systems: UiSystems
+  schedule: Schedule
+}
+
+func loadRun(path: view String, gpuUi: view Gpu2dUi) ret opt SceneRun {
+  var world: UiWorld = create()
+  var systems: UiSystems = createUiSystems()
+  seedWorldTheme(world: world, res: gpuUi)
+  world.layoutW = sceneW.toFloat()
+  world.layoutH = sceneH.toFloat()
+  let scene: Scene = loadSceneFile(path: path)
+  if scene.ok is false {
+    log("RECORD REPLAY FAILED: {path}: {scene.errorMsg}")
+    ret none
+  }
+  let unusedRoot: EntityId = loadScene(world: world, uiSystems: systems, scene: scene)
+  ret SceneRun { world: world, systems: systems, schedule: createUiPipeline(world: world) }
+}
+
+# A test picture: `w` x `h` RGBA, a gradient with a checker over it
+func photoPixels(w: view Int, h: view Int) ret List(Int) {
+  var pixels: List(Int) = List.create(Int, cap: w * h)
+  loop var y: Int = 0, y < h, ++y {
+    loop var x: Int = 0, x < w, ++x {
+      var r: Int = x * 255 / w
+      var g: Int = y * 255 / h
+      var b: Int = 160
+      if (x / 8 + y / 8) % 2 is 0 {
+        b = 60
+      }
+      pixels.add(value: r + g * 256 + b * 65536 + 255 * 16777216)
+    }
+  }
+  ret pixels
+}
+
+# A frame for a nine-slice: an 8-pixel white border with a darker inside, 32 x 32
+func panelPixels() ret List(Int) {
+  var pixels: List(Int) = List.create(Int, cap: 32 * 32)
+  loop var y: Int = 0, y < 32, ++y {
+    loop var x: Int = 0, x < 32, ++x {
+      if x < 8 or y < 8 or x >= 24 or y >= 24 {
+        pixels.add(value: 255 + 220 * 256 + 120 * 65536 + 255 * 16777216)
+      } else {
+        pixels.add(value: 40 + 60 * 256 + 90 * 65536 + 200 * 16777216)
+      }
+    }
+  }
+  ret pixels
+}
+
+func main() ret Int {
+  var shot: String = Sys.getEnv(name: "RAE_GPU2D_SCREENSHOT")
+  if shot.length() is 0 {
+    var folder: String = Sys.getEnv(name: "TMPDIR")
+    if folder.length() is 0 {
+      folder = "/tmp"
+    }
+    shot = "{folder}/rae-gpu2dRecordReplay.bmp"
+    let unusedShotSet: Bool = Sys.setEnv(name: "RAE_GPU2D_SCREENSHOT", value: shot)
+  }
+  if Sys.getEnv(name: "RAE_HEADLESS_FRAMES").length() is 0 {
+    let unusedFramesSet: Bool = Sys.setEnv(name: "RAE_HEADLESS_FRAMES", value: "4")
+  }
+  Gpu2d.initWindow(width: designW, height: designH, title: "Record and replay check")
+  Gpu2d.setDesignResolution(width: designW.toFloat(), height: designH.toFloat(), fit: 0)
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let gpuUi: Gpu2dUi = loadUiAssets(
+    dir: "examples/104_ui_hello/assets/"
+    textFontName: "Roboto-Regular"
+    iconFontName: "MaterialIconsRound-Regular"
+    themeFile: "Theme.raescene"
+  )
+  let photo: List(Int) = photoPixels(w: 64, h: 48)
+  let panel: List(Int) = panelPixels()
+  var grants: RenderListGrants = {}
+  grants.images.add(value: Gpu2d.registerImageRgba(
+    canvas: canvas
+    key: "photo"
+    pixels: photo.data
+    w: 64
+    h: 48
+  ))
+  grants.images.add(value: Gpu2d.registerImageRgba(
+    canvas: canvas
+    key: "panel"
+    pixels: panel.data
+    w: 32
+    h: 32
+  ))
+  loop var atlas: Int = 1, atlas <= g2dTextAtlasMax(), ++atlas {
+    grants.atlases.add(value: atlas)
+  }
+  var runs: List(SceneRun) = {}
+  let paths: List(String) = {
+    "checks/gpu2dRecordReplay/plain.raescene"
+    "checks/gpu2dRecordReplay/rich.raescene"
+  }
+  loop let path: view String in paths {
+    if let run: SceneRun = loadRun(path: path, gpuUi: gpuUi) {
+      runs.add(value: run)
+    }
+  }
+  if runs.length is not 2 {
+    Gpu2d.closeWindow()
+    ret 1
+  }
+  var refusals: String = ""
+  var summary: String = ""
+  var refused: String = ""
+  var frames: Int = 0
+  loop not Gpu2d.pollClose() and frames < 40 {
+    summary = ""
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+    )
+    loop var row: Int = 0, row < runs.length, ++row {
+      if let run: mod SceneRun = runs.modAt(index: row) {
+        runScheduledUiSystems(
+          schedule: run.schedule
+          world: run.world
+          uiSystems: run.systems
+          res: gpuUi
+        )
+        let rowY: Float = (row * sceneH).toFloat()
+        # native
+        canvasPushStage(
+          canvas: canvas
+          stage: CanvasStage { scale: 1.0, offsetX: 0.0, offsetY: rowY }
+        )
+        renderSystemGpu2d(
+          world: run.world
+          uiSystems: run.systems
+          res: gpuUi
+          canvas: canvas
+        )
+        canvasPopStage(canvas: canvas)
+        # recorded on the same canvas, in the middle of its frame
+        Gpu2d.beginRecord(canvas: canvas, width: sceneW.toFloat(), height: sceneH.toFloat())
+        renderSystemGpu2d(
+          world: run.world
+          uiSystems: run.systems
+          res: gpuUi
+          canvas: canvas
+        )
+        let list: RenderList = Gpu2d.endRecord(canvas: canvas)
+        summary = "{summary} [{renderListBatchCount(list: list)} batches, {list.items.length / renderListItemInts} items, {list.floats.length} floats, {renderListClipCount(
+          list: list
+        )} clips, {list.dropped} dropped]"
+        let atOne: String = Gpu2d.replay(
+          canvas: canvas
+          list: list
+          grants: grants
+          x: sceneW.toFloat()
+          y: rowY
+          scale: 1.0
+        )
+        canvasPushStage(
+          canvas: canvas
+          stage: CanvasStage { scale: 0.5, offsetX: (sceneW * 2).toFloat(), offsetY: rowY }
+        )
+        renderSystemGpu2d(
+          world: run.world
+          uiSystems: run.systems
+          res: gpuUi
+          canvas: canvas
+        )
+        canvasPopStage(canvas: canvas)
+        let atHalf: String = Gpu2d.replay(
+          canvas: canvas
+          list: list
+          grants: grants
+          x: (sceneW * 2).toFloat()
+          y: rowY + (sceneH / 2).toFloat()
+          scale: 0.5
+        )
+        refusals = "{refusals}{atOne}{atHalf}"
+        # a host that did not grant the images: refused whole, nothing queued
+        if row is 1 {
+          let before: Int = canvas.prims.length + canvas.imageCommands.length
+          refused = Gpu2d.replay(
+            canvas: canvas
+            list: list
+            grants: RenderListGrants { images: {}, atlases: grants.atlases }
+            x: 0.0
+            y: 0.0
+            scale: 1.0
+          )
+          if canvas.prims.length + canvas.imageCommands.length is not before {
+            refused = "{refused} (but it queued draws)"
+          }
+        }
+      }
+    }
+    Gpu2d.endFrame(canvas: canvas)
+    frames = frames + 1
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  log("lists:{summary}")
+  if refusals.length() > 0 {
+    log("RECORD REPLAY FAILED: a replay was refused: {refusals}")
+    ret 1
+  }
+  log("refused without its images: {refused}")
+  if refused.length() is 0 or refused.contains(sub: "but it queued") {
+    log("RECORD REPLAY FAILED: the list without its images' grants was not refused whole")
+    ret 1
+  }
+  let bytes: List(Int) = Sys.readFileBytes(path: shot)
+  if bytes.length < 54 {
+    log("RECORD REPLAY FAILED: no picture at {shot}")
+    ret 1
+  }
+  var failed: Bool = false
+  let names: List(String) = { "plain", "rich" }
+  loop var row: Int = 0, row < 2, ++row {
+    let name: String = names.copyAtFallback(index: row, fallback: "")
+    let rowY: Int = row * sceneH
+    let one: RegionDiff = regionDiff(
+      bytes: bytes
+      ax: 0
+      ay: rowY
+      bx: sceneW
+      by: rowY
+      w: sceneW
+      h: sceneH
+    )
+    let half: RegionDiff = regionDiff(
+      bytes: bytes
+      ax: sceneW * 2
+      ay: rowY
+      bx: sceneW * 2
+      by: rowY + sceneH / 2
+      w: sceneW / 2
+      h: sceneH / 2
+    )
+    let drawn: Int = drawnPixels(
+      bytes: bytes
+      x: 0
+      y: rowY
+      w: sceneW
+      h: sceneH
+    )
+    if drawn * 2 < one.pixels {
+      log(
+        "RECORD REPLAY FAILED: {name}'s native region is mostly not drawn ({drawn} of {one.pixels} pixels)"
+      )
+      failed = true
+    }
+    log("{name} at scale 1: {diffText(diff: one)}")
+    log("{name} at scale 0.5: {diffText(diff: half)}")
+    if one.maxChannel > oneChannelLimit or one.differ.toFloat() > oneShareLimit * one.pixels.toFloat() {
+      log("RECORD REPLAY FAILED: {name} replayed at scale 1 is not the native drawing")
+      failed = true
+    }
+    let halfMean: Float = half.sum.toFloat() / Math.max(a: 1, b: half.pixels * 3).toFloat()
+    let halfShare: Float = half.differ.toFloat() / Math.max(a: 1, b: half.pixels).toFloat()
+    if halfMean > halfMeanLimit or halfShare > halfShareLimit {
+      log("RECORD REPLAY FAILED: {name} replayed at 0.5 is not the native drawing at 0.5")
+      failed = true
+    }
+  }
+  if failed {
+    ret 1
+  }
+  log("RECORD REPLAY OK")
+  ret 0
+}

@@ -1,0 +1,243 @@
+# Gpu2dCanvasReplay — a host's canvas draws a render list (Gpu2dRenderList,
+# docs/gpu2d-render-list.md) into a rectangle of its frame: the list's surface at (x, y) in the
+# host's design units, `scale` host units to a list unit, cut to that rectangle and to the host's
+# clip, under the host's stage and layer as anything it draws. The list is checked first
+# (renderListCheck against the handles the host gave, then that those images are still loaded);
+# a list it refuses draws nothing, and the reason is the answer.
+#
+# Replay queues the list's items on the host's canvas as if the host had drawn them, through its
+# own pipelines: its boxes into the box batch, its images into the image queue (their clip written
+# again from the host's clip table), its glyphs into their atlas's batch, each kept in painter order
+# by canvasKeepOrder, so a list's items share the host's flushes as the host's own draws do. Its
+# clips are added to the host's clip table, placed and cut to the rectangle. A backdrop is the
+# host's canvasBackdropBlur over what the host drew so far. At scale 1 the list's floats reach the
+# GPU unchanged: the same frame drawn by the guest's canvas or the host's is the same pixels.
+import Math
+open Gpu2dCanvas
+open Gpu2dCanvasFrame
+open Gpu2dCanvasImage
+open Gpu2dCanvasText
+open Gpu2dCanvasClip
+open Gpu2dCanvasBackdrop
+open Gpu2dRenderList
+
+# Draw `list` with the host's canvas at (x, y), `scale` host units to one of the list's: "" when it
+# was drawn, else why nothing of it was
+func canvasReplayRenderList(
+  canvas: mod Gpu2dCanvas
+  list: view RenderList
+  grants: view RenderListGrants
+  x: view Float
+  y: view Float
+  scale: view Float
+) ret String {
+  if canvas.recordOn {
+    ret "the canvas is recording; a list is replayed by a canvas drawing its own frame"
+  }
+  if not (scale > 0.0 and scale < 100000.0) or not renderListFinite(value: x, limit: 10000000.0) or not renderListFinite(
+    value: y
+    limit: 10000000.0
+  ) {
+    ret "the rectangle at {x}, {y} at scale {scale} is not one to draw into"
+  }
+  let reason: String = renderListCheck(list: list, grants: grants, limits: RenderListLimits {})
+  if reason.length() > 0 {
+    ret reason
+  }
+  let gone: String = replayImagesGone(canvas: canvas, list: list)
+  if gone.length() > 0 {
+    ret gone
+  }
+  # the list's units into the host's window points: the rectangle through the host's stage
+  let place: RenderListPlace = {
+    scale: canvas.stageScale * scale
+    x: stageX(canvas: canvas, x: x)
+    y: stageY(canvas: canvas, y: y)
+    alpha: canvas.layerAlpha
+  }
+  let hostClip: Int = canvas.currentClip
+  var boxX: Float = place.x
+  var boxY: Float = place.y
+  var boxRight: Float = place.x + list.width * place.scale
+  var boxBottom: Float = place.y + list.height * place.scale
+  if not clipIsFull(canvas: canvas, clip: hostClip) {
+    let hostX: Float = clipFloatAt(list: canvas.clipX, index: hostClip)
+    let hostY: Float = clipFloatAt(list: canvas.clipY, index: hostClip)
+    boxX = Math.max(a: boxX, b: hostX)
+    boxY = Math.max(a: boxY, b: hostY)
+    boxRight = Math.min(a: boxRight, b: hostX + clipFloatAt(list: canvas.clipW, index: hostClip))
+    boxBottom = Math.min(a: boxBottom, b: hostY + clipFloatAt(list: canvas.clipH, index: hostClip))
+  }
+  # the list's clips, placed and cut to the rectangle, after the host's own
+  let firstClip: Int = canvas.clipFull.length
+  var placed: List(Float) = List.create(Float, cap: renderListClipFloats)
+  loop var clip: Int = 0, clip < renderListClipCount(list: list), ++clip {
+    placed.clear()
+    placeClipFloats(
+      list: list
+      clip: clip
+      place: place
+      boxX: boxX
+      boxY: boxY
+      boxW: Math.max(a: 0.0, b: boxRight - boxX)
+      boxH: Math.max(a: 0.0, b: boxBottom - boxY)
+      out: placed
+    )
+    let unusedIndex: Int = canvasAppendClip(canvas: canvas, floats: placed, at: 0)
+  }
+  var floatAt: Int = 0
+  loop var batch: Int = 0, batch < renderListBatchCount(list: list), ++batch {
+    let kind: Int = renderListBatchPart(list: list, batch: batch, part: 0)
+    let first: Int = renderListBatchPart(list: list, batch: batch, part: 1)
+    let count: Int = renderListBatchPart(list: list, batch: batch, part: 2)
+    let handle: Int = renderListBatchPart(list: list, batch: batch, part: 3)
+    if kind is renderListBoxes {
+      canvasKeepOrder(canvas: canvas, level: 0, atlas: -1)
+      loop var i: Int = 0, i < count, ++i {
+        placeBoxFloats(
+          floats: list.floats
+          at: floatAt + i * renderListBoxFloats
+          place: place
+          out: canvas.prims
+        )
+        canvas.primClips.add(
+          value: firstClip + renderListItemPart(list: list, item: first + i, part: 0)
+        )
+      }
+    } else if kind is renderListImages {
+      canvasKeepOrder(canvas: canvas, level: 1, atlas: -1)
+      loop var i: Int = 0, i < count, ++i {
+        replayImage(
+          canvas: canvas
+          list: list
+          item: first + i
+          at: floatAt + i * renderListImageFloats
+          place: place
+          clip: firstClip + renderListItemPart(list: list, item: first + i, part: 0)
+        )
+      }
+    } else if kind is renderListText {
+      replayGlyphs(
+        canvas: canvas
+        list: list
+        first: first
+        count: count
+        atlas: handle - 1
+        at: floatAt
+        place: place
+        firstClip: firstClip
+      )
+    } else if kind is renderListBackdrop {
+      # through the host's own blur, in the host's units before its stage (it applies the stage)
+      canvas.currentClip = firstClip + renderListItemPart(list: list, item: first, part: 0)
+      let unusedBlurred: Bool = canvasBackdropBlur(
+        canvas: canvas
+        x: x + scale * list.floats.copyAtFallback(index: floatAt, fallback: 0.0)
+        y: y + scale * list.floats.copyAtFallback(index: floatAt + 1, fallback: 0.0)
+        w: scale * list.floats.copyAtFallback(index: floatAt + 2, fallback: 0.0)
+        h: scale * list.floats.copyAtFallback(index: floatAt + 3, fallback: 0.0)
+        radius: scale * list.floats.copyAtFallback(index: floatAt + 4, fallback: 0.0)
+        blurRadius: scale * list.floats.copyAtFallback(index: floatAt + 5, fallback: 0.0)
+        alpha: list.floats.copyAtFallback(index: floatAt + 6, fallback: 0.0)
+      )
+      canvas.currentClip = hostClip
+    } else if kind is renderListBackdropLayer {
+      canvasBackdropLayer(canvas: canvas)
+    }
+    floatAt = floatAt + count * renderListKindFloats(kind: kind)
+  }
+  canvas.currentClip = hostClip
+  ret ""
+}
+
+# "" when every image and mask the list draws is loaded on the canvas, else which is not
+func replayImagesGone(canvas: view Gpu2dCanvas, list: view RenderList) ret String {
+  loop var batch: Int = 0, batch < renderListBatchCount(list: list), ++batch {
+    if renderListBatchPart(list: list, batch: batch, part: 0) is renderListImages {
+      let first: Int = renderListBatchPart(list: list, batch: batch, part: 1)
+      let count: Int = renderListBatchPart(list: list, batch: batch, part: 2)
+      loop var i: Int = first, i < first + count, ++i {
+        let image: Int = renderListItemPart(list: list, item: i, part: 1)
+        let mask: Int = renderListItemPart(list: list, item: i, part: 2)
+        if not canvasImageLive(canvas: canvas, handle: image) {
+          ret "item {i} draws image {image}, which is no longer loaded"
+        }
+        if mask is not 0 and not canvasImageLive(canvas: canvas, handle: mask) {
+          ret "item {i} is masked by image {mask}, which is no longer loaded"
+        }
+      }
+    }
+    if renderListBatchPart(list: list, batch: batch, part: 0) is renderListText {
+      let atlas: Int = renderListBatchPart(list: list, batch: batch, part: 3)
+      if atlas < 1 or atlas > g2dTextAtlasMax() {
+        ret "batch {batch} draws text with font atlas {atlas}, which this canvas cannot hold"
+      }
+    }
+  }
+  ret ""
+}
+
+# One image of the list queued on the canvas, its clip the placed one
+func replayImage(
+  canvas: mod Gpu2dCanvas
+  list: view RenderList
+  item: view Int
+  at: view Int
+  place: view RenderListPlace
+  clip: view Int
+) {
+  let start: Int = canvas.imageCommands.length
+  placeImageFloats(
+    floats: list.floats
+    at: at
+    place: place
+    out: canvas.imageCommands
+  )
+  # uImg[4] and uImg[5].xy, then uImg[6]: the clip's shape as the host's table has it
+  loop var part: Int = 0, part < 6, ++part {
+    canvas.imageCommands.set(
+      index: start + 16 + part
+      value: clipShapeFloat(canvas: canvas, clip: clip, part: part)
+    )
+  }
+  loop var part: Int = 8, part < 12, ++part {
+    canvas.imageCommands.set(
+      index: start + 16 + part
+      value: clipShapeFloat(canvas: canvas, clip: clip, part: part)
+    )
+  }
+  canvas.imageCommandHandles.add(value: renderListItemPart(list: list, item: item, part: 1))
+  canvas.imageCommandClips.add(value: clip)
+  canvas.imageCommandMasks.add(value: renderListItemPart(list: list, item: item, part: 2))
+  canvas.imageCommandFlows.add(value: -1)
+}
+
+# A text batch of the list into its atlas's batch on the canvas
+func replayGlyphs(
+  canvas: mod Gpu2dCanvas
+  list: view RenderList
+  first: view Int
+  count: view Int
+  atlas: view Int
+  at: view Int
+  place: view RenderListPlace
+  firstClip: view Int
+) {
+  loop canvas.textAtlases.length <= atlas {
+    canvas.textAtlases.add(value: emptyTextAtlas())
+  }
+  canvasKeepOrder(canvas: canvas, level: 2, atlas: atlas)
+  if let entry: mod Gpu2dTextAtlas = canvas.textAtlases.modAt(index: atlas) {
+    loop var i: Int = 0, i < count, ++i {
+      placeGlyphFloats(
+        floats: list.floats
+        at: at + i * renderListGlyphFloats
+        place: place
+        out: entry.glyphs
+      )
+      entry.glyphClips.add(
+        value: firstClip + renderListItemPart(list: list, item: first + i, part: 0)
+      )
+    }
+  }
+}
