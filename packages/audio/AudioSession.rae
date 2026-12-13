@@ -213,7 +213,7 @@ func platformSessionConfigure(plan: view AudioSessionPlan, active: view Bool) {
     if active {
       requestAndroidFocus(plan: plan)
     }
-  } else {
+  } else when not Target.hostedGuest {
     unsafe {
       let configured: Int = rae_audio_session_configure(
         category: plan.category
@@ -234,7 +234,7 @@ func platformSessionActivate(plan: view AudioSessionPlan, active: view Bool) {
         let released: Int = rae_audio_android_focus_abandon()
       }
     }
-  } else {
+  } else when not Target.hostedGuest {
     unsafe {
       var flag: Int = 0
       if active {

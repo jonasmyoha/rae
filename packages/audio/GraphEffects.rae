@@ -552,18 +552,20 @@ func processCustom(
         count = count + 1
       }
     }
-    callNodeProcess(
-      kind: custom.kind
-      state: custom.state
-      stateSize: custom.stateSize
-      scratch: plan.scratch
-      inputBase: input * 2 * plan.maxFrames
-      outputBase: out * 2 * plan.maxFrames
-      channelStride: plan.maxFrames
-      frames: frames
-      events: plan.customEventScratch
-      eventCount: count
-    )
+    when not Target.hostedGuest {
+      callNodeProcess(
+        kind: custom.kind
+        state: custom.state
+        stateSize: custom.stateSize
+        scratch: plan.scratch
+        inputBase: input * 2 * plan.maxFrames
+        outputBase: out * 2 * plan.maxFrames
+        channelStride: plan.maxFrames
+        frames: frames
+        events: plan.customEventScratch
+        eventCount: count
+      )
+    }
   }
 }
 
@@ -627,8 +629,10 @@ func carryCustomState(
 # A custom node forgets what it was playing (the program's reset)
 func resetCustom(plan: view RenderPlan, stateAt: view Int) realtime {
   let custom: CustomState = customAt(plan: plan, stateAt: stateAt)
-  unsafe {
-    callNodeReset(kind: custom.kind, state: custom.state, stateSize: custom.stateSize)
+  when not Target.hostedGuest {
+    unsafe {
+      callNodeReset(kind: custom.kind, state: custom.state, stateSize: custom.stateSize)
+    }
   }
 }
 

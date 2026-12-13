@@ -5177,7 +5177,11 @@ static bool c_backend_emit_module_inner(CompilerContext* ctx, const AstModule* m
           // generated here when it was a bare extern, and platform-guarded
           // headers (gpu2d, filesystem) do not declare it in every build, so
           // keep generating it — same ABI-compat conventions as before.
-          if (d->as.func_decl.extern_symbol
+          // A module whose `cheader` this build leaves out (`when`, e.g. a hosted guest's
+          // package with no C) has no header to declare its symbols: declared here, so a
+          // body that names one compiles (an unreached one is dropped by the C compiler,
+          // a reached one fails to link).
+          if (d->as.func_decl.extern_symbol && !d->as.func_decl.header_left_out
               && strncmp(d->as.func_decl.extern_symbol, "rae_ext_", 8) != 0) continue;
           // Skip functions already declared in runtime header (rae_ext_rae_* and known builtins)
           if (!d->as.func_decl.extern_symbol && (str_starts_with_cstr(d->as.func_decl.name, "rae_ext_") ||

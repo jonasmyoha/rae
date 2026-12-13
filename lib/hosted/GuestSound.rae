@@ -1,8 +1,10 @@
 # hosted/GuestSound — a hosted guest's sounds, played by its host (docs/hosted-target.md "Sound and
 # network"): each call is a command in the frame's answer (hosted/Messages), which the host plays
 # with its own audio engine (the audio package's HostedSound): a sound by its file's name in the
-# guest's folder, on a bus (music, effects, alerts or voice) at a gain in decibels, looping or once;
-# a voice stopped or faded out; a bus's gain. Natively (no host) nothing plays: a native program
+# guest's folder, on a bus (music, effects, alerts or voice) at a gain in decibels and a pan,
+# looping
+# or once; a voice stopped, faded out, or given another gain or pan; a bus's gain. Natively (no
+# host) nothing plays: a native program
 # plays its sounds with the audio package itself.
 open hosted/Messages
 open hosted/GuestMessages
@@ -13,6 +15,7 @@ func guestPlaySound(
   bus: view String = "effects"
   gainDecibels: view Float64 = 0.0
   looping: view Bool = false
+  pan: view Float64 = 0.0
 ) ret Int {
   let voice: Int = guestNextId()
   guestSend(message: hostedSoundMessage(command: HostedSoundCommand {
@@ -22,6 +25,7 @@ func guestPlaySound(
     bus: bus
     gainDecibels: gainDecibels
     looping: looping
+    pan: pan
   }))
   ret voice
 }
@@ -45,6 +49,27 @@ func guestSetBusGain(bus: view String, gainDecibels: view Float64) {
   guestSend(
     message: hostedSoundMessage(
       command: HostedSoundCommand { kind: hostedSoundBusGain, bus: bus, gainDecibels: gainDecibels }
+    )
+  )
+}
+
+# A voice's gain in decibels (0: as it was played) and its pan (-1 left .. 1 right)
+func guestSetVoiceGain(voice: view Int, gainDecibels: view Float64) {
+  guestSend(
+    message: hostedSoundMessage(
+      command: HostedSoundCommand {
+        kind: hostedSoundVoiceGain
+        voice: voice
+        gainDecibels: gainDecibels
+      }
+    )
+  )
+}
+
+func guestSetVoicePan(voice: view Int, pan: view Float64) {
+  guestSend(
+    message: hostedSoundMessage(
+      command: HostedSoundCommand { kind: hostedSoundVoicePan, voice: voice, seconds: pan }
     )
   )
 }

@@ -103,8 +103,10 @@ func closeAudioDecoder(this: view AudioDecoder) {
     closeAacDecoder(this: this.aac)
     ret
   }
-  unsafe {
-    rae_audio_decoder_close(decoder: this.handle)
+  when not Target.hostedGuest {
+    unsafe {
+      rae_audio_decoder_close(decoder: this.handle)
+    }
   }
 }
 

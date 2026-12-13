@@ -71,7 +71,8 @@ func setCodecInt(format: view Int, key: view String, value: view Int) {
 
 # Apple's AudioConverter and the browser's WebCodecs sit behind the same
 # per-packet C calls (rae_audio_aac_*)
-const usesAacConverterCalls: Bool = Target.isApple or Target.os is Os.web
+# (not a hosted guest, which has no C: its sounds are its host's)
+const usesAacConverterCalls: Bool = (Target.isApple or Target.os is Os.web) and not Target.hostedGuest
 
 # A decoder for the track: Apple's takes the esds payload as its cookie,
 # Android's the AudioSpecificConfig as csd-0, the browser's it as its

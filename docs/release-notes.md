@@ -4,6 +4,23 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.269, 2026-12-13: the audio package in hosted guests
+
+- A program that plays its sounds with packages/audio builds `--target hosted` unchanged
+  (packages/audio/AudioHosted): `audioStart`, `loadSound`, `play` (bus, gain, pan, looping),
+  `stopVoice`, `fadeOut`, `setVoiceGain`, `setVoicePan` and `setBusGain` become the sound
+  commands its host plays with `HostedSound`. In a guest the engine has no device, session or
+  thread; every other command (the graph, effects, ducking, streams, capture) is said in the log
+  and not sent (docs/hosted-target.md "Sound and network").
+- `cheader` may stand inside a top-level `when` (`when not Target.hostedGuest { cheader "x.h" }`):
+  the header is included only in the builds that take the branch. A module whose header a build
+  leaves out has its `extern("symbol")` functions declared by the compiler from their Rae
+  signatures, so code that names them compiles; nothing reached calls them (case 1762).
+- The sound messages: a play carries its pan (read as 0 from a message without one), and two new
+  kinds, a voice's gain and pan (lib/hosted/GuestSound `guestSetVoiceGain`, `guestSetVoicePan`).
+- hosted-check runs tests/hostedAudioGuest, a guest on the audio package's own API, in the channel
+  host, which now says each channel's level in whole decibels.
+
 ## 0.4.268, 2026-12-13: sound and network for hosted guests
 
 - A message channel between a hosted guest and its host (lib/hosted/Messages: versioned records): the

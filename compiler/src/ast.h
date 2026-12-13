@@ -501,7 +501,8 @@ typedef enum {
   AST_DECL_ENUM,
   AST_DECL_GLOBAL_LET,
   AST_DECL_ALIAS,  // `alias Name = Type` — a transparent type alias (#647).
-  AST_DECL_WHEN    // compile-time `when` around declarations; resolved before sema
+  AST_DECL_WHEN,   // compile-time `when` around declarations; resolved before sema
+  AST_DECL_CHEADER // `cheader "x.h"` inside a `when` branch: the selected one joins the program's headers
 } AstDeclKind;
 
 typedef struct AstEnumMember {
@@ -559,6 +560,7 @@ typedef struct {
   // result are C values (numbers, Bool, Ptr, Buffer), checked by the parser.
   const char* c_export_symbol;
   size_t c_export_line;
+  bool header_left_out;      // its module's `cheader` was in a `when` branch this build left out: nothing declares extern_symbol, so the C backend does
   const char* extern_symbol; // Explicit C ABI symbol from `extern("name")` (general FFI, #497). When set, the mangler binds this extern to exactly this C symbol — no rae_ext_ prefix, no shim. NULL = default mangling.
   const char* module_name; // Logical module (mirrors AstDecl.module_name); used by the mangler for namespace-qualified extern C symbols. NULL for entry/project.
   const char* origin_file; // Source file (mirrors AstDecl.origin_file); lets the mangler restrict namespace-qualified externs to stdlib (lib/) and not project FFI.
@@ -593,6 +595,9 @@ struct AstDecl {
     struct {
       AstWhenBranch* branches;
     } when_decl;
+    struct {
+      Str path;
+    } cheader_decl;
   } as;
 };
 

@@ -96,6 +96,7 @@ func hostedPlaySounds(
               sound: sound
               bus: bus
               gainDecibels: command.gainDecibels as Float
+              pan: command.pan as Float
               looping: command.looping
             )
             sounds.guestVoices.add(value: command.voice)
@@ -121,13 +122,19 @@ func hostedPlaySounds(
             index: index
             fallback: VoiceId { value: 0 }
           )
-          if command.kind is hostedSoundStop {
-            engine.stopVoice(voiceId: voice)
+          if command.kind is hostedSoundVoiceGain {
+            engine.setVoiceGain(voiceId: voice, gainDecibels: command.gainDecibels as Float)
+          } else if command.kind is hostedSoundVoicePan {
+            engine.setVoicePan(voiceId: voice, pan: command.seconds as Float)
           } else {
-            engine.fadeOut(voiceId: voice, seconds: command.seconds as Float)
+            if command.kind is hostedSoundStop {
+              engine.stopVoice(voiceId: voice)
+            } else {
+              engine.fadeOut(voiceId: voice, seconds: command.seconds as Float)
+            }
+            sounds.guestVoices.removeAt(index: index)
+            sounds.hostVoices.removeAt(index: index)
           }
-          sounds.guestVoices.removeAt(index: index)
-          sounds.hostVoices.removeAt(index: index)
         }
       }
     }

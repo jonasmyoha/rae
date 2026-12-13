@@ -1,6 +1,7 @@
 # lib/hosted/Messages without a guest (docs/hosted-target.md "Sound and network"): each message kind
-# written and read back the same, several records in one buffer split again, a record cut short
-# ending them, a kind a reader does not know skipped, and which URLs a guest's `hosts` let through.
+# written and read back the same (a play message from before its pan read with pan 0), several
+# records in one buffer split again, a record cut short ending them, a kind a reader does not know
+# skipped, and which URLs a guest's `hosts` let through.
 open hosted/Messages
 
 func main() {
@@ -12,10 +13,13 @@ func main() {
       bus: "effects"
       gainDecibels: -6.5
       looping: true
+      pan: -0.25
     }
     HostedSoundCommand { kind: hostedSoundStop, voice: 7 }
     HostedSoundCommand { kind: hostedSoundFade, voice: 8, seconds: 0.25 }
     HostedSoundCommand { kind: hostedSoundBusGain, bus: "music", gainDecibels: -12.0 }
+    HostedSoundCommand { kind: hostedSoundVoiceGain, voice: 7, gainDecibels: -3.0 }
+    HostedSoundCommand { kind: hostedSoundVoicePan, voice: 7, seconds: 0.5 }
   }
   var messages: List(HostedMessage) = {}
   loop let command: view HostedSoundCommand in commands {
@@ -42,7 +46,7 @@ func main() {
   loop let message: view HostedMessage in read {
     if let command: HostedSoundCommand = hostedSoundCommandOf(message: message) {
       log(
-        "sound {command.kind}: voice {command.voice} '{command.name}' bus '{command.bus}' {command.gainDecibels} dB looping {command.looping} {command.seconds} s"
+        "sound {command.kind}: voice {command.voice} '{command.name}' bus '{command.bus}' {command.gainDecibels} dB looping {command.looping} {command.seconds} s pan {command.pan}"
       )
     } else if let request: HostedHttpRequest = hostedRequestOf(message: message) {
       log("request {request.id}: {request.method} {request.url} body {request.body}")
@@ -51,6 +55,18 @@ func main() {
     } else {
       log("kind {message.kind} skipped ({message.bytes.length} bytes)")
     }
+  }
+  # a play message from before it carried a pan: read with pan 0
+  var old: HostedMessage = hostedSoundMessage(
+    command: commands.copyAtFallback(index: 0, fallback: {})
+  )
+  loop var i: Int = 0, i < 8, ++i {
+    old.bytes.removeLast()
+  }
+  if let command: HostedSoundCommand = hostedSoundCommandOf(message: old) {
+    log(
+      "an old play: voice {command.voice} '{command.name}' looping {command.looping} pan {command.pan}"
+    )
   }
   var cut: List(UInt8) = bytes
   loop var i: Int = 0, i < 5, ++i {

@@ -703,5 +703,11 @@ void pp_print_decl(PrettyPrinter* pp, const AstDecl* decl) {
     case AST_DECL_ALIAS: pp_print_alias_decl(pp, decl); break;
     case AST_DECL_FUNC: pp_print_func_decl(pp, decl); break;
     case AST_DECL_WHEN: pp_print_when_decl(pp, decl); break;
+    case AST_DECL_CHEADER:
+      pp_write(pp, "cheader \"");
+      pp_write_str(pp, decl->as.cheader_decl.path);
+      pp_write(pp, "\"");
+      pp_newline(pp);
+      break;
   }
 }

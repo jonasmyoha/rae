@@ -1,0 +1,22 @@
+# `cheader` inside `when` (docs/platform-conditional-code.md): a header only some builds include.
+# Here the branch is not taken, so the header (which does not exist) is not included, and the
+# extern its module binds with an explicit symbol is declared by the compiler from its Rae
+# signature: a function that names it compiles, and since nothing reaches that function the C
+# compiler drops it and nothing links against the symbol. (A module that keeps a header of its
+# own in this build is left to it: its externs are that header's.)
+when Target.hostedGuest {
+  cheader "no_such_header_for_this_build.h"
+}
+
+func noSuchSymbol(value: Int) unsafe extern("no_such_symbol_in_this_build") ret Int
+
+# never called: its body names the symbol, which only a header left out would declare
+func unreached() ret Int {
+  unsafe {
+    ret noSuchSymbol(value: 1)
+  }
+}
+
+func main() {
+  log("built without the left-out header")
+}

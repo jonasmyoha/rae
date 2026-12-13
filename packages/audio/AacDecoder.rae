@@ -330,9 +330,11 @@ func readAacFrames(this: mod AacDecoder, into: view Buffer(Float), frames: view 
 
 func closeAacDecoder(this: view AacDecoder) {
   closeAacCodec(this: this.codec)
-  unsafe {
-    if this.file >= 0 {
-      rae_audio_file_close(file: this.file)
+  when not Target.hostedGuest {
+    unsafe {
+      if this.file >= 0 {
+        rae_audio_file_close(file: this.file)
+      }
     }
   }
 }

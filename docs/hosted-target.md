@@ -144,8 +144,10 @@ loops are now `mainLoop`s). In such a build:
   call are written into its inbox through the export `guestInbox(size)` (room for that many bytes)
   before the call, and read by the guest that frame. lib/hosted/GuestMessages is the guest's side,
   lib/hosted/HostMessages the host's (`hostedGuestMessages`, `hostedGuestPost`).
-- **Sound** (lib/hosted/GuestSound): `guestPlaySound(name, bus, gainDecibels, looping)` (a voice
-  number), `guestStopSound`, `guestFadeSound`, `guestSetBusGain`, as commands; the host plays them on
+- **Sound** (lib/hosted/GuestSound): `guestPlaySound(name, bus, gainDecibels, looping, pan)` (a
+  voice number), `guestStopSound`, `guestFadeSound`, `guestSetVoiceGain`, `guestSetVoicePan`,
+  `guestSetBusGain`, as commands (a play message carries its pan after its other fields since
+  0.4.269: a message without it plays centred); the host plays them on
   its own engine with the audio package's `HostedSound` (`hostedPlaySounds`): a sound loaded once by
   its file's name in the guest's folder (nothing absolute, no `..`), on the bus it names (music,
   effects, alerts, voice). A bus that is not one, a sound that does not load, a voice that is not
@@ -157,19 +159,32 @@ loops are now `mainLoop`s). In such a build:
   ("api.met.no, 127.0.0.1:8123": a name alone is its scheme's port), which the build writes into
   the module's section `rae.hosted` and `hostedGuestLoad` reads (`HostedGuest.hosts`). Another URL
   is answered at once, naming why, and nothing is sent. WebSockets later.
-- **Not yet:** the audio package's own API in a guest. An app that plays its sounds with the audio
-  package (an engine, its graph, its voices) is still refused hosted (a package with its own C);
-  its hosted back end, which turns that API into these commands, is its own step.
+- **The audio package in a guest** (0.4.269, packages/audio/AudioHosted): a program that plays its
+  sounds with the audio package itself builds hosted unchanged. In a hosted build the package has
+  no C (its `cheader` is inside `when not Target.hostedGuest`, and every call into its C is in a
+  branch a guest does not take) and starts no thread: `audioStart` makes an engine with no device,
+  session or render thread; `loadSound` names a file in the guest's folder (the host loads it);
+  `play` sends the sound by that name on its bus at its gain and pan, looping or not; `stopVoice`,
+  `fadeOut`, `setVoiceGain`, `setVoicePan` and `setBusGain` follow it as commands; `update` and
+  `stopAudio` do nothing more. **Not carried**, and said in the guest's log when it is asked for
+  (any other engine command is not sent, `[audio] a hosted guest's host does not play the command
+  ...`): a sound made in memory (`addSound`: its samples are the guest's; playing one logs why and
+  plays nothing), ducking, pausing a bus, voice rates, the bus graph and its effects, custom nodes (a guest has no C for the engine to call), streams, the capture,
+  the microphone, the session's events, and sample-exact timing (`atSample`, `startFrame`): a
+  guest's voice starts in the frame its command reaches the host.
 - **The check:** hosted-check builds tests/hostedChannelGuest hosted and runs it in
   tests/hostedChannelHost on an offline engine, with a file served on 127.0.0.1:47613: its tone
   plays and, stopped, falls silent; a sound on a bus that is not one is refused; its request to its
-  host gets the file and one to example.com is refused by name. Case 1761 checks the records and
-  the URL rules without a guest.
+  host gets the file and one to example.com is refused by name. Then tests/hostedAudioGuest, which
+  uses the audio package's own API, in the same host: its voice starts panned left, quieter after
+  `setVoiceGain`, right after `setVoicePan`, silent after its fade, its duck reported as not
+  carried; a second voice stops (each
+  channel's level in whole decibels, tests/hostedChannelHost/expected-audio.txt). Case 1761 checks
+  the records and the URL rules without a guest.
 
 ## The next steps (SUMU's queue)
 
-1. **The audio package's own API in a guest**: its hosted back end on the sound commands.
-2. **The native library** ([guest apps 5f/12]), and then the example host shows a guest's native
+1. **The native library** ([guest apps 5f/12]), and then the example host shows a guest's native
    library beside its module.
 
 Files on wasmCall's worker path landed in 0.4.266 (docs/wasm-embedding.md "Files", case 1760).

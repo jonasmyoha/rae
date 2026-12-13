@@ -290,6 +290,24 @@ func sha1Range(bytes: view List(UInt8), start: view Int, count: view Int) ret Li
 With this, the C shim loses its `#else` stub: the extern is declared only for
 Apple, and the other platforms never call it.
 
+**A C header at declaration level** (0.4.269). `cheader` may stand inside a
+`when`, so a module's header is included only in the builds that take the
+branch:
+
+```rae
+when not Target.hostedGuest {
+  cheader "rae_audio.h"
+}
+```
+
+A module whose header a build leaves out keeps its `extern("symbol")`
+functions: the compiler declares them from their Rae signatures, so code that
+names them still compiles (the audio package in a hosted guest: its calls into
+C sit in branches the guest does not take, and the C compiler drops the
+functions nothing reaches). A call that is reached fails to link, naming the
+symbol. A module that keeps a header of its own in the build is left to it.
+Case 1762.
+
 ### 3.3 Rules
 
 1. **The condition is compile-time.** A `when` whose condition is not a

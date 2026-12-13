@@ -1,0 +1,22 @@
+pack AudioGuest {
+  format: "raepack"
+  version: 1
+  defaultTarget: hosted
+  dependencies: {
+    dep audio: {
+      path: "../../../packages/audio"
+    }
+  }
+  targets: {
+    target hosted: {
+      label: "Hosted"
+      entry: "Main.rae"
+      sources: {
+        source: {
+          path: "."
+          emit: compiled
+        }
+      }
+    }
+  }
+}

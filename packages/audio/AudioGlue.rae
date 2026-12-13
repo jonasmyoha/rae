@@ -1,9 +1,13 @@
-cheader "rae_audio.h"
-
 # The bindings to native/rae_audio_glue.c (docs/audio-design.md §3 L1): the
 # device through miniaudio's device layer, the thread's real-time policy and a
 # file write, one call each. The engine is audio/AudioMixer and audio/Audio. A
-# program that imports this links the package's C (native/build.sh builds it).
+# program that imports this links the package's C (native/build.sh builds it),
+# but for a hosted guest (Rae's docs/hosted-target.md), which has none: its sounds
+# are its host's (audio/Audio sends them as commands), and nothing reaches these.
+when not Target.hostedGuest {
+  cheader "rae_audio.h"
+}
+
 func rae_audio_device_open(
   sampleRate: Int
   channels: Int

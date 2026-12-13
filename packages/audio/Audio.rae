@@ -44,6 +44,7 @@ open audio/AudioButler
 open audio/AudioClock
 open audio/AudioDevice
 open audio/AudioGlue
+open audio/AudioHosted
 open audio/AudioMixer
 open audio/AudioSession
 open audio/AudioTap
@@ -82,7 +83,10 @@ type AudioEngine {
   output: SpscRing(Float)
   wake: Signal
   running: Atomic(Bool)
-  renderTask: Task(Int)
+  # none in an engine with no thread (offline, a browser's, a hosted guest's)
+  renderTask: opt Task(Int)
+  # a hosted guest's sounds' file names, by sound id (audio/AudioHosted)
+  hostedSounds: List(String) = {}
   # the engine itself when offline; the render thread owns its own otherwise
   mixer: AudioMixer
   sounds: List(SoundSlot)
@@ -120,7 +124,7 @@ type AudioEngine {
   butlerCommands: SpscRing(ButlerCommand)
   butlerClosed: SpscRing(Int)
   butlerRunning: Atomic(Bool)
-  butlerTask: Task(Int)
+  butlerTask: opt Task(Int)
   # the butler itself when offline (stepped before every block)
   butler: Butler
   # helpers rendering the bus graph with the device's callback
@@ -159,25 +163,30 @@ func audioStart(settings: view AudioSettings) ret AudioEngine {
   var periodFrames: Int = settings.periodFrames
   let offline: Bool = settings.offline or audioOfflineWanted()
   let fakeSession: Bool = getEnv(name: "RAE_AUDIO_FAKE_SESSION") is "1"
-  if not fakeSession {
-    unsafe {
-      let observing: Int = rae_audio_session_observe()
+  # a hosted guest has no device or session of its own: its sounds are its host's
+  when not Target.hostedGuest {
+    if not fakeSession {
+      unsafe {
+        let observing: Int = rae_audio_session_observe()
+      }
     }
   }
-  if not offline {
-    unsafe {
-      device = rae_audio_device_open(
-        sampleRate: sampleRate
-        channels: channels
-        periodFrames: periodFrames
-        inputChannels: settings.inputChannels
-      )
-      if device is not 0 {
-        sampleRate = rae_audio_device_sample_rate(device: device)
-        channels = rae_audio_device_channels(device: device)
-        let devicePeriod: Int = rae_audio_device_period_frames(device: device)
-        if devicePeriod > 0 {
-          periodFrames = devicePeriod
+  when not Target.hostedGuest {
+    if not offline {
+      unsafe {
+        device = rae_audio_device_open(
+          sampleRate: sampleRate
+          channels: channels
+          periodFrames: periodFrames
+          inputChannels: settings.inputChannels
+        )
+        if device is not 0 {
+          sampleRate = rae_audio_device_sample_rate(device: device)
+          channels = rae_audio_device_channels(device: device)
+          let devicePeriod: Int = rae_audio_device_period_frames(device: device)
+          if devicePeriod > 0 {
+            periodFrames = devicePeriod
+          }
         }
       }
     }
@@ -205,11 +214,11 @@ func audioStart(settings: view AudioSettings) ret AudioEngine {
     mix: mix
     tap: tap
   )
-  var renderTask: Task(Int) = spawn audioIdle()
+  var renderTask: opt Task(Int) = none
   let butlerCommands: SpscRing(ButlerCommand) = createSpscRing(ButlerCommand, capacity: 256)
   let butlerClosed: SpscRing(Int) = createSpscRing(Int, capacity: 256)
   let butlerRunning: Atomic(Bool) = createAtomic(Bool, value: true)
-  var butlerTask: Task(Int) = spawn audioIdle()
+  var butlerTask: opt Task(Int) = none
   # the streaming thread; in the browser (one thread) `update` steps the
   # butler instead
   when Target.isNative {
@@ -270,14 +279,16 @@ func audioStart(settings: view AudioSettings) ret AudioEngine {
         log("[audio] {renderTeam.helperCount} render helpers with the device's callback")
       }
     }
-    unsafe {
-      rae_audio_device_attach_render(device: device, state: renderStates.data as Ptr)
-      if rae_audio_device_start(device: device) is 0 {
-        log("[audio] the device did not start")
+    when not Target.hostedGuest {
+      unsafe {
+        rae_audio_device_attach_render(device: device, state: renderStates.data as Ptr)
+        if rae_audio_device_start(device: device) is 0 {
+          log("[audio] the device did not start")
+        }
       }
     }
   } else if device is not 0 {
-    when Target.isNative {
+    when Target.isNative and not Target.hostedGuest {
       let threadMixer: AudioMixer = createAudioMixer(
         sampleRate: sampleRate
         maxFrames: periodFrames
@@ -401,6 +412,9 @@ func takeOutput(this: mod AudioEngine) ret TappedOutput {
 }
 
 func sendCommand(this: view AudioEngine, command: view AudioCommand) ret Bool {
+  when Target.hostedGuest {
+    ret hostedNotCarried(kind: command.kind)
+  }
   ret this.commands.push(value: command)
 }
 
@@ -451,7 +465,11 @@ func addSound(this: mod AudioEngine, data: own SoundData) ret Sound {
 # Read a WAV file and add it (on the calling thread; for a long file, read it
 # with `spawn readSoundFile(path:)` and `addSound` the result)
 func loadSound(this: mod AudioEngine, path: view String) ret Sound {
-  ret this.addSound(data: readAnySoundFile(path: path))
+  when Target.hostedGuest {
+    ret hostedLoadSound(engine: this, path: path)
+  } else {
+    ret this.addSound(data: readAnySoundFile(path: path))
+  }
 }
 
 func busIndex(bus: view AudioBusKind) ret Int {
@@ -495,6 +513,16 @@ func playVoiceAt(
   atSample: view Int
   place: view String
 ) ret VoiceId {
+  when Target.hostedGuest {
+    ret hostedPlay(
+      engine: this
+      sound: sound
+      slot: slot
+      gain: gainDecibels
+      pan: pan
+      looping: looping
+    )
+  }
   let voiceId: Int = this.nextVoiceId
   this.nextVoiceId = this.nextVoiceId + 1
   if sound.frameCount is 0 {
@@ -535,6 +563,11 @@ func sendVoiceCommand(
   voiceId: view VoiceId
   value: view Float
 ) {
+  # a hosted guest's voices are its host's (audio/AudioHosted)
+  when Target.hostedGuest {
+    hostedVoiceCommand(kind: kind, voiceId: voiceId, value: value)
+    ret
+  }
   var command: AudioCommand = emptyCommand(kind: kind)
   command.voiceId = mixerVoiceIdOf(streams: this.streams, voiceId: voiceId.value)
   command.value = value
@@ -564,6 +597,10 @@ func setVoicePan(this: view AudioEngine, voiceId: view VoiceId, pan: view Float)
 }
 
 func setBusGain(this: view AudioEngine, bus: view AudioBusKind, gainDecibels: view Float) {
+  when Target.hostedGuest {
+    hostedBusGain(bus: bus, gainDecibels: gainDecibels)
+    ret
+  }
   var command: AudioCommand = emptyCommand(kind: AudioCommandKind.setBusGain)
   command.bus = busIndex(bus: bus)
   command.value = decibelsToGain(decibels: gainDecibels)
@@ -639,8 +676,8 @@ func update(this: mod AudioEngine) {
       this.freeSoundSamples(soundId: soundId)
     }
   }
-  # the browser has no streaming thread: the butler reads ahead here
-  when not Target.isNative {
+  # the browser has no streaming thread: the butler reads ahead here (a guest streams nothing)
+  when not Target.isNative and not Target.hostedGuest {
     if this.device is not 0 {
       butlerStep(butler: this.butler)
     }
@@ -740,44 +777,37 @@ func deviceCallbacks(this: view AudioEngine) ret Int {
   }
 }
 
-# The device's audio workgroup (Apple's os_workgroup; 0 elsewhere and with no
-# device). The helper threads of a lib/RealtimeTeam that render part of each
-# block join it with lib/Realtime's joinWorkgroup, so the system schedules
-# them together with the device's own thread. It is retained: give it back
-# with releaseAudioWorkgroup after the helpers have left it.
-func audioWorkgroup(this: view AudioEngine) ret Int {
-  unsafe {
-    ret rae_audio_device_workgroup(device: this.device)
-  }
-}
-
-func releaseAudioWorkgroup(workgroup: view Int) {
-  unsafe {
-    rae_audio_workgroup_release(workgroup: workgroup)
-  }
-}
-
 # Stop the device and the render thread, write the capture, free every sound
 func stopAudio(this: mod AudioEngine) ret Int {
-  # the device first, so it never reads a ring nobody fills any more
-  if this.device is not 0 {
-    unsafe {
-      let stopped: Int = rae_audio_device_stop(device: this.device)
+  # the device first, so it never reads a ring nobody fills any more (a guest has none)
+  when not Target.hostedGuest {
+    if this.device is not 0 {
+      unsafe {
+        let stopped: Int = rae_audio_device_stop(device: this.device)
+      }
     }
   }
   this.running.store(value: false)
   this.wake.post()
-  let blocks: Int = this.renderTask.get()
+  var blocks: Int = 0
+  if let render: mod Task(Int) = this.renderTask {
+    blocks = render.get()
+  }
   this.butlerRunning.store(value: false)
-  let butlerRounds: Int = this.butlerTask.get()
+  var butlerRounds: Int = 0
+  if let butlerThread: mod Task(Int) = this.butlerTask {
+    butlerRounds = butlerThread.get()
+  }
   freeButler(butler: this.butler)
   loop let record: StreamRecord in this.streams {
     freeStreamShared(shared: record.shared)
   }
   this.streams.clear()
-  if this.device is not 0 {
-    unsafe {
-      rae_audio_device_close(device: this.device)
+  when not Target.hostedGuest {
+    if this.device is not 0 {
+      unsafe {
+        rae_audio_device_close(device: this.device)
+      }
     }
   }
   # the render team: after the device stopped, before the mixer it rendered
@@ -794,27 +824,29 @@ func stopAudio(this: mod AudioEngine) ret Int {
     }
   }
   this.update()
-  if this.capturePath.length() > 0 {
-    let frames: Int = this.capture.length() / this.channels
-    let samples: Buffer(Float) = createSampleBuffer(count: this.capture.length())
-    loop var i: Int = 0, i < this.capture.length(), ++i {
-      setSampleAt(
+  when not Target.hostedGuest {
+    if this.capturePath.length() > 0 {
+      let frames: Int = this.capture.length() / this.channels
+      let samples: Buffer(Float) = createSampleBuffer(count: this.capture.length())
+      loop var i: Int = 0, i < this.capture.length(), ++i {
+        setSampleAt(
+          samples: samples
+          index: i
+          value: this.capture.copyAtFallback(index: i, fallback: 0.0)
+        )
+      }
+      if not writeWavFile(
+        path: this.capturePath
         samples: samples
-        index: i
-        value: this.capture.copyAtFallback(index: i, fallback: 0.0)
-      )
-    }
-    if not writeWavFile(
-      path: this.capturePath
-      samples: samples
-      frameCount: frames
-      channels: this.channels
-      sampleRate: this.sampleRate
-    ) {
-      log("[audio] could not write the capture {this.capturePath}")
-    }
-    unsafe {
-      rae_ext_rae_buf_free(buf: samples)
+        frameCount: frames
+        channels: this.channels
+        sampleRate: this.sampleRate
+      ) {
+        log("[audio] could not write the capture {this.capturePath}")
+      }
+      unsafe {
+        rae_ext_rae_buf_free(buf: samples)
+      }
     }
   }
   loop var i: Int = 0, i < this.sounds.length(), ++i {

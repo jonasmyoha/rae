@@ -1,0 +1,65 @@
+# The guest of compiler/tools/hosted-check.sh's audio package part (docs/hosted-target.md "Sound
+# and network"): a program that plays its sounds with packages/audio's own API, unchanged, built
+# --target hosted, where the package sends them to its host as sound commands. Run by
+# tests/hostedChannelHost, which plays them on an offline engine; its output must be
+# tests/hostedChannelHost/expected-audio.txt. It starts the engine, loads tone.wav from its folder,
+# plays it panned left on the effects bus, sets the music bus's gain, the voice's gain and its pan,
+# asks for a duck (which a host does not carry: said), fades the voice out, plays it again on the
+# alerts bus, stops that voice, and stops the engine.
+open audio/Audio
+open audio/AudioMixer
+open audio/AudioTypes
+
+type Player {
+  audio: AudioEngine
+  tone: Sound
+  voice: VoiceId
+  frames: Int
+}
+
+func main() ret Int {
+  var audio: AudioEngine = audioStart(settings: defaultAudioSettings())
+  let tone: Sound = audio.loadSound(path: "tone.wav")
+  var state: Player = { audio: own audio, tone: tone, voice: VoiceId { value: 0 }, frames: 0 }
+  mainLoop state {
+    state.frames = state.frames + 1
+    if state.frames is 1 {
+      state.voice = state.audio.play(
+        sound: state.tone
+        bus: AudioBusKind.effects
+        gainDecibels: -6.0
+        pan: -0.5
+      )
+      state.audio.setBusGain(bus: AudioBusKind.music, gainDecibels: -3.0)
+      log("frame 1: played voice {state.voice.value}")
+    } else if state.frames is 2 {
+      # not carried to the host: said, and nothing else happens
+      state.audio.duckWhilePlaying(
+        source: AudioBusKind.voice
+        target: AudioBusKind.music
+        gainDecibels: -10.0
+      )
+    } else if state.frames is 3 {
+      state.audio.setVoiceGain(voiceId: state.voice, gainDecibels: -12.0)
+      log("frame 3: voice {state.voice.value} at -12 dB")
+    } else if state.frames is 4 {
+      state.audio.setVoicePan(voiceId: state.voice, pan: 0.5)
+      log("frame 4: voice {state.voice.value} panned right")
+    } else if state.frames is 6 {
+      state.audio.fadeOut(voiceId: state.voice, seconds: 0.05)
+      log("frame 6: fading voice {state.voice.value} out")
+    } else if state.frames is 9 {
+      state.voice = state.audio.play(sound: state.tone, bus: AudioBusKind.alerts)
+      log("frame 9: played voice {state.voice.value}")
+    } else if state.frames is 12 {
+      state.audio.stopVoice(voiceId: state.voice)
+      log("frame 12: stopped voice {state.voice.value}")
+    }
+    state.audio.update()
+    if state.frames >= 15 {
+      let unusedStopped: Int = state.audio.stopAudio()
+      break
+    }
+  }
+  ret 0
+}

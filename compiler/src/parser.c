@@ -3870,6 +3870,20 @@ static AstDecl* parse_declaration(Parser* parser) {
   if (parser_match(parser, TOK_KW_WHEN)) {
     return parse_when_declaration(parser);
   }
+  /* `cheader "x.h"` among a `when` branch's declarations: the header of a binding module that only
+   * some builds have (a hosted guest leaves out a package's C); when_resolve adds the selected
+   * branch's to the program's headers */
+  if (parser_check(parser, TOK_IDENT) && str_eq_cstr(parser_peek(parser)->lexeme, "cheader")
+      && parser_peek_at(parser, 1)->kind == TOK_STRING) {
+    const Token* keyword = parser_advance(parser);
+    const Token* header = parser_advance(parser);
+    AstDecl* decl = parser_alloc(parser, sizeof(AstDecl));
+    decl->kind = AST_DECL_CHEADER;
+    decl->line = keyword->line;
+    decl->column = keyword->column;
+    decl->as.cheader_decl.path = unescape_string(parser, header->lexeme, true, true);
+    return decl;
+  }
 
   parser_error(parser, parser_peek(parser), "expected 'type', 'enum' or 'func'");
   parser_advance(parser); // Advance to avoid infinite loop

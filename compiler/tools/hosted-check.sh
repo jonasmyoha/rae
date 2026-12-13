@@ -142,7 +142,9 @@ fi
 # (its pack names one host, 127.0.0.1:47613) and run by tests/hostedChannelHost: its tone.wav played on
 # an offline audio engine and stopped (sound, then silence), a sound on a bus that is not one refused,
 # its request to its host answered with the served file and its request to another host refused by
-# name; the host's output must be tests/hostedChannelHost/expected.txt. Skipped without python3 (it
+# name; the host's output must be tests/hostedChannelHost/expected.txt. Then tests/hostedAudioGuest, a
+# program that plays with packages/audio's own API, built hosted and run by the same host: its output
+# must be tests/hostedChannelHost/expected-audio.txt. Skipped without python3 (it
 # makes the tone and serves the file), or when the port is taken.
 CHANNEL="sound and network skipped (no python3)"
 if command -v python3 > /dev/null 2>&1; then
@@ -174,9 +176,25 @@ w.close()"
         diff "$TMP/channel/host.txt" tests/hostedChannelHost/expected.txt | head -12 | sed 's/^/    /'
       fi
     fi
+    # the audio package's own API in a guest (tests/hostedAudioGuest), played by the same host
+    if [ "$status" -eq 0 ]; then
+      if ! run "$RAE" build --target hosted --project tests/hostedAudioGuest --out "$TMP/channel/audio.wasm" \
+          tests/hostedAudioGuest/Main.rae > "$TMP/channel/audio-build.log" 2>&1; then
+        status=1; echo "FAIL: hosted-check (the audio package's guest did not build)"; tail -8 "$TMP/channel/audio-build.log" | sed 's/^/    /'
+      elif ! RAE_HOSTED_GUEST="$TMP/channel/audio.wasm" RAE_HOSTED_FOLDER="$TMP/channel/folder" \
+          run "$RAE" run --project tests/hostedChannelHost tests/hostedChannelHost/Main.rae > "$TMP/channel/audio.raw" 2>&1; then
+        status=1; echo "FAIL: hosted-check (the host of the audio package's guest failed)"; tail -8 "$TMP/channel/audio.raw" | sed 's/^/    /'
+      else
+        grep -v '^@@RAE_' "$TMP/channel/audio.raw" > "$TMP/channel/audio.txt"
+        if ! diff -q "$TMP/channel/audio.txt" tests/hostedChannelHost/expected-audio.txt > /dev/null; then
+          status=1; echo "FAIL: hosted-check (the audio package's guest's output differs from tests/hostedChannelHost/expected-audio.txt)"
+          diff "$TMP/channel/audio.txt" tests/hostedChannelHost/expected-audio.txt | head -12 | sed 's/^/    /'
+        fi
+      fi
+    fi
     kill "$SERVER" 2> /dev/null; wait "$SERVER" 2> /dev/null
     [ "$status" -eq 0 ] || exit 1
-    CHANNEL="a guest's sound played and stopped on the host's audio engine, its request to its host answered and one to another host refused"
+    CHANNEL="a guest's sound played and stopped on the host's audio engine, its request to its host answered and one to another host refused; a guest using the audio package's own API (play, pan, voice and bus gain, fade, stop) heard the same way"
   else
     CHANNEL="sound and network skipped (port 47613 is taken)"
   fi

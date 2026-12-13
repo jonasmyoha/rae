@@ -51,8 +51,10 @@ func applySession(this: mod AudioEngine) {
   # (an iPhone run of checks/audioSession: no callbacks after a deactivation)
   if this.deviceStopped and this.device is not 0 {
     this.deviceStopped = false
-    unsafe {
-      let started: Int = rae_audio_device_start(device: this.device)
+    when not Target.hostedGuest {
+      unsafe {
+        let started: Int = rae_audio_device_start(device: this.device)
+      }
     }
   }
 }
@@ -61,6 +63,9 @@ func applySession(this: mod AudioEngine) {
 # session (iOS); a Mac keeps its device running
 func deviceFollowsSession(this: view AudioEngine) ret Bool {
   if this.device is 0 or this.fakeSession {
+    ret false
+  }
+  when Target.hostedGuest {
     ret false
   }
   unsafe {
@@ -76,8 +81,10 @@ func deactivateSession(this: mod AudioEngine) {
   # the session cannot be let go while its audio unit runs
   if this.deviceFollowsSession() {
     this.deviceStopped = true
-    unsafe {
-      let stopped: Int = rae_audio_device_stop(device: this.device)
+    when not Target.hostedGuest {
+      unsafe {
+        let stopped: Int = rae_audio_device_stop(device: this.device)
+      }
     }
   }
   if this.fakeSession {
@@ -117,6 +124,10 @@ func handleSessionEvent(this: mod AudioEngine, event: view AudioSessionEvent) {
 }
 
 func pollSessionCode() ret Int {
+  # a guest has no session (its host's is the one that plays): no event
+  when Target.hostedGuest {
+    ret -1
+  }
   unsafe {
     ret rae_audio_session_poll()
   }
@@ -147,5 +158,24 @@ func updateSession(this: mod AudioEngine) {
     }
   } else if this.sessionActive and now - this.lastSoundMs >= 1000 {
     this.deactivateSession()
+  }
+}
+
+# The device's audio workgroup (Apple's os_workgroup; 0 elsewhere and with no
+# device). The helper threads of a lib/RealtimeTeam that render part of each
+# block join it with lib/Realtime's joinWorkgroup, so the system schedules
+# them together with the device's own thread. It is retained: give it back
+# with releaseAudioWorkgroup after the helpers have left it.
+func audioWorkgroup(this: view AudioEngine) ret Int {
+  unsafe {
+    ret rae_audio_device_workgroup(device: this.device)
+  }
+}
+
+func releaseAudioWorkgroup(workgroup: view Int) {
+  when not Target.hostedGuest {
+    unsafe {
+      rae_audio_workgroup_release(workgroup: workgroup)
+    }
   }
 }

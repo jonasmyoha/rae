@@ -44,6 +44,11 @@
 import Math
 open audio/Sound
 
+# the symbols are declared in the package's header (none in a hosted guest, which has no C)
+when not Target.hostedGuest {
+  cheader "rae_audio.h"
+}
+
 # GraphParameterEvent.kind for a custom node's parameter n: customParameterBase + n
 const customParameterBase: Int = 100
 
@@ -114,13 +119,17 @@ func settingsBuffer(settings: view List(Float)) ret Buffer(Float) {
 func customLatency(kind: view Int, settings: view List(Float), sampleRate: view Int) ret Int {
   let buffer: Buffer(Float) = settingsBuffer(settings: settings)
   var frames: Int = 0
+  when not Target.hostedGuest {
+    unsafe {
+      frames = callNodeLatency(
+        kind: kind
+        settings: buffer
+        settingCount: settings.length()
+        sampleRate: sampleRate
+      )
+    }
+  }
   unsafe {
-    frames = callNodeLatency(
-      kind: kind
-      settings: buffer
-      settingCount: settings.length()
-      sampleRate: sampleRate
-    )
     rae_ext_rae_buf_free(buf: buffer)
   }
   ret max(a: 0, b: frames)
@@ -134,25 +143,32 @@ func createCustomState(
 ) ret CustomState {
   let buffer: Buffer(Float) = settingsBuffer(settings: settings)
   var size: Int = 0
-  unsafe {
-    size = callNodeStateSize(
-      kind: kind
-      settings: buffer
-      settingCount: settings.length()
-      sampleRate: sampleRate
-    )
+  # a hosted guest's nodes are its host's: a guest defines none (it has no C to call them)
+  when not Target.hostedGuest {
+    unsafe {
+      size = callNodeStateSize(
+        kind: kind
+        settings: buffer
+        settingCount: settings.length()
+        sampleRate: sampleRate
+      )
+    }
   }
   size = max(a: 0, b: size)
   let state: Buffer(Float) = createSampleBuffer(count: max(a: 1, b: size))
+  when not Target.hostedGuest {
+    unsafe {
+      callNodePrepare(
+        kind: kind
+        state: state
+        stateSize: size
+        settings: buffer
+        settingCount: settings.length()
+        sampleRate: sampleRate
+      )
+    }
+  }
   unsafe {
-    callNodePrepare(
-      kind: kind
-      state: state
-      stateSize: size
-      settings: buffer
-      settingCount: settings.length()
-      sampleRate: sampleRate
-    )
     rae_ext_rae_buf_free(buf: buffer)
   }
   ret CustomState { kind: kind, state: state, stateSize: size }

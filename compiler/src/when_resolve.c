@@ -47,6 +47,13 @@ typedef struct {
   const char* file;          /* the file the condition is written in */
   bool had_error;
   int depth;
+  /* the modules (their module_name, NULL for the project) with a `cheader` this build keeps, and
+   * those with one it leaves out: an extern("symbol") of a module only in the second has no C
+   * declaration, so it is marked header_left_out and the C backend declares it */
+  const char* headers_kept[64];
+  int kept_count;
+  const char* headers_left_out[64];
+  int left_out_count;
 } WhenResolver;
 
 static WhenValue value_error(const AstExpr* at, ValueKind kind, const char* format, Str name) {
@@ -305,6 +312,27 @@ static void stamp_like(AstDecl* child, const AstDecl* parent) {
   }
 }
 
+static bool module_named(const char* a, const char* b) {
+  if (!a || !b) return a == b;
+  return strcmp(a, b) == 0;
+}
+
+static void note_module(const char** list, int* count, const char* module) {
+  for (int i = 0; i < *count; i++)
+    if (module_named(list[i], module)) return;
+  if (*count < 64) list[(*count)++] = module;
+}
+
+/* The `cheader`s in a branch this build leaves out (and in the `when`s inside it) */
+static void note_left_out_headers(WhenResolver* resolver, const AstDecl* decls, const char* module) {
+  for (const AstDecl* decl = decls; decl; decl = decl->next) {
+    if (decl->kind == AST_DECL_CHEADER) note_module(resolver->headers_left_out, &resolver->left_out_count, module);
+    if (decl->kind == AST_DECL_WHEN)
+      for (const AstWhenBranch* branch = decl->as.when_decl.branches; branch; branch = branch->next)
+        note_left_out_headers(resolver, branch->decls, module);
+  }
+}
+
 /* One pass over the declaration list: replace every decidable `when` by
  * its selected declarations. Returns how many it replaced. */
 static int resolve_declarations(WhenResolver* resolver, bool final) {
@@ -312,6 +340,22 @@ static int resolve_declarations(WhenResolver* resolver, bool final) {
   AstDecl** link = &resolver->merged->decls;
   while (*link) {
     AstDecl* decl = *link;
+    if (decl->kind == AST_DECL_CHEADER) {
+      /* a selected branch's header: the program's, once; not a declaration of its own */
+      bool known = false;
+      for (AstCHeader* h = resolver->merged->c_headers; h; h = h->next)
+        if (str_eq(h->path, decl->as.cheader_decl.path)) known = true;
+      note_module(resolver->headers_kept, &resolver->kept_count, decl->module_name);
+      if (!known) {
+        AstCHeader* header = arena_alloc(resolver->arena, sizeof(AstCHeader));
+        header->path = decl->as.cheader_decl.path;
+        header->next = resolver->merged->c_headers;
+        resolver->merged->c_headers = header;
+      }
+      *link = decl->next;
+      replaced++;
+      continue;
+    }
     if (decl->kind != AST_DECL_WHEN) {
       link = &decl->next;
       continue;
@@ -320,6 +364,11 @@ static int resolve_declarations(WhenResolver* resolver, bool final) {
     if (index == -2) {
       link = &decl->next;
       continue;
+    }
+    {
+      int at = 0;
+      for (const AstWhenBranch* branch = decl->as.when_decl.branches; branch; branch = branch->next, at++)
+        if (at != index) note_left_out_headers(resolver, branch->decls, decl->module_name);
     }
     AstDecl* selected = NULL;
     if (index >= 0) selected = branch_at(decl->as.when_decl.branches, index)->decls;
@@ -403,6 +452,15 @@ bool when_resolve_module(Arena* arena, AstModule* merged) {
   while (resolve_declarations(&resolver, false) > 0) {
   }
   resolve_declarations(&resolver, true);
+  for (AstDecl* decl = merged->decls; decl; decl = decl->next) {
+    if (decl->kind != AST_DECL_FUNC || !decl->as.func_decl.is_extern || !decl->as.func_decl.extern_symbol) continue;
+    bool left_out = false;
+    for (int i = 0; i < resolver.left_out_count; i++)
+      if (module_named(resolver.headers_left_out[i], decl->module_name)) left_out = true;
+    for (int i = 0; i < resolver.kept_count; i++)
+      if (module_named(resolver.headers_kept[i], decl->module_name)) left_out = false;
+    decl->as.func_decl.header_left_out = left_out;
+  }
   for (AstDecl* decl = merged->decls; decl; decl = decl->next) {
     if (decl->kind == AST_DECL_FUNC) resolve_block(&resolver, decl->as.func_decl.body, decl->origin_file);
   }

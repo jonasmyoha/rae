@@ -1,0 +1,121 @@
+# AudioHosted — the audio package in a hosted guest (Rae docs/hosted-target.md "Sound and
+# network"): the engine's API turned into the sound commands its host plays (lib/hosted/GuestSound's
+# messages, played by the host's audio/HostedSound). A guest has no device, no session and no
+# thread: audioStart makes an engine with none (audio/Audio), loadSound names a file in the guest's
+# folder (the host loads it), play sends the sound by that name on its bus, and a voice's stop,
+# fade, gain and pan and a bus's gain follow it. Not carried: a sound made in memory (addSound: its
+# samples are the guest's), the bus graph and custom nodes, streams, capture and input; a voice
+# played from one of those plays nothing, said once.
+open audio/Audio
+open audio/AudioSpatial
+open audio/AudioTypes
+open audio/AudioMixer
+open hosted/GuestMessages
+open hosted/Messages
+
+# A bus's name in the sound commands (audio/HostedSound reads it back)
+func hostedBusName(slot: view Int) ret String {
+  if slot is AudioBusKind.music as Int {
+    ret "music"
+  }
+  if slot is AudioBusKind.alerts as Int {
+    ret "alerts"
+  }
+  if slot is AudioBusKind.voice as Int {
+    ret "voice"
+  }
+  ret "effects"
+}
+
+# loadSound in a guest: the file named (its host loads it), the sound's id the engine's next
+func hostedLoadSound(engine: mod AudioEngine, path: view String) ret Sound {
+  let soundId: Int = engine.nextSoundId
+  engine.nextSoundId = engine.nextSoundId + 1
+  loop engine.hostedSounds.length < soundId {
+    engine.hostedSounds.add(value: "")
+  }
+  engine.hostedSounds.set(index: soundId - 1, value: path)
+  ret Sound {
+    soundId: soundId
+    samples: createSampleBufferHandle()
+    frameCount: 0
+    channels: 0
+    sampleRate: 0
+    error: ""
+  }
+}
+
+# play in a guest: the sound sent by its file's name on its bus at its gain and pan; the guest's
+# voice, 0 for a sound
+# made in memory (said)
+func hostedPlay(
+  engine: mod AudioEngine
+  sound: view Sound
+  slot: view Int
+  gain: view Float
+  pan: view Float
+  looping: view Bool
+) ret VoiceId {
+  let name: String = engine.hostedSounds.copyAtFallback(index: sound.soundId - 1, fallback: "")
+  if name.length() is 0 {
+    log(
+      "[audio] a hosted guest plays only sounds loaded from files: sound {sound.soundId} was made in memory"
+    )
+    ret VoiceId { value: 0 }
+  }
+  let voice: Int = engine.nextVoiceId
+  engine.nextVoiceId = engine.nextVoiceId + 1
+  guestSend(message: hostedSoundMessage(command: HostedSoundCommand {
+    kind: hostedSoundPlay
+    voice: voice
+    name: name
+    bus: hostedBusName(slot: slot)
+    gainDecibels: gain as Float64
+    looping: looping
+    pan: pan as Float64
+  }))
+  ret VoiceId { value: voice }
+}
+
+# A voice's command in a guest (audio/Audio sendVoiceCommand): stop, a fade over `value` seconds, a
+# gain (`value` a factor, sent in decibels), a pan
+func hostedVoiceCommand(kind: view AudioCommandKind, voiceId: view VoiceId, value: view Float) {
+  if voiceId.value is 0 {
+    ret
+  }
+  var command: HostedSoundCommand = { kind: hostedSoundStop, voice: voiceId.value }
+  if kind is AudioCommandKind.fadeOut {
+    command.kind = hostedSoundFade
+    command.seconds = value as Float64
+  } else if kind is AudioCommandKind.setVoiceGain {
+    command.kind = hostedSoundVoiceGain
+    command.gainDecibels = gainToDecibels(gain: value) as Float64
+  } else if kind is AudioCommandKind.setVoicePan {
+    command.kind = hostedSoundVoicePan
+    command.seconds = value as Float64
+  } else if kind is not AudioCommandKind.stop {
+    ret
+  }
+  guestSend(message: hostedSoundMessage(command: command))
+}
+
+func hostedBusGain(bus: view AudioBusKind, gainDecibels: view Float) {
+  guestSend(
+    message: hostedSoundMessage(
+      command: HostedSoundCommand {
+        kind: hostedSoundBusGain
+        bus: hostedBusName(slot: bus as Int)
+        gainDecibels: gainDecibels as Float64
+      }
+    )
+  )
+}
+
+# A command a guest's host does not play (the graph, a bus's effects, a stream, a pause): said, and
+# not sent (audio/Audio sendCommand; the commands a host plays are sent before they reach it)
+func hostedNotCarried(kind: view AudioCommandKind) ret Bool {
+  log(
+    "[audio] a hosted guest's host does not play the command {kind}: only sounds from files, their voices and the buses' gains are carried"
+  )
+  ret false
+}

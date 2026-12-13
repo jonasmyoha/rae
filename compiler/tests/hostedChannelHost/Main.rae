@@ -2,16 +2,24 @@
 # and network"): runs the guest at RAE_HOSTED_GUEST (tests/hostedChannelGuest built hosted) with
 # its folder RAE_HOSTED_FOLDER (tone.wav), plays its sound commands on an offline audio engine
 # (audio/HostedSound) and makes its network requests (hosted/HostNet). After each frame it renders
-# 2048 frames of audio and says whether they were sound or silence when that changes. Its output
-# must be tests/hostedChannelHost/expected.txt.
+# 2048 frames of audio and says whether they were sound (each channel's peak in whole decibels) or
+# silence when that changes. Its output must be tests/hostedChannelHost/expected.txt, or with
+# tests/hostedAudioGuest (the audio package's own API in a guest) expected-audio.txt.
+import Math
 import Sys
 open audio/Audio
+open audio/AudioSpatial
 open audio/HostedSound
 open hosted/Guest
 open hosted/Host
 open hosted/HostMessages
 open hosted/HostNet
 open hosted/Messages
+
+# A level in whole decibels
+func wholeDecibels(level: view Float) ret Int {
+  ret Math.floor(x: gainToDecibels(gain: level) + 0.5) as Int
+}
 
 func main() ret Int {
   var bytes: List(UInt8) = {}
@@ -52,22 +60,29 @@ func main() ret Int {
       log("a sound was not played: {problem}")
     }
     hostedNetworkStep(network: network, guest: guest, messages: messages)
-    # until a response is there, a frame a few milliseconds apart (the request is on a worker)
-    if network.inFlight > 0 {
+    # the requests answered before the next frame (each has its time limit), so the guest reads each
+    # response in the frame after its request however busy the machine is
+    let noMessages: List(HostedMessage) = {}
+    loop network.inFlight > 0 {
       sleep(ms: 5)
+      hostedNetworkStep(network: network, guest: guest, messages: noMessages)
     }
-    var peak: Float = 0.0
+    # each channel's peak (the samples interleaved, left first)
+    var left: Float = 0.0
+    var right: Float = 0.0
+    var index: Int = 0
     loop let sample: view Float in engine.renderOffline(frames: 2048) {
-      if sample > peak {
-        peak = sample
+      let level: Float = Math.abs(value: sample)
+      if index % 2 is 0 {
+        left = Math.max(a: left, b: level)
+      } else {
+        right = Math.max(a: right, b: level)
       }
-      if -sample > peak {
-        peak = -sample
-      }
+      index = index + 1
     }
     var now: String = "silence"
-    if peak > 0.01 {
-      now = "sound"
+    if Math.max(a: left, b: right) > 0.01 {
+      now = "sound, left {wholeDecibels(level: left)} dB, right {wholeDecibels(level: right)} dB"
     }
     if now is not heard {
       log("frame {guest.frames}: {now}")

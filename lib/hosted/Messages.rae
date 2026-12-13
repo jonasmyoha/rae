@@ -8,7 +8,7 @@
 import Math
 
 # A sound: play one (the guest's voice number, the sound's name, its bus, its gain, whether it
-# loops)
+# loops, and after those its pan: a reader that finds the message ends before it reads 0)
 const hostedSoundPlay: Int = 1
 
 # stop a voice, fade it out over seconds, a bus's gain
@@ -17,6 +17,11 @@ const hostedSoundStop: Int = 2
 const hostedSoundFade: Int = 3
 
 const hostedSoundBusGain: Int = 4
+
+# a voice's gain (gainDecibels) and pan (seconds holds it: -1 left .. 1 right)
+const hostedSoundVoiceGain: Int = 5
+
+const hostedSoundVoicePan: Int = 6
 
 # A network request (its id, method, URL, body) and its response (its id, status, error, body)
 const hostedHttpRequest: Int = 10
@@ -37,6 +42,8 @@ type HostedSoundCommand {
   gainDecibels: Float64 = 0.0
   looping: Bool = false
   seconds: Float64 = 0.0
+  # a played voice's pan: -1 left .. 1 right
+  pan: Float64 = 0.0
 }
 
 type HostedHttpRequest {
@@ -104,11 +111,16 @@ func hostedSoundMessage(command: view HostedSoundCommand) ret HostedMessage {
       looping = 1
     }
     messageInt(bytes: bytes, value: looping)
+    messageFloat64(bytes: bytes, value: command.pan)
   } else if command.kind is hostedSoundFade {
     messageFloat64(bytes: bytes, value: command.seconds)
   } else if command.kind is hostedSoundBusGain {
     messageText(bytes: bytes, text: command.bus)
     messageFloat64(bytes: bytes, value: command.gainDecibels)
+  } else if command.kind is hostedSoundVoiceGain {
+    messageFloat64(bytes: bytes, value: command.gainDecibels)
+  } else if command.kind is hostedSoundVoicePan {
+    messageFloat64(bytes: bytes, value: command.seconds)
   }
   ret HostedMessage { kind: command.kind, bytes: bytes }
 }
@@ -193,7 +205,7 @@ func hostedMessagesOf(bytes: view List(UInt8)) ret List(HostedMessage) {
 }
 
 func hostedSoundCommandOf(message: view HostedMessage) ret opt HostedSoundCommand {
-  if message.kind < hostedSoundPlay or message.kind > hostedSoundBusGain {
+  if message.kind < hostedSoundPlay or message.kind > hostedSoundVoicePan {
     ret none
   }
   var reader: MessageReader = { bytes: message.bytes }
@@ -203,11 +215,18 @@ func hostedSoundCommandOf(message: view HostedMessage) ret opt HostedSoundComman
     command.bus = readerText(reader: reader)
     command.gainDecibels = readerFloat64(reader: reader)
     command.looping = readerInt(reader: reader) is 1
+    if reader.at < reader.bytes.length {
+      command.pan = readerFloat64(reader: reader)
+    }
   } else if message.kind is hostedSoundFade {
     command.seconds = readerFloat64(reader: reader)
   } else if message.kind is hostedSoundBusGain {
     command.bus = readerText(reader: reader)
     command.gainDecibels = readerFloat64(reader: reader)
+  } else if message.kind is hostedSoundVoiceGain {
+    command.gainDecibels = readerFloat64(reader: reader)
+  } else if message.kind is hostedSoundVoicePan {
+    command.seconds = readerFloat64(reader: reader)
   }
   if not reader.ok {
     ret none

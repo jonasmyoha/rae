@@ -849,6 +849,10 @@ static void dump_decl(const AstDecl* decl, FILE* out, int indent) {
         dump_type_ref(decl->as.alias_decl.target, out);
         fputc('\n', out);
         break;
+      case AST_DECL_CHEADER:
+        print_indent(out, indent);
+        fprintf(out, "CHEADER \"%.*s\"\n", (int)decl->as.cheader_decl.path.len, decl->as.cheader_decl.path.data);
+        break;
       case AST_DECL_WHEN:
         for (const AstWhenBranch* branch = decl->as.when_decl.branches; branch; branch = branch->next) {
           print_indent(out, indent);
