@@ -313,6 +313,27 @@ func kindLeafLevels(
       count: 0
     }
   }
+  # crown cards (TreeKind treeCardsCrown): a few cards near, one at the
+  # middle distance
+  if treeCardsCrown() {
+    let nearCards: LeafCards = leafCrownCards(
+      skeleton: skeleton
+      treeKind: treeKind
+      seed: seed
+      count: treeCrownCardsNear
+    )
+    let middleCards: LeafCards = leafCrownCards(
+      skeleton: skeleton
+      treeKind: treeKind
+      seed: seed
+      count: 1
+    )
+    ret KindLeafLevels {
+      near: leafCardLevel(cards: nearCards, keepEvery: 1, grow: 1.0)
+      middle: leafCardLevel(cards: middleCards, keepEvery: 1, grow: 1.0)
+      count: nearCards.count
+    }
+  }
   let cards: LeafCards = leafCards(skeleton: skeleton, treeKind: treeKind, seed: seed)
   ret KindLeafLevels {
     near: leafCardLevel(cards: cards, keepEvery: 1, grow: 1.0)

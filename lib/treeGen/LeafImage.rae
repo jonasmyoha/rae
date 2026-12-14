@@ -47,6 +47,16 @@ func stampLeaves(leafKind: view LeafKind, layer: view Int) ret List(StampLeaf) {
   # full patch of leaves and the few layers close the crown
   var leafScale: Float = 1.0
   var reachScale: Float = 1.0
+  # crown cards (TreeKind treeCardsCrown): a card over a whole part of the
+  # crown, its leaves treeCrownLeafScale the size, as many as keep their
+  # spacing, the splat reaching to the card's edges
+  if treeCardsCrown() {
+    let grow: Float = 1.0 / treeCrownLeafScale
+    let more: Float = grow * grow * treeFewSplatReach * treeFewSplatReach
+    count = (count.toFloat() * more + 0.5).toInt()
+    leafScale = treeCrownLeafScale
+    reachScale = treeFewSplatReach
+  }
   if treeCardsFew() {
     let more: Float = treeFewCardGrow * treeFewCardGrow * treeFewSplatReach * treeFewSplatReach
     count = (count.toFloat() * more + 0.5).toInt()

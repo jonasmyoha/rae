@@ -148,6 +148,22 @@ func treeCardsFew() ret Bool {
   ret Sys.getEnv(name: "RAE_TREE_CARDS") is "few"
 }
 
+# Crown cards (RAE_TREE_CARDS=crown, a run-time option): nearly billboards.
+# A tree's leaf masses are split into treeCrownCardsNear groups round its
+# trunk, each drawn as one camera-facing card that covers it (LeafCards
+# leafCrownCards), and its middle level is one card over the whole crown. A
+# card's stamp (LeafImage) is a splat of the kind's own leaves filling the
+# card, each treeCrownLeafScale of its usual size in the picture, as many as
+# keep their spacing, so a card about 3 m wide shows its leaves near their
+# real size
+func treeCardsCrown() ret Bool {
+  ret Sys.getEnv(name: "RAE_TREE_CARDS") is "crown"
+}
+
+const treeCrownCardsNear: Int = 4
+
+const treeCrownLeafScale: Float = 0.2
+
 const treeFewCardGrow: Float = 2.0
 
 const treeFewCardLayers: Float = 1.5

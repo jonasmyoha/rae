@@ -195,3 +195,112 @@ func leafCards(skeleton: view TreeSkeleton, treeKind: view TreeKind, seed: view 
   }
   ret LeafCards { floats: own floats, count: count, anchors: own anchors }
 }
+
+# Crown cards (TreeKind treeCardsCrown): `count` cards for the whole crown of
+# `skeleton`, nearly billboards. Its leaf masses are split into `count`
+# groups by their direction round the crown's middle (one group: all of
+# them); each group is one card at its middle, wide enough to cover its
+# masses, lit as the side of the crown it faces, showing a stamp that is a
+# splat of the kind's leaves over the whole card (LeafImage)
+func leafCrownCards(
+  skeleton: view TreeSkeleton
+  treeKind: view TreeKind
+  seed: view Int
+  count: view Int
+) ret LeafCards {
+  var random: TreeRandom = createTreeRandom(seed: seed + 4243)
+  # the crown's middle, the masses weighted by their size
+  var middle: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  var weights: Float = 0.0
+  loop let clump: view TracedClump in skeleton.clumps {
+    let weight: Float = clump.radii.x * clump.radii.y * clump.radii.z
+    middle = Vec3.vadd(a: middle, b: Vec3.vscale(a: clump.center, s: weight))
+    weights = weights + weight
+  }
+  middle = Vec3.vscale(a: middle, s: 1.0 / Math.max(a: weights, b: 0.0001))
+  var floats: List(Float) = List.create(Float, cap: count * leafCardFloats)
+  var anchors: List(Float) = List.create(Float, cap: count * 3)
+  var made: Int = 0
+  loop var group: Int = 0, group < count, ++group {
+    # this group's masses: those whose direction round the middle falls in
+    # its share of the circle
+    var center: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    var groupWeight: Float = 0.0
+    loop let clump: view TracedClump in skeleton.clumps {
+      if crownGroupOf(clump: clump, middle: middle, count: count) is group {
+        let weight: Float = clump.radii.x * clump.radii.y * clump.radii.z
+        center = Vec3.vadd(a: center, b: Vec3.vscale(a: clump.center, s: weight))
+        groupWeight = groupWeight + weight
+      }
+    }
+    if groupWeight <= 0.0 {
+      continue
+    }
+    center = Vec3.vscale(a: center, s: 1.0 / groupWeight)
+    # wide enough to cover every mass of the group, seen from any side
+    var reach: Float = 0.0
+    loop let clump: view TracedClump in skeleton.clumps {
+      if crownGroupOf(clump: clump, middle: middle, count: count) is group {
+        let radius: Float = Math.max(
+          a: clump.radii.x
+          b: Math.max(a: clump.radii.y, b: clump.radii.z)
+        )
+        reach = Math.max(a: reach, b: Vec3.vlen(a: Vec3.vsub(a: clump.center, b: center)) + radius)
+      }
+    }
+    var outward: Vec3 = Vec3.vsub(a: center, b: middle)
+    if Vec3.vlen(a: outward) < 0.001 {
+      outward = Vec3.create(x: 0.0, y: 0.0, z: 1.0)
+    }
+    let normal: Vec3 = Vec3.vnorm(
+      a: Vec3.vadd(a: Vec3.vnorm(a: outward), b: Vec3.create(x: 0.0, y: 0.0, z: 0.6))
+    )
+    let green: Vec3 = treeKind.greens.copyAtFallback(
+      index: group % Math.max(a: treeKind.greens.length, b: 1)
+      fallback: Vec3.create(x: 0.2, y: 0.35, z: 0.1)
+    )
+    pushVec4(
+      floats: floats
+      a: center.x
+      b: center.y
+      c: center.z
+      d: reach * 2.0
+    )
+    pushVec4(
+      floats: floats
+      a: normal.x
+      b: normal.y
+      c: normal.z
+      d: 1.0
+    )
+    pushVec4(
+      floats: floats
+      a: green.x
+      b: green.y
+      c: green.z
+      d: nextUnit(random: random) * 6.2831853
+    )
+    pushVec4(
+      floats: floats
+      a: (group % leafImageLayers).toFloat()
+      b: 0.0
+      c: 0.0
+      d: 0.3
+    )
+    anchors.add(value: middle.x)
+    anchors.add(value: middle.y)
+    anchors.add(value: middle.z - 0.5)
+    made = made + 1
+  }
+  ret LeafCards { floats: own floats, count: made, anchors: own anchors }
+}
+
+# Which of `count` crown groups `clump` is in: its direction round `middle`
+# (seen from above) in `count` equal shares of the circle
+func crownGroupOf(clump: view TracedClump, middle: view Vec3, count: view Int) ret Int {
+  if count <= 1 {
+    ret 0
+  }
+  let angle: Float = Math.atan2(y: clump.center.y - middle.y, x: clump.center.x - middle.x) + 3.1415927
+  ret Math.min(a: (angle / 6.2831853 * count.toFloat()).toInt(), b: count - 1)
+}
