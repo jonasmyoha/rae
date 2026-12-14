@@ -17,7 +17,8 @@
 #       lib/ios-simulator/librae_wamr.a the iOS simulator (arm64)
 #     plus COMMIT, and builtFrom/: a copy of the files of this checkout the
 #     library was built from (the glue, its header compiler/runtime/
-#     runtime_wasm_embed.h, CMakeLists.txt and the pin). `rae` and the gates
+#     runtime_wasm_embed.h, CMakeLists.txt, the pin and the patches it applies
+#     to WAMR, tools/wamr/*.patch). `rae` and the gates
 #     compare them with the checkout's (tools/wamr/check-install.sh) and stop
 #     when one changed, so a library built from older glue is never linked.
 #     The AOT compiler, wamrc, is tools/wamr/build-wamrc.sh.
@@ -37,6 +38,11 @@ if [ "$(git -C "$SRC" rev-parse --short=9 HEAD)" != "$WAMR_COMMIT" ]; then
   git -C "$SRC" fetch --quiet --depth 1 origin "refs/tags/$WAMR_TAG:refs/tags/$WAMR_TAG"
   git -C "$SRC" checkout --quiet --detach "$WAMR_TAG"
 fi
+# Rae's patches to the release (docs/wasm-embedding.md "WAMR's patches"), on a clean tree each build
+git -C "$SRC" checkout --quiet -- .
+for patch in "$HERE"/*.patch; do
+  git -C "$SRC" apply "$patch" || { echo "wamr: $(basename "$patch") does not apply to $WAMR_TAG" >&2; exit 1; }
+done
 
 rm -rf "${INSTALL:?}"
 mkdir -p "$INSTALL/lib"
@@ -81,7 +87,7 @@ if [ "$platform" = darwin ]; then
 fi
 echo "$WAMR_COMMIT" > "$INSTALL/COMMIT"
 mkdir -p "$INSTALL/builtFrom"
-cp "$HERE/rae_wasm_glue.c" "$HERE/CMakeLists.txt" "$HERE/pin" \
+cp "$HERE/rae_wasm_glue.c" "$HERE/CMakeLists.txt" "$HERE/pin" "$HERE/signal-handler-once.patch" \
   "$HERE/../../compiler/runtime/runtime_wasm_embed.h" "$INSTALL/builtFrom/"
 
 end=$(date +%s)

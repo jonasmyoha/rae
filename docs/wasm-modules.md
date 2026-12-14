@@ -116,7 +116,9 @@ that runs `main`).
 
 `rae build --target wasm --aot <cpu> --out m.wasm` also writes `m.<cpu>.aot`
 next to it: the same module compiled to that CPU's machine code by WAMR's
-`wamrc` (`arm64` or `x86_64`; no WASM SIMD, which Rae's modules do not use).
+`wamrc` (`arm64` or `x86_64`; no WASM SIMD, which Rae's modules do not use;
+on arm64 x18 left alone, which Apple's systems reserve: docs/wasm-embedding.md
+"AOT").
 lib/wasm's `wasmLoad` takes either file (docs/wasm-embedding.md "AOT"); the
 `.aot` keeps the module's `rae.interface` (`--emit-custom-sections`), so
 typed calls check it the same way.

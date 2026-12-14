@@ -4,6 +4,23 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.277, 2026-12-14: an arm64 AOT build no longer loses values, and a fault no longer hangs
+
+- `rae build --aot arm64` has wamrc leave x18 alone (`--cpu=generic --cpu-features=+reserve-x18`).
+  wamrc makes code for a Linux triple, where x18 is an ordinary register; Apple's systems reserve
+  it and may clear it at any moment, so an AOT build lost values at random: a hosted lib/ui guest's
+  font PNG failed its CRC or its Huffman trees in most runs (and trapped "out of bounds memory
+  access" with software bounds checks). SUMU's Tetris now runs on AOT through its Shell, five
+  runs of five. Rebuild every `.aot`.
+- WAMR is built with `tools/wamr/signal-handler-once.patch`: its SIGSEGV handler, installed once a
+  thread, passed a fault it could not place to the handler before it, which from the second thread
+  on was itself; a crash in the host recursed until the stack ended and the process hung. Now it
+  goes to the handler there before WAMR (Rae's crash report). Hardware bounds checks stay (75 ms
+  against 94 ms with wamrc's own, for a 3.6 MB PNG's decode). The patch is in `builtFrom`: run
+  `tools/wamr/build.sh` (or `./rae toolchain deps wamr`) once.
+- hosted-check: a guest decodes lib/assets' 3.6 MB icon PNG as a module and on AOT 20 times
+  (tests/hostedAtlasGuest, tests/hostedAtlasHost), then the host faults and must crash at once.
+
 ## 0.4.276, 2026-12-14: a host replays a guest's list without copying it again
 
 - lib/hosted/HostReplay `hostedReplay` keeps the guest's mapped render list in `HostedAssets` and

@@ -48,6 +48,41 @@ if [ -n "$CPU" ] && [ -x "${RAE_WAMRC:-$HOME/.cache/rae/wamrc/install}/bin/wamrc
   host "$TMP/aot.$CPU.aot" "the .aot"
   AOT="the same from its $CPU AOT build"
 fi
+# The atlas guest (tests/hostedAtlasGuest): lodepng decodes a 3.6 MB PNG in the module, as a lib/ui
+# guest loads its theme. Once as the module, and its AOT build 20 times in a row: an AOT build that
+# used arm64's x18 (Apple's systems may clear it at any moment) failed the PNG's CRC in most runs.
+# Then a fault in the host after it: it must crash at once, not hang in WAMR's signal handler
+# (tools/wamr/signal-handler-once.patch).
+mkdir -p "$TMP/atlas/folder"
+cp ../lib/assets/fonts/MaterialIconsRound-Regular.mtsdf.png "$TMP/atlas/folder/icons.png"
+atlas_flags=""
+[ -n "$CPU" ] && [ -x "${RAE_WAMRC:-$HOME/.cache/rae/wamrc/install}/bin/wamrc" ] && atlas_flags="--aot $CPU"
+if ! run "$RAE" build --target hosted $atlas_flags --out "$TMP/atlas/guest.wasm" tests/hostedAtlasGuest/Main.rae > "$TMP/atlas/build.log" 2>&1 \
+    || ! run "$RAE" build --out "$TMP/atlas/host" tests/hostedAtlasHost/Main.rae > "$TMP/atlas/host-build.log" 2>&1; then
+  echo "FAIL: hosted-check (the atlas guest or its host did not build)"; tail -10 "$TMP/atlas/build.log" "$TMP/atlas/host-build.log" | sed 's/^/    /'; exit 1
+fi
+atlas_run() {
+  if ! RAE_HOSTED_GUEST="$1" RAE_HOSTED_FOLDER="$TMP/atlas/folder" run "$TMP/atlas/host" > "$TMP/atlas/run.log" 2>&1; then
+    echo "FAIL: hosted-check (the atlas guest's $2 did not load its atlas)"; tail -6 "$TMP/atlas/run.log" | sed 's/^/    /'; exit 1
+  fi
+}
+atlas_run "$TMP/atlas/guest.wasm" "module"
+ATLAS="a guest's 3.6 MB PNG decoded as a module"
+atlas_guest="$TMP/atlas/guest.wasm"
+if [ -n "$atlas_flags" ]; then
+  atlas_guest="$TMP/atlas/guest.$CPU.aot"
+  for round in $(seq 1 20); do atlas_run "$atlas_guest" "AOT build (run $round of 20)"; done
+  ATLAS="$ATLAS and by its AOT build 20 times"
+fi
+RAE_HOSTED_FAULT=1 RAE_HOSTED_GUEST="$atlas_guest" RAE_HOSTED_FOLDER="$TMP/atlas/folder" \
+  perl -e 'alarm shift; exec @ARGV' 30 "$TMP/atlas/host" > "$TMP/atlas/fault.log" 2>&1
+fault=$?
+if [ "$fault" -eq 0 ] || [ "$fault" -eq 142 ] || ! grep -q "segmentation fault\|SIGSEGV" "$TMP/atlas/fault.log"; then
+  echo "FAIL: hosted-check (a fault in the host after a guest ran did not crash it at once: exit $fault)"
+  tail -6 "$TMP/atlas/fault.log" | sed 's/^/    /'; exit 1
+fi
+ATLAS="$ATLAS; a fault in the host after it crashed it at once"
+
 # the native library (--target hosted --native): the same guest in the host's process, the same output
 case "$(uname -s)" in Darwin) LIB=dylib ;; *) LIB=so ;; esac
 if ! run "$RAE" build --target hosted --native --out "$TMP/guest.$LIB" tests/hostedGuest/Main.rae > "$TMP/native-build.log" 2>&1; then
@@ -206,4 +241,4 @@ w.close()"
   fi
 fi
 
-echo "PASS: hosted-check (a mainLoop program built --target hosted and run by a Rae host: created on the host's surface, five frames with its state kept, a wake, its end; $AOT; natively the same program on its own; no mainLoop, spawn and raw WebGPU refused by name; $DRAWS; $CHANNEL)"
+echo "PASS: hosted-check (a mainLoop program built --target hosted and run by a Rae host: created on the host's surface, five frames with its state kept, a wake, its end; $AOT; $ATLAS; natively the same program on its own; no mainLoop, spawn and raw WebGPU refused by name; $DRAWS; $CHANNEL)"

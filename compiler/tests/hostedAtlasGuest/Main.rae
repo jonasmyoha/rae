@@ -1,0 +1,24 @@
+# The atlas guest of compiler/tools/hosted-check.sh: a hosted guest that only loads a big font
+# atlas, lib/assets' MaterialIconsRound-Regular.mtsdf.png (2048 x 2048, 3.6 MB), from the folder
+# its host grants, as a lib/ui guest loads its theme: lodepng decodes it in the module, whose
+# memory grows to about 40 MB on the way. The decode checks every chunk's CRC and builds Huffman
+# trees, so a value the module's code loses (an AOT build that used arm64's x18, which Apple's
+# systems may clear at any moment) shows as a failed load: handle 0, and lodepng's reason.
+import Gpu2d
+import SdfText
+open hosted/Guest
+
+type AtlasRun {
+  frames: Int
+}
+
+func main() ret Int {
+  let handle: Int = SdfText.loadAtlas(path: "icons.png", w: 2048, h: 2048)
+  log("the atlas loaded as handle {handle}")
+  var run: AtlasRun = { frames: 0 }
+  mainLoop run {
+    run.frames = run.frames + 1
+    break
+  }
+  ret 0
+}

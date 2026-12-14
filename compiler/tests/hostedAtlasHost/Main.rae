@@ -1,0 +1,47 @@
+# The atlas host of compiler/tools/hosted-check.sh: creates the guest at RAE_HOSTED_GUEST
+# (tests/hostedAtlasGuest, its .wasm or .aot) with the folder RAE_HOSTED_FOLDER granted, prints
+# what it logged, and fails unless its atlas loaded. With RAE_HOSTED_FAULT=1 it then reads memory
+# at address 16, a fault in the host itself: the process must stop with a crash at once. (WAMR's
+# signal handler, installed on two threads by then, used to pass a fault it could not place to
+# itself, again and again, and the process hung; tools/wamr/signal-handler-once.patch.)
+import Sys
+open NativeLibrary
+open hosted/Guest
+open hosted/Host
+
+func main() ret Int {
+  var guest: HostedGuest = hostedGuestLoadFile(
+    path: Sys.getEnv(name: "RAE_HOSTED_GUEST")
+    granted: { "log", "clock", "random", "files" }
+    folder: Sys.getEnv(name: "RAE_HOSTED_FOLDER")
+  )
+  if guest.error.length() > 0 {
+    log("HOSTED FAILED: {guest.error}")
+    ret 1
+  }
+  var frame: HostedFrame = {
+    wallMs: 1765000000000.0
+    seconds: 0.0
+    surface: GuestSurface { width: 390.0, height: 844.0, scale: 3.0, shown: true }
+    woke: false
+  }
+  let created: Bool = hostedGuestCreate(guest: guest, frame: frame)
+  let said: String = hostedGuestTakeLog(guest: guest).trim()
+  log(said)
+  if not created {
+    log("HOSTED FAILED: {guest.error}")
+    ret 1
+  }
+  if not said.contains(sub: "the atlas loaded as handle 1") {
+    log("HOSTED FAILED: the atlas did not load")
+    ret 1
+  }
+  if Sys.getEnv(name: "RAE_HOSTED_FAULT") is "1" {
+    log("now a fault in the host")
+    let bytes: List(UInt8) = nativeMemoryRead(address: 16, count: 8)
+    log("HOSTED FAILED: the fault did not stop the host ({bytes.length} bytes read)")
+    ret 1
+  }
+  hostedGuestClose(guest: guest)
+  ret 0
+}

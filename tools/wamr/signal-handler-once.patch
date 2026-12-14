@@ -1,0 +1,46 @@
+WAMR 2.4.5 with hardware bounds checks keeps the signal handler before its own in one global,
+but installs its own once on each thread (os_thread_signal_init, from wasm_runtime_init_thread_env):
+the second thread saved WAMR's own signal_callback as the one before it, so a fault WAMR could not
+place (any crash in the host, or AOT code gone wrong) went to itself again and again until the
+stack ended, and the process hung instead of crashing. Kept: the handler from before the first
+install. Applied by tools/wamr/build.sh (docs/wasm-embedding.md "WAMR's patches").
+
+diff --git a/core/shared/platform/common/posix/posix_thread.c b/core/shared/platform/common/posix/posix_thread.c
+index 80b7d65..d8219a9 100644
+--- a/core/shared/platform/common/posix/posix_thread.c
++++ b/core/shared/platform/common/posix/posix_thread.c
+@@ -693,9 +693,6 @@ os_thread_signal_init(os_signal_handler handler)
+     }
+ #endif
+ 
+-    memset(&prev_sig_act_SIGSEGV, 0, sizeof(struct sigaction));
+-    memset(&prev_sig_act_SIGBUS, 0, sizeof(struct sigaction));
+-
+     /* Install signal handler */
+     sig_act.sa_sigaction = signal_callback;
+     sig_act.sa_flags = SA_SIGINFO | SA_NODEFER;
+@@ -703,11 +700,22 @@ os_thread_signal_init(os_signal_handler handler)
+     sig_act.sa_flags |= SA_ONSTACK;
+ #endif
+     sigemptyset(&sig_act.sa_mask);
+-    if (sigaction(SIGSEGV, &sig_act, &prev_sig_act_SIGSEGV) != 0
+-        || sigaction(SIGBUS, &sig_act, &prev_sig_act_SIGBUS) != 0) {
++    /* A signal's handler is the process's, but this runs once on each thread: the handler before
++       it is the one there before the first thread installed signal_callback, never
++       signal_callback itself (a fault it cannot place would go to itself, and recurse until the
++       stack ends: the process hangs instead of crashing) */
++    struct sigaction prev_segv, prev_bus;
++    if (sigaction(SIGSEGV, &sig_act, &prev_segv) != 0
++        || sigaction(SIGBUS, &sig_act, &prev_bus) != 0) {
+         os_printf("Failed to register signal handler\n");
+         goto fail3;
+     }
++    if (!((prev_segv.sa_flags & SA_SIGINFO)
++          && prev_segv.sa_sigaction == signal_callback))
++        prev_sig_act_SIGSEGV = prev_segv;
++    if (!((prev_bus.sa_flags & SA_SIGINFO)
++          && prev_bus.sa_sigaction == signal_callback))
++        prev_sig_act_SIGBUS = prev_bus;
+ 
+ #if WASM_DISABLE_STACK_HW_BOUND_CHECK == 0
+     sigalt_stack_base_addr = map_addr;

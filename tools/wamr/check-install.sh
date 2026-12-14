@@ -9,7 +9,7 @@
 HERE="$(cd "$(dirname "$0")" && pwd)"
 INSTALL="${1:-${RAE_WAMR:-$HOME/.cache/rae/wamr/install}}"
 [ -f "$INSTALL/lib/librae_wamr.a" ] || exit 0
-for file in "$HERE/rae_wasm_glue.c" "$HERE/CMakeLists.txt" "$HERE/pin" \
+for file in "$HERE/rae_wasm_glue.c" "$HERE/CMakeLists.txt" "$HERE/pin" "$HERE/signal-handler-once.patch" \
   "$HERE/../../compiler/runtime/runtime_wasm_embed.h"; do
   if ! cmp -s "$file" "$INSTALL/builtFrom/$(basename "$file")"; then
     rebuild="tools/wamr/build.sh"

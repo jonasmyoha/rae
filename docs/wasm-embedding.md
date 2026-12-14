@@ -215,7 +215,22 @@ code is unchanged: the same frame is about 1.1 times native instead of about
   `rae run`, a dev build) needs nothing.
 - **Bounds checks.** wamrc's default on a 64-bit CPU: the module's memory is
   reserved with guard pages and an access outside it faults into a trap,
-  so loads and stores carry no checks of their own.
+  so loads and stores carry no checks of their own. Kept on numbers
+  (0.4.277): a hosted guest decoding a 3.6 MB PNG takes 75 ms so, 94 ms
+  with wamrc's own checks (`--bounds-checks=1`), 1144 ms in the interpreter.
+  WAMR's signal handler that turns the fault into a trap is installed once a
+  thread; `tools/wamr/signal-handler-once.patch` keeps the handler that was
+  there before the first install as the one it passes other faults to (WAMR
+  2.4.5 kept its own on the second thread, so a crash in the host recursed
+  in it and the process hung).
+- **arm64: x18 is not used.** wamrc makes ELF code for a Linux triple
+  (`aarch64v8-pc-linux-gnu`), where x18 is an ordinary register; Apple's
+  systems reserve it and may clear it at any moment. `rae build --aot arm64`
+  passes `--cpu=generic --cpu-features=+reserve-x18` (no slower in the
+  measurements above). Before 0.4.277 an AOT build lost values at random: a
+  lib/ui guest's font PNG failed its CRC or its Huffman trees in most runs,
+  and with wamrc's own bounds checks it trapped "out of bounds memory
+  access". hosted-check decodes that PNG on AOT 20 times in a row.
 - **Where.** `tools/wamr/build.sh` builds the host library (macOS, Linux)
   with the AOT loader; the iOS libraries stay interpreter-only, and an `.aot`
   given to them fails `wasmLoad` with a message that says so.
@@ -248,13 +263,22 @@ includes the glue header; `tools/ios/gen-ios.sh` links the iOS build into an
 app that does (the device's or the simulator's library by SDK).
 
 The library is linked only when it was built from this checkout's glue. `build.sh` keeps a copy of
-the files it built from in `<install>/builtFrom` (the glue, its header, `CMakeLists.txt` and the
-pin), and `rae` (when it links), `gen-ios.sh` and the TSan gate compare them with the checkout's
+the files it built from in `<install>/builtFrom` (the glue, its header, `CMakeLists.txt`, the
+pin and WAMR's patches), and `rae` (when it links), `gen-ios.sh` and the TSan gate compare them with the checkout's
 (`tools/wamr/check-install.sh`). When one differs, or the install has no `builtFrom` (built before
 0.4.274), they stop with "WAMR's glue changed: run tools/wamr/build.sh" (with `RAE_WAMR=<install>`
 in front when it is not the default one). A library built from older glue links and runs but answers
 as the old glue did: case 1760 failed that way after 0.4.271 changed how `..` is resolved.
 `compiler/tools/wasm-module-check.sh` checks that such a library is refused.
+
+### WAMR's patches
+
+`tools/wamr/*.patch` are Rae's changes to the pinned release, applied by `build.sh` to a clean
+checkout of it before each build (the shared toolchain build's hash covers `tools/wamr`, so a new
+patch makes a new build). Each says at its top what it fixes; offer it upstream.
+
+- `signal-handler-once.patch` (0.4.277): os_thread_signal_init keeps the SIGSEGV and SIGBUS
+  handlers from before WAMR's first install, not its own from an earlier thread.
 
 ## Checks
 

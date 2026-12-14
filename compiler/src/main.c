@@ -3372,7 +3372,7 @@ static bool wamr_files_same(const char* a, const char* b) {
 static bool wamr_install_current(const char* root) {
   static const char* const files[] = {
     "tools/wamr/rae_wasm_glue.c", "tools/wamr/CMakeLists.txt", "tools/wamr/pin",
-    "compiler/runtime/runtime_wasm_embed.h"};
+    "tools/wamr/signal-handler-once.patch", "compiler/runtime/runtime_wasm_embed.h"};
   char glue[PATH_MAX];
   snprintf(glue, sizeof glue, "%s/../../tools/wamr/rae_wasm_glue.c", RAE_RUNTIME_SOURCE_DIR);
   struct stat st;
@@ -3992,11 +3992,20 @@ static bool wamrc_compile_module(const char* wasm_path, const char* cpu) {
   else
     snprintf(aot_path, sizeof aot_path, "%s.%s.aot", wasm_path, cpu);
   /* no WASM SIMD: Rae's modules have none, and the runtime is built without it */
-  const char* target = strcmp(cpu, "arm64") == 0 ? "aarch64v8" : "x86_64";
+  /* arm64: x18 left alone. wamrc makes ELF code for a Linux triple (aarch64v8-pc-linux-gnu), whose
+   * LLVM may use x18 as any other register; on Apple's platforms x18 is reserved and the system
+   * may clear it at any moment, so a module's values in it were lost at random (a font's PNG
+   * failed its CRC in most runs of a hosted guest's AOT build, never on the interpreter).
+   * --cpu=generic: the features ARMv8.0 has, for every Mac and iPhone; wamrc wants a CPU named
+   * with --cpu-features. Reserving it costs nothing measurable; compiler/tools/hosted-check.sh runs a
+   * guest that decodes a big PNG on AOT many times. */
+  const bool arm = strcmp(cpu, "arm64") == 0;
+  const char* target = arm ? "aarch64v8" : "x86_64";
+  const char* features = arm ? " --cpu=generic --cpu-features=+reserve-x18" : "";
   char cmd[PATH_MAX * 4];
   snprintf(cmd, sizeof cmd,
-           "\"%s\" --target=%s --disable-simd --emit-custom-sections=rae.interface -o \"%s\" \"%s\" > /dev/null",
-           wamrc, target, aot_path, wasm_path);
+           "\"%s\" --target=%s%s --disable-simd --emit-custom-sections=rae.interface -o \"%s\" \"%s\" > /dev/null",
+           wamrc, target, features, aot_path, wasm_path);
   if (system(cmd) != 0) {
     fprintf(stderr, "error: wamrc could not compile %s for %s\n", wasm_path, cpu);
     unlink(aot_path);
