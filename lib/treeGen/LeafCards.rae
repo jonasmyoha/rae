@@ -263,10 +263,13 @@ func leafCrownCards(
     let normal: Vec3 = Vec3.vnorm(
       a: Vec3.vadd(a: Vec3.vnorm(a: outward), b: Vec3.create(x: 0.0, y: 0.0, z: 0.6))
     )
-    let green: Vec3 = treeKind.greens.copyAtFallback(
-      index: group % Math.max(a: treeKind.greens.length, b: 1)
-      fallback: Vec3.create(x: 0.2, y: 0.35, z: 0.1)
-    )
+    # the kind's average green and no occlusion: the section picture
+    # (LeafSection) carries each leaf card's own, relative to it
+    var green: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    loop let one: view Vec3 in treeKind.greens {
+      green = Vec3.vadd(a: green, b: one)
+    }
+    green = Vec3.vscale(a: green, s: 1.0 / Math.max(a: treeKind.greens.length.toFloat(), b: 1.0))
     pushVec4(
       floats: floats
       a: center.x
@@ -279,7 +282,7 @@ func leafCrownCards(
       a: normal.x
       b: normal.y
       c: normal.z
-      d: treeCrownOcclusion
+      d: 1.0
     )
     pushVec4(
       floats: floats

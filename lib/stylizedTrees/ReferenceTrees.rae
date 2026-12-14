@@ -33,6 +33,7 @@ open treeGen/Bark
 open treeGen/LeafCards
 open treeGen/TreeLevels
 open treeGen/TreeKind
+open treeGen/LeafSection
 open app3d/PropSeason
 open treeGen/SkirtTiers
 
@@ -214,7 +215,7 @@ func referenceImages(renderer: mod DeferredRenderer, treeKind: view TreeKind) re
     leafLayer: rendererQueueSurfaceImagePixels(
       renderer: renderer
       name: leafCardImageName(treeKind: treeKind)
-      pixels: leafCardImagePixels(leafKind: treeKind.leaf)
+      pixels: referenceLeafPixels(treeKind: treeKind)
     )
     impostorLeafLayer: rendererQueueSurfaceImagePixels(
       renderer: renderer
@@ -222,6 +223,15 @@ func referenceImages(renderer: mod DeferredRenderer, treeKind: view TreeKind) re
       pixels: leafImpostorImagePixels(leafKind: treeKind.leaf)
     )
   }
+}
+
+# The kind's leaf card picture: the stamp, or with crown cards
+# (TreeKind treeCardsCrown) its section picture (LeafSection)
+func referenceLeafPixels(treeKind: view TreeKind) ret List(Float) {
+  if treeCardsCrown() {
+    ret leafSectionPixels(treeKind: treeKind)
+  }
+  ret leafCardImagePixels(leafKind: treeKind.leaf)
 }
 
 # Where a T02 kind's levels end (x near, y middle, z far): the walkers'

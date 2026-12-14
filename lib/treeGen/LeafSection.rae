@@ -1,0 +1,236 @@
+# treeGen/LeafSection — a tree kind's section picture: one of its leaf masses
+# as its own leaf cards draw it, seen from the front, baked into one picture.
+# The crown cards (TreeKind treeCardsCrown, LeafCards leafCrownCards) show it
+# on every cluster of the crown, so a tree of a dozen cards shows the leaves,
+# gaps and shading of today's cards, as an impostor of one section of it.
+#
+# The mass: the kind's variety 0 grown (TreeGrower), its leaf mass of median
+# size, filled with cards as the crown fills them (LeafCards leafCards). Each
+# card is painted back to front with the kind's leaf stamp (LeafImage layer
+# 0, as the crown's cards show), mirrored as TreeLevels mirrors it, in its own
+# green and occlusion relative to the kind's average green: a crown card's
+# material color is that average, which the picture multiplies.
+# Written new.
+import Math
+open Vec3
+open treeGen/TreeParams
+open treeGen/TracedLimb
+open treeGen/Skeleton
+open treeGen/LeafCards
+open treeGen/LeafImage
+open treeGen/TreeKind
+
+# The kind's average green, the crown cards' color (the picture is relative
+# to it)
+func leafSectionGreen(treeKind: view TreeKind) ret Vec3 {
+  var sum: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  loop let green: view Vec3 in treeKind.greens {
+    sum = vadd(a: sum, b: green)
+  }
+  ret vscale(a: sum, s: 1.0 / Math.max(a: treeKind.greens.length.toFloat(), b: 1.0))
+}
+
+# The leaf mass of median size of `skeleton` (its volume), or none
+func medianClump(skeleton: view TreeSkeleton) ret opt TracedClump {
+  var volumes: List(Float) = List.create(Float, cap: skeleton.clumps.length)
+  loop let clump: view TracedClump in skeleton.clumps {
+    volumes.add(value: clump.radii.x * clump.radii.y * clump.radii.z)
+  }
+  var sorted: List(Float) = List.create(Float, cap: volumes.length)
+  loop let volume: view Float in volumes {
+    sorted.add(value: volume)
+  }
+  sorted.sort()
+  let middle: Float = sorted.copyAtFallback(index: sorted.length / 2, fallback: 0.0)
+  loop var index: Int = 0, index < skeleton.clumps.length, ++index {
+    if volumes.copyAtDefault(index: index) is middle {
+      if let clump: view TracedClump = skeleton.clumps.viewAt(index: index) {
+        ret clump
+      }
+    }
+  }
+  ret none
+}
+
+# The section picture of `treeKind`: leafImageSize x leafImageSize linear
+# RGBA, the leaves opaque, the gaps see-through in the leaves' average color
+# (for the smaller mip levels, as the stamp's)
+func leafSectionPixels(treeKind: view TreeKind) ret List(Float) {
+  let size: Int = leafImageSize
+  var pixels: List(Float) = List.create(Float, cap: size * size * 4)
+  loop var i: Int = 0, i < size * size * 4, ++i {
+    pixels.add(value: 0.0)
+  }
+  let params: TreeParams = kindParams(treeKind: treeKind, variety: 0)
+  var skeleton: TreeSkeleton = growSkeleton(params: params)
+  let picked: opt TracedClump = medianClump(skeleton: skeleton)
+  if let clump: view TracedClump = picked {
+    var one: List(TracedClump) = List.create(TracedClump, cap: 1)
+    one.add(value: clump)
+    skeleton.clumps = own one
+  } else {
+    ret pixels
+  }
+  let cards: LeafCards = leafCards(skeleton: skeleton, treeKind: treeKind, seed: params.seed)
+  let stamp: List(Float) = leafLayerPixels(leafKind: treeKind.leaf, layer: 0)
+  let average: Vec3 = leafSectionGreen(treeKind: treeKind)
+  # the picture's frame: every card of the mass, seen from the front (x
+  # across, z up), with a little room
+  var low: Vec3 = Vec3.create(x: 1000000.0, y: 1000000.0, z: 1000000.0)
+  var high: Vec3 = Vec3.create(x: -1000000.0, y: -1000000.0, z: -1000000.0)
+  loop var card: Int = 0, card < cards.count, ++card {
+    let base: Int = card * leafCardFloats
+    let half: Float = cards.floats.copyAtDefault(index: base + 3) * 0.5
+    let x: Float = cards.floats.copyAtDefault(index: base)
+    let z: Float = cards.floats.copyAtDefault(index: base + 2)
+    low = Vec3.create(
+      x: Math.min(a: low.x, b: x - half)
+      y: 0.0
+      z: Math.min(a: low.z, b: z - half)
+    )
+    high = Vec3.create(
+      x: Math.max(a: high.x, b: x + half)
+      y: 0.0
+      z: Math.max(a: high.z, b: z + half)
+    )
+  }
+  let middleX: Float = (low.x + high.x) * 0.5
+  let middleZ: Float = (low.z + high.z) * 0.5
+  let span: Float = Math.max(a: high.x - low.x, b: high.z - low.z) * 1.02
+  let perMeter: Float = size.toFloat() / Math.max(a: span, b: 0.001)
+  # back to front: the farthest (largest y) first
+  var order: List(Int) = List.create(Int, cap: cards.count)
+  loop var card: Int = 0, card < cards.count, ++card {
+    order.add(value: card)
+  }
+  sortCardsFarFirst(order: order, cards: cards)
+  # twice: first every card pulled halfway to the mass's middle, behind, then
+  # in its place: the cards make the mass's skin, so seen straight on its
+  # middle had few and the section was a ring
+  loop var pass: Int = 0, pass < 2, ++pass {
+    var pull: Float = 1.0
+    if pass is 0 {
+      pull = sectionMiddlePull
+    }
+    paintSectionCards(
+      pixels: pixels
+      cards: cards
+      order: order
+      stamp: stamp
+      average: average
+      middle: Vec3.create(x: middleX, y: 0.0, z: middleZ)
+      perMeter: perMeter
+      pull: pull
+    )
+  }
+  fillSectionGaps(pixels: pixels)
+  ret pixels
+}
+
+# How far toward the mass's middle the filling copies of its cards go
+const sectionMiddlePull: Float = 0.5
+
+# Every card of `cards` in `order`, painted into `pixels` (the section
+# picture) with the kind's stamp, its place `pull` of the way from the mass's
+# `middle` (x and z), `perMeter` pixels a meter
+func paintSectionCards(
+  pixels: mod List(Float)
+  cards: view LeafCards
+  order: view List(Int)
+  stamp: view List(Float)
+  average: view Vec3
+  middle: view Vec3
+  perMeter: view Float
+  pull: view Float
+) {
+  let size: Int = leafImageSize
+  let middleX: Float = middle.x
+  let middleZ: Float = middle.z
+  loop let card: view Int in order {
+    let base: Int = card * leafCardFloats
+    let cardSize: Float = cards.floats.copyAtDefault(index: base + 3)
+    let occlusion: Float = cards.floats.copyAtDefault(index: base + 7)
+    let tint: Vec3 = Vec3.create(
+      x: cards.floats.copyAtDefault(index: base + 8) * occlusion / Math.max(a: average.x, b: 0.001)
+      y: cards.floats.copyAtDefault(index: base + 9) * occlusion / Math.max(a: average.y, b: 0.001)
+      z: cards.floats.copyAtDefault(index: base + 10) * occlusion / Math.max(a: average.z, b: 0.001)
+    )
+    let mirrored: Bool = cards.floats.copyAtDefault(index: base + 11) > 3.14159
+    let centerX: Float = (cards.floats.copyAtDefault(index: base) - middleX) * pull * perMeter + size.toFloat() * 0.5
+    # picture rows run down
+    let centerY: Float = size.toFloat() * 0.5 - (cards.floats.copyAtDefault(index: base + 2) - middleZ) * pull * perMeter
+    let half: Float = cardSize * 0.5 * perMeter
+    let left: Int = Math.max(a: (centerX - half).toInt(), b: 0)
+    let right: Int = Math.min(a: (centerX + half).toInt() + 1, b: size)
+    let top: Int = Math.max(a: (centerY - half).toInt(), b: 0)
+    let bottom: Int = Math.min(a: (centerY + half).toInt() + 1, b: size)
+    loop var row: Int = top, row < bottom, ++row {
+      loop var column: Int = left, column < right, ++column {
+        var u: Float = (column.toFloat() + 0.5 - (centerX - half)) / (half * 2.0)
+        let v: Float = (row.toFloat() + 0.5 - (centerY - half)) / (half * 2.0)
+        if mirrored {
+          u = 1.0 - u
+        }
+        let stampColumn: Int = Math.min(
+          a: Math.max(a: (u * size.toFloat()).toInt(), b: 0)
+          b: size - 1
+        )
+        let stampRow: Int = Math.min(
+          a: Math.max(a: (v * size.toFloat()).toInt(), b: 0)
+          b: size - 1
+        )
+        let from: Int = (stampRow * size + stampColumn) * 4
+        if stamp.copyAtDefault(index: from + 3) >= 0.5 {
+          let to: Int = (row * size + column) * 4
+          pixels.set(index: to, value: stamp.copyAtDefault(index: from) * tint.x)
+          pixels.set(index: to + 1, value: stamp.copyAtDefault(index: from + 1) * tint.y)
+          pixels.set(index: to + 2, value: stamp.copyAtDefault(index: from + 2) * tint.z)
+          pixels.set(index: to + 3, value: 1.0)
+        }
+      }
+    }
+  }
+}
+
+# `order` (card numbers) sorted farthest first (largest y), an insertion sort
+func sortCardsFarFirst(order: mod List(Int), cards: view LeafCards) {
+  loop var i: Int = 1, i < order.length, ++i {
+    let card: Int = order.copyAtDefault(index: i)
+    let depth: Float = cards.floats.copyAtDefault(index: card * leafCardFloats + 1)
+    var j: Int = i - 1
+    loop j >= 0 and cards.floats.copyAtDefault(
+      index: order.copyAtDefault(index: j) * leafCardFloats + 1
+    ) < depth {
+      order.set(index: j + 1, value: order.copyAtDefault(index: j))
+      j = j - 1
+    }
+    order.set(index: j + 1, value: card)
+  }
+}
+
+# The see-through texels of `pixels` take the leaves' average color, so the
+# smaller mip levels do not darken the leaves' edges
+func fillSectionGaps(pixels: mod List(Float)) {
+  let count: Int = pixels.length / 4
+  var red: Float = 0.0
+  var green: Float = 0.0
+  var blue: Float = 0.0
+  var weight: Float = 0.0
+  loop var i: Int = 0, i < count, ++i {
+    let alpha: Float = pixels.copyAtDefault(index: i * 4 + 3)
+    red = red + pixels.copyAtDefault(index: i * 4) * alpha
+    green = green + pixels.copyAtDefault(index: i * 4 + 1) * alpha
+    blue = blue + pixels.copyAtDefault(index: i * 4 + 2) * alpha
+    weight = weight + alpha
+  }
+  if weight <= 0.0 {
+    ret
+  }
+  loop var i: Int = 0, i < count, ++i {
+    if pixels.copyAtDefault(index: i * 4 + 3) < 0.5 {
+      pixels.set(index: i * 4, value: red / weight)
+      pixels.set(index: i * 4 + 1, value: green / weight)
+      pixels.set(index: i * 4 + 2, value: blue / weight)
+    }
+  }
+}
