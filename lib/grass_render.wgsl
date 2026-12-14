@@ -173,6 +173,19 @@ fn grassTiltToCamera(p: vec3<f32>, root: vec3<f32>, bladeAcross: vec2<f32>, came
   let newHeight = rel.z * cos(angle) - along * sin(angle);
   return root + vec3<f32>(sideways + away * newAlong, newHeight);
 }
+// A point of the blade or card at local `lp`, in the world. A tuft card
+// (GrassShape.tufts, i.w 5) turns about its root to face the camera (GW.c.xyz)
+// whatever the blade's own turn, keeping its width (model's x) and height
+// (model's z); the other shapes take the blade's model as it is.
+fn grassPlace(d: DrawU, lp: vec3<f32>) -> vec4<f32> {
+  if (GW.i.w < 4.5) { return d.model * vec4<f32>(lp, 1.0); }
+  let root = d.model[3].xyz;
+  let toCamera = GW.c.xy - root.xy;
+  let across = normalize(vec2<f32>(-toCamera.y, toCamera.x) + vec2<f32>(0.00001, 0.0));
+  let width = length(d.model[0].xyz);
+  let height = length(d.model[2].xyz);
+  return vec4<f32>(root + vec3<f32>(across * lp.x * width, lp.z * height), 1.0);
+}
 @vertex
 fn vs(@builtin(instance_index) ii: u32, @builtin(vertex_index) vi: u32) -> VsOut {
   let d = draws[ii];
@@ -181,6 +194,14 @@ fn vs(@builtin(instance_index) ii: u32, @builtin(vertex_index) vi: u32) -> VsOut
   if (GW.i.w < 0.5) {
     let corner = quadUv(vi);
     lp = vec3<f32>((corner.x - 0.5) * mix(1.0, 0.08, corner.y), 0.0, corner.y);
+  } else if (GW.i.w > 4.5) {
+    // The tuft card: one of grassTufts.png's four tufts (picked and mirrored
+    // by where it stands), its top leaning by the blade's curve
+    let corner = quadUv(vi);
+    let pick = fract(sin(dot(d.model[3].xy, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+    let across = select(corner.x, 1.0 - corner.x, fract(pick * 7.0) > 0.5);
+    uv = vec2<f32>((floor(pick * 4.0) + across) / 4.0, 1.0 - corner.y);
+    lp = vec3<f32>(corner.x - 0.5 + d.params.w * 0.3 * corner.y * corner.y, 0.0, corner.y);
   } else if (GW.i.w > 3.5) {
     // The painted blade: one opaque triangle, its tip leaning by the blade's
     // curve (wind bends it further below)
@@ -211,7 +232,7 @@ fn vs(@builtin(instance_index) ii: u32, @builtin(vertex_index) vi: u32) -> VsOut
   let wind = vec3<f32>(windTurned, GW.f.z);
   let timeNow = GW.f.w;
   let timePrev = GW.f.w - GW.b.w;
-  let wNow = d.model * vec4<f32>(lp, 1.0);
+  let wNow = grassPlace(d, lp);
   // the gust at the blade, from the compute pass (grass_compute.wgsl)
   let gust = d.fade.x;
   let offsetNow = grassWindOffset(base, lp.z, timeNow, wind, gust);
@@ -237,7 +258,7 @@ fn vs(@builtin(instance_index) ii: u32, @builtin(vertex_index) vi: u32) -> VsOut
   if (GW.a.w > 0.0) {
     let root = d.model[3].xyz;
     // a blade being pushed aside does not turn to the camera
-    pNow = grassTiltToCamera(pNow, root, d.model[0].xy, GW.c.xyz, GW.a.w * (1.0 - bentNow.w), GW.i.w > 3.5);
+    pNow = grassTiltToCamera(pNow, root, d.model[0].xy, GW.c.xyz, GW.a.w * (1.0 - bentNow.w), GW.i.w > 3.5 && GW.i.w < 4.5);
     o.pos = F.viewProj * vec4<f32>(pNow, 1.0);
   }
   let restNormal = normalize((d.model * vec4<f32>(localNormal, 0.0)).xyz);
@@ -246,13 +267,13 @@ fn vs(@builtin(instance_index) ii: u32, @builtin(vertex_index) vi: u32) -> VsOut
   o.clipNow = o.pos;
   // a blade does not move between frames but by its bend: the previous
   // position is model's (prevModel carries the bend)
-  let wPrev = d.model * vec4<f32>(lp, 1.0);
+  let wPrev = grassPlace(d, lp);
   let offsetPrev = grassWindOffset(base, lp.z, timePrev, wind, gust);
   var pPrev = vec3<f32>(wPrev.xy + offsetPrev, wPrev.z);
   let bentPrev = grassBend(pPrev, rootNow, bladeBend.y, bladeBend.z, d.prevModel[1].xy);
   pPrev = bentPrev.xyz;
   if (GW.a.w > 0.0) {
-    pPrev = grassTiltToCamera(pPrev, rootNow, d.model[0].xy, GW.c.xyz, GW.a.w * (1.0 - bentPrev.w), GW.i.w > 3.5);
+    pPrev = grassTiltToCamera(pPrev, rootNow, d.model[0].xy, GW.c.xyz, GW.a.w * (1.0 - bentPrev.w), GW.i.w > 3.5 && GW.i.w < 4.5);
   }
   o.clipPrev = F.prevViewProj * vec4<f32>(pPrev, 1.0);
   o.pos = vec4<f32>(o.pos.xy + F.jitter.xy * o.pos.w, o.pos.zw);
@@ -282,7 +303,8 @@ fn gbufferSurface(in: VsOut) -> FsOut {
   let grounded = mix(0.58, 1.0, smoothstep(0.0, 0.32, height));
   var albedo = mix(botCol, topCol, height) * grounded;
   // Sample outside the uniform branch so derivatives remain valid in both paths.
-  let tuft = textureSample(tuftImage, tuftSampler, in.uv, 0);
+  // (layer 0 the textured shape's picture, 1 the tuft cards')
+  let tuft = textureSample(tuftImage, tuftSampler, in.uv, select(0, 1, GW.i.w > 4.5));
   if (GW.i.w > 2.5 && GW.i.w < 3.5) {
     if (tuft.a < 0.5) { discard; }
     let tone = clamp(dot(tuft.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) / 0.16, 0.62, 1.18);
@@ -304,7 +326,15 @@ fn gbufferSurface(in: VsOut) -> FsOut {
   // The painted blade: its root's and its tip's colors from the compute pass
   // (grass_compute.wgsl, grass_field.wgsl's palette), blended up the blade (the
   // palette is two straight pieces, so this runs close to its own path)
-  if (GW.i.w > 3.5) { albedo = mix(botCol, d.fade.yzw, grassPaintBand(height)); }
+  if (GW.i.w > 3.5 && GW.i.w < 4.5) { albedo = mix(botCol, d.fade.yzw, grassPaintBand(height)); }
+  // The tuft card: its picture's blades (red: how far up its own blade, green:
+  // the blade's shade) in the painted blade's colors, each blade a little
+  // lighter or darker than the next, so the clump reads as blades
+  if (GW.i.w > 4.5) {
+    if (tuft.a < 0.5) { discard; }
+    let along = clamp(tuft.r, 0.0, 1.0);
+    albedo = mix(botCol, d.fade.yzw, grassPaintBand(along)) * mix(0.92, 1.12, tuft.g) * mix(0.98, 1.06, along);
+  }
   // z = 1: TAA-reactive (render-perf-10): thin, wind-blown blades ghost on history
   o.gba = vec4<f32>(oct.x, oct.y, 1.0, d.params.z);
   o.gbb = vec4<f32>(albedo, rough);

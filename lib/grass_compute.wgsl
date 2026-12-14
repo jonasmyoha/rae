@@ -43,8 +43,12 @@ struct Indirect {
 @group(0) @binding(1) var<uniform> G: GrassU;
 @group(0) @binding(2) var<storage, read_write> outBuf: array<DrawU>;
 @group(0) @binding(3) var<storage, read_write> indirect: Indirect;
+// The tufts' share of the blades' places, and a card's width in blades (GrassShape.tufts)
+const grassTuftKeep: f32 = 0.125;
+const grassTuftAcross: f32 = 9.0;
 // Was a private two-octave Perlin here, unrelated to the terrain the CPU builds.
 // Now the shared field from world_biome.wgsl, which is prepended.
+
 fn terrainHeight(x: f32, y: f32, groundZ: f32) -> f32 {
   return raeTerrainHeight(vec2<f32>(x, y), groundZ);
 }
@@ -160,6 +164,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (clusterStrength < 1.0) { patchHeight = mix(1.0, patchHeight, clusterStrength); }
   let pos = vec3<f32>(bx, by, bz);
   if (G.g.z < 0.999 && hash2u(cellI, 131u) > G.g.z) { return; }
+  // The tufts (GrassShape.tufts, i.w 5): one card, a clump of blades, for about
+  // grassTuftKeep of the blades, as wide as grassTuftAcross of them
+  let tufts = G.i.w > 4.5;
+  if (tufts && hash2u(cellI, 241u) > grassTuftKeep) { return; }
   let toBlade = pos - G.c.xyz;
   let dist = length(toBlade);
   let cosA = dot(toBlade / max(dist, 0.0001), normalize(G.d.xyz));
@@ -183,7 +191,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let height = baseHeight * patchHeight * edgeFade * innerFade * viewShrink * thinShrink;
   if (height < 0.01) { return; }
   let distanceWidth = mix(1.0, max(G.i.z, 1.0), lodT);
-  let scale = vec3<f32>(width * distanceWidth, width * distanceWidth, height);
+  let across = select(1.0, grassTuftAcross, tufts);
+  let scale = vec3<f32>(width * distanceWidth * across, width * distanceWidth, height);
   let slot = atomicAdd(&indirect.instanceCount, 1u);
   let m = swayModel(pos, yaw, 0.0, 0.0, scale);
   outBuf[slot].model = m;
