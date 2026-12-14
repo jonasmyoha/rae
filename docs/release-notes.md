@@ -4,6 +4,20 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.276, 2026-12-14: a host replays a guest's list without copying it again
+
+- lib/hosted/HostReplay `hostedReplay` keeps the guest's mapped render list in `HostedAssets` and
+  replays it as it is on a frame the host draws without a new list from the guest; it copies and
+  maps it again only when the guest draws a new one or its assets change, and syncs the assets only
+  after a call of the guest. One `HostedAssets` a guest, as before.
+- lib/hosted/HostDraw copies each of the list's four arrays out of the guest's memory in one copy
+  (`hostedGuestListInto`, into a list the host keeps), not a value at a time: about 2 us for
+  Tetris's 7,300 floats, 25 us before. lib/NativeLibrary has the reads: `nativeIntsRead`,
+  `nativeFloatsRead` (append many values at a native address in one copy) and `nativeAddressAt`
+  (case 1764).
+- Measured (docs/hosted-target.md "What a replay costs"): the rest of a replay's time, about 340 us
+  for Tetris, is Gpu2d's own flushes, the same a native program pays.
+
 ## 0.4.275, 2026-12-14: Json writes without an allocation a character
 
 - `Json.escape`, `Json.quote`, `stringify` and the JsonBuilder write into one growing byte list and

@@ -4,6 +4,7 @@
 # (docs/gpu2d-render-list.md: its four arrays, where the guest's canvas keeps them), the font
 # atlases it loaded and the images its canvas holds, each with its pixels' address in the guest's
 # memory, so a host loads or uploads them as its own and maps the guest's handles.
+open NativeLibrary
 open wasm/Wasm
 open wasm/WasmDirect
 open hosted/Host
@@ -98,40 +99,46 @@ func hostedGuestDrew(guest: view HostedGuest) ret Bool {
 # The guest's latest render list, copied out of its memory; none before it drew one, or when an
 # array lies outside its memory (renderListCheck judges the rest)
 func hostedGuestList(guest: view HostedGuest) ret opt RenderList {
+  var list: RenderList = {}
+  if hostedGuestListInto(guest: guest, list: list) {
+    ret list
+  }
+  ret none
+}
+
+# The same into `list` (its arrays' room kept): false before the guest drew one, or when an array
+# lies outside its memory. Each array is one copy out of the guest's memory, in place: a module's
+# memory and a native library's hold the list's 8-byte Ints and 4-byte floats as the host does.
+func hostedGuestListInto(guest: view HostedGuest, list: mod RenderList) ret Bool {
   let version: Int = hostedAnswerInt(guest: guest, offset: 16)
   if version is 0 {
-    ret none
+    ret false
   }
-  var list: RenderList = {
-    version: version
-    width: hostedAnswerFloat(guest: guest, offset: 24)
-    height: hostedAnswerFloat(guest: guest, offset: 28)
-    dropped: hostedAnswerWide(guest: guest, offset: 96)
-  }
-  if not hostedCopyInts(
+  list.version = version
+  list.width = hostedAnswerFloat(guest: guest, offset: 24)
+  list.height = hostedAnswerFloat(guest: guest, offset: 28)
+  list.dropped = hostedAnswerWide(guest: guest, offset: 96)
+  ret hostedCopyInts(
     guest: guest
     address: hostedAnswerWide(guest: guest, offset: 32)
     count: hostedAnswerWide(guest: guest, offset: 40)
     into: list.batches
-  ) or not hostedCopyInts(
+  ) and hostedCopyInts(
     guest: guest
     address: hostedAnswerWide(guest: guest, offset: 48)
     count: hostedAnswerWide(guest: guest, offset: 56)
     into: list.items
-  ) or not hostedCopyFloats(
+  ) and hostedCopyFloats(
     guest: guest
     address: hostedAnswerWide(guest: guest, offset: 64)
     count: hostedAnswerWide(guest: guest, offset: 72)
     into: list.floats
-  ) or not hostedCopyFloats(
+  ) and hostedCopyFloats(
     guest: guest
     address: hostedAnswerWide(guest: guest, offset: 80)
     count: hostedAnswerWide(guest: guest, offset: 88)
     into: list.clips
-  ) {
-    ret none
-  }
-  ret list
+  )
 }
 
 # `count` 8-byte Ints from `address` (a list's batches or items)
@@ -153,9 +160,11 @@ func hostedCopyInts(
     address: address
     length: count * 8
   ) {
-    loop var i: Int = 0, i < count, ++i {
-      into.add(value: viewInt64(memoryView: values, offset: i * 8))
+    var at: Int = 0
+    unsafe {
+      at = nativeAddressAt(pointer: values.pointer)
     }
+    nativeIntsRead(address: at, count: count, into: into)
     ret true
   }
   ret false
@@ -180,9 +189,11 @@ func hostedCopyFloats(
     address: address
     length: count * 4
   ) {
-    loop var i: Int = 0, i < count, ++i {
-      into.add(value: viewFloat32(memoryView: values, offset: i * 4))
+    var at: Int = 0
+    unsafe {
+      at = nativeAddressAt(pointer: values.pointer)
     }
+    nativeFloatsRead(address: at, count: count, into: into)
     ret true
   }
   ret false

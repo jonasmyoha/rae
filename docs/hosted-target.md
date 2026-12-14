@@ -102,8 +102,10 @@ loops are now `mainLoop`s). In such a build:
   host grants (`wasmGrantFolder`, which `hostedGuestLoad` takes as `folder`; docs/wasm-embedding.md
   "Files"). The guest's relative paths are relative to that folder.
 - **The host's side.** lib/hosted/Host's `HostedFrame` carries a `HostedInput`;
-  lib/hosted/HostDraw reads the answer: `hostedGuestDrew`, `hostedGuestList` (a copy of the list),
-  `hostedGuestAtlases`, `hostedGuestImages`, `hostedGuestGrants`.
+  lib/hosted/HostDraw reads the answer: `hostedGuestDrew`, `hostedGuestList` (a copy of the list;
+  `hostedGuestListInto` copies into a list the host keeps, each array one copy out of the guest's
+  memory, lib/NativeLibrary `nativeIntsRead` and `nativeFloatsRead`), `hostedGuestAtlases`,
+  `hostedGuestImages`, `hostedGuestGrants`.
 - **Not yet in a guest:** the clipboard, the edit menu, dropped files, the window's own controls
   (size, position, full screen, cursor, icon): answered as by a window that has none.
 - **The check:** hosted-check builds examples 104 (from its AOT build too) and 105 hosted and runs
@@ -121,7 +123,16 @@ loops are now `mainLoop`s). In such a build:
   guest handle beside the host's.
 - **Its list replayed** (`hostedReplay`): the guest's latest list, its text batches' atlases and its
   items' images and masks mapped to the host's handles, drawn with `Gpu2d.replay` into the guest's
-  rectangle (checked first: a list naming a handle the host did not map is refused whole).
+  rectangle (checked first: a list naming a handle the host did not map is refused whole). The
+  mapped list is kept in `HostedAssets` and replayed as it is on a frame the host draws without a
+  new one from the guest (it was not called, or its call drew nothing new); it is copied and
+  mapped again when the guest draws a new list or its assets change. The assets are synced only
+  after a call of the guest (they change only in its calls).
+- **What a replay costs** (0.4.276, Tetris through SUMU's Shell on an M1, its native library):
+  about 360 us a frame, of which the copy out of the guest's memory is about 2 us (25 us read a
+  value at a time before), the mapping under 1 us and `renderListCheck` 6 us. The rest is Gpu2d's
+  own drawing, the same a native program pays: a flush at each change of kind (22 batches), each
+  writing its buffers with `wgpuQueueWriteBuffer`, which makes a new staging buffer every call.
 - **Its input** (lib/hosted/HostInput `hostedInputFromWindow`): the host window's pointer, buttons,
   wheel, pinch, touches, keys and typed text, in the guest's units; a press that begins on the
   surface is the guest's until it is let go, keys and text go to the surface pressed last.

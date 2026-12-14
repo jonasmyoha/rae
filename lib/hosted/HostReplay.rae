@@ -29,6 +29,17 @@ type HostedAssets {
   imageHost: List(Int) = {}
   # each mapped image's pixels' address in the guest's memory: another one is another image
   imagePixels: List(Int) = {}
+  # one more each time an atlas or an image is mapped or let go of
+  revision: Int = 0
+  # the guest's frame (HostedGuest.frames) its assets were synced after, -1 before: they change
+  # only in its calls, so a frame the host draws without calling it syncs nothing
+  syncedFrames: Int = -1
+  # the guest's list as last copied and mapped, replayed as it is until the guest draws a new one
+  # or its assets change: the guest's frame it was taken after and the revision it was mapped with
+  list: RenderList = {}
+  hasList: Bool = false
+  listFrames: Int = -1
+  listRevision: Int = -1
 }
 
 func hostedMapped(from: view List(Int), to: view List(Int), handle: view Int) ret Int {
@@ -62,6 +73,7 @@ func hostedSyncAssets(
       if handle > 0 {
         assets.atlasGuest.add(value: atlas.handle)
         assets.atlasHost.add(value: handle)
+        assets.revision = assets.revision + 1
       } else {
         problem = "the guest's font atlas {atlas.path} did not load from {path}"
       }
@@ -91,6 +103,7 @@ func hostedSyncAssets(
       assets.imageGuest.removeAt(index: i)
       assets.imageHost.removeAt(index: i)
       assets.imagePixels.removeAt(index: i)
+      assets.revision = assets.revision + 1
     }
   }
   loop let image: view HostedImage in images {
@@ -110,6 +123,7 @@ func hostedSyncAssets(
           assets.imageGuest.add(value: image.handle)
           assets.imageHost.add(value: handle)
           assets.imagePixels.add(value: image.pixels)
+          assets.revision = assets.revision + 1
         } else {
           problem = "the guest's image {image.handle} could not be uploaded"
         }
@@ -154,8 +168,10 @@ func hostedMapList(list: mod RenderList, assets: view HostedAssets) {
 }
 
 # Draw the guest's latest render list into this frame: its surface at (x, y), `scale` host units to
-# one of the guest's. Its assets synced first. "" when drawn (or when it has drawn nothing yet),
-# else why nothing of it was.
+# one of the guest's. Its assets synced first, after each of its calls. Its list is copied out of
+# its memory and mapped only when it drew a new one (or its assets changed); else the one taken
+# before is replayed. "" when drawn (or when it has drawn nothing yet), else why nothing of it was.
+# One HostedAssets a guest: a guest started again gets new ones.
 func hostedReplay(
   guest: view HostedGuest
   assets: mod HostedAssets
@@ -164,22 +180,42 @@ func hostedReplay(
   y: view Float
   scale: view Float
 ) ret String {
-  let synced: String = hostedSyncAssets(guest: guest, assets: assets, canvas: canvas)
-  if synced.length() > 0 {
-    ret synced
+  if guest.frames is not assets.syncedFrames {
+    let synced: String = hostedSyncAssets(guest: guest, assets: assets, canvas: canvas)
+    if synced.length() > 0 {
+      ret synced
+    }
+    assets.syncedFrames = guest.frames
   }
-  if let guestList: RenderList = hostedGuestList(guest: guest) {
-    var list: RenderList = guestList
+  hostedTakeList(guest: guest, assets: assets)
+  if not assets.hasList {
+    ret ""
+  }
+  let grants: RenderListGrants = { images: assets.imageHost, atlases: assets.atlasHost }
+  ret Gpu2d.replay(
+    canvas: canvas
+    list: assets.list
+    grants: grants
+    x: x
+    y: y
+    scale: scale
+  )
+}
+
+# The guest's list into assets.list, mapped, when it drew a new one since the one there, when its
+# assets changed since that one was mapped, or when there is none yet
+func hostedTakeList(guest: view HostedGuest, assets: mod HostedAssets) {
+  let drewNew: Bool = guest.frames is not assets.listFrames and hostedGuestDrew(guest: guest)
+  assets.listFrames = guest.frames
+  if assets.hasList and not drewNew and assets.listRevision is assets.revision {
+    ret
+  }
+  assets.hasList = false
+  assets.listRevision = assets.revision
+  var list: RenderList = {}
+  if hostedGuestListInto(guest: guest, list: list) {
     hostedMapList(list: list, assets: assets)
-    let grants: RenderListGrants = { images: assets.imageHost, atlases: assets.atlasHost }
-    ret Gpu2d.replay(
-      canvas: canvas
-      list: list
-      grants: grants
-      x: x
-      y: y
-      scale: scale
-    )
+    assets.list = own list
+    assets.hasList = true
   }
-  ret ""
 }

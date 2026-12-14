@@ -84,4 +84,10 @@ static void rae_native_copy_out(int64_t address, uint8_t* into, int64_t count) {
   if (address && into && count > 0) memcpy(into, (const void*)(intptr_t)address, (size_t)count);
 }
 
+/* `count` bytes at a native address into a list's buffer, `offset` bytes into it */
+static void rae_native_copy_out_at(int64_t address, void* into, int64_t offset, int64_t count) {
+  if (address && into && offset >= 0 && count > 0)
+    memcpy((uint8_t*)into + offset, (const void*)(intptr_t)address, (size_t)count);
+}
+
 #endif

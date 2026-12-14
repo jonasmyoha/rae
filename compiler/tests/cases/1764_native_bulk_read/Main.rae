@@ -1,0 +1,66 @@
+# Many values read at a native address in one copy (lib/NativeLibrary nativeIntsRead,
+# nativeFloatsRead; lib/hosted/HostDraw copies a guest's render list with them): each appends to
+# the list it is given, after what it holds, with one allocation at most; nothing at address 0 or
+# for a count of 0.
+import Sys
+open NativeLibrary
+
+func main() {
+  var ints: List(Int) = {}
+  loop var i: Int = 0, i < 1000, ++i {
+    ints.add(value: i * 1000003 - 7)
+  }
+  ints.add(value: -1)
+  var floats: List(Float) = {}
+  loop var i: Int = 0, i < 500, ++i {
+    floats.add(value: (i as Float) * 0.25 - 3.5)
+  }
+  var intsAt: Int = 0
+  var floatsAt: Int = 0
+  unsafe {
+    intsAt = nativeAddressAt(pointer: ints.data as Ptr)
+    floatsAt = nativeAddressAt(pointer: floats.data as Ptr)
+  }
+  var gotInts: List(Int) = {}
+  gotInts.add(value: 42)
+  let before: Int = Sys.allocationCount()
+  nativeIntsRead(address: intsAt, count: ints.length, into: gotInts)
+  let intAllocations: Int = Sys.allocationCount() - before
+  var same: Bool = gotInts.length is ints.length + 1 and gotInts.copyAtFallback(
+    index: 0
+    fallback: 0
+  ) is 42
+  loop var i: Int = 0, i < ints.length, ++i {
+    if gotInts.copyAtFallback(index: i + 1, fallback: 0) is not ints.copyAtFallback(
+      index: i
+      fallback: 1
+    ) {
+      same = false
+    }
+  }
+  log(
+    "ints: {gotInts.length} read after one kept, the same: {same}, allocations at most 1: {intAllocations <= 1}"
+  )
+  var gotFloats: List(Float) = {}
+  nativeFloatsRead(address: floatsAt, count: floats.length, into: gotFloats)
+  nativeFloatsRead(address: floatsAt, count: 2, into: gotFloats)
+  var sameFloats: Bool = gotFloats.length is floats.length + 2
+  loop var i: Int = 0, i < floats.length, ++i {
+    if gotFloats.copyAtFallback(index: i, fallback: 0.0) is not floats.copyAtFallback(
+      index: i
+      fallback: 1.0
+    ) {
+      sameFloats = false
+    }
+  }
+  if gotFloats.copyAtFallback(index: floats.length + 1, fallback: 0.0) is not floats.copyAtFallback(
+    index: 1
+    fallback: 1.0
+  ) {
+    sameFloats = false
+  }
+  log("floats: {gotFloats.length} read in two reads, the same: {sameFloats}")
+  nativeIntsRead(address: 0, count: 5, into: gotInts)
+  nativeIntsRead(address: intsAt, count: 0, into: gotInts)
+  log("nothing at address 0 or for 0 values: {gotInts.length is ints.length + 1}")
+}

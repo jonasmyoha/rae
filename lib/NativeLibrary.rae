@@ -49,6 +49,13 @@ func rae_native_copy_out(
   count: Int
 ) unsafe extern("rae_native_copy_out")
 
+func rae_native_copy_out_at(
+  address: Int
+  into: Ptr
+  offset: Int
+  count: Int
+) unsafe extern("rae_native_copy_out_at")
+
 type NativeLibrary {
   # 0 when it is not open
   handle: Int = 0
@@ -156,6 +163,48 @@ func nativeMemoryRead(address: view Int, count: view Int) ret List(UInt8) {
     }
   }
   ret bytes
+}
+
+# `count` 8-byte Ints at a native address added to the end of `into` in one copy (the memory holds
+# them as this machine does: little-endian, one after another; a WASM module's memory does too)
+func nativeIntsRead(address: view Int, count: view Int, into: mod List(Int)) {
+  if address is 0 or count <= 0 {
+    ret
+  }
+  let start: Int = into.length
+  into.addDefaults(count: count)
+  unsafe {
+    rae_native_copy_out_at(
+      address: address
+      into: into.data as Ptr
+      offset: start * 8
+      count: count * 8
+    )
+  }
+}
+
+# `count` 4-byte Floats at a native address added to the end of `into` in one copy
+func nativeFloatsRead(address: view Int, count: view Int, into: mod List(Float)) {
+  if address is 0 or count <= 0 {
+    ret
+  }
+  let start: Int = into.length
+  into.addDefaults(count: count)
+  unsafe {
+    rae_native_copy_out_at(
+      address: address
+      into: into.data as Ptr
+      offset: start * 4
+      count: count * 4
+    )
+  }
+}
+
+# The native address a pointer holds (a memory view's first byte, for nativeIntsRead)
+func nativeAddressAt(pointer: view Ptr) ret Int {
+  unsafe {
+    ret rae_native_address(pointer: pointer)
+  }
 }
 
 # `bytes` written at a native address
