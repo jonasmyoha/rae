@@ -15,7 +15,9 @@
 # module built from a changed AppFrameIn before calling it (skipped without
 # tools/wamr/build.sh's library); then the module and the changed one built
 # with `--aot <this CPU>` must give that host the same output (skipped
-# without wamrc). Then three bad packs must be refused: an
+# without wamrc), and a copy of the WAMR library whose recorded glue
+# (builtFrom/) differs from this checkout's must be refused by `rae run`,
+# naming tools/wamr/build.sh. Then three bad packs must be refused: an
 # export that names no function, a `mod` parameter, and a struct holding a
 # Ptr; and a module whose `requests` miss `clock` must fail to build, naming
 # clock_time_get, and one whose requests miss `game` must fail naming its
@@ -105,6 +107,19 @@ if [ -f "$WAMR_LIB" ]; then
   else
     EMBEDDED="$EMBEDDED (AOT skipped: no wamrc at $WAMRC, ./rae toolchain deps wamrc)"
   fi
+
+  # a library built from other glue (a copy whose builtFrom/ glue differs) is not linked
+  cp -R "$(dirname "$WAMR_LIB")/.." "$TMP/staleWamr"
+  echo "/* other glue */" >> "$TMP/staleWamr/builtFrom/rae_wasm_glue.c"
+  if RAE_WAMR="$TMP/staleWamr" perl -e 'alarm shift; exec @ARGV' 300 "$RAE" run tests/wasmEmbedHost/Main.rae \
+      > "$TMP/stale.raw" 2>&1; then
+    echo "FAIL: wasm-module-check (a WAMR library built from other glue was linked)"; exit 1
+  fi
+  if ! grep -q "WAMR's glue changed: run RAE_WAMR=.* tools/wamr/build.sh" "$TMP/stale.raw"; then
+    echo "FAIL: wasm-module-check (a WAMR library built from other glue was refused without saying to rebuild it)"
+    tail -5 "$TMP/stale.raw" | sed 's/^/    /'; exit 1
+  fi
+  EMBEDDED="$EMBEDDED; a library built from other glue refused"
 fi
 
 # two packs a module build refuses

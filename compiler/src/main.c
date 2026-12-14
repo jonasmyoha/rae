@@ -3347,9 +3347,59 @@ static bool package_native_flags(const char* c_path, bool browser, bool shared_m
   return true;
 }
 
+/* Two files with the same bytes (false when either cannot be read) */
+static bool wamr_files_same(const char* a, const char* b) {
+  FILE* fa = fopen(a, "rb");
+  if (!fa) return false;
+  FILE* fb = fopen(b, "rb");
+  if (!fb) { fclose(fa); return false; }
+  bool same = true;
+  for (;;) {
+    int ca = fgetc(fa), cb = fgetc(fb);
+    if (ca != cb) { same = false; break; }
+    if (ca == EOF) break;
+  }
+  fclose(fa);
+  fclose(fb);
+  return same;
+}
+
+/* The WAMR install at `root` was built from this checkout's glue: tools/wamr/build.sh keeps a copy
+ * of the files it built from in <root>/builtFrom (tools/wamr/check-install.sh, the gates' form of
+ * this check). A library built from older glue links and runs, but answers as the old glue did
+ * (0.4.271's `..` inside a granted folder came back refused), so it is never linked. Without the
+ * checkout's tools/wamr (a compiler moved away from its source) there is nothing to compare. */
+static bool wamr_install_current(const char* root) {
+  static const char* const files[] = {
+    "tools/wamr/rae_wasm_glue.c", "tools/wamr/CMakeLists.txt", "tools/wamr/pin",
+    "compiler/runtime/runtime_wasm_embed.h"};
+  char glue[PATH_MAX];
+  snprintf(glue, sizeof glue, "%s/../../tools/wamr/rae_wasm_glue.c", RAE_RUNTIME_SOURCE_DIR);
+  struct stat st;
+  if (stat(glue, &st) != 0) return true;
+  for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+    char source[PATH_MAX], built[PATH_MAX];
+    snprintf(source, sizeof source, "%s/../../%s", RAE_RUNTIME_SOURCE_DIR, files[i]);
+    const char* name = strrchr(files[i], '/') + 1;
+    snprintf(built, sizeof built, "%s/builtFrom/%s", root, name);
+    if (!wamr_files_same(source, built)) {
+      const char* home = getenv("HOME"); if (!home) home = ".";
+      char fallback[PATH_MAX];
+      snprintf(fallback, sizeof fallback, "%s/.cache/rae/wamr/install", home);
+      if (strcmp(root, fallback) == 0) {
+        fprintf(stderr, "error: WAMR's glue changed: run tools/wamr/build.sh (the library at %s was built from another %s)\n", root, name);
+      } else {
+        fprintf(stderr, "error: WAMR's glue changed: run RAE_WAMR=%s tools/wamr/build.sh (the library there was built from another %s)\n", root, name);
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
 /* WAMR (lib/wasm, docs/wasm-embedding.md): a program whose C includes the
  * glue header links the fast interpreter tools/wamr/build.sh installed at
- * $RAE_WAMR (default ~/.cache/rae/wamr/install). */
+ * $RAE_WAMR (default ~/.cache/rae/wamr/install), when it was built from this checkout's glue. */
 static bool wamr_link_flags(const char* c_path, char* flags, size_t cap) {
   flags[0] = '\0';
   if (!c_output_includes(c_path, "runtime_wasm_embed.h")) return true;
@@ -3368,6 +3418,7 @@ static bool wamr_link_flags(const char* c_path, char* flags, size_t cap) {
     fprintf(stderr, "error: this program imports wasm, but %s is missing; run tools/wamr/build.sh (or ./rae toolchain deps wamr, or set RAE_WAMR)\n", lib);
     return false;
   }
+  if (!wamr_install_current(root)) return false;
 #if defined(__linux__)
   snprintf(flags, cap, "%s -lpthread -lm -ldl", lib);
 #else

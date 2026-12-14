@@ -70,8 +70,13 @@ tsan_case() {
     sqlite="${RAE_SQLITE:-$HOME/.cache/rae/sqlite/install}"
     case_c+=("-I$sqlite/include" "$sqlite/lib/libsqlite3.a")
   fi
-  # lib/wasm: WAMR (tools/wamr/build.sh), as `rae run` links it
+  # lib/wasm: WAMR (tools/wamr/build.sh), as `rae run` links it, and like it only when the library
+  # was built from this checkout's glue
   if grep -q 'runtime_wasm_embed.h' "$work/out.c"; then
+    if ! glue_note=$(sh ../tools/wamr/check-install.sh 2>&1); then
+      echo "FAIL: tsan $name ($glue_note)"
+      return 1
+    fi
     case_c+=("${RAE_WAMR:-$HOME/.cache/rae/wamr/install}/lib/librae_wamr.a")
   fi
   # packages/audio (a case's git dependency, fetched by the emit): its C glue,

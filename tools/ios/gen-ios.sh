@@ -341,6 +341,7 @@ if grep -q 'runtime_wasm_embed.h' "$gen/app.c"; then
   if [ ! -f "$wamr_install/lib/ios/librae_wamr.a" ]; then
     echo "error: this app imports wasm; run tools/wamr/build.sh first (builds WAMR for iOS)" >&2; exit 1
   fi
+  sh "$(dirname "$0")/../wamr/check-install.sh" "$wamr_install" || exit 1
   echo "gen-ios: linking WAMR $(cat "$wamr_install/COMMIT") (fast interpreter) into the app"
 fi
 # WAMR (lib/wasm): an app whose C includes the glue header links the iOS

@@ -15,7 +15,11 @@
 #       lib/librae_wamr.a               this machine (macOS or Linux)
 #       lib/ios/librae_wamr.a           iPhone (arm64), when Xcode is there
 #       lib/ios-simulator/librae_wamr.a the iOS simulator (arm64)
-#     plus COMMIT. The glue's prototypes are compiler/runtime/runtime_wasm_embed.h.
+#     plus COMMIT, and builtFrom/: a copy of the files of this checkout the
+#     library was built from (the glue, its header compiler/runtime/
+#     runtime_wasm_embed.h, CMakeLists.txt and the pin). `rae` and the gates
+#     compare them with the checkout's (tools/wamr/check-install.sh) and stop
+#     when one changed, so a library built from older glue is never linked.
 #     The AOT compiler, wamrc, is tools/wamr/build-wamrc.sh.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -76,6 +80,9 @@ if [ "$platform" = darwin ]; then
   fi
 fi
 echo "$WAMR_COMMIT" > "$INSTALL/COMMIT"
+mkdir -p "$INSTALL/builtFrom"
+cp "$HERE/rae_wasm_glue.c" "$HERE/CMakeLists.txt" "$HERE/pin" \
+  "$HERE/../../compiler/runtime/runtime_wasm_embed.h" "$INSTALL/builtFrom/"
 
 end=$(date +%s)
 echo "wamr: $WAMR_TAG built into $INSTALL in $((end - start)) s"

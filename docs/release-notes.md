@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.274, 2026-12-14: a WAMR library built from other glue is not linked
+
+- `tools/wamr/build.sh` records the files it built lib/wasm's WAMR library from
+  (`<install>/builtFrom`), and `rae` refuses to link a library whose files differ from the
+  checkout's, or that has none: "WAMR's glue changed: run tools/wamr/build.sh". Before, a library
+  built before a glue change was linked as it was and answered as the old glue did. The TSan gate and
+  `tools/ios/gen-ios.sh` make the same check (`tools/wamr/check-install.sh`). An install built before
+  this version is refused once: run `tools/wamr/build.sh` (docs/wasm-embedding.md).
+
 ## 0.4.273, 2026-12-14: a scrolling list, input and a running motion allocate nothing a frame
 
 - A virtual list scrolling with the same rows built allocates nothing a frame (18 before): the

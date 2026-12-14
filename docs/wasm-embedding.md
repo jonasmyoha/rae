@@ -247,6 +247,15 @@ and the iOS simulator without it.
 includes the glue header; `tools/ios/gen-ios.sh` links the iOS build into an
 app that does (the device's or the simulator's library by SDK).
 
+The library is linked only when it was built from this checkout's glue. `build.sh` keeps a copy of
+the files it built from in `<install>/builtFrom` (the glue, its header, `CMakeLists.txt` and the
+pin), and `rae` (when it links), `gen-ios.sh` and the TSan gate compare them with the checkout's
+(`tools/wamr/check-install.sh`). When one differs, or the install has no `builtFrom` (built before
+0.4.274), they stop with "WAMR's glue changed: run tools/wamr/build.sh" (with `RAE_WAMR=<install>`
+in front when it is not the default one). A library built from older glue links and runs but answers
+as the old glue did: case 1760 failed that way after 0.4.271 changed how `..` is resolved.
+`compiler/tools/wasm-module-check.sh` checks that such a library is refused.
+
 ## Checks
 
 - Case 1302 runs an 823-byte module that imports one function per standard
