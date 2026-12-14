@@ -53,7 +53,9 @@ func hostedSyncAssets(
   loop let atlas: view HostedAtlas in hostedGuestAtlases(guest: guest) {
     if hostedMapped(from: assets.atlasGuest, to: assets.atlasHost, handle: atlas.handle) is 0 {
       var path: String = atlas.path
-      if assets.folder.length() > 0 {
+      # a native library's guest names its files as the host's process sees them (it shares its
+      # environment: a package's folder is absolute); a module's are inside its folder
+      if assets.folder.length() > 0 and not atlas.path.startsWith(prefix: "/") {
         path = "{assets.folder}/{atlas.path}"
       }
       let handle: Int = SdfText.loadAtlas(path: path, w: atlas.width, h: atlas.height)

@@ -47,6 +47,7 @@ static int32_t opened(const char* path, int32_t length, int32_t oflags) {
 
 __attribute__((export_name("granted"))) int32_t granted(void) { return opened("hello.txt", 9, 0); }
 __attribute__((export_name("dotdot"))) int32_t dotdot(void) { return opened("../secret.txt", 13, 0); }
+__attribute__((export_name("dotdotInside"))) int32_t dotdotInside(void) { return opened("sub/../hello.txt", 16, 0); }
 __attribute__((export_name("absolute"))) int32_t absolute(void) { return opened("/etc/hosts", 10, 0); }
 __attribute__((export_name("linkOut"))) int32_t linkOut(void) { return opened("out", 3, 0); }
 __attribute__((export_name("missing"))) int32_t missing(void) { return opened("nothing.txt", 11, 0); }

@@ -432,20 +432,35 @@ int64_t rae_ext_nowNs(void);
  * WASI preview1's errno codes: 8 EBADF, 28 EINVAL, 44 ENOENT, 76 ENOTCAPABLE, 2 EACCES */
 
 /* `path` (not NUL-terminated, `length` bytes) inside the granted folder, as a host path in `out`;
- * 0 when it is not allowed: absolute, with a `..` part, or (followed) outside the folder */
+ * 0 when it is not allowed: absolute, a `..` that leaves the folder, or (followed) outside it.
+ * Its parts are resolved first, by name: `.` is nothing, `..` takes back the part before it
+ * ("packages/theme/scenes/../fonts/x" is "packages/theme/fonts/x"), and one with nothing before
+ * it would leave the folder. The link check after it still holds what the names point at. */
 static int rae_wasm_file_path(RaeWasmInstance* c, const uint8_t* path, uint32_t length, char* out, size_t cap) {
   if (!c->files_root[0] || length == 0 || length >= PATH_MAX - 1 || path[0] == '/') return 0;
   char relative[PATH_MAX];
   memcpy(relative, path, length);
   relative[length] = '\0';
   if (memchr(relative, '\0', length)) return 0;
+  char resolved[PATH_MAX];
+  size_t resolved_length = 0;
   for (char* part = relative; part && *part; ) {
     char* slash = strchr(part, '/');
     size_t part_length = slash ? (size_t)(slash - part) : strlen(part);
-    if (part_length == 2 && part[0] == '.' && part[1] == '.') return 0;
+    if (part_length == 2 && part[0] == '.' && part[1] == '.') {
+      if (resolved_length == 0) return 0;
+      while (resolved_length > 0 && resolved[resolved_length - 1] != '/') resolved_length--;
+      if (resolved_length > 0) resolved_length--;
+    } else if (part_length > 0 && !(part_length == 1 && part[0] == '.')) {
+      if (resolved_length > 0) resolved[resolved_length++] = '/';
+      memcpy(resolved + resolved_length, part, part_length);
+      resolved_length += part_length;
+    }
     part = slash ? slash + 1 : NULL;
   }
-  int written = snprintf(out, cap, "%s/%s", c->files_root, relative);
+  if (resolved_length == 0) return 0;
+  resolved[resolved_length] = '\0';
+  int written = snprintf(out, cap, "%s/%s", c->files_root, resolved);
   if (written < 0 || (size_t)written >= cap) return 0;
   char real[PATH_MAX];
   if (realpath(out, real)) {

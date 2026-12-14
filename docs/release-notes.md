@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.271, 2026-12-14: a guest's package paths, in a module and a native library
+
+- lib/wasm's files capability resolves a path's `..` by name inside the granted folder
+  (`packages/theme/scenes/../fonts/x`, the way a package names its own files) instead of refusing
+  every `..`; one that would leave the folder, an absolute path and a link out are still refused
+  (tools/wamr/rae_wasm_glue.c; case 1760). A hosted module now finds such files: a guest whose
+  scenes import a package's fonts draws its text.
+- lib/hosted's replay takes a guest's absolute font atlas path as it is: a native library's guest
+  shares its host's process, environment and all, so a package's folder it names is absolute.
+
 ## 0.4.270, 2026-12-14: a hosted guest's native library
 
 - `rae build --target hosted --native` builds a hosted guest as a native shared library (.dylib,
