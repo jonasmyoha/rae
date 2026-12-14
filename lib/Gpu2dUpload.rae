@@ -1,0 +1,142 @@
+# Gpu2dUpload — one GPU buffer a canvas fills over a frame and writes once (docs/webgpu-2d-ui-
+# renderer.md "One write a buffer a frame"). Each flush adds its floats after the ones before it and
+# draws from there (an instance buffer: its first instance; a uniform: its slot's offset), and the
+# frame's close writes them all with one wgpuQueueWriteBuffer before the submit. Every queue write
+# lands before the submit's commands, so this draws what a write a flush drew; but wgpu makes a
+# staging buffer for every write (a new Metal buffer each time, a call into the kernel), and a write
+# a flush was most of a frame's CPU time when it flushed often (Tetris replayed in SUMU's Shell: 22
+# flushes, about 100 writes a frame).
+#
+#   uploadEnsure(upload: canvas.boxUpload, resources: resources, floats: count * boxPrimFloats)
+#   let first: Int = uploadAppend(upload: canvas.boxUpload, from: canvas.prims, count: n) / stride
+#   ... draws reading canvas.boxUpload.buffer from `first`
+#   uploadWrite(upload: canvas.boxUpload, resources: resources)   # at the frame's close
+#   uploadFrameEnd(upload: canvas.boxUpload, resources: resources) # after the submit
+open webgpu/Webgpu
+open gpu/GpuResources
+open gpu/GpuRenderTransfer
+open gpu/GpuIds
+
+type Gpu2dUpload {
+  # its buffer, `capacity` floats long, of `usage` (and CopyDst)
+  buffer: BufferId = noBufferId()
+  capacity: Int = 0
+  usage: Int = 0
+  # the frame's floats, from the buffer's start
+  data: List(Float) = {}
+  # buffers it outgrew this frame: they hold what the frame drew from them before, and are let go
+  # of at its end
+  outgrown: List(BufferId) = {}
+  # writes this frame and the run's (one a frame, and one more each time it grew mid-frame)
+  writes: Int = 0
+}
+
+# An upload for a buffer of `usage` (WGPUBufferUsage_Storage or _Uniform)
+func createGpu2dUpload(usage: view Int) ret Gpu2dUpload {
+  ret Gpu2dUpload { usage: usage, data: List.create(Float, cap: 1024) }
+}
+
+# Room for `floats` more floats this frame: false when the buffer could not be made. A buffer that
+# is too small is replaced by one at least twice as big; what the frame added so far is written into
+# the old one first (its draws so far read it there) and the old one is let go of at the frame's
+# end.
+func uploadEnsure(upload: mod Gpu2dUpload, resources: mod GpuResources, floats: view Int) ret Bool {
+  let needed: Int = upload.data.length + floats
+  if isValidBuffer(resources: resources, id: upload.buffer) and upload.capacity >= needed {
+    ret true
+  }
+  if isValidBuffer(resources: resources, id: upload.buffer) {
+    uploadWrite(upload: upload, resources: resources, keep: true)
+    upload.outgrown.add(value: upload.buffer)
+  }
+  var capacity: Int = upload.capacity * 2
+  if capacity < 1024 {
+    capacity = 1024
+  }
+  loop capacity < needed {
+    capacity = capacity * 2
+  }
+  upload.buffer = noBufferId()
+  upload.capacity = 0
+  if let made: BufferId = createBuffer(
+    resources: resources
+    size: capacity * 4
+    usage: upload.usage + WGPUBufferUsage_CopyDst
+  ) {
+    upload.buffer = made
+    upload.capacity = capacity
+    ret true
+  }
+  ret false
+}
+
+# `count` floats of `from` from `start` added (after uploadEnsure made room): the float index they
+# start at in the buffer
+func uploadAppend(
+  upload: mod Gpu2dUpload
+  from: view List(Float)
+  start: view Int = 0
+  count: view Int
+) ret Int {
+  let at: Int = upload.data.length
+  if count <= 0 or start < 0 or start + count > from.length {
+    ret at
+  }
+  upload.data.addDefaults(count: count)
+  unsafe {
+    rae_ext_rae_buf_copy(
+      src: from.data
+      src_off: start
+      dst: upload.data.data
+      dst_off: at
+      len: count
+      elemSize: 4
+    )
+  }
+  ret at
+}
+
+# Zeros up to the next multiple of `floats` (a uniform slot's start: 64 floats are 256 bytes): the
+# float index the next floats start at
+func uploadAlign(upload: mod Gpu2dUpload, floats: view Int) ret Int {
+  let rest: Int = upload.data.length % floats
+  if rest > 0 {
+    upload.data.addDefaults(count: floats - rest)
+  }
+  ret upload.data.length
+}
+
+# The frame's floats into the buffer, one write; then none (`keep`: they stay, for a buffer that
+# grew mid-frame and is written again whole at the close)
+func uploadWrite(upload: mod Gpu2dUpload, resources: view GpuResources, keep: view Bool = false) {
+  if upload.data.length > 0 and isValidBuffer(resources: resources, id: upload.buffer) {
+    unsafe {
+      let unusedWritten: Bool = writeBufferFromPtr(
+        resources: resources
+        id: upload.buffer
+        data: upload.data.data
+        size: upload.data.length * 4
+      )
+    }
+    upload.writes = upload.writes + 1
+  }
+  if not keep {
+    upload.data.clear()
+  }
+}
+
+# The frame's end (after its submit): the buffers it outgrew let go of (the lifetime manager keeps
+# them until the GPU is done with the submission that read them), and nothing staged
+func uploadFrameEnd(upload: mod Gpu2dUpload, resources: mod GpuResources) {
+  retireBufferIds(resources: resources, list: upload.outgrown)
+  upload.data.clear()
+}
+
+# Everything let go of (the canvas's shutdown)
+func uploadRelease(upload: mod Gpu2dUpload, resources: mod GpuResources) {
+  retireBufferIds(resources: resources, list: upload.outgrown)
+  let unusedRetired: Bool = retireBuffer(resources: resources, id: upload.buffer)
+  upload.buffer = noBufferId()
+  upload.capacity = 0
+  upload.data.clear()
+}

@@ -49,6 +49,7 @@ open Gpu2dCanvasBackdrop
 open Gpu2dCanvasCache
 open Gpu2dRenderList
 open Gpu2dCanvasRecord
+open Gpu2dUpload
 
 func nativeG2dBoxFormat() unsafe extern("rae_g2d_format") ret Int
 
@@ -121,14 +122,11 @@ func sdfAtlasHeight(handle: copy Int) ret Int {
   }
 }
 
-# One MSDF atlas on the GPU (uploaded lazily from the C pixels) and its
-# per-flush instance buffer pool (slot = flush index in the frame).
+# One MSDF atlas on the GPU (uploaded lazily from the C pixels) and its queued glyphs (a flush adds
+# them to the canvas's glyphUpload).
 type Gpu2dTextAtlas {
   texture: TextureId
   textureView: TextureViewId
-  buffers: List(BufferId)
-  capacities: List(Int)
-  flushIndex: Int
   glyphs: List(Float)  # the queued glyphs, textGlyphFloats each (#915: was the C batch)
   glyphClips: List(Int)  # each glyph's clip index at queue time
 }
@@ -137,9 +135,6 @@ func emptyTextAtlas() ret Gpu2dTextAtlas {
   ret Gpu2dTextAtlas {
     texture: noTextureId()
     textureView: noTextureViewId()
-    buffers: List.create(BufferId, cap: 4)
-    capacities: List.create(Int, cap: 4)
-    flushIndex: 0
     glyphs: List.create(Float, cap: 64 * textGlyphFloats)
     glyphClips: List.create(Int, cap: 64)
   }
@@ -229,8 +224,6 @@ type Gpu2dCanvas {
   offscreenHeight: Int
   viewport: BufferId  # the 2 x vec4 design->physical transform every 2D pipeline binds at @0
   xform: List(Float)  # its 8 floats (physW, physH, scaleX, scaleY, offX, offY, 0, 0)
-  clipUniforms: List(BufferId)  # per-run 32-byte clip uniforms, slot = run index in the frame
-  clipCursor: Int
   clipScratch: List(Float)  # one clip uniform's 12 floats, staged for the upload
   # --- clip stack (#915: was C's g_g2d_clips) — design units; [0] = the full sentinel ---
   clipX: List(Float)
@@ -276,9 +269,6 @@ type Gpu2dCanvas {
   pipeline: RenderPipelineId
   prims: List(Float)  # the queued primitives, boxPrimFloats each (#913: was the C batch)
   primClips: List(Int)  # each primitive's clip index at queue time
-  frameBuffers: List(BufferId)  # per-flush instance buffers, slot = flush index in the frame
-  frameCapacities: List(Int)  # each slot's capacity in primitives
-  flushIndex: Int
   frameBinds: List(BindGroupId)  # this frame's per-run bind groups (the backdrop pass's)
   bindCache: Gpu2dBindCache  # the box and text runs' bind groups, kept across frames
   # --- image pass ---
@@ -325,6 +315,7 @@ type Gpu2dCanvas {
   # blocks, filled flush by flush from imageInstanceCursor; consecutive images on one texture, mask
   # and clip are one instanced draw (Gpu2dCanvasImage imageFlushWith)
   imageInstances: BufferId = noBufferId()
+  # a flush's blocks, added to imageUpload at its end
   imageInstanceData: List(Float) = {}
   imageInstanceCursor: Int = 0
   # The batched draws' bind groups, by key (the image's handle + its mask's x 1048576)
@@ -333,9 +324,19 @@ type Gpu2dCanvas {
   # The most draw slots, clip runs and flushes a frame used since the pools were last trimmed, and
   # the frames since then (Gpu2dCanvasFrame canvasTrimPools)
   imagePeak: Int = 0
-  clipPeak: Int = 0
-  flushPeak: Int = 0
   poolFrames: Int = 0
+  # The frame's uploads (Gpu2dUpload): each written once, at the frame's close, before its submit.
+  # The boxes' and every atlas's glyphs' instances (a flush draws from its first one), the image
+  # blocks, and the clip runs' uniforms: a 256-byte slot a clip a frame (clipSlots: a clip's slot's
+  # byte offset + 1, 0 for none yet)
+  boxUpload: Gpu2dUpload = {}
+  glyphUpload: Gpu2dUpload = {}
+  imageUpload: Gpu2dUpload = {}
+  clipUpload: Gpu2dUpload = {}
+  clipSlots: List(Int) = {}
+  # the viewport's transform as the frame's last flush asked for it, written at the close
+  viewportStaged: List(Float) = {}
+  viewportPending: Bool = false
   # A frame drew more images than canvasImageDrawLimit (said once)
   imageLimitLogged: Bool = false
   imageScratch: List(Float)  # one command's 16 floats, staged for the upload
@@ -400,8 +401,6 @@ func createGpu2dCanvas() ret Gpu2dCanvas {
       offscreenHeight: 0
       viewport: noBufferId()
       xform: List.create(Float, cap: 8)
-      clipUniforms: List.create(BufferId, cap: 64)
-      clipCursor: 0
       clipScratch: List.create(Float, cap: 12)
       clipX: List.create(Float, cap: 32)
       clipY: List.create(Float, cap: 32)
@@ -420,11 +419,12 @@ func createGpu2dCanvas() ret Gpu2dCanvas {
       spinPivotY: 0.0
       pipeMade: false
       pipeline: noRenderPipelineId()
+      boxUpload: createGpu2dUpload(usage: WGPUBufferUsage_Storage)
+      glyphUpload: createGpu2dUpload(usage: WGPUBufferUsage_Storage)
+      imageUpload: createGpu2dUpload(usage: WGPUBufferUsage_Storage)
+      clipUpload: createGpu2dUpload(usage: WGPUBufferUsage_Uniform)
       prims: List.create(Float, cap: 64 * boxPrimFloats)
       primClips: List.create(Int, cap: 64)
-      frameBuffers: List.create(BufferId, cap: 8)
-      frameCapacities: List.create(Int, cap: 8)
-      flushIndex: 0
       frameBinds: List.create(BindGroupId, cap: 64)
       bindCache: createGpu2dBindCache()
       imagePipeMade: false
@@ -529,51 +529,6 @@ func xformAt(canvas: view Gpu2dCanvas, index: copy Int) ret Float {
 
 # refreshXform and uploadViewport (the transform of a flush, the frame's or a sized capture's) are
 # in Gpu2dCanvasCache.
-
-# This flush's instance buffer: the slot for the flush index, grown (retired
-# and re-created, doubling) when the batch outgrew it.
-func boxFlushBuffer(
-  canvas: mod Gpu2dCanvas
-  resources: mod GpuResources
-  prims: copy Int
-) ret BufferId {
-  let slot: Int = canvas.flushIndex
-  canvas.flushIndex = slot + 1
-  loop canvas.frameBuffers.length <= slot {
-    canvas.frameBuffers.add(value: noBufferId())
-    canvas.frameCapacities.add(value: 0)
-  }
-  var capacity: Int = 0
-  if let known: Int = canvas.frameCapacities.copyAt(index: slot) {
-    capacity = known
-  }
-  var current: BufferId = noBufferId()
-  if let known: BufferId = canvas.frameBuffers.copyAt(index: slot) {
-    current = known
-  }
-  if isValidBuffer(resources: resources, id: current) and capacity >= prims {
-    ret current
-  }
-  retireBuffer(resources: resources, id: current)
-  var grown: Int = capacity
-  if grown < 4 {
-    grown = 4
-  }
-  loop grown < prims {
-    grown = grown * 2
-  }
-  var made: BufferId = noBufferId()
-  if let buffer: BufferId = createBuffer(
-    resources: resources
-    size: grown * boxPrimFloats * 4
-    usage: WGPUBufferUsage_Storage + WGPUBufferUsage_CopyDst
-  ) {
-    made = buffer
-  }
-  canvas.frameBuffers.set(index: slot, value: made)
-  canvas.frameCapacities.set(index: slot, value: grown)
-  ret made
-}
 
 # The frame is open once beginFrame opened its pass (endFrame closes it).
 func canvasFrameActive(canvas: view Gpu2dCanvas) ret Bool {

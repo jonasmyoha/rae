@@ -4,6 +4,23 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.278, 2026-12-14: Gpu2d writes a frame's buffers once, not once a flush
+
+- A flush adds its boxes, glyphs and image blocks after the frame's others in one storage buffer each
+  (lib/Gpu2dUpload) and draws them from its first instance; each clip of the frame has one 256-byte
+  slot in one uniform buffer, bound at its offset; the viewport's transform is staged. The frame's
+  close writes them all, one `wgpuQueueWriteBuffer` each, before the submit. wgpu makes a new staging
+  buffer for every write (a Metal buffer, a call into the kernel), and a frame that flushed often
+  spent most of its CPU time there: Tetris replayed in SUMU's Shell (22 flushes) took 323 to 345 us a
+  replay, now 27 to 29 us, and the Shell's main thread does about half the CPU work for the same
+  frames. What is drawn is unchanged: ten examples' screenshots are identical to 0.4.277's, and the
+  Gpu2d hardware checks pass. A native app that flushes little gains little (Tetris on its own: a
+  frame's median 563 us, now 541 us).
+- lib/gpu: `bufferRangeRef(id, offset, size)`, a range of a buffer as a bind entry (`ResourceRef` has
+  `offset` and `size`; size 0 is the rest of the buffer, as before).
+- Gone: the per-flush instance buffers (`frameBuffers`), each atlas's (`buffers`), and the per-run
+  clip uniforms (`clipUniforms`).
+
 ## 0.4.277, 2026-12-14: an arm64 AOT build no longer loses values, and a fault no longer hangs
 
 - `rae build --aot arm64` has wamrc leave x18 alone (`--cpu=generic --cpu-features=+reserve-x18`).

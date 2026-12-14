@@ -21,6 +21,7 @@ open Gpu2dCanvasImage
 open Gpu2dCanvasClip
 open Gpu2dCanvasFrame
 open Gpu2dBindCache
+open Gpu2dUpload
 
 # ----- text pass (#909) ---------------------------------------------------
 func ensureTextPipeline(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
@@ -108,58 +109,6 @@ func ensureTextAtlas(canvas: mod Gpu2dCanvas, resources: mod GpuResources, ai: c
     ret made
   }
   ret false
-}
-
-# This flush's glyph instance buffer for atlas `ai`: the slot for its flush
-# index, grown (retired and re-created, doubling) when the batch outgrew it.
-func textFlushBuffer(
-  canvas: mod Gpu2dCanvas
-  resources: mod GpuResources
-  ai: copy Int
-  glyphs: copy Int
-) ret BufferId {
-  # #971: in-place `mod` window (was a full-atlas copyAt/set per flush per
-  # atlas). Only `resources` is mutated between get and set, so this is safe.
-  var current: BufferId = noBufferId()
-  if ai < 0 or ai >= canvas.textAtlases.length {
-    ret current
-  }
-  if let atlas: mod Gpu2dTextAtlas = canvas.textAtlases.modAt(index: ai) {
-    let slot: Int = atlas.flushIndex
-    atlas.flushIndex = slot + 1
-    loop atlas.buffers.length <= slot {
-      atlas.buffers.add(value: noBufferId())
-      atlas.capacities.add(value: 0)
-    }
-    var capacity: Int = 0
-    if let known: Int = atlas.capacities.copyAt(index: slot) {
-      capacity = known
-    }
-    if let known: BufferId = atlas.buffers.copyAt(index: slot) {
-      current = known
-    }
-    if not (isValidBuffer(resources: resources, id: current) and capacity >= glyphs) {
-      retireBuffer(resources: resources, id: current)
-      var grown: Int = capacity
-      if grown < 16 {
-        grown = 16
-      }
-      loop grown < glyphs {
-        grown = grown * 2
-      }
-      current = noBufferId()
-      if let buffer: BufferId = createBuffer(
-        resources: resources
-        size: grown * textGlyphFloats * 4
-        usage: WGPUBufferUsage_Storage + WGPUBufferUsage_CopyDst
-      ) {
-        current = buffer
-      }
-      atlas.buffers.set(index: slot, value: current)
-      atlas.capacities.set(index: slot, value: grown)
-    }
-  }
-  ret current
 }
 
 # One text draw per atlas that has glyphs this frame: upload its batch, bind
@@ -314,28 +263,29 @@ func textFlushAtlas(
   if not ensureTextAtlas(canvas: canvas, resources: resources, ai: ai) {
     ret
   }
-  let glyphs: BufferId = textFlushBuffer(
-    canvas: canvas
+  # the flush's glyphs after the frame's others in the glyph upload (written at the close); the
+  # batch is read where it is
+  if not uploadEnsure(
+    upload: canvas.glyphUpload
     resources: resources
-    ai: ai
-    glyphs: count
-  )
-  # The batch is read where it is: copying it out (and an empty one made first) was five Lists a
-  # flush, every frame
-  let strideBytes: Int = textGlyphFloats * 4
+    floats: count * textGlyphFloats
+  ) {
+    clearTextBatch(canvas: canvas, ai: ai)
+    ret
+  }
   var uploaded: Bool = false
+  var first: Int = 0
   var textureView: TextureViewId = noTextureViewId()
   if let batch: view Gpu2dTextAtlas = canvas.textAtlases.viewAt(index: ai) {
     textureView = batch.textureView
-    unsafe {
-      uploaded = writeBufferFromPtr(
-        resources: resources
-        id: glyphs
-        data: batch.glyphs.data
-        size: count * strideBytes
-      )
-    }
+    first = uploadAppend(
+      upload: canvas.glyphUpload
+      from: batch.glyphs
+      count: count * textGlyphFloats
+    ) / textGlyphFloats
+    uploaded = true
   }
+  let glyphs: BufferId = canvas.glyphUpload.buffer
   if uploaded {
     # One bind group per same-clip run (#1003): the run's rounded-clip uniform
     # rides in it, as in the box pass, so text under a rounded clip is cut by
@@ -349,11 +299,13 @@ func textFlushAtlas(
         start: runStart
         count: count
       )
+      let clipOffset: Int = clipUniformFor(canvas: canvas, resources: resources, clip: clip)
       let key: Gpu2dBindKey = {
         pipeline: canvas.textPipeline
         viewport: canvas.viewport
         items: glyphs
-        clip: clipUniformFor(canvas: canvas, resources: resources, clip: clip)
+        clip: canvas.clipUpload.buffer
+        clipOffset: clipOffset
         textureView: textureView
         sampler: canvas.imageSampler
       }
@@ -371,7 +323,7 @@ func textFlushAtlas(
             bindGroup: bind
             vertexCount: 6
             instanceCount: runEnd - runStart
-            firstInstance: runStart
+            firstInstance: first + runStart
           )
           if drawn {
             canvas.drawCalls = canvas.drawCalls + 1

@@ -15,6 +15,7 @@ open Gpu2dCanvas
 open ImageScale
 open Gpu2dCanvasClip
 open Gpu2dCanvasFrame
+open Gpu2dUpload
 
 func tintChannel(color: view Int, shift: view Int) ret Float {
   ret ((color / shift) % 256).toFloat() / 255.0
@@ -601,8 +602,15 @@ func imageFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
     clearImageQueue(canvas: canvas)
     ret
   }
-  ensureImageInstances(canvas: canvas, resources: resources)
-  let firstSlot: Int = canvas.imageInstanceCursor
+  # room in the frame's image upload for every block this flush may add (written at the close)
+  if not ensureImageInstances(
+    canvas: canvas
+    resources: resources
+    blocks: canvas.imageCommandHandles.length
+  ) {
+    clearImageQueue(canvas: canvas)
+    ret
+  }
   canvas.imageInstanceData.clear()
   var run: ImageRun = { start: 0, count: 0, key: 0, clip: 0 }
   loop var i: Int = 0, i < canvas.imageCommandHandles.length, ++i {
@@ -653,17 +661,12 @@ func imageFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
     run.count = run.count + 1
   }
   drawImageRun(canvas: canvas, resources: resources, run: run)
-  if canvas.imageInstanceData.length > 0 {
-    unsafe {
-      let unusedWritten: Bool = writeBufferFromPtr(
-        resources: resources
-        id: canvas.imageInstances
-        offset: firstSlot * imageUniformBufferFloats * 4
-        data: canvas.imageInstanceData.data
-        size: canvas.imageInstanceData.length * 4
-      )
-    }
-  }
+  # the flush's blocks follow the frame's others: block n of the frame at float n * 48
+  let unusedAt: Int = uploadAppend(
+    upload: canvas.imageUpload
+    from: canvas.imageInstanceData
+    count: canvas.imageInstanceData.length
+  )
   clearImageQueue(canvas: canvas)
 }
 
@@ -677,21 +680,31 @@ type ImageRun {
 }
 
 # The frame's instance buffer, made once (canvasImageDrawLimit blocks)
-func ensureImageInstances(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
-  if isValidBuffer(resources: resources, id: canvas.imageInstances) {
-    ret
-  }
-  if let buffer: BufferId = createBuffer(
+func ensureImageInstances(
+  canvas: mod Gpu2dCanvas
+  resources: mod GpuResources
+  blocks: view Int
+) ret Bool {
+  if not uploadEnsure(
+    upload: canvas.imageUpload
     resources: resources
-    size: canvasImageDrawLimit * imageUniformBufferFloats * 4
-    usage: WGPUBufferUsage_Storage + WGPUBufferUsage_CopyDst
+    floats: blocks * imageUniformBufferFloats
   ) {
-    canvas.imageInstances = buffer
-    # the batch bind groups named the old buffer
-    retireBindGroupIds(resources: resources, list: canvas.imageBatchBinds)
+    ret false
+  }
+  if canvas.imageInstances is not canvas.imageUpload.buffer {
+    # a new buffer: the batched draws' groups name the old one (the frame's draws so far still use
+    # them: they are let go of at its end, with its other groups)
+    loop var i: Int = 0, i < canvas.imageBatchBinds.length, ++i {
+      canvas.frameBinds.add(
+        value: canvas.imageBatchBinds.copyAtFallback(index: i, fallback: noBindGroupId())
+      )
+    }
     canvas.imageBatchBinds.clear()
     canvas.imageBatchKeys.clear()
+    canvas.imageInstances = canvas.imageUpload.buffer
   }
+  ret true
 }
 
 # Record one run's instanced draw (nothing for an empty run)

@@ -421,18 +421,34 @@ func uploadViewport(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
   if canvas.caches.captureWidth > 0 {
     ret
   }
+  # every queue write lands before the frame's commands, so the last one made was the one its
+  # draws read: kept here, and written once at the close (canvasWriteViewport)
+  canvas.viewportStaged.clear()
+  loop var i: Int = 0, i < canvas.xform.length, ++i {
+    canvas.viewportStaged.add(value: canvas.xform.copyAtFallback(index: i, fallback: 0.0))
+  }
+  canvas.viewportPending = true
+}
+
+# The frame's viewport transform, as its last flush outside a capture asked, into the viewport
+# uniform and the frame's copy of it (before the submit)
+func canvasWriteViewport(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
+  if not canvas.viewportPending or canvas.viewportStaged.length < 8 {
+    ret
+  }
+  canvas.viewportPending = false
   unsafe {
     let written: Bool = writeBufferFromPtr(
       resources: resources
       id: canvas.viewport
-      data: canvas.xform.data
+      data: canvas.viewportStaged.data
       size: 32
     )
     if ensureFrameViewport(canvas: canvas, resources: resources) {
       let kept: Bool = writeBufferFromPtr(
         resources: resources
         id: canvas.caches.frameViewport
-        data: canvas.xform.data
+        data: canvas.viewportStaged.data
         size: 32
       )
     }

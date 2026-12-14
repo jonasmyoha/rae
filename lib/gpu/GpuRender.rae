@@ -74,6 +74,10 @@ type ResourceRef {
   managerTag: Int
   slot: Int
   generation: Int
+  # a buffer's bound range in bytes as a bind entry (bufferRangeRef): from `offset`, `size` bytes;
+  # size 0 is the rest of the buffer
+  offset: Int = 0
+  size: Int = 0
 }
 
 func bufferRef(id: view BufferId) ret ResourceRef {
@@ -82,6 +86,20 @@ func bufferRef(id: view BufferId) ret ResourceRef {
     managerTag: id.managerTag
     slot: id.slot
     generation: id.generation
+  }
+}
+
+# A range of a buffer as a bind entry: `size` bytes from `offset` (a uniform's offset a multiple of
+# the device's minUniformBufferOffsetAlignment, 256 on every device), so many small uniforms share
+# one buffer and one write
+func bufferRangeRef(id: view BufferId, offset: view Int, size: view Int) ret ResourceRef {
+  ret ResourceRef {
+    refKind: refBuffer
+    managerTag: id.managerTag
+    slot: id.slot
+    generation: id.generation
+    offset: offset
+    size: size
   }
 }
 
@@ -705,11 +723,22 @@ func appendOrderedEntries(
         appendRefDep(resources: resources, ref: entry)
         unsafe {
           if refIsBuffer(resources: resources, ref: entry) {
+            var size: Int = entry.size
+            if size <= 0 {
+              size = refBufferSize(resources: resources, ref: entry) - entry.offset
+            }
+            if entry.offset < 0 or size <= 0 or entry.offset + size > refBufferSize(
+              resources: resources
+              ref: entry
+            ) {
+              ret false
+            }
             nativeEntries.add(
               value: {
                 binding: i as UInt32
                 buffer: refHandle(resources: resources, ref: entry)
-                size: refBufferSize(resources: resources, ref: entry) as UInt64
+                offset: entry.offset as UInt64
+                size: size as UInt64
               }
             )
           } else if refIsTextureView(resources: resources, ref: entry) {

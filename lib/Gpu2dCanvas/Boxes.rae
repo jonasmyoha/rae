@@ -13,6 +13,7 @@ open gpu/GpuIds
 open gpu/FramePacer
 open gpu/Surface
 open Gpu2dCanvasFrame
+open Gpu2dUpload
 open Gpu2dBindCache
 open Gpu2dCanvasTiming
 open Gpu2dCanvasImage
@@ -334,19 +335,17 @@ func boxFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
     clearBoxBatch(canvas: canvas)
     ret
   }
-  let instances: BufferId = boxFlushBuffer(canvas: canvas, resources: resources, prims: count)
-  let strideBytes: Int = boxPrimFloats * 4
-  unsafe {
-    if not writeBufferFromPtr(
-      resources: resources
-      id: instances
-      data: canvas.prims.data
-      size: count * strideBytes
-    ) {
-      clearBoxBatch(canvas: canvas)
-      ret
-    }
+  # the flush's primitives after the frame's others in the box upload (written at the close)
+  if not uploadEnsure(upload: canvas.boxUpload, resources: resources, floats: count * boxPrimFloats) {
+    clearBoxBatch(canvas: canvas)
+    ret
   }
+  let first: Int = uploadAppend(
+    upload: canvas.boxUpload
+    from: canvas.prims
+    count: count * boxPrimFloats
+  ) / boxPrimFloats
+  let instances: BufferId = canvas.boxUpload.buffer
   var runStart: Int = 0
   loop runStart < count {
     let clip: Int = boxClipAt(canvas: canvas, i: runStart)
@@ -354,11 +353,13 @@ func boxFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
     loop runEnd < count and boxClipAt(canvas: canvas, i: runEnd) is clip {
       runEnd = runEnd + 1
     }
+    let clipOffset: Int = clipUniformFor(canvas: canvas, resources: resources, clip: clip)
     let key: Gpu2dBindKey = {
       pipeline: canvas.pipeline
       viewport: canvas.viewport
       items: instances
-      clip: clipUniformFor(canvas: canvas, resources: resources, clip: clip)
+      clip: canvas.clipUpload.buffer
+      clipOffset: clipOffset
       textureView: noTextureViewId()
       sampler: noSamplerId()
     }
@@ -376,7 +377,7 @@ func boxFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
           bindGroup: bind
           vertexCount: 6
           instanceCount: runEnd - runStart
-          firstInstance: runStart
+          firstInstance: first + runStart
         )
         if drawn {
           canvas.drawCalls = canvas.drawCalls + 1

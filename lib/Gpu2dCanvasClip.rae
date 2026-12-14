@@ -21,6 +21,8 @@ open gpu/GpuRenderPass
 open gpu/GpuIds
 open Gpu2dCanvasImage
 open Gpu2dCanvas
+open Gpu2dUpload
+open Gpu2dBindCache
 
 # Clip stack (#144/#118) in DESIGN units. Index 0 is the "no clip" sentinel
 # (full framebuffer). A push intersects with the parent so nested clips
@@ -407,49 +409,36 @@ func g2dScissor(canvas: view Gpu2dCanvas, clip: copy Int) {
   }
 }
 
-# This run's clip uniform (a persistent per-run-slot pool of 48-byte uniforms):
+# This run's clip uniform: its byte offset in canvas.clipUpload's buffer (-1 when there is none), a
+# 256-byte slot that every run of the clip in this frame shares. 48 bytes:
 # [originX, originY, width, height] (the origin in design units, the size in the
 # node's own) + [radius, enabled, 0, 0] + [m00, m01, m10, m11] (a design offset
 # from the origin into the node's frame). `enabled` only for a clip with a shape
 # (clipNeedsShape) — a plain rect is the scissor alone, so its SDF stays off.
-func clipUniformFor(
-  canvas: mod Gpu2dCanvas
-  resources: mod GpuResources
-  clip: copy Int
-) ret BufferId {
-  let slot: Int = canvas.clipCursor
-  canvas.clipCursor = slot + 1
-  loop canvas.clipUniforms.length <= slot {
-    canvas.clipUniforms.add(value: noBufferId())
-  }
-  var uniform: BufferId = noBufferId()
-  if let known: BufferId = canvas.clipUniforms.copyAt(index: slot) {
-    uniform = known
-  }
-  if not isValidBuffer(resources: resources, id: uniform) {
-    if let made: BufferId = createBuffer(
-      resources: resources
-      size: 48
-      usage: WGPUBufferUsage_Uniform + WGPUBufferUsage_CopyDst
-    ) {
-      uniform = made
-      canvas.clipUniforms.set(index: slot, value: made)
+func clipUniformFor(canvas: mod Gpu2dCanvas, resources: mod GpuResources, clip: copy Int) ret Int {
+  if clip >= 0 and clip < canvas.clipSlots.length {
+    let known: Int = canvas.clipSlots.copyAtFallback(index: clip, fallback: 0)
+    if known > 0 {
+      ret known - 1
     }
   }
+  if not uploadEnsure(upload: canvas.clipUpload, resources: resources, floats: clipSlotFloats * 2) {
+    ret -1
+  }
+  let at: Int = uploadAlign(upload: canvas.clipUpload, floats: clipSlotFloats)
   canvas.clipScratch.clear()
   loop var part: Int = 0, part < 12, ++part {
     let value: Float = clipShapeFloat(canvas: canvas, clip: clip, part: part)
     canvas.clipScratch.add(value: value)
   }
-  unsafe {
-    let written: Bool = writeBufferFromPtr(
-      resources: resources
-      id: uniform
-      data: canvas.clipScratch.data
-      size: 48
-    )
+  let unusedAt: Int = uploadAppend(upload: canvas.clipUpload, from: canvas.clipScratch, count: 12)
+  if clip >= 0 {
+    loop canvas.clipSlots.length <= clip {
+      canvas.clipSlots.add(value: 0)
+    }
+    canvas.clipSlots.set(index: clip, value: at * 4 + 1)
   }
-  ret uniform
+  ret at * 4
 }
 
 # Float `part` (0..11) of a clip as the shaders read it (the layout above); all 0 for a clip

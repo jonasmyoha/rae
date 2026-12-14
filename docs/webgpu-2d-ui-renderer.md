@@ -138,6 +138,17 @@ UiWorld (ECS)
                      surface.present()
 ```
 
+- **One write a buffer a frame** (lib/Gpu2dUpload, 0.4.278). A flush (at each change of kind in
+  the painter's order) adds its boxes, glyphs and image blocks after the frame's others in one
+  storage buffer each and draws them from its first instance; each clip of the frame gets one
+  256-byte slot in one uniform buffer, bound at its offset (lib/gpu `bufferRangeRef`); the
+  viewport's transform is staged. `canvasCloseFrame` writes them all, one `wgpuQueueWriteBuffer`
+  each, before the submit. Every queue write lands before the submit's commands, so this draws
+  what a write a flush drew, but wgpu makes a staging buffer for every write (a new Metal buffer,
+  a call into the kernel): Tetris replayed in SUMU's Shell (22 flushes) went from about 100 writes
+  and 330 us a replay to 5 writes and 28 us. A buffer that grows mid-frame keeps what the frame
+  put in it (written then) and is let go of at the frame's end. Still one write a draw: a flow
+  image's uniform, a backdrop's, a sized capture's viewport copy.
 - **2D layer needs no depth buffer.** A stable painter's-order draw + alpha
   blending is enough (UI is 2.5D). Group by pipeline to minimize state switches.
 - **Static UI caching** (Tier 2): render unchanged subtrees once into an

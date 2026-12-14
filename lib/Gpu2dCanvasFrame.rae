@@ -24,6 +24,7 @@ open Gpu2dCanvasText
 open Gpu2dCanvasTiming
 open Gpu2dCanvasBackdrop
 open Gpu2dBindCache
+open Gpu2dUpload
 open Gpu2dCanvasCache
 open Gpu2dCanvasRemake
 open Gpu2dCanvasRecord
@@ -114,6 +115,7 @@ func canvasCloseFrame(canvas: mod Gpu2dCanvas) {
       endRenderPass(pass: canvas.framePass)
       canvas.framePass = webgpuNull()
     }
+    canvasWriteUploads(canvas: canvas, resources: resources)
     if let recording: mod Recording = canvas.recording {
       loop var i: Int = 0, i < canvas.frameBinds.length, ++i {
         if let bind: BindGroupId = canvas.frameBinds.copyAt(index: i) {
@@ -204,36 +206,43 @@ func boxFrameEnd(canvas: mod Gpu2dCanvas) {
     retireBindGroupIds(resources: resources, list: canvas.frameBinds)
     canvas.frameBinds.clear()
     gpu2dBindCacheFrameEnd(cache: canvas.bindCache, resources: resources)
+    canvasUploadsFrameEnd(canvas: canvas, resources: resources)
     pollSubmissions(inFlight: canvas.inFlight, resources: resources)
     canvasTrimPools(canvas: canvas, resources: resources)
     let compacted: Bool = compactDependencies(resources: resources)
   }
   canvasReleaseImages(canvas: canvas)
   clearBoxBatch(canvas: canvas)
-  canvas.flushIndex = 0
-  canvas.clipCursor = 0
   canvas.imageDrawCursor = 0
   canvas.imageInstanceCursor = 0
-  # #971: zero each atlas's flush cursor IN PLACE. The copyAt/set form
-  # deep-copied the whole atlas (glyph List included) once per frame per
-  # atlas just to reset one Int.
-  loop var ai: Int = 0, ai < canvas.textAtlases.length, ++ai {
-    if let atlas: mod Gpu2dTextAtlas = canvas.textAtlases.modAt(index: ai) {
-      atlas.flushIndex = 0
-    }
-  }
+  canvas.clipSlots.clear()
 }
 
-# The per-slot pools (an image draw's uniform and bind group, a clip run's uniform, a flush's
-# instance buffer) are kept from frame to frame and grow to the busiest frame. Every
+# The frame's uploads, one write each, and the viewport (canvasCloseFrame, before the submit)
+func canvasWriteUploads(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
+  canvasWriteViewport(canvas: canvas, resources: resources)
+  uploadWrite(upload: canvas.boxUpload, resources: resources)
+  uploadWrite(upload: canvas.glyphUpload, resources: resources)
+  uploadWrite(upload: canvas.imageUpload, resources: resources)
+  uploadWrite(upload: canvas.clipUpload, resources: resources)
+}
+
+# After the submit: the buffers the uploads outgrew let go of, nothing staged
+func canvasUploadsFrameEnd(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
+  uploadFrameEnd(upload: canvas.boxUpload, resources: resources)
+  uploadFrameEnd(upload: canvas.glyphUpload, resources: resources)
+  uploadFrameEnd(upload: canvas.imageUpload, resources: resources)
+  uploadFrameEnd(upload: canvas.clipUpload, resources: resources)
+}
+
+# The per-slot pools (an image draw's uniform and bind group) are kept from frame to frame and grow
+# to the busiest frame. Every
 # canvasPoolTrimFrames frames the slots above the most any of those frames used are let go (their
 # submission still holds what the last one drew), so a burst (a frame of thousands of images,
 # after a long trip to the background) gives its buffers and bind groups back instead of keeping
 # them, and the manager's tables, for the rest of the run.
 func canvasTrimPools(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
   canvas.imagePeak = Math.max(a: canvas.imagePeak, b: canvas.imageDrawCursor)
-  canvas.clipPeak = Math.max(a: canvas.clipPeak, b: canvas.clipCursor)
-  canvas.flushPeak = Math.max(a: canvas.flushPeak, b: canvas.flushIndex)
   canvas.poolFrames = canvas.poolFrames + 1
   if canvas.poolFrames < canvasPoolTrimFrames {
     ret
@@ -252,26 +261,7 @@ func canvasTrimPools(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
     canvas.imageBinds.removeAt(index: last)
     canvas.imageBindHandles.removeAt(index: last)
   }
-  loop canvas.clipUniforms.length > canvas.clipPeak {
-    let last: Int = canvas.clipUniforms.length - 1
-    let unusedClip: Bool = retireBuffer(
-      resources: resources
-      id: canvas.clipUniforms.copyAtFallback(index: last, fallback: noBufferId())
-    )
-    canvas.clipUniforms.removeAt(index: last)
-  }
-  loop canvas.frameBuffers.length > canvas.flushPeak {
-    let last: Int = canvas.frameBuffers.length - 1
-    let unusedFlush: Bool = retireBuffer(
-      resources: resources
-      id: canvas.frameBuffers.copyAtFallback(index: last, fallback: noBufferId())
-    )
-    canvas.frameBuffers.removeAt(index: last)
-    canvas.frameCapacities.removeAt(index: last)
-  }
   canvas.imagePeak = 0
-  canvas.clipPeak = 0
-  canvas.flushPeak = 0
   canvas.poolFrames = 0
 }
 

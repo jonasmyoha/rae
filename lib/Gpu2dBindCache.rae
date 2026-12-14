@@ -17,13 +17,21 @@ open gpu/GpuIds
 # Frames a group may go unused before it is let go
 const gpu2dBindCacheIdleFrames: Int = 120
 
+# A clip uniform's size (gpu2d_box.wgsl, gpu2d_text.wgsl uClip: 3 x vec4) and the stride of its
+# slots in the frame's clip upload (a uniform's offset is a multiple of 256 bytes)
+const clipUniformBytes: Int = 48
+
+const clipSlotFloats: Int = 64
+
 # What a group binds, with its pipeline. No texture view: the box pass's layout (viewport,
 # instances, clip); with one: the text pass's (viewport, glyphs, texture view, sampler, clip).
 type Gpu2dBindKey {
   pipeline: RenderPipelineId
   viewport: BufferId
   items: BufferId
+  # the clip uniforms' buffer and this run's 48-byte slot in it (Gpu2dCanvasClip clipUniformFor)
   clip: BufferId
+  clipOffset: Int = 0
   textureView: TextureViewId
   sampler: SamplerId
 }
@@ -44,7 +52,7 @@ func createGpu2dBindCache() ret Gpu2dBindCache {
 }
 
 func gpu2dBindKeySame(a: view Gpu2dBindKey, b: view Gpu2dBindKey) ret Bool {
-  ret a.pipeline is b.pipeline and a.viewport is b.viewport and a.items is b.items and a.clip is b.clip and a.textureView is b.textureView and a.sampler is b.sampler
+  ret a.pipeline is b.pipeline and a.viewport is b.viewport and a.items is b.items and a.clip is b.clip and a.clipOffset is b.clipOffset and a.textureView is b.textureView and a.sampler is b.sampler
 }
 
 # Entry `index` out of the cache (the last one moved into its place)
@@ -92,7 +100,7 @@ func gpu2dBindGroup(
     entries.add(value: textureViewRef(id: key.textureView))
     entries.add(value: samplerRef(id: key.sampler))
   }
-  entries.add(value: bufferRef(id: key.clip))
+  entries.add(value: bufferRangeRef(id: key.clip, offset: key.clipOffset, size: clipUniformBytes))
   if let made: BindGroupId = createRenderBindGroup(
     resources: resources
     pipeline: key.pipeline

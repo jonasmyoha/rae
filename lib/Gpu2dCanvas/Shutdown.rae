@@ -1,6 +1,7 @@
 # Everything the canvas made on the GPU, given back (Canvas.rae).
 import String
 import Math
+open Gpu2dUpload
 open collections/StringMap
 open webgpu/Webgpu
 open webgpu/Context
@@ -29,11 +30,11 @@ func canvasShutdown(canvas: mod Gpu2dCanvas) {
     retireBindGroupIds(resources: resources, list: canvas.frameBinds)
     canvas.frameBinds.clear()
     gpu2dBindCacheShutdown(cache: canvas.bindCache, resources: resources)
-    retireBufferIds(resources: resources, list: canvas.clipUniforms)
-    canvas.clipUniforms.clear()
-    retireBufferIds(resources: resources, list: canvas.frameBuffers)
-    canvas.frameBuffers.clear()
-    canvas.frameCapacities.clear()
+    uploadRelease(upload: canvas.boxUpload, resources: resources)
+    uploadRelease(upload: canvas.glyphUpload, resources: resources)
+    uploadRelease(upload: canvas.imageUpload, resources: resources)
+    uploadRelease(upload: canvas.clipUpload, resources: resources)
+    canvas.clipSlots.clear()
     retireRenderPipeline(resources: resources, id: canvas.pipeline)
     retireBindGroupIds(resources: resources, list: canvas.imageBinds)
     canvas.imageBinds.clear()
@@ -43,7 +44,6 @@ func canvasShutdown(canvas: mod Gpu2dCanvas) {
     retireBindGroupIds(resources: resources, list: canvas.imageBatchBinds)
     canvas.imageBatchBinds.clear()
     canvas.imageBatchKeys.clear()
-    retireBuffer(resources: resources, id: canvas.imageInstances)
     canvas.imageInstances = noBufferId()
     loop var i: Int = 0, i < canvas.images.length, ++i {
       if let image: Gpu2dImage = canvas.images.copyAt(index: i) {
@@ -61,7 +61,6 @@ func canvasShutdown(canvas: mod Gpu2dCanvas) {
     retireRenderPipeline(resources: resources, id: canvas.imagePipeline)
     loop var ai: Int = 0, ai < canvas.textAtlases.length, ++ai {
       if var retired: Gpu2dTextAtlas = canvas.textAtlases.copyAt(index: ai) {
-        retireBufferIds(resources: resources, list: retired.buffers)
         retireTextureView(resources: resources, id: retired.textureView)
         retireTexture(resources: resources, id: retired.texture)
       }
@@ -75,8 +74,6 @@ func canvasShutdown(canvas: mod Gpu2dCanvas) {
   canvas.viewport = noBufferId()
   canvas.recording = none
   canvas.pipeMade = false
-  canvas.flushIndex = 0
-  canvas.clipCursor = 0
   canvas.imagePipeMade = false
   canvas.imagePipeline = noRenderPipelineId()
   canvas.flowPipeMade = false
