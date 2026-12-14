@@ -708,7 +708,7 @@ func animationApplyCommand(
 
 # A focus fade that has arrived is done: at rest the painter reads the field's focus
 func animationStepFocusFades(uiSystems: mod UiSystems, deltaTime: view Float) {
-  var done: List(EntityId) = List.create(EntityId, cap: 1)
+  var done: List(EntityId) = {}
   loop var i: Int = 0, i < componentCount(this: uiSystems.animation.focusFades), ++i {
     let entityId: EntityId = componentEntityAt(this: uiSystems.animation.focusFades, i: i)
     let fade: mod FocusFade = componentMod(this: uiSystems.animation.focusFades, entityId: entityId)
@@ -722,7 +722,7 @@ func animationStepFocusFades(uiSystems: mod UiSystems, deltaTime: view Float) {
 }
 
 func animationStepTextGhosts(uiSystems: mod UiSystems, deltaTime: view Float) {
-  var done: List(EntityId) = List.create(EntityId, cap: 2)
+  var done: List(EntityId) = {}
   loop var i: Int = 0, i < componentCount(this: uiSystems.animation.textGhosts), ++i {
     let entityId: EntityId = componentEntityAt(this: uiSystems.animation.textGhosts, i: i)
     let ghost: mod TextGhost = componentMod(
@@ -746,7 +746,7 @@ func animationStepSharedNodes(world: mod UiWorld, uiSystems: mod UiSystems, delt
   if componentCount(this: uiSystems.animation.sharedNodes) is 0 {
     ret
   }
-  var done: List(EntityId) = List.create(EntityId, cap: 2)
+  var done: List(EntityId) = {}
   loop var i: Int = 0, i < componentCount(this: uiSystems.animation.sharedNodes), ++i {
     let entityId: EntityId = componentEntityAt(this: uiSystems.animation.sharedNodes, i: i)
     let arrived: Bool = animationStepSharedProgress(
@@ -862,7 +862,7 @@ func animationSystem(world: mod UiWorld, uiSystems: mod UiSystems, deltaTime: vi
     step = animationMaxStep
   }
   step = step / uiSystems.animation.settings.slow
-  var ended: List(EntityId) = List.create(EntityId, cap: 8)
+  var ended: List(EntityId) = {}
   let trackCount: Int = componentCount(this: uiSystems.animation.tracks)
   loop var i: Int = 0, i < trackCount, ++i {
     let entityId: EntityId = componentEntityAt(this: uiSystems.animation.tracks, i: i)

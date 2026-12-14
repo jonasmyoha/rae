@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.273, 2026-12-14: a scrolling list, input and a running motion allocate nothing a frame
+
+- A virtual list scrolling with the same rows built allocates nothing a frame (18 before): the
+  list sync keeps each list's definition, distinct node ids and row pools on
+  `uiSystems.listRows.definitions`, refreshed when the ListView changes. `stepUiInput` makes no
+  hit-index key list (1-2 a frame before), a running `Loop` or animation track makes no step lists
+  (4 before), `Gpu2d.textInput()` with nothing typed makes no String, and the debug overlay builds
+  its fps and memory texts only when the numbers change. checks/uiFrameAllocations measures input
+  and a running motion too.
+
 ## 0.4.272, 2026-12-14: a UI frame's paint allocates nothing
 
 - The UI paint no longer makes a list for every painted parent in a world with a HoverScale or a

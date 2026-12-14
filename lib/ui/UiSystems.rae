@@ -260,6 +260,21 @@ type ListRowSystem {
   placeholders: ComponentTable(ListPlaceholder)
   # the row tops of each virtual list whose rows have their own heights (ui/ListRowHeights)
   rowTops: ComponentTable(ListRowTops)
+  # each virtual list's definition as its sync uses it (ui/ListViewSystem)
+  definitions: ComponentTable(ListDefinitionKept)
+  # the lists listViewSystem syncs this frame, refilled each time
+  syncOrder: List(EntityId) = {}
+}
+
+# A virtual list's ListView as its sync uses it, copied once when the ListView changes (its stamp),
+# not on every frame its window moves: the copy (bindings and all) was most of a scrolling frame's
+# allocations. With its bindings' distinct node ids, and two lists the sync refills each time.
+type ListDefinitionKept {
+  listStamp: Int = -1
+  definition: ListView
+  distinct: List(String) = {}
+  pool: List(EntityId) = {}
+  rows: List(EntityId) = {}
 }
 
 # A virtual list's row tops when its rows have their own heights (ListView.itemHeightField): `tops`
@@ -440,6 +455,7 @@ func createUiSystems() ret UiSystems {
       listsSeen: ComponentTable.create(ListSyncSeen)
       placeholders: ComponentTable.create(ListPlaceholder)
       rowTops: ComponentTable.create(ListRowTops)
+      definitions: ComponentTable.create(ListDefinitionKept)
     }
     listSelection: ListSelectionSystem {
       seen: ComponentTable.create(ListSelectionSeen)
@@ -498,5 +514,6 @@ func clearUiSystemsEntity(uiSystems: mod UiSystems, entityId: view EntityId) {
   componentRemove(this: uiSystems.listSelection.rowsShown, entityId: entityId)
   componentRemove(this: uiSystems.listSelection.authored, entityId: entityId)
   componentRemove(this: uiSystems.listRows.listsSeen, entityId: entityId)
+  componentRemove(this: uiSystems.listRows.definitions, entityId: entityId)
   componentRemove(this: uiSystems.listRows.placeholders, entityId: entityId)
 }

@@ -62,19 +62,9 @@ func displayFps(fps: view Float) ret Int {
   if fps <= 0.0 {
     ret 0
   }
-  let rates: List(Int) = List(Int) {
-    24
-    30
-    48
-    60
-    72
-    90
-    120
-    144
-    165
-    240
-  }
-  loop let rate: Int in rates {
+  # (the rates walked by index, with no list built each drawn frame)
+  loop var rateIndex: Int = 0, rateIndex < 10, ++rateIndex {
+    let rate: Int = commonDisplayRate(index: rateIndex)
     var tolerance: Float = rate.toFloat() * 0.03
     if tolerance < 1.5 {
       tolerance = 1.5
@@ -85,6 +75,30 @@ func displayFps(fps: view Float) ret Int {
     }
   }
   ret (fps + 0.5).toInt()
+}
+
+# The common display rates displayFps snaps to, by index (0-9)
+func commonDisplayRate(index: view Int) ret Int {
+  if index is 0 {
+    ret 24
+  } else if index is 1 {
+    ret 30
+  } else if index is 2 {
+    ret 48
+  } else if index is 3 {
+    ret 60
+  } else if index is 4 {
+    ret 72
+  } else if index is 5 {
+    ret 90
+  } else if index is 6 {
+    ret 120
+  } else if index is 7 {
+    ret 144
+  } else if index is 8 {
+    ret 165
+  }
+  ret 240
 }
 
 func formatDebugFps(fps: view Float) ret String {

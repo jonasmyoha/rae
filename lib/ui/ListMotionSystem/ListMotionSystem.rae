@@ -250,8 +250,16 @@ func listMotionBeforeRows(
   target: view Int
 ) ret ListRowsPlan {
   var plan: ListRowsPlan = { active: false, matchedSlots: List.create(Int, cap: 0) }
-  let pool: List(EntityId) = listMotionPool(world: world, listEntityId: listEntityId)
   let changing: Bool = componentHas(this: world.listChanges, entityId: listEntityId)
+  # a list with no motion and no change waiting has nothing to plan (its pool is not even listed:
+  # a list a frame while it scrolls)
+  if not changing and not componentHas(
+    this: uiSystems.animation.listMotions
+    entityId: listEntityId
+  ) {
+    ret plan
+  }
+  let pool: List(EntityId) = listMotionPool(world: world, listEntityId: listEntityId)
   let wanted: Bool = changing or (componentHas(
     this: uiSystems.animation.listMotions
     entityId: listEntityId
@@ -379,8 +387,8 @@ func listMotionAfterRows(
   listEntityId: view EntityId
   listView: view ListView
   first: view Int
+  pool: view List(EntityId)
 ) {
-  let pool: List(EntityId) = listMotionPool(world: world, listEntityId: listEntityId)
   let changing: Bool = componentHas(this: world.listChanges, entityId: listEntityId)
   if listMotionWanted(
     world: world

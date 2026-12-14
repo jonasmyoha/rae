@@ -289,15 +289,73 @@ func listViewSyncEntity(
 ) {
   # the rows' tops, when they have their own heights (ui/ListRowHeights)
   syncListRowTops(world: world, uiSystems: uiSystems, list: entityId)
+  # The list's definition is the kept COPY (ListDefinitionKept): this pass destroys surplus rows and
+  # builds new ones, which adds and removes rows across the world's tables and can move the ListView
+  # table's storage, while the definition is used all the way through, so a view of the world's row
+  # would not survive it. The copy is made again only when the ListView changed, and it is taken
+  # out of its table for the pass and put back after (moves, no copy).
+  refreshListDefinition(world: world, uiSystems: uiSystems, entityId: entityId)
+  var kept: ListDefinitionKept = takeListDefinition(uiSystems: uiSystems, entityId: entityId)
+  listViewSyncRows(
+    world: world
+    uiSystems: uiSystems
+    entityId: entityId
+    scenes: scenes
+    lv: kept.definition
+    distinct: kept.distinct
+    pool: kept.pool
+    rows2: kept.rows
+  )
+  componentSet(this: uiSystems.listRows.definitions, entityId: entityId, data: own kept)
+}
+
+# The list's kept definition made again when its ListView changed since (its stamp)
+func refreshListDefinition(world: view UiWorld, uiSystems: mod UiSystems, entityId: view EntityId) {
+  let stamp: Int = componentModStamp(this: world.listViews, entityId: entityId)
+  if componentHas(this: uiSystems.listRows.definitions, entityId: entityId) and componentView(
+    this: uiSystems.listRows.definitions
+    entityId: entityId
+  ).listStamp is stamp {
+    ret
+  }
+  var kept: ListDefinitionKept = { definition: ListView.default() }
+  if let copied: ListView = componentCopy(this: world.listViews, entityId: entityId) {
+    kept.definition = own copied
+  }
+  kept.distinct = listViewDistinctNodeIds(lv: kept.definition)
+  kept.listStamp = stamp
+  componentSet(this: uiSystems.listRows.definitions, entityId: entityId, data: own kept)
+}
+
+# The kept definition moved out of its table for a pass (its row there left empty until it is put
+# back)
+func takeListDefinition(uiSystems: mod UiSystems, entityId: view EntityId) ret ListDefinitionKept {
+  let slot: mod ListDefinitionKept = componentMod(
+    this: uiSystems.listRows.definitions
+    entityId: entityId
+  )
+  ret ListDefinitionKept {
+    listStamp: slot.listStamp
+    definition: own slot.definition
+    distinct: own slot.distinct
+    pool: own slot.pool
+    rows: own slot.rows
+  }
+}
+
+# One pass of a virtual list's rows by its definition `lv`: the pool resized to the window, each row
+# re-pointed at its data row. `pool` and `rows2` are the kept lists, refilled here.
+func listViewSyncRows(
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  entityId: view EntityId
+  scenes: view SceneRegistry
+  lv: view ListView
+  distinct: view List(String)
+  pool: mod List(EntityId)
+  rows2: mod List(EntityId)
+) {
   unsafe {
-    # A real COPY: this pass destroys surplus rows and builds new ones, which
-    # adds and removes rows across the world's tables and can move the ListView
-    # table's storage, while the list's definition is used all the way through.
-    # A view of the row would not survive that.
-    var lv: ListView = ListView.default()
-    if let listView: ListView = componentCopy(this: world.listViews, entityId: entityId) {
-      lv = own listView
-    }
     let sceneRow: Bool = listViewUsesScene(lv: lv, scenes: scenes)
     var scrollY: Float = 0.0
     if componentHas(this: world.scrollStates, entityId: entityId) {
@@ -351,8 +409,6 @@ func listViewSyncEntity(
       componentRemove(this: world.listChanges, entityId: entityId)
     }
 
-    let distinct: List(String) = listViewDistinctNodeIds(lv: lv)
-
     let plan: ListRowsPlan = listMotionBeforeRows(
       world: world
       uiSystems: uiSystems
@@ -363,7 +419,7 @@ func listViewSyncEntity(
     )
 
     # Snapshot the current pool (the ListView's row-root children), but its ghosts.
-    var pool: List(EntityId) = List.create(EntityId, cap: target + 2)
+    pool.clear()
     if componentHas(this: world.childrens, entityId: entityId) {
       let ch: view Children = componentView(this: world.childrens, entityId: entityId)
       var i: Int = 0
@@ -421,7 +477,7 @@ func listViewSyncEntity(
 
     # Re-snapshot the pool (post grow/shrink) in stable child order, then
     # re-point each slot at its data row.
-    var rows2: List(EntityId) = List.create(EntityId, cap: target)
+    rows2.clear()
     if componentHas(this: world.childrens, entityId: entityId) {
       let ch: view Children = componentView(this: world.childrens, entityId: entityId)
       var i: Int = 0
@@ -440,6 +496,7 @@ func listViewSyncEntity(
         listEntityId: entityId
         listView: lv
         first: first
+        pool: rows2
       )
       ret
     }
@@ -483,6 +540,7 @@ func listViewSyncEntity(
       listEntityId: entityId
       listView: lv
       first: first
+      pool: rows2
     )
   }
 }
@@ -604,8 +662,21 @@ func listViewSyncChanged(
     entityId: entityId
     scenes: scenes
   )
-  # (only when it synced: a new item scene changes the list's generation)
-  seen.itemSceneId = "{componentView(this: world.listViews, entityId: entityId).itemSceneId}"
+  # (only when it synced: a new item scene changes the list's generation); the name kept from the
+  # last sync when it is the same, so a scrolling frame copies no String
+  let itemSceneId: view String = componentView(this: world.listViews, entityId: entityId).itemSceneId
+  if componentHas(this: uiSystems.listRows.listsSeen, entityId: entityId) and componentView(
+    this: uiSystems.listRows.listsSeen
+    entityId: entityId
+  ).itemSceneId is itemSceneId {
+    let last: mod ListSyncSeen = componentMod(
+      this: uiSystems.listRows.listsSeen
+      entityId: entityId
+    )
+    seen.itemSceneId = own last.itemSceneId
+  } else {
+    seen.itemSceneId = "{itemSceneId}"
+  }
   componentSet(this: uiSystems.listRows.listsSeen, entityId: entityId, data: seen)
 }
 
@@ -655,8 +726,9 @@ func listViewSystem(world: mod UiWorld, uiSystems: mod UiSystems, scenes: view S
       ret
     }
     # Collect entity ids first: syncing mutates childrens/entities, which must
-    # not alias the listViews table iteration.
-    var entities: List(EntityId) = List.create(EntityId, cap: n)
+    # not alias the listViews table iteration. (The kept list, taken out for the pass.)
+    var entities: List(EntityId) = own uiSystems.listRows.syncOrder
+    entities.clear()
     var i: Int = 0
     loop i < n {
       entities.add(value: componentEntityAt(this: world.listViews, i: i))
@@ -673,5 +745,6 @@ func listViewSystem(world: mod UiWorld, uiSystems: mod UiSystems, scenes: view S
       )
       e = e + 1
     }
+    uiSystems.listRows.syncOrder = own entities
   }
 }

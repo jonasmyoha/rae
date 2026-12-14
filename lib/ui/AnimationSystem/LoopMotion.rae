@@ -76,9 +76,9 @@ func loopPoseAt(keys: view List(LoopKey), phase: view Float) ret AnimationPose {
 # glides to
 # its place on its motion and its run ends (the glide's track then owns the pose)
 func loopStep(world: view UiWorld, uiSystems: mod UiSystems, step: view Float) {
-  var ended: List(EntityId) = List.create(EntityId, cap: 4)
+  var ended: List(EntityId) = {}
   # runs whose node lost its Loop (or the node itself): they stop where they are
-  var gone: List(EntityId) = List.create(EntityId, cap: 0)
+  var gone: List(EntityId) = {}
   let count: Int = componentCount(this: uiSystems.animation.loopRuns)
   loop var i: Int = 0, i < count, ++i {
     let entityId: EntityId = componentEntityAt(this: uiSystems.animation.loopRuns, i: i)

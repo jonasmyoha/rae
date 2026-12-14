@@ -298,12 +298,21 @@ frames after the first 30; a frame that presented nothing, the window covered, i
 | `Gpu2d.endFrame` | 4 | 0 | the dependency arena's compaction made three new lists (it swaps with three spare ones now), and the submit a one-element command list (kept) |
 
 A UI frame (checks/uiFrameAllocations: a middle-cut title and a virtual list of rows with a
-HoverScale and a bound text, 10 rows and 100, still and scrolling 3 points a frame), since 0.4.272:
+HoverScale and a bound text, 10 rows and 100, still with the pointer on the title and scrolling 3
+points a frame under the pointer, with `stepUiInput` each frame; and the same page with a running
+`Loop` motion), since 0.4.272:
 
-| frame | 0.4.271 | 0.4.272 | what it was |
-|---|---|---|---|
-| still, 10 rows / 100 rows | 13 / 16 | 0 / 0 | paintChildrenG made a list of its children's hover ranks for every painted parent whenever the world had a HoverScale or a PaintOnTop (it finds the highest rank in a first walk now, and ranks again only under a popped tile), and a middle-cut text made its cut String every paint even when it fit (textFitsBox first) |
-| scrolling, 10 rows / 100 rows | 30 / 34 | 18 / 18 | the same, plus 17 a frame in listViewSystem while the list's window moves (the ListView's definition copied, its distinct node ids, the motion pool) and 1 in transformSystem: the same with 10 rows and 100, queued to remove |
+| frame | 0.4.271 | 0.4.272 | 0.4.273 | what it was |
+|---|---|---|---|---|
+| still, 10 rows / 100 rows | 13 / 16 | 0 / 0 | 0 / 0 | paintChildrenG made a list of its children's hover ranks for every painted parent whenever the world had a HoverScale or a PaintOnTop (it finds the highest rank in a first walk now, and ranks again only under a popped tile), and a middle-cut text made its cut String every paint even when it fit (textFitsBox first) |
+| scrolling, 10 rows / 100 rows | 30 / 34 | 18 / 18 | 0 / 0 | listViewSystem, while the list's window moves, copied the ListView's definition, made its distinct node ids, the motion pool, the list of lists and the item scene's name (the definition, the ids and the pools are kept per list on `uiSystems.listRows.definitions` now, refreshed when the ListView's stamp changes, and the name is kept when it is the same); transformSystem's roots came from a `without(...)` snapshot list (an index walk now) |
+| `stepUiInput`, still / scrolling | | 1 / 2 | 0 / 0 | the hit index made its 16-number key list every frame and copied it in when the index changed (it compares in place first, and fills the kept key when it syncs) |
+| a `Loop` motion running | | 4 | 0 | the animation steps made their `done` / `ended` lists with a capacity every frame (empty lists now, which allocate only when something ends) |
+
+Not in the check, and also at 0 a frame now: `Gpu2d.textInput()` with nothing typed returns a static
+empty String, and the debug overlay keeps its fps and memory texts, building them again only when
+the number shown changes. Rows newly shown still make their bound texts' Strings: that is the work
+of showing them.
 
 ## Comparing features in one launch: `RAE_AB`
 

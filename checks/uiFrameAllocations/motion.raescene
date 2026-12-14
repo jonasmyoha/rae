@@ -1,0 +1,46 @@
+{
+ "type": "Scene",
+ "version": 2,
+ "root": "Screen",
+ "nodes": {
+  "Screen": {
+   "Rect": { "x": 0, "y": 0, "w": 393, "h": 600 },
+   "Children": [ "Title", "Frame", "Pulse" ]
+  },
+  "Title": {
+   "Rect": { "x": 16, "y": 16, "w": 360, "h": 32 },
+   "Text": { "text": "Things to do", "styleId": "button", "cut": "middle" }
+  },
+  "Pulse": {
+   "Rect": { "x": 340, "y": 540, "w": 24, "h": 24 },
+   "Shape": { "kind": "RoundedRect", "fill": "surfaceAlt", "radius": 12 },
+   "Loop": {
+    "keys": [
+     { "t": 0.0, "y": 0, "scale": 1.0, "opacity": 1.0 },
+     { "t": 0.5, "y": -8, "scale": 1.2, "opacity": 0.6 },
+     { "t": 1.0, "y": 0, "scale": 1.0, "opacity": 1.0 }
+    ],
+    "periodSeconds": 0.8
+   }
+  },
+  "Frame": {
+   "Rect": { "x": 16, "y": 64, "w": 360, "h": 440 },
+   "Overflow": { "mode": "Clip" },
+   "Children": [ "List" ]
+  },
+  "List": {
+   "Rect": { "x": 0, "y": 0, "w": 360, "h": 440 },
+   "ScrollRoot": { "axis": "y", "floor": "content" },
+   "ListView": {
+    "itemSceneId": "AllocRow",
+    "itemHeight": 44,
+    "itemGap": 4,
+    "visibleItemCount": 0,
+    "overscanRows": 1,
+    "bindings": [
+     { "nodeId": "Label", "component": "Text", "field": "text", "itemField": "title" }
+    ]
+   }
+  }
+ }
+}

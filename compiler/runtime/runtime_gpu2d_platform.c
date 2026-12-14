@@ -1099,7 +1099,11 @@ float rae_ext_Gpu2d_dropX(void) { double x, y; rae_g2d_window_to_design(g_g2d_dr
 float rae_ext_Gpu2d_dropY(void) { double x, y; rae_g2d_window_to_design(g_g2d_drop_x, g_g2d_drop_y, &x, &y); return (float)y; }
 float rae_ext_Gpu2d_pointerX(void){ double x, y; rae_g2d_pointer_design(&x, &y); return x; }
 /* The characters typed since the last event poll, as one UTF-8 String. */
-rae_String rae_ext_Gpu2d_textInput(void){ return rae_ext_rae_str_from_cstr(g_g2d_text_input); }
+/* (a frame with nothing typed returns a static "", no allocation) */
+rae_String rae_ext_Gpu2d_textInput(void) {
+    if (g_g2d_text_input[0] == '\0') return (rae_String){(uint8_t*)"", 0, 0, RAE_STRING_STATIC};
+    return rae_ext_rae_str_from_cstr(g_g2d_text_input);
+}
 
 /* The system clipboard's text (NSPasteboard on macOS, UIPasteboard on iOS,
  * through SDL3), "" when it holds none. Never read headless: an automated

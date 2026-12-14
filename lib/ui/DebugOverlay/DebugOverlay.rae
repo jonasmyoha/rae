@@ -120,6 +120,11 @@ type DebugOverlay {
   # A system call; sampling it every frame to move a label that changes by
   # kilobytes is waste in a loop built to idle at ~0% CPU.
   memorySampledAt: Float64
+  # The readouts' texts, built when the number they show changes, not every drawn frame
+  fpsText: String = ""
+  fpsTextShows: Int = -1
+  memoryText: String = ""
+  memoryTextShowsKb: Int = -1
   heartbeatX: Float
 
   # Opt-in custom readout: an app sets this each frame (setDebugOverlayLine) and it is
@@ -301,6 +306,15 @@ func debugRecordFrame(debugOverlay: mod DebugOverlay, now: view Float64, didReal
   if (now - debugOverlay.memorySampledAt) as Float >= 0.5 {
     debugOverlay.lastMemoryKb = processFootprintKb()
     debugOverlay.memorySampledAt = now
+  }
+  let shownFps: Int = displayFps(fps: fps)
+  if shownFps is not debugOverlay.fpsTextShows {
+    debugOverlay.fpsText = formatDebugFps(fps: fps)
+    debugOverlay.fpsTextShows = shownFps
+  }
+  if debugOverlay.lastMemoryKb is not debugOverlay.memoryTextShowsKb {
+    debugOverlay.memoryText = formatDebugMem(kb: debugOverlay.lastMemoryKb)
+    debugOverlay.memoryTextShowsKb = debugOverlay.lastMemoryKb
   }
 }
 
@@ -823,7 +837,7 @@ func drawDebugReadouts(
     y = debugDialogY(debugOverlay: debugOverlay) + debugDialogH(debugOverlay: debugOverlay) + gap + fontSize
   }
   if debugOverlay.wantFps {
-    let text: String = formatDebugFps(fps: debugOverlay.lastFps)
+    let text: view String = debugOverlay.fpsText
     Gpu2dText.drawText(
       canvas: canvas
       font: font
@@ -841,7 +855,7 @@ func drawDebugReadouts(
     y = y + lineH
   }
   if debugOverlay.wantMemory {
-    let text: String = formatDebugMem(kb: debugOverlay.lastMemoryKb)
+    let text: view String = debugOverlay.memoryText
     Gpu2dText.drawText(
       canvas: canvas
       font: font

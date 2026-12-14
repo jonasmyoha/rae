@@ -27,7 +27,7 @@ int64_t rae_ext_Gpu2d_frameRateCap(void){ return 0; }
 rae_Bool rae_ext_Gpu2d_headlessRequested(void) { return 0; }
 int64_t rae_ext_Gpu2d_decodeImageProbe(rae_String path) { (void)path; return 0; }
 float rae_ext_Gpu2d_pointerX(void){ return 0.0; }
-rae_String rae_ext_Gpu2d_textInput(void){ return rae_ext_rae_str_from_cstr(""); }
+rae_String rae_ext_Gpu2d_textInput(void){ return (rae_String){(uint8_t*)"", 0, 0, RAE_STRING_STATIC}; }
 rae_String rae_ext_Gpu2d_clipboardText(void){ return rae_ext_rae_str_from_cstr(""); }
 rae_Bool rae_ext_Gpu2d_setClipboardText(rae_String text) { (void)text; return 0; }
 void rae_ext_Gpu2d_showEditMenu(float x, float y, rae_Bool canPaste, rae_Bool canCopy) { (void)x; (void)y; (void)canPaste; (void)canCopy; }

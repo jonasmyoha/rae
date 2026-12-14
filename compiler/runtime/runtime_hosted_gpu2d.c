@@ -121,7 +121,7 @@ rae_Bool rae_ext_Sdl3_isKeyPressed(int64_t key) { return rae_hosted_bit(rae_host
 rae_Bool rae_ext_Sdl3_isKeyRepeated(int64_t key) { return rae_hosted_bit(rae_hosted_in.keysRepeated, key); }
 rae_String rae_ext_Gpu2d_textInput(void) {
   int32_t length = rae_hosted_input() ? rae_hosted_in.textLength : 0;
-  if (length <= 0) return rae_ext_rae_str_from_cstr("");
+  if (length <= 0) return (rae_String){(uint8_t*)"", 0, 0, RAE_STRING_STATIC};
   if (length > RAE_HOSTED_TEXT_BYTES) length = RAE_HOSTED_TEXT_BYTES;
   char text[RAE_HOSTED_TEXT_BYTES + 1];
   memcpy(text, rae_hosted_in.text, (size_t)length);

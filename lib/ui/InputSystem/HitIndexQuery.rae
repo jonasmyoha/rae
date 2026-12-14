@@ -27,28 +27,29 @@ open ui/UiSystems
 open ui/ZOrder
 
 # The generations of the tables the hit test reads, and how many entities are alive
-func hitIndexKey(world: view UiWorld, uiSystems: view UiSystems) ret List(Int) {
-  ret List(Int) {
-    componentTableGeneration(this: world.childrens)
-    componentTableGeneration(this: world.actives)
-    componentTableGeneration(this: world.leavings)
-    componentTableGeneration(this: world.onClicks)
-    componentTableGeneration(this: world.layerTags)
-    componentTableGeneration(this: world.cameras)
-    componentTableGeneration(this: uiSystems.hierarchy.parents)
-    componentTableGeneration(this: uiSystems.transform2d.worldTransforms)
-    componentTableGeneration(this: uiSystems.transform2d.worldVisuals)
-    componentTableGeneration(this: uiSystems.layout.computedRects)
-    aliveCount(world: world)
-    componentTableGeneration(this: world.zChildOrders)
-    componentTableGeneration(this: world.customPaints)
-    componentTableGeneration(this: world.layerScopes)
-    componentTableGeneration(this: world.pressSinks)
-    componentTableGeneration(this: world.valueSliders)
-  }
+func hitIndexKeyFill(world: view UiWorld, uiSystems: mod UiSystems) {
+  let key: mod List(Int) = uiSystems.hitIndex.key
+  key.clear()
+  key.add(value: componentTableGeneration(this: world.childrens))
+  key.add(value: componentTableGeneration(this: world.actives))
+  key.add(value: componentTableGeneration(this: world.leavings))
+  key.add(value: componentTableGeneration(this: world.onClicks))
+  key.add(value: componentTableGeneration(this: world.layerTags))
+  key.add(value: componentTableGeneration(this: world.cameras))
+  key.add(value: componentTableGeneration(this: uiSystems.hierarchy.parents))
+  key.add(value: componentTableGeneration(this: uiSystems.transform2d.worldTransforms))
+  key.add(value: componentTableGeneration(this: uiSystems.transform2d.worldVisuals))
+  key.add(value: componentTableGeneration(this: uiSystems.layout.computedRects))
+  key.add(value: aliveCount(world: world))
+  key.add(value: componentTableGeneration(this: world.zChildOrders))
+  key.add(value: componentTableGeneration(this: world.customPaints))
+  key.add(value: componentTableGeneration(this: world.layerScopes))
+  key.add(value: componentTableGeneration(this: world.pressSinks))
+  key.add(value: componentTableGeneration(this: world.valueSliders))
 }
 
-# The index was synced with the tables as they are now (hitIndexKey's numbers, compared in place:
+# The index was synced with the tables as they are now (hitIndexKeyFill's numbers, compared in
+# place:
 # a hit test asks this every time, so it makes no list)
 func hitIndexCurrent(world: view UiWorld, uiSystems: view UiSystems) ret Bool {
   let key: view List(Int) = uiSystems.hitIndex.key
@@ -397,7 +398,6 @@ func hitIndexSameNodes(index: view HitIndex, found: view List(HitFound)) ret Boo
 # the nodes are the same, otherwise built again
 func hitIndexSync(world: view UiWorld, uiSystems: mod UiSystems) {
   syncRootOrder(world: world, uiSystems: uiSystems)
-  let key: List(Int) = hitIndexKey(world: world, uiSystems: uiSystems)
   if hitIndexCurrent(world: world, uiSystems: uiSystems) {
     uiSystems.hitIndex.cellUpdates = 0
     ret
@@ -405,7 +405,7 @@ func hitIndexSync(world: view UiWorld, uiSystems: mod UiSystems) {
   let found: List(HitFound) = hitCollectAll(world: world, uiSystems: uiSystems)
   if not hitIndexSameNodes(index: uiSystems.hitIndex, found: found) {
     hitIndexRebuild(world: world, uiSystems: uiSystems, found: found)
-    uiSystems.hitIndex.key = key
+    hitIndexKeyFill(world: world, uiSystems: uiSystems)
     ret
   }
   var maps: List(HitSpaceMap) = {}
@@ -466,7 +466,7 @@ func hitIndexSync(world: view UiWorld, uiSystems: mod UiSystems) {
     }
   }
   index.cellUpdates = changed
-  index.key = key
+  hitIndexKeyFill(world: world, uiSystems: uiSystems)
 }
 
 # Entry `at`'s rectangle comes within `reachX`, `reachY` of space point `x`, `y`

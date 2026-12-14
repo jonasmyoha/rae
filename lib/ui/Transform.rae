@@ -458,16 +458,20 @@ func sharedParentAlpha(
 # onto a fully-visible parent; every other entity folds onto its parent's
 # already-written WorldVisual (depthOrder guarantees the parent came first).
 func accumulateVisibility(world: mod UiWorld, uiSystems: mod UiSystems) {
-  # Roots: a local transform but no Parent — the `without` filter (#807/#940)
-  # names exactly this "in table A, NOT in table B" set, replacing the manual
-  # scan-and-skip. Each root's WorldVisual is computed independently, so the
-  # dense walk order (unchanged from the old loop) does not affect the result.
-  let roots: List(QueryMatch) = without(
-    dataTable: uiSystems.transform2d.localTransforms
-    tagTable: uiSystems.hierarchy.parents
-  )
-  loop let row: view QueryMatch in roots {
-    let entityId: EntityId = row.entityId
+  # Roots: a local transform but no Parent, walked in the local transforms' dense order with the
+  # parented skipped (the `without` query built a snapshot list a frame for the same set; the loop
+  # writes worldVisuals only, so the table it walks does not change). Each root's WorldVisual is
+  # computed independently, so the walk order does not affect the result.
+  loop var rootIndex: Int = 0, rootIndex < componentCount(
+    this: uiSystems.transform2d.localTransforms
+  ), ++rootIndex {
+    let entityId: EntityId = componentEntityAt(
+      this: uiSystems.transform2d.localTransforms
+      i: rootIndex
+    )
+    if componentHas(this: uiSystems.hierarchy.parents, entityId: entityId) {
+      continue
+    }
     let wv: WorldVisual = composeVisual(
       world: world
       uiSystems: uiSystems
