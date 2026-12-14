@@ -52,7 +52,7 @@ func stampLeaves(leafKind: view LeafKind, layer: view Int) ret List(StampLeaf) {
   # spacing, the splat reaching to the card's edges
   if treeCardsCrown() {
     let grow: Float = 1.0 / treeCrownLeafScale
-    let more: Float = grow * grow * treeFewSplatReach * treeFewSplatReach
+    let more: Float = grow * grow * treeFewSplatReach * treeFewSplatReach * treeCrownFill
     count = (count.toFloat() * more + 0.5).toInt()
     leafScale = treeCrownLeafScale
     reachScale = treeFewSplatReach
