@@ -1,0 +1,253 @@
+# Json's writing half (the module folder lib/Json; Read.rae parses): escape and quote a String, the
+# compact text of a parsed value (stringify), and the JsonBuilder. Each writes its bytes into one
+# growing List(UInt8) and makes one String of it at the end: a String grown by concat copies
+# everything so far at every step, which made a long text or a big array quadratic.
+import String
+
+# Escape a string for embedding inside a JSON `"..."` literal: `\\`, `\"`, `\n`, `\t` and `\r`,
+# every other byte copied as it is. A text with nothing to escape is copied once; otherwise its
+# bytes
+# are written once into a list sized for the result, and made one String.
+# This is intentionally Rae stdlib policy, not app glue or C runtime code.
+func escape(text: view String) ret String {
+  let escapes: Int = jsonEscapeCount(text: text)
+  if escapes is 0 {
+    ret String.stringCopy(string: text)
+  }
+  var bytes: List(UInt8) = List.create(UInt8, cap: text.length() + escapes)
+  jsonAddEscaped(bytes: bytes, text: text)
+  ret String.fromBytes(bytes: bytes, count: bytes.length)
+}
+
+# `text` escaped, in double quotes (the list and the String: two allocations, whatever its length)
+func quote(text: view String) ret String {
+  let escapes: Int = jsonEscapeCount(text: text)
+  var bytes: List(UInt8) = List.create(UInt8, cap: text.length() + escapes + 2)
+  jsonAddQuoted(bytes: bytes, text: text)
+  ret String.fromBytes(bytes: bytes, count: bytes.length)
+}
+
+# The letter `escape` writes after a backslash for `byte` (`\\`, `\"`, `\n`, `\t`, `\r`); -1 for a
+# byte copied as it is. UTF-8's other bytes are all 128 or more, so a byte at a time is exact.
+func jsonEscapeLetter(byte: view Int) ret Int {
+  if byte is 92 or byte is 34 {
+    ret byte
+  } else if byte is 10 {
+    ret 110
+  } else if byte is 9 {
+    ret 116
+  } else if byte is 13 {
+    ret 114
+  }
+  ret -1
+}
+
+# How many bytes of `text` escape writes as two
+func jsonEscapeCount(text: view String) ret Int {
+  var count: Int = 0
+  let length: Int = text.length()
+  loop var i: Int = 0, i < length, ++i {
+    if jsonEscapeLetter(byte: text.byteAt(index: i)) >= 0 {
+      count = count + 1
+    }
+  }
+  ret count
+}
+
+# `text`'s bytes, escaped, added to `bytes`
+func jsonAddEscaped(bytes: mod List(UInt8), text: view String) {
+  let length: Int = text.length()
+  loop var i: Int = 0, i < length, ++i {
+    let byte: Int = text.byteAt(index: i)
+    let letter: Int = jsonEscapeLetter(byte: byte)
+    if letter >= 0 {
+      bytes.add(value: 92)
+      bytes.add(value: letter as UInt8)
+    } else {
+      bytes.add(value: byte as UInt8)
+    }
+  }
+}
+
+# `text` escaped in double quotes, added to `bytes`
+func jsonAddQuoted(bytes: mod List(UInt8), text: view String) {
+  bytes.add(value: 34)
+  jsonAddEscaped(bytes: bytes, text: text)
+  bytes.add(value: 34)
+}
+
+# `text`'s bytes as they are, added to `bytes`
+func jsonAddText(bytes: mod List(UInt8), text: view String) {
+  let length: Int = text.length()
+  loop var i: Int = 0, i < length, ++i {
+    bytes.add(value: text.byteAt(index: i) as UInt8)
+  }
+}
+
+# ==========================================================================
+# Serialize-OUT (#718): write JSON, not just read it.
+#
+# `stringify` walks a parsed JsonValue back to a compact JSON String (the
+# inverse of parseJson, so parseJson(stringifyDoc(parseJson(s))) round-trips).
+# The `JsonBuilder` (jb* below) constructs JSON programmatically from scalars /
+# arrays / objects without a parsed doc. Both reuse quote/escape for
+# string escaping. Compact output (no spaces) — parseJson ignores whitespace, so
+# the round-trip is on the VALUES, not byte-identical text.
+# ==========================================================================
+
+# Serialize one JsonValue (resolved within its JsonDoc, since arrays/objects
+# reference child indices) to a compact JSON String.
+func stringify(doc: view JsonDoc, value: view JsonValue) ret String {
+  var bytes: List(UInt8) = List.create(UInt8, cap: 64)
+  jsonAddStringified(bytes: bytes, doc: doc, value: value)
+  ret String.fromBytes(bytes: bytes, count: bytes.length)
+}
+
+# One JsonValue's compact JSON added to `bytes` (one list for the whole tree, not a String a value)
+func jsonAddStringified(bytes: mod List(UInt8), doc: view JsonDoc, value: view JsonValue) {
+  match value.kind {
+    case JsonKind.null {
+      jsonAddText(bytes: bytes, text: "null")
+    }
+    case JsonKind.bool {
+      jsonAddText(bytes: bytes, text: jbBool(value: value.asBool))
+    }
+    case JsonKind.number {
+      if value.isInteger {
+        jsonAddText(bytes: bytes, text: jbInt(value: value.asInt))
+      } else {
+        jsonAddText(bytes: bytes, text: jbNumber64(value: value.asFloat64))
+      }
+    }
+    case JsonKind.string {
+      jsonAddQuoted(bytes: bytes, text: value.asString)
+    }
+    case JsonKind.array {
+      bytes.add(value: 91)
+      let count: Int = arrayLen(this: value)
+      loop var i: Int = 0, i < count, ++i {
+        if i > 0 {
+          bytes.add(value: 44)
+        }
+        let child: JsonValue = arrayAt(doc: doc, this: value, idx: i)
+        jsonAddStringified(bytes: bytes, doc: doc, value: child)
+      }
+      bytes.add(value: 93)
+    }
+    case JsonKind.object {
+      bytes.add(value: 123)
+      let count: Int = objectLen(this: value)
+      loop var i: Int = 0, i < count, ++i {
+        if i > 0 {
+          bytes.add(value: 44)
+        }
+        let key: String = objectKeyAt(doc: doc, this: value, idx: i)
+        jsonAddQuoted(bytes: bytes, text: key)
+        bytes.add(value: 58)
+        let childValue: JsonValue = objectValueAt(doc: doc, this: value, idx: i)
+        jsonAddStringified(bytes: bytes, doc: doc, value: childValue)
+      }
+      bytes.add(value: 125)
+    }
+  }
+}
+
+# Serialize a whole document (from its root).
+func stringifyDoc(doc: view JsonDoc) ret String {
+  ret stringify(doc: doc, value: root(doc: doc))
+}
+
+# ----- JsonBuilder: build JSON programmatically -----------------------------
+#
+# A builder accumulates one object or array level; nest by feeding a finished
+# inner builder's string as a field/item value. Scalars come from jbNull / jbBool
+# / jbNumber / jbString.
+type JsonBuilder {
+  # The JSON so far with its closing `}` or `]` already at the end: a field or item goes in before
+  # it, and ending the builder makes one String of these bytes (a growing list, not a String copied
+  # whole for every field)
+  bytes: List(UInt8)
+  count: Int
+}
+
+func jbNull() ret String {
+  ret "null"
+}
+
+func jbBool(value: view Bool) ret String {
+  if value {
+    ret "true"
+  }
+  ret "false"
+}
+
+# The shortest decimal that reads back to this Float exactly, as JavaScript lays it out (lib/core's
+# jsonNumberWrite: "260", "0.00001", "1e-7"; NaN and the infinities null). Plain `"{value}"` uses %g
+# (6 significant digits), which is lossy: a saved coordinate reloaded as a different value.
+func jbNumber(value: view Float) ret String {
+  ret jsonNumberText(value: value as Float64, single: true)
+}
+
+# The shortest decimal that reads back to this double exactly
+func jbNumber64(value: view Float64) ret String {
+  ret jsonNumberText(value: value, single: false)
+}
+
+# A whole number, every digit (exact for every Int)
+func jbInt(value: view Int) ret String {
+  ret "{value}"
+}
+
+func jbString(value: view String) ret String {
+  ret quote(text: value)
+}
+
+# Start an object; add fields with jbField; finish with jbEndObject.
+func jbObject() ret JsonBuilder {
+  var bytes: List(UInt8) = List.create(UInt8, cap: 64)
+  bytes.add(value: 123)
+  bytes.add(value: 125)
+  ret JsonBuilder { bytes: own bytes, count: 0 }
+}
+
+func jbField(builder: mod JsonBuilder, key: view String, valueJson: view String) {
+  let closer: UInt8 = builder.bytes.copyAtDefault(index: builder.bytes.length - 1)
+  builder.bytes.removeLast()
+  if builder.count > 0 {
+    builder.bytes.add(value: 44)
+  }
+  jsonAddQuoted(bytes: builder.bytes, text: key)
+  builder.bytes.add(value: 58)
+  jsonAddText(bytes: builder.bytes, text: valueJson)
+  builder.bytes.add(value: closer)
+  builder.count = builder.count + 1
+}
+
+# The object's JSON (one String of the builder's bytes)
+func jbEndObject(builder: view JsonBuilder) ret String {
+  ret String.fromBytes(bytes: builder.bytes, count: builder.bytes.length)
+}
+
+# Start an array; add items with jbItem; finish with jbEndArray.
+func jbArray() ret JsonBuilder {
+  var bytes: List(UInt8) = List.create(UInt8, cap: 64)
+  bytes.add(value: 91)
+  bytes.add(value: 93)
+  ret JsonBuilder { bytes: own bytes, count: 0 }
+}
+
+func jbItem(builder: mod JsonBuilder, valueJson: view String) {
+  let closer: UInt8 = builder.bytes.copyAtDefault(index: builder.bytes.length - 1)
+  builder.bytes.removeLast()
+  if builder.count > 0 {
+    builder.bytes.add(value: 44)
+  }
+  jsonAddText(bytes: builder.bytes, text: valueJson)
+  builder.bytes.add(value: closer)
+  builder.count = builder.count + 1
+}
+
+# The array's JSON (one String of the builder's bytes)
+func jbEndArray(builder: view JsonBuilder) ret String {
+  ret String.fromBytes(bytes: builder.bytes, count: builder.bytes.length)
+}

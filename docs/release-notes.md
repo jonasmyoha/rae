@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.275, 2026-12-14: Json writes without an allocation a character
+
+- `Json.escape`, `Json.quote`, `stringify` and the JsonBuilder write into one growing byte list and
+  make one String at the end. Before, escape made two Strings a character, and the builder and
+  stringify copied all the text so far for every field, so a long text or a big array was quadratic.
+  Quoting 10 KB is 2 allocations (was about 20,000), and an array of 10,000 items about 12 (was a
+  String and a full copy per item). The output is byte-identical (case 1763). lib/Json is a module
+  folder now (Read.rae parses, Write.rae writes); `import Json` is unchanged.
+
 ## 0.4.274, 2026-12-14: a WAMR library built from other glue is not linked
 
 - `tools/wamr/build.sh` records the files it built lib/wasm's WAMR library from

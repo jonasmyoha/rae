@@ -1,0 +1,113 @@
+# Json writes without an allocation a character (lib/Json/Write.rae): escape, quote, stringify and
+# the JsonBuilder write into one growing List(UInt8) and make one String at the end. Counted with
+# Sys.allocationCount, each output compared with the old way (a String grown by concat, a character
+# or a field at a time), which must be byte-identical:
+#   A. quoting a 10 KB text with a quote, a backslash, a newline, a tab and a return every 40 bytes:
+#      the result list and the String (it was two allocations a character);
+#   B. quoting a text with nothing to escape: the same two;
+#   C. an array of 10,000 items built with jbItem and jbEndArray: the list's growths (about log n)
+#      and the String, not a new String a field;
+#   D. stringify of the parsed array gives the same text.
+import Json
+import String
+import Sys
+
+# The old escape: a character at a time, concat
+func oldEscape(text: view String) ret String {
+  var out: String = ""
+  var i: Int = 0
+  loop i < text.length() {
+    let ch: String = text.sub(start: i, len: 1)
+    if ch is "\\" {
+      out = out.concat(other: "\\\\")
+    } else if ch is "\"" {
+      out = out.concat(other: "\\\"")
+    } else if ch is "\n" {
+      out = out.concat(other: "\\n")
+    } else if ch is "\t" {
+      out = out.concat(other: "\\t")
+    } else if ch is "\r" {
+      out = out.concat(other: "\\r")
+    } else {
+      out = out.concat(other: ch)
+    }
+    i = i + ch.length()
+  }
+  ret out
+}
+
+# About 10 KB of text, built at run time: letters, an ä, and the five escaped bytes every 40 bytes
+func tenKilobytes() ret String {
+  var bytes: List(UInt8) = List.create(UInt8, cap: 10240)
+  loop var i: Int = 0, i < 10200, ++i {
+    let place: Int = i % 40
+    if place is 0 {
+      bytes.add(value: 34)
+    } else if place is 1 {
+      bytes.add(value: 92)
+    } else if place is 2 {
+      bytes.add(value: 10)
+    } else if place is 3 {
+      bytes.add(value: 9)
+    } else if place is 4 {
+      bytes.add(value: 13)
+    } else if place is 5 {
+      bytes.add(value: 195)
+    } else if place is 6 {
+      bytes.add(value: 164)
+    } else {
+      bytes.add(value: (97 + i % 26) as UInt8)
+    }
+  }
+  ret String.fromBytes(bytes: bytes, count: bytes.length)
+}
+
+func main() {
+  let text: String = tenKilobytes()
+  let expected: String = "\"{oldEscape(text: text)}\""
+  var start: Int = Sys.allocationCount()
+  let quoted: String = Json.quote(text: text)
+  let quoteCount: Int = Sys.allocationCount() - start
+  log(
+    "A. quote of {text.length()} bytes: {quoteCount} allocations, {quoted.length()} bytes out, the same as before: {quoted is expected}"
+  )
+
+  let plain: String = tenKilobytes().replace(old: "\"", new: "q").replace(old: "\\", new: "b")
+  let plainNoControl: String = plain.replace(old: "\n", new: "n").replace(old: "\t", new: "t").replace(
+    old: "\r"
+    new: "r"
+  )
+  start = Sys.allocationCount()
+  let plainQuoted: String = Json.quote(text: plainNoControl)
+  let plainCount: Int = Sys.allocationCount() - start
+  log(
+    "B. quote of a text with nothing to escape: {plainCount} allocations, the same as before: {plainQuoted is "\"{oldEscape(
+      text: plainNoControl
+    )}\""}"
+  )
+
+  var items: List(String) = List.create(String, cap: 10000)
+  var old: String = "["
+  loop var i: Int = 0, i < 10000, ++i {
+    let item: String = Json.jbInt(value: i * 7)
+    if i > 0 {
+      old = old.concat(other: ",")
+    }
+    old = old.concat(other: item)
+    items.add(value: item)
+  }
+  old = old.concat(other: "]")
+  start = Sys.allocationCount()
+  var builder: JsonBuilder = Json.jbArray()
+  loop let item: view String in items {
+    Json.jbItem(builder: builder, valueJson: item)
+  }
+  let built: String = Json.jbEndArray(builder: builder)
+  let buildCount: Int = Sys.allocationCount() - start
+  log(
+    "C. an array of {items.length} items: {buildCount} allocations (at most 20: {buildCount <= 20}), {built.length()} bytes, the same as before: {built is old}"
+  )
+
+  let doc: JsonDoc = Json.parseJson(source: built)
+  log("D. stringify of the parsed array is the same text: {Json.stringifyDoc(doc: doc) is built}")
+}
