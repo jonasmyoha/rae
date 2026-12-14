@@ -297,6 +297,14 @@ frames after the first 30; a frame that presented nothing, the window covered, i
 | the scene's paint, one call (`renderSystemGpu2d`) | 41 | 0 | built the standard layer stack and its paint plan on every call; they are kept on the world's `UiSystems` now (`uiSystems.standardLayers`, so the call takes `uiSystems` as `mod`) |
 | `Gpu2d.endFrame` | 4 | 0 | the dependency arena's compaction made three new lists (it swaps with three spare ones now), and the submit a one-element command list (kept) |
 
+A UI frame (checks/uiFrameAllocations: a middle-cut title and a virtual list of rows with a
+HoverScale and a bound text, 10 rows and 100, still and scrolling 3 points a frame), since 0.4.272:
+
+| frame | 0.4.271 | 0.4.272 | what it was |
+|---|---|---|---|
+| still, 10 rows / 100 rows | 13 / 16 | 0 / 0 | paintChildrenG made a list of its children's hover ranks for every painted parent whenever the world had a HoverScale or a PaintOnTop (it finds the highest rank in a first walk now, and ranks again only under a popped tile), and a middle-cut text made its cut String every paint even when it fit (textFitsBox first) |
+| scrolling, 10 rows / 100 rows | 30 / 34 | 18 / 18 | the same, plus 17 a frame in listViewSystem while the list's window moves (the ListView's definition copied, its distinct node ids, the motion pool) and 1 in transformSystem: the same with 10 rows and 100, queued to remove |
+
 ## Comparing features in one launch: `RAE_AB`
 
 To learn what a feature costs, switch it off. `RAE_AB` does that in one launch of a walker app, on any

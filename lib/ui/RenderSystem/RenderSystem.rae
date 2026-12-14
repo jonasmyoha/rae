@@ -714,13 +714,15 @@ func paintChildrenG(
     let ch: view Children = componentView(this: world.childrens, entityId: entityId)
     let n: Int = ch.ids.length
     # The children in up to three passes by their subtree's hover paint rank (a popped tile over
-    # its siblings). Each child is ranked once, and with nothing popped or on top anywhere (no
-    # PaintOnTop, no HoverScale) not at all: ranking walks the child's whole subtree, and three
-    # times per child at every depth was most of a large canvas's frame.
-    var ranks: List(Int) = {}
+    # its siblings). With nothing popped or on top anywhere (no PaintOnTop, no HoverScale) nothing
+    # is ranked: ranking walks the child's whole subtree, and three times per child at every depth
+    # was most of a large canvas's frame. Otherwise a first walk finds the highest rank only; when
+    # it
+    # is 0 (nothing popped under this node, the usual frame) the children are one pass, and only a
+    # popped tile's siblings are ranked again in each pass. No list a node: a list of ranks per
+    # painted parent was an allocation per node a frame in any UI with a hover scale.
     var passes: Int = 1
     if componentCount(this: world.paintOnTops) > 0 or componentCount(this: world.hoverScales) > 0 {
-      ranks = List.create(Int, cap: n)
       loop var i: Int = 0, i < n, ++i {
         let rank: Int = subtreeHoverPaintRank(
           world: world
@@ -731,7 +733,6 @@ func paintChildrenG(
             i: i
           )
         )
-        ranks.add(value: rank)
         passes = Math.max(a: passes, b: rank + 1)
       }
     }
@@ -745,15 +746,16 @@ func paintChildrenG(
           children: ch
           i: i
         )
+        var rank: Int = 0
+        if passes > 1 {
+          rank = subtreeHoverPaintRank(world: world, entityId: cid)
+        }
         # a raised node (ui/Layer isRaisedNode) is painted with its layer's roots instead
-        if ranks.copyAtFallback(index: i, fallback: 0) is pass and componentHas(
-          this: uiSystems.animation.sharedNodes
-          entityId: cid
-        ) is false and isRaisedNode(world: world, uiSystems: uiSystems, entityId: cid) is false and not isScopedTagged(
+        if rank is pass and componentHas(this: uiSystems.animation.sharedNodes, entityId: cid) is false and isRaisedNode(
           world: world
           uiSystems: uiSystems
           entityId: cid
-        ) {
+        ) is false and not isScopedTagged(world: world, uiSystems: uiSystems, entityId: cid) {
           paintSubtreeG(
             world: world
             uiSystems: uiSystems

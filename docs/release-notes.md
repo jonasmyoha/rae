@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.272, 2026-12-14: a UI frame's paint allocates nothing
+
+- The UI paint no longer makes a list for every painted parent in a world with a HoverScale or a
+  PaintOnTop (paintChildrenG's hover ranks), and a middle-cut text that fits makes no String a
+  paint: a still frame of a list with hover rows 13-16 allocations before, 0 now, the same with 10
+  rows or 100. checks/uiFrameAllocations, docs/profiling.md "Allocations a frame".
+
 ## 0.4.271, 2026-12-14: a guest's package paths, in a module and a native library
 
 - lib/wasm's files capability resolves a path's `..` by name inside the granted folder

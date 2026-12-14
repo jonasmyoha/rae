@@ -41,8 +41,16 @@ func paintTextG(
   if content.length() is 0 {
     ret
   }
-  # cut in its middle where it is too wide (and not being cut already)
-  if t.cut is TextCut.middle and t.wrapWidthMode is WrapWidthMode.none {
+  # cut in its middle where it is too wide (and not being cut already); one that fits is drawn as
+  # it is, with no String made for it a frame
+  if t.cut is TextCut.middle and t.wrapWidthMode is WrapWidthMode.none and not textFitsBox(
+    world: world
+    entityId: entityId
+    wt: wt
+    cr: cr
+    res: res
+    content: content
+  ) {
     let shown: String = textCutToBox(
       world: world
       entityId: entityId
@@ -706,6 +714,34 @@ func textCutToBox(
     sizePx: size * wt.scale.x
     width: worldRectOf(wt: wt, cr: cr).w
   )
+}
+
+# Does `content`, in the node's text style, fit its box's width (a middle-cut text then is drawn as
+# it is)?
+func textFitsBox(
+  world: view UiWorld
+  entityId: view EntityId
+  wt: view WorldTransform2D
+  cr: view ComputedRect
+  res: view Gpu2dUi
+  content: view String
+) ret Bool {
+  let t: view Text = componentView(this: world.texts, entityId: entityId)
+  let textFont: view SdfFont = uiTextFont(
+    world: world
+    entityId: entityId
+    styleId: t.styleId
+    res: res
+  )
+  var size: Float = resolveTextSize(theme: res.theme, styleId: t.styleId)
+  if componentHas(this: world.styleOverrides, entityId: entityId) {
+    let override: view StyleOverride = componentView(this: world.styleOverrides, entityId: entityId)
+    size = styleOverrideSize(base: size, so: override)
+  }
+  ret SdfText.sdfMeasureText(font: textFont, text: content, sizePx: size * wt.scale.x) <= worldRectOf(
+    wt: wt
+    cr: cr
+  ).w
 }
 
 # `text` with its middle replaced by "..." so that it is at most `width` wide, by whole characters,

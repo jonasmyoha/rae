@@ -1,0 +1,197 @@
+# A UI frame's allocations, by phase (docs/profiling.md "Allocations a frame"): a page with a
+# middle-cut title and a virtual list of rows (a rounded shape with a HoverScale and a bound text
+# each) in a scroll root, painted
+# through the one-call renderSystemGpu2d. With 10 rows and then 100 it runs 60 still frames and 60
+# frames scrolling 3 points a frame, and logs each phase's allocations a frame (listViewSystem, the
+# UI systems, the paint, beginFrame + endFrame) as medians of those frames. A still frame must
+# allocate nothing, and a scrolling frame as much with 100 rows as with 10 (nothing that grows with
+# the rows). With RAE_FRAME_ALLOC_SITES=<path> the scrolling frames' allocation stacks are written
+# there. Exit 0 when that holds.
+import Gpu2d
+import Sys
+import ui/Scene
+open app3d/UiShell
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/Schedule
+open ui/Components
+open ui/Ecs
+open ui/Pipeline
+open ui/RenderSystem
+open ui/ScrollRootSystem
+open ui/SceneFile
+open ui/SceneInstance
+open ui/SceneLoader
+open ui/ListViewSystem
+open ui/UiSystems
+open Gpu2dCanvas
+
+const framesEach: Int = 60
+
+const warmFrames: Int = 10
+
+func median(values: view List(Int)) ret Int {
+  var sorted: List(Int) = values
+  sorted.sort()
+  ret sorted.copyAtFallback(index: sorted.length / 2, fallback: 0)
+}
+
+func rowsOf(count: view Int) ret ListViewData {
+  var rows: List(ListViewRow) = List.create(ListViewRow, cap: count)
+  loop var i: Int = 0, i < count, ++i {
+    let keys: List(String) = { "title" }
+    let values: List(String) = { "Thing to do number {i}" }
+    rows.add(value: ListViewRow { keys: keys, values: values })
+  }
+  ret ListViewData { rows: own rows }
+}
+
+# One run: `rowCount` rows, still frames then scrolling ones; the median allocations a frame of
+# each phase, still and scrolling, as text; `still` and `scrolling` the whole frame's medians
+type PhaseCounts {
+  still: Int = 0
+  scrolling: Int = 0
+  text: String = ""
+}
+
+func measure(
+  canvas: mod Gpu2dCanvas
+  gpuUi: view Gpu2dUi
+  rowCount: view Int
+  sitesPath: view String
+) ret PhaseCounts {
+  var world: UiWorld = create()
+  var uiSystems: UiSystems = createUiSystems()
+  seedWorldTheme(world: world, res: gpuUi)
+  world.layoutW = Gpu2d.designWidth()
+  world.layoutH = Gpu2d.designHeight()
+  var scenes: SceneRegistry = createSceneRegistry()
+  var rowScene: Scene = loadSceneFile(path: "checks/uiFrameAllocations/row.raescene")
+  rowScene.sceneId = "AllocRow"
+  registerScene(reg: scenes, key: "AllocRow", scene: own rowScene)
+  let scene: Scene = loadSceneFile(path: "checks/uiFrameAllocations/page.raescene")
+  loadScene(world: world, uiSystems: uiSystems, scene: scene)
+  var listEntityId: EntityId = noEntity()
+  if let index: Int = world.nodeIds.get(k: "List") {
+    listEntityId = nodeEntityId(world: world, index: index)
+  }
+  componentSet(this: world.listViewDatas, entityId: listEntityId, data: rowsOf(count: rowCount))
+  var schedule: Schedule = createUiPipeline(world: world)
+  let root: ScrollRoot = {
+    axis: ScrollAxis.y
+    floor: ScrollFloorMode.content
+    fixedFloor: 0.0
+    endInset: 0.0
+  }
+  # each phase's allocations a frame: the list sync, the UI systems, the paint, beginFrame +
+  # endFrame
+  var listCounts: List(Int) = {}
+  var systemCounts: List(Int) = {}
+  var paintCounts: List(Int) = {}
+  var frameCounts: List(Int) = {}
+  var stillTotals: List(Int) = {}
+  var scrollTotals: List(Int) = {}
+  var scrolled: Float = 0.0
+  loop var frame: Int = 0, frame < framesEach * 2 and not Gpu2d.pollClose(), ++frame {
+    let scrolling: Bool = frame >= framesEach
+    if scrolling {
+      # down 3 points a frame, back up past the content's end (10 rows hardly scroll)
+      scrolled = scrolled - 3.0
+      if scrolled < -600.0 {
+        scrolled = 0.0
+      }
+      # the list's scroll position, as a drag or the wheel would have left it
+      let state: ScrollState = { y: scrolled, velocity: 0.0 }
+      componentSet(this: world.scrollStates, entityId: listEntityId, data: state)
+    }
+    if frame is framesEach + warmFrames and sitesPath.length() > 0 {
+      let unusedSites: Bool = Sys.allocationSitesBegin(every: 1)
+    }
+    let start: Int = Sys.allocationCount()
+    listViewSystem(world: world, uiSystems: uiSystems, scenes: scenes)
+    let afterList: Int = Sys.allocationCount()
+    runScheduledUiSystems(
+      schedule: schedule
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+    )
+    let afterSystems: Int = Sys.allocationCount()
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.05
+      g: 0.06
+      b: 0.08
+    )
+    let afterBegin: Int = Sys.allocationCount()
+    renderSystemGpu2d(
+      world: world
+      uiSystems: uiSystems
+      res: gpuUi
+      canvas: canvas
+    )
+    let afterPaint: Int = Sys.allocationCount()
+    Gpu2d.endFrame(canvas: canvas)
+    let afterEnd: Int = Sys.allocationCount()
+    let counted: Bool = frame % framesEach >= warmFrames and Gpu2d.lastPresentOk()
+    if counted {
+      listCounts.add(value: afterList - start)
+      systemCounts.add(value: afterSystems - afterList)
+      paintCounts.add(value: afterPaint - afterBegin)
+      frameCounts.add(value: afterBegin - afterSystems + afterEnd - afterPaint)
+      if scrolling {
+        scrollTotals.add(value: afterEnd - start)
+      } else {
+        stillTotals.add(value: afterEnd - start)
+      }
+    }
+  }
+  if sitesPath.length() > 0 {
+    let unusedWritten: Bool = Sys.allocationSitesEnd(path: sitesPath)
+  }
+  var result: PhaseCounts = {}
+  result.still = median(values: stillTotals)
+  result.scrolling = median(values: scrollTotals)
+  result.text = "{rowCount} rows: a still frame {result.still}, a scrolling frame {result.scrolling} (list {median(
+    values: listCounts
+  )}, systems {median(values: systemCounts)}, paint {median(values: paintCounts)}, frame {median(
+    values: frameCounts
+  )} over every counted frame; {stillTotals.length} still and {scrollTotals.length} scrolling frames)"
+  ret result
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 393, height: 600, title: "UI frame allocations check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let gpuUi: Gpu2dUi = loadUiAssets(
+    dir: "examples/104_ui_hello/assets/"
+    textFontName: "Roboto-Regular"
+    iconFontName: "MaterialIconsRound-Regular"
+    themeFile: "Theme.raescene"
+  )
+  let sitesPath: String = Sys.getEnv(name: "RAE_FRAME_ALLOC_SITES")
+  let few: PhaseCounts = measure(
+    canvas: canvas
+    gpuUi: gpuUi
+    rowCount: 10
+    sitesPath: ""
+  )
+  let many: PhaseCounts = measure(
+    canvas: canvas
+    gpuUi: gpuUi
+    rowCount: 100
+    sitesPath: sitesPath
+  )
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  log(few.text)
+  log(many.text)
+  if few.still > 0 or many.still > 0 or many.scrolling > few.scrolling {
+    log(
+      "FRAME ALLOCATIONS FAILED: a still frame allocated, or a scrolling one more with 100 rows than with 10"
+    )
+    ret 1
+  }
+  log("FRAME ALLOCATIONS OK")
+  ret 0
+}
