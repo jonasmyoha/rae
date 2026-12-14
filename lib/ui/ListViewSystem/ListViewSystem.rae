@@ -175,6 +175,36 @@ func listViewBuildRow(
   ret rowRoot
 }
 
+# A pooled sub-scene row's binding targets (ListRowTargets), found in its page when it has none for
+# this ListView (`listStamp`): once a row, not once a bind
+func listRowTargetsFind(
+  world: view UiWorld
+  uiSystems: mod UiSystems
+  rowRoot: view EntityId
+  lv: view ListView
+  listStamp: view Int
+) {
+  if componentHas(this: uiSystems.listRows.rowTargets, entityId: rowRoot) {
+    let kept: view ListRowTargets = componentView(
+      this: uiSystems.listRows.rowTargets
+      entityId: rowRoot
+    )
+    if kept.listStamp is listStamp and kept.targets.length is lv.bindings.length {
+      ret
+    }
+  }
+  var found: ListRowTargets = {
+    listStamp: listStamp
+    targets: List.create(EntityId, cap: lv.bindings.length)
+  }
+  loop let binding: view ListViewBinding in lv.bindings {
+    found.targets.add(
+      value: listViewSceneBindingTarget(world: world, rowRoot: rowRoot, binding: binding)
+    )
+  }
+  componentSet(this: uiSystems.listRows.rowTargets, entityId: rowRoot, data: own found)
+}
+
 # Re-point a pooled row at data row `row` (number `dataIndex`), positioned at content-Y `topY`.
 # A row still bound to the same data row of the same list and data (ListRowBound) keeps its
 # bindings as they are.
@@ -216,17 +246,32 @@ func listViewApplyRow(
     }
     if sceneRow {
       # a binding whose node this row's scene lacks (another kind of tile) has nothing to write;
-      # the scene is mounted when the row is built, so that stays so
+      # the scene is mounted when the row is built, so that stays so. Its targets are found once
+      # (ListRowTargets) and kept while the ListView is the same.
+      listRowTargetsFind(
+        world: world
+        uiSystems: uiSystems
+        rowRoot: rowRoot
+        lv: lv
+        listStamp: bound.listGeneration
+      )
+      let targets: view ListRowTargets = componentView(
+        this: uiSystems.listRows.rowTargets
+        entityId: rowRoot
+      )
       let sn: Int = lv.bindings.length
       var sb: Int = 0
       loop sb < sn {
         let binding: ListViewBinding = rae_ext_rae_buf_get(buf: lv.bindings.data, index: sb)
-        let unusedFound: Bool = listViewApplySceneBinding(
-          world: world
-          rowRoot: rowRoot
-          binding: binding
-          row: row
-        )
+        let target: EntityId = targets.targets.copyAtFallback(index: sb, fallback: noEntity())
+        if target is not noEntity() {
+          listViewApplySceneBindingTo(
+            world: world
+            target: target
+            binding: binding
+            row: row
+          )
+        }
         sb = sb + 1
       }
       componentSet(this: uiSystems.listRows.rowsBound, entityId: rowRoot, data: bound)

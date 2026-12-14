@@ -287,32 +287,63 @@ func hitEntryNow(
   ret entry
 }
 
-# The index built again from `found`
+# The index built again from `found`, into what it holds: each space found again keeps its cells,
+# their lists emptied with their room kept, and its cell size while its nodes' average stays near
+# it, so a list that re-points its rows (its children in another order, the same nodes) makes the
+# index again with nothing made new. A space no node is in now is let go of.
 func hitIndexRebuild(world: view UiWorld, uiSystems: mod UiSystems, found: view List(HitFound)) {
-  var spaces: List(HitSpace) = {}
-  var maps: List(HitSpaceMap) = {}
-  var entries: List(HitEntry) = List.create(HitEntry, cap: found.length)
-  loop let hit: view HitFound in found {
-    var space: Int = -1
-    loop var s: Int = 0, s < spaces.length and space < 0, ++s {
-      if let known: view HitSpace = spaces.viewAt(index: s) {
-        if known.rootEntityId is hit.spaceRootEntityId {
-          space = s
+  var spaces: List(HitSpace) = own uiSystems.hitIndex.spaces
+  var entries: List(HitEntry) = own uiSystems.hitIndex.entries
+  var loose: List(Int) = own uiSystems.hitIndex.loose
+  entries.clear()
+  loose.clear()
+  loop var s: Int = 0, s < spaces.length, ++s {
+    if let space: mod HitSpace = spaces.modAt(index: s) {
+      space.used = false
+      loop var slot: Int = 0, slot < space.cells.slotCount(), ++slot {
+        if let cell: mod List(Int) = space.cells.modSlot(slot: slot) {
+          cell.clear()
         }
       }
     }
-    if space < 0 {
-      space = spaces.length
+  }
+  # the spaces the nodes are in: the ones found again, then new ones; the others let go of
+  loop let hit: view HitFound in found {
+    if hitSpaceIndex(spaces: spaces, rootEntityId: hit.spaceRootEntityId) < 0 {
       spaces.add(
         value: HitSpace {
           rootEntityId: hit.spaceRootEntityId
+          cellSize: 0.0
           cells: IntMap.create(List(Int), cap: 64)
         }
       )
-      maps.add(
-        value: hitSpaceMap(world: world, uiSystems: uiSystems, rootEntityId: hit.spaceRootEntityId)
-      )
     }
+    if let space: mod HitSpace = spaces.modAt(
+      index: hitSpaceIndex(spaces: spaces, rootEntityId: hit.spaceRootEntityId)
+    ) {
+      space.used = true
+    }
+  }
+  var s: Int = 0
+  loop s < spaces.length {
+    var used: Bool = false
+    if let space: view HitSpace = spaces.viewAt(index: s) {
+      used = space.used
+    }
+    if used {
+      s = s + 1
+    } else {
+      spaces.removeAt(index: s)
+    }
+  }
+  var maps: List(HitSpaceMap) = List.create(HitSpaceMap, cap: spaces.length)
+  loop let space: view HitSpace in spaces {
+    maps.add(
+      value: hitSpaceMap(world: world, uiSystems: uiSystems, rootEntityId: space.rootEntityId)
+    )
+  }
+  loop let hit: view HitFound in found {
+    let space: Int = hitSpaceIndex(spaces: spaces, rootEntityId: hit.spaceRootEntityId)
     entries.add(value: hitEntryNow(
       uiSystems: uiSystems
       entityId: hit.entityId
@@ -320,7 +351,9 @@ func hitIndexRebuild(world: view UiWorld, uiSystems: mod UiSystems, found: view 
       spaceMap: maps.copyAtDefault(index: space)
     ))
   }
-  # a space's cell: twice its entries' average larger side
+  # a space's cell: twice its entries' average larger side; one found again keeps its own while the
+  # average is within a quarter of it (the size only makes the queries faster or slower, and a new
+  # one would put every node in other cells)
   loop var s: Int = 0, s < spaces.length, ++s {
     var sides: Float64 = 0.0
     var counted: Int = 0
@@ -336,14 +369,19 @@ func hitIndexRebuild(world: view UiWorld, uiSystems: mod UiSystems, found: view 
     }
     if counted > 0 {
       if let space: mod HitSpace = spaces.modAt(index: s) {
-        space.cellSize = sides / (counted as Float64) * 2.0
-        if space.cellSize < 1.0 {
-          space.cellSize = 1.0
+        var size: Float64 = sides / (counted as Float64) * 2.0
+        if size < 1.0 {
+          size = 1.0
+        }
+        if space.cellSize <= 0.0 or size < space.cellSize * 0.75 or size > space.cellSize * 1.25 {
+          if space.cellSize > 0.0 {
+            space.cells = IntMap.create(List(Int), cap: 64)
+          }
+          space.cellSize = size
         }
       }
     }
   }
-  var loose: List(Int) = {}
   var changed: Int = 0
   loop var i: Int = 0, i < entries.length, ++i {
     if let entry: mod HitEntry = entries.modAt(index: i) {
@@ -367,11 +405,23 @@ func hitIndexRebuild(world: view UiWorld, uiSystems: mod UiSystems, found: view 
     }
   }
   let index: mod HitIndex = uiSystems.hitIndex
-  index.entries = entries
-  index.spaces = spaces
-  index.loose = loose
+  index.entries = own entries
+  index.spaces = own spaces
+  index.loose = own loose
   index.cellUpdates = changed
   index.rebuilds = index.rebuilds + 1
+}
+
+# The index in `spaces` of the space whose root is `rootEntityId`, -1 for none
+func hitSpaceIndex(spaces: view List(HitSpace), rootEntityId: view EntityId) ret Int {
+  loop var s: Int = 0, s < spaces.length, ++s {
+    if let space: view HitSpace = spaces.viewAt(index: s) {
+      if space.rootEntityId is rootEntityId {
+        ret s
+      }
+    }
+  }
+  ret -1
 }
 
 # The same nodes in the same order and spaces as the index holds

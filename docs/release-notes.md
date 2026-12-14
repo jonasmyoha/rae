@@ -4,6 +4,25 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.279, 2026-12-14: a list re-points its rows without making what it already has
+
+- A virtual list re-pointing a pooled row at a row coming into view (as it scrolls) found each
+  binding's node by name in the row's page (its name made each time), copied the cell and made a
+  SceneOverride, three Strings, to write it. A row's binding targets are found once now and kept
+  (`uiSystems.listRows.rowTargets`, `ListRowTargets`, while the ListView is the same); the cell is
+  read in place and written with `applyOverrideField` (new ui/SceneOverrideWrite, over views; it is
+  what `applyOverride` does), which copies only what the field keeps. An OnClick field is written
+  with one copy, not a String made and then copied.
+- The hit index, with the list's children in another order, was built new each time: a map for each
+  space and a list for each cell. `hitIndexRebuild` empties and refills its own spaces, cell lists and
+  entries now; a space keeps its cell size while its nodes' average stays within a quarter of it.
+  collections/IntMap has `slotCount` and `modSlot`, to walk its values in place (case 1765).
+- A known page's scroll position is written in place (`rememberScroll` made its key every frame).
+- Measured (checks/uiFrameAllocations, docs/profiling.md): the frame re-pointing a row, the most a
+  scrolling frame allocated, 251 with 100 rows (176 with 10) before, 56 (41) now; the check holds
+  it within 20 of the short list's. In SUMU's TODO, a frame of 60 tasks settling after a drag went
+  from about 330 to 57.
+
 ## 0.4.278, 2026-12-14: Gpu2d writes a frame's buffers once, not once a flush
 
 - A flush adds its boxes, glyphs and image blocks after the frame's others in one storage buffer each

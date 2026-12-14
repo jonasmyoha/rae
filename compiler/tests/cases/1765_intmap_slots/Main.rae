@@ -1,0 +1,45 @@
+# collections/IntMap's slot walk (slotCount, modSlot): every value the map holds lent in place, so a
+# walk that empties or changes them copies nothing (ui/HitIndex empties its cells' lists so); an
+# empty slot, and one outside the map, lend none.
+import Sys
+open collections/IntMap
+
+func main() {
+  var cells: IntMap(List(Int)) = IntMap.create(List(Int), cap: 16)
+  loop var key: Int = 0, key < 10, ++key {
+    cells.set(k: key * 7, value: List(Int) { key, key + 1, key + 2 })
+  }
+  var held: Int = 0
+  var values: Int = 0
+  loop var slot: Int = 0, slot < cells.slotCount(), ++slot {
+    if let cell: view List(Int) = cells.modSlot(slot: slot) {
+      held = held + 1
+      values = values + cell.length
+    }
+  }
+  log("held {held} lists of {values} values")
+  let before: Int = Sys.allocationCount()
+  loop var slot: Int = 0, slot < cells.slotCount(), ++slot {
+    if let cell: mod List(Int) = cells.modSlot(slot: slot) {
+      cell.clear()
+    }
+  }
+  let allocations: Int = Sys.allocationCount() - before
+  var left: Int = 0
+  loop var key: Int = 0, key < 10, ++key {
+    if let cell: view List(Int) = cells.viewGet(key: key * 7) {
+      left = left + cell.length
+    }
+  }
+  log(
+    "emptied in place: {left} values left, the keys kept: {cells.has(k: 63)}, allocations {allocations}"
+  )
+  var nothing: Bool = true
+  if let unusedCell: mod List(Int) = cells.modSlot(slot: -1) {
+    nothing = false
+  }
+  if let unusedCell: mod List(Int) = cells.modSlot(slot: cells.slotCount()) {
+    nothing = false
+  }
+  log("outside the map, none: {nothing}")
+}

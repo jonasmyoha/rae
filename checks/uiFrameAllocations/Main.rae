@@ -8,8 +8,10 @@
 # endFrame) as medians of those frames. A third run, 10 rows on the same page with a node whose
 # Loop motion runs while it is shown (motion.raescene), measures a frame while a motion runs. A
 # still frame, and a frame while a motion runs, must
-# allocate nothing, and a scrolling frame as much with 100 rows as with 10 (nothing that grows with
-# the rows). With RAE_FRAME_ALLOC_SITES=<path> the motion run's counted frames' allocation stacks
+# allocate nothing, a scrolling frame as much with 100 rows as with 10 (nothing that grows with
+# the rows), and the frame that re-points a row of 100 little more than the most a frame of 10 does
+# (repointBudget). With RAE_FRAME_ALLOC_SITES=<path> the motion run's counted frames' allocation
+# stacks
 # are written
 # there. Exit 0 when that holds.
 import Gpu2d
@@ -37,6 +39,12 @@ const framesEach: Int = 60
 
 const warmFrames: Int = 10
 
+# How much more the frame re-pointing a pooled row may allocate than the most a frame of the short
+# list does: 15 measured on 0.4.279 (56 against 41: the copies the row's changed fields keep, and
+# lib/ui's text bookkeeping), 75 before it (251 against 176: every binding looked its node up by
+# name and copied its value, and the hit index was built new whenever rows were re-pointed)
+const repointBudget: Int = 20
+
 func median(values: view List(Int)) ret Int {
   var sorted: List(Int) = values
   sorted.sort()
@@ -58,6 +66,9 @@ func rowsOf(count: view Int) ret ListViewData {
 type PhaseCounts {
   still: Int = 0
   scrolling: Int = 0
+  # the most one scrolling frame allocated: a frame that re-points a pooled row at a row coming into
+  # view (one in about a dozen at 3 points a frame, so the median does not see it)
+  scrollMost: Int = 0
   # Loop motions still running at the end
   loopsRunning: Int = 0
   text: String = ""
@@ -187,12 +198,17 @@ func measure(
   var result: PhaseCounts = {}
   result.still = median(values: stillTotals)
   result.scrolling = median(values: scrollTotals)
+  loop let total: view Int in scrollTotals {
+    if total > result.scrollMost {
+      result.scrollMost = total
+    }
+  }
   result.loopsRunning = componentCount(this: uiSystems.animation.loopRuns)
   result.text = "{rowCount} rows: a still frame {result.still}, a scrolling frame {result.scrolling} (input {median(
     values: inputCounts
   )}, list {median(values: listCounts)}, systems {median(values: systemCounts)}, paint {median(
     values: paintCounts
-  )}, frame {median(values: frameCounts)} over every counted frame; {stillTotals.length} still and {scrollTotals.length} scrolling frames)"
+  )}, frame {median(values: frameCounts)} over every counted frame; {stillTotals.length} still and {scrollTotals.length} scrolling frames; the most a scrolling frame allocated {result.scrollMost})"
   ret result
 }
 
@@ -235,6 +251,12 @@ func main() ret Int {
   log("a motion running, {moving.text}")
   if moving.loopsRunning is 0 {
     log("FRAME ALLOCATIONS FAILED: the motion page's Loop did not run")
+    ret 1
+  }
+  if many.scrollMost > few.scrollMost + repointBudget {
+    log(
+      "FRAME ALLOCATIONS FAILED: a frame re-pointing a row of 100 allocated {many.scrollMost}, more than {few.scrollMost} + {repointBudget} (the most of 10 rows, which hardly scroll)"
+    )
     ret 1
   }
   if few.still > 0 or many.still > 0 or moving.still > 0 or many.scrolling > few.scrolling {

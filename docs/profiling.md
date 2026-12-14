@@ -314,6 +314,18 @@ empty String, and the debug overlay keeps its fps and memory texts, building the
 the number shown changes. Rows newly shown still make their bound texts' Strings: that is the work
 of showing them.
 
+The frame that re-points a pooled row at a row coming into view (one scrolling frame in about a
+dozen at 3 points a frame, so the medians above do not see it), the most a scrolling frame allocated,
+since 0.4.279:
+
+| frame | 0.4.278 | 0.4.279 | what it was |
+|---|---|---|---|
+| the most a scrolling frame allocated, 10 rows / 100 rows | 176 / 251 | 41 / 56 | each binding of a re-pointed row made its page's name, looked its node up by it, copied its cell and made a SceneOverride (three Strings) to write it: a row's targets are found once now (`uiSystems.listRows.rowTargets`, kept while the ListView is the same), the cell is read in place and written with `applyOverrideField` (ui/SceneOverrideWrite) over views, which copies only what the field keeps. The hit index, its nodes now in another order, was built new: a map for each space and a list for each cell (`hitIndexRebuild` empties and refills its own now, with IntMap's `slotCount` / `modSlot`). An OnClick field was written as a String made, then copied (`= value` copies once) |
+
+What a re-pointed row still makes: the copies its changed fields keep, a few lists for the sync, and
+the text bookkeeping of the animation triggers and the visual bounds, which copy a changed text. A
+check holds it: no more than 20 over the short list's most (`repointBudget`).
+
 ## Comparing features in one launch: `RAE_AB`
 
 To learn what a feature costs, switch it off. `RAE_AB` does that in one launch of a walker app, on any

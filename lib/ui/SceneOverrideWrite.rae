@@ -1,0 +1,399 @@
+# ui/SceneOverrideWrite — one field of a scene node's component written from text: a scene
+# instance's
+# override (ui/SceneInstance applyOverride) and a list row's binding (ui/ListViewSystem), the field
+# kept as a copy of the text and nothing else made. An override it cannot apply is a scene
+# diagnostic, not a node left as it was.
+open collections/StringMap
+import Json
+open ecs/Entity
+open ecs/hierarchySystem/HierarchySystem
+open ecs/ComponentTable
+open ui/RegistryGeneric
+open ui/SceneBundles
+open ui/BundleApply
+open ui/UiSystems
+open ui/ClickTargets
+open ui/ThumbnailFields
+open ui/IconCheck
+open ui/ScenePolicy
+open ui/AnimationSystem
+open ui/SceneInstance
+
+# An override that cannot be applied: a scene diagnostic for `nodeId`, named Component.field
+func reportOverrideProblem(
+  world: mod UiWorld
+  nodeId: view String
+  componentName: view String
+  fieldName: view String
+  message: view String
+) {
+  reportSceneDiagnostic(
+    diagnostics: world.sceneDiagnostics
+    sceneId: ""
+    nodeId: nodeId
+    kind: SceneDiagnosticKind.unknownOverride
+    name: "{componentName}.{fieldName}"
+    message: message
+  )
+}
+
+# The same write from its parts, read where they are (a list row's binding: no override made, so
+# no String copied but the value the field keeps)
+func applyOverrideField(
+  world: mod UiWorld
+  entityId: view EntityId
+  nodeId: view String
+  componentName: view String
+  fieldName: view String
+  valueString: view String
+) {
+  let textKey: String = "Text"
+  let spriteKey: String = "Sprite"
+  let activeKey: String = "Active"
+  let onClickKey: String = "OnClick"
+
+  # Field-assign via componentMod instead of read-build-replace via
+  # componentSet. The struct-field String reassign drop in c_stmt.c
+  # frees the previous heap before the new one lands, so each
+  # override updates exactly the named field without leaking the
+  # rest of the component's String state.
+
+  if componentName is textKey {
+    let textField: String = "text"
+    if fieldName is textField {
+      if componentHas(this: world.texts, entityId: entityId) {
+        let cur: mod Text = componentMod(this: world.texts, entityId: entityId)
+        cur.text = valueString
+      }
+      ret
+    }
+    let styleField: String = "styleId"
+    if fieldName is styleField {
+      if componentHas(this: world.texts, entityId: entityId) {
+        let cur: mod Text = componentMod(this: world.texts, entityId: entityId)
+        cur.styleId = valueString
+      }
+    }
+    ret
+  }
+
+  if componentName is spriteKey {
+    let textureField: String = "textureKey"
+    if fieldName is textureField {
+      if componentHas(this: world.sprites, entityId: entityId) {
+        let cur: mod Sprite = componentMod(this: world.sprites, entityId: entityId)
+        cur.textureKey = valueString
+      }
+      ret
+    }
+    let tintField: String = "tint"
+    if fieldName is tintField {
+      if componentHas(this: world.sprites, entityId: entityId) {
+        let cur: mod Sprite = componentMod(this: world.sprites, entityId: entityId)
+        cur.tint = parseRgbaString(text: valueString)
+        # Explicit literal override wins over any scene slot (#235).
+        cur.tintSlot = ""
+      }
+    }
+    ret
+  }
+
+  if componentName is "TextField" {
+    if fieldName is not "text" {
+      reportOverrideProblem(
+        world: world
+        nodeId: nodeId
+        componentName: componentName
+        fieldName: fieldName
+        message: "a TextField override sets only `text`"
+      )
+    } else if componentHas(this: world.textFields, entityId: entityId) {
+      let field: mod TextField = componentMod(this: world.textFields, entityId: entityId)
+      field.text = valueString
+    } else {
+      reportOverrideProblem(
+        world: world
+        nodeId: nodeId
+        componentName: componentName
+        fieldName: fieldName
+        message: "the node has no TextField"
+      )
+    }
+    ret
+  }
+
+  if componentName is "Switch" {
+    if fieldName is not "on" {
+      reportOverrideProblem(
+        world: world
+        nodeId: nodeId
+        componentName: componentName
+        fieldName: fieldName
+        message: "a Switch override sets only `on`"
+      )
+    } else if componentHas(this: world.switches, entityId: entityId) {
+      componentMod(this: world.switches, entityId: entityId).on = valueString is "true"
+    } else {
+      reportOverrideProblem(
+        world: world
+        nodeId: nodeId
+        componentName: componentName
+        fieldName: fieldName
+        message: "the node has no Switch"
+      )
+    }
+    ret
+  }
+
+  if componentName is onClickKey or componentName is "OnSecondaryClick" {
+    # an action id or its label, of OnClick or OnSecondaryClick (ui/ClickTargets)
+    setClickTargetField(
+      world: world
+      entityId: entityId
+      componentName: componentName
+      fieldName: fieldName
+      value: valueString
+      create: false
+    )
+    ret
+  }
+
+  if componentName is activeKey {
+    let valueField: String = "value"
+    if fieldName is valueField {
+      let trueStr: String = "true"
+      let v: Bool = valueString is trueStr
+      setActiveAnimated(world: world, entityId: entityId, active: v)
+    }
+    ret
+  }
+  if componentName is "Opacity" {
+    let opacity: Opacity = { value: valueString.toFloat() }
+    componentSet(this: world.opacities, entityId: entityId, data: opacity)
+    ret
+  }
+  let rectKey: String = "Rect"
+  if componentName is rectKey {
+    # Upsert one field in place: create the default only when missing, then
+    # write the field through componentMod (no copy, no whole-value set).
+    if componentHas(this: world.rects, entityId: entityId) is false {
+      let empty: Rect = { position: { x: 0.0, y: 0.0 }, size: { x: 0.0, y: 0.0 } }
+      componentSet(this: world.rects, entityId: entityId, data: empty)
+    }
+    let rect: mod Rect = componentMod(this: world.rects, entityId: entityId)
+    let value: Float = valueString.toFloat()
+    let wField: String = "w"
+    let hField: String = "h"
+    if fieldName is wField {
+      rect.size.x = value
+    }
+    if fieldName is hField {
+      rect.size.y = value
+    }
+    ret
+  }
+  # Per-row identity and style a data list writes onto its row roots (#996):
+  # `HeroWidget.key` (a tile that takes part in the hero transition),
+  # `WidgetId.id` / `.kind` (the data-driven widget identity), `CornerRadius.
+  # radius` (0 REMOVES the component — square corners), `WidgetState.loading`.
+  let heroKey: String = "HeroWidget"
+  if componentName is heroKey {
+    let hero: HeroWidget = { key: "{valueString}" }
+    componentSet(this: world.heroWidgets, entityId: entityId, data: hero)
+    ret
+  }
+  let widgetIdKey: String = "WidgetId"
+  if componentName is widgetIdKey {
+    if componentHas(this: world.widgetIds, entityId: entityId) is false {
+      let empty: WidgetId = { id: "", kind: "" }
+      componentSet(this: world.widgetIds, entityId: entityId, data: empty)
+    }
+    let widgetId: mod WidgetId = componentMod(this: world.widgetIds, entityId: entityId)
+    let idField: String = "id"
+    if fieldName is idField {
+      widgetId.id = "{valueString}"
+    } else {
+      widgetId.kind = "{valueString}"
+    }
+    ret
+  }
+  let cornerKey: String = "CornerRadius"
+  if componentName is cornerKey {
+    let radius: Float = valueString.toFloat()
+    if radius <= 0.0 {
+      componentRemove(this: world.cornerRadiuses, entityId: entityId)
+    } else {
+      let corner: CornerRadius = { radius: radius }
+      componentSet(this: world.cornerRadiuses, entityId: entityId, data: corner)
+    }
+    ret
+  }
+  let widgetStateKey: String = "WidgetState"
+  if componentName is widgetStateKey {
+    if componentHas(this: world.widgetStates, entityId: entityId) is false {
+      let initial: WidgetState = { enabled: true, selected: false, loading: false, error: false }
+      componentSet(this: world.widgetStates, entityId: entityId, data: initial)
+    }
+    let widgetState: mod WidgetState = componentMod(this: world.widgetStates, entityId: entityId)
+    let trueStr: String = "true"
+    let v: Bool = valueString is trueStr
+    if fieldName is "enabled" {
+      widgetState.enabled = v
+    }
+    if fieldName is "selected" {
+      widgetState.selected = v
+    }
+    if fieldName is "loading" {
+      widgetState.loading = v
+    }
+    if fieldName is "error" {
+      widgetState.error = v
+    }
+    ret
+  }
+  # Shape kind/fill/radius and GradientFill palette slots let a row carry its
+  # themed highlight state as data (the playing track's pill, editor rows).
+  let shapeKey: String = "Shape"
+  if componentName is shapeKey {
+    if componentHas(this: world.shapes, entityId: entityId) is false {
+      ret
+    }
+    let cur: mod Shape = componentMod(this: world.shapes, entityId: entityId)
+    if fieldName is "kind" {
+      if let kind: ShapeKind = enumFromName(ShapeKind, name: authoredEnumName(text: valueString)) {
+        cur.kind = kind
+      }
+    }
+    if fieldName is "fillSlot" {
+      cur.fillSlot = "{valueString}"
+    }
+    if fieldName is "radius" {
+      cur.radius = valueString.toFloat()
+    }
+    ret
+  }
+  if componentName is "Thumbnail" {
+    setThumbnailField(
+      world: world
+      entityId: entityId
+      fieldName: fieldName
+      value: valueString
+    )
+    ret
+  }
+  let gradientKey: String = "GradientFill"
+  if componentName is gradientKey {
+    if componentHas(this: world.gradientFills, entityId: entityId) is false {
+      ret
+    }
+    let current: mod GradientFill = componentMod(this: world.gradientFills, entityId: entityId)
+    if fieldName is "fromSlot" {
+      current.fromSlot = "{valueString}"
+    }
+    if fieldName is "toSlot" {
+      current.toSlot = "{valueString}"
+    }
+    ret
+  }
+  # `StateStyle.disabledAlpha/loadingAlpha/errorAlpha`: the opacity a widget
+  # fades to per WidgetState. StateStyle is a runtime table, so a scene cannot
+  # author it; a data list binds it onto its rows.
+  let stateStyleKey: String = "StateStyle"
+  if componentName is stateStyleKey {
+    if componentHas(this: world.stateStyles, entityId: entityId) is false {
+      let noColor: RgbaColor = { r: 0, g: 0, b: 0, a: 0 }
+      let zero: Vec2 = { x: 0.0, y: 0.0 }
+      let fresh: StateStyle = {
+        spriteKey: ""
+        spriteKeySelected: ""
+        tint: noColor
+        tintSelected: noColor
+        tintSlot: ""
+        tintSelectedSlot: ""
+        hasTint: false
+        shapeFill: noColor
+        shapeFillSelected: noColor
+        shapeFillSlot: ""
+        shapeFillSelectedSlot: ""
+        hasShapeFill: false
+        offset: zero
+        offsetSelected: zero
+        hasOffset: false
+        textStyle: ""
+        textStyleSelected: ""
+        disabledAlpha: 1.0
+        loadingAlpha: 1.0
+        errorAlpha: 1.0
+      }
+      componentSet(this: world.stateStyles, entityId: entityId, data: fresh)
+    }
+    let cur: mod StateStyle = componentMod(this: world.stateStyles, entityId: entityId)
+    let alpha: Float = valueString.toFloat()
+    if fieldName is "disabledAlpha" {
+      cur.disabledAlpha = alpha
+    }
+    if fieldName is "loadingAlpha" {
+      cur.loadingAlpha = alpha
+    }
+    if fieldName is "errorAlpha" {
+      cur.errorAlpha = alpha
+    }
+    ret
+  }
+  # `Padding.l/t/r/b` (#999): a per-instance inset, the way a tree row indents
+  # by its depth through a ListView binding.
+  let paddingKey: String = "Padding"
+  if componentName is paddingKey {
+    if componentHas(this: world.paddings, entityId: entityId) is false {
+      let empty: Padding = { insets: { l: 0.0, t: 0.0, r: 0.0, b: 0.0 } }
+      componentSet(this: world.paddings, entityId: entityId, data: empty)
+    }
+    let padding: mod Padding = componentMod(this: world.paddings, entityId: entityId)
+    let value: Float = valueString.toFloat()
+    if fieldName is "l" {
+      padding.insets.l = value
+    }
+    if fieldName is "t" {
+      padding.insets.t = value
+    }
+    if fieldName is "r" {
+      padding.insets.r = value
+    }
+    if fieldName is "b" {
+      padding.insets.b = value
+    }
+    ret
+  }
+  # `Layout.columns` / `gap`: an instance shown at another width lays its
+  # grid out with another column count (106's Library side panel, one cover
+  # a row)
+  if componentName is "Layout" {
+    if componentHas(this: world.layouts, entityId: entityId) is false {
+      reportOverrideProblem(
+        world: world
+        nodeId: nodeId
+        componentName: componentName
+        fieldName: fieldName
+        message: "the node has no Layout"
+      )
+      ret
+    }
+    let layout: mod Layout = componentMod(this: world.layouts, entityId: entityId)
+    if fieldName is "columns" {
+      layout.columns = valueString.toInt()
+      ret
+    }
+    if fieldName is "gap" {
+      layout.gap = valueString.toFloat()
+      ret
+    }
+    reportOverrideProblem(
+      world: world
+      nodeId: nodeId
+      componentName: componentName
+      fieldName: fieldName
+      message: "a Layout override sets `columns` or `gap`"
+    )
+    ret
+  }
+}

@@ -128,6 +128,26 @@ func modGet(V: type, this: mod IntMap(V), key: view Int) ret opt mod V {
   }
 }
 
+# The map's slots: modSlot(slot) for each of 0 ..< slotCount is every value it holds, lent in place
+# (a walk that copies nothing; the order is the slots', not the keys')
+func slotCount(V: type, this: view IntMap(V)) ret Int {
+  ret this.cap
+}
+
+# The value in slot `slot`, lent in place; none when the slot holds none
+func modSlot(V: type, this: mod IntMap(V), slot: view Int) ret opt mod V {
+  unsafe {
+    if slot < 0 or slot >= this.cap {
+      ret none
+    }
+    let entry: IntMapEntry(V) = rae_ext_rae_buf_get(buf: this.data, index: slot)
+    if not entry.occupied {
+      ret none
+    }
+    ret mod rae_ext_rae_buf_get(buf: this.data, index: slot).value
+  }
+}
+
 func get(V: type, this: view IntMap(V), k: view Int) ret opt V {
   unsafe {
     if this.cap is 0 {

@@ -5,6 +5,7 @@ import ui/Components
 open ui/ClickTargets
 open ui/ThumbnailFields
 open ui/SceneInstance
+open ui/SceneOverrideWrite
 open ecs/Entity
 open ecs/ComponentTable
 open ui/RegistryGeneric
@@ -24,6 +25,18 @@ func listRowValue(row: view ListViewRow, key: view String) ret String {
     }
     ret ""
   }
+}
+
+# The index of the row's cell `key`, -1 when it has none
+func listRowValueIndex(row: view ListViewRow, key: view String) ret Int {
+  loop var i: Int = 0, i < row.keys.length, ++i {
+    if let k: view String = row.keys.viewAt(index: i) {
+      if k is key {
+        ret i
+      }
+    }
+  }
+  ret -1
 }
 
 # Write one binding onto its child entity from the row's data.
@@ -252,30 +265,94 @@ func listViewApplySceneBinding(
   binding: view ListViewBinding
   row: view ListViewRow
 ) ret Bool {
-  let raw: String = listRowValue(row: row, key: binding.itemField)
-  let value: String = "{binding.prefix}{raw}{binding.suffix}"
   let page: String = listViewRowPage(rowRoot: rowRoot)
-  var index: Int = -1
   if let found: Int = findNodeInPage(world: world, pageId: page, nodeId: binding.nodeId) {
-    index = found
-  } else {
-    ret false
+    listViewApplySceneBindingTo(
+      world: world
+      target: nodeEntityId(world: world, index: found)
+      binding: binding
+      row: row
+    )
+    ret true
   }
-  let target: EntityId = nodeEntityId(world: world, index: index)
+  ret false
+}
+
+# The node a binding writes in a pooled row (`rowRoot`'s page), or no entity when its scene has none
+func listViewSceneBindingTarget(
+  world: view UiWorld
+  rowRoot: view EntityId
+  binding: view ListViewBinding
+) ret EntityId {
+  let page: String = listViewRowPage(rowRoot: rowRoot)
+  if let found: Int = findNodeInPage(world: world, pageId: page, nodeId: binding.nodeId) {
+    ret nodeEntityId(world: world, index: found)
+  }
+  ret noEntity()
+}
+
+# Write one binding onto `target`, a node of a sub-scene row, from the row's data: the cell read
+# where
+# it is (made only with a prefix or a suffix), nothing written when the field holds it already, and
+# a write that copies the value the field keeps and nothing else
+func listViewApplySceneBindingTo(
+  world: mod UiWorld
+  target: view EntityId
+  binding: view ListViewBinding
+  row: view ListViewRow
+) {
+  let at: Int = listRowValueIndex(row: row, key: binding.itemField)
+  if binding.prefix.length() is 0 and binding.suffix.length() is 0 {
+    if let raw: view String = row.values.viewAt(index: at) {
+      listViewWriteSceneBinding(
+        world: world
+        target: target
+        binding: binding
+        value: raw
+      )
+    } else {
+      listViewWriteSceneBinding(
+        world: world
+        target: target
+        binding: binding
+        value: ""
+      )
+    }
+    ret
+  }
+  var raw: String = ""
+  if let cell: view String = row.values.viewAt(index: at) {
+    raw = "{cell}"
+  }
+  let value: String = "{binding.prefix}{raw}{binding.suffix}"
+  listViewWriteSceneBinding(
+    world: world
+    target: target
+    binding: binding
+    value: value
+  )
+}
+
+func listViewWriteSceneBinding(
+  world: mod UiWorld
+  target: view EntityId
+  binding: view ListViewBinding
+  value: view String
+) {
   if listViewSceneBindingCurrent(
     world: world
     entityId: target
     binding: binding
     value: value
   ) {
-    ret true
+    ret
   }
-  let override: SceneOverride = {
-    nodeId: "{binding.nodeId}"
-    componentName: "{binding.componentName}"
-    fieldName: "{binding.fieldName}"
+  applyOverrideField(
+    world: world
+    entityId: target
+    nodeId: binding.nodeId
+    componentName: binding.componentName
+    fieldName: binding.fieldName
     valueString: value
-  }
-  applyOverride(world: world, entityId: target, override: override)
-  ret true
+  )
 }

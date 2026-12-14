@@ -252,10 +252,21 @@ type ListPlaceholder {
   index: Int = 0
 }
 
-# listViewSystem's memory: each pooled row's binding, each list's last reconcile and each list's
-# placeholder
+# A pooled sub-scene row's binding targets: the node each of the list's bindings writes, by the
+# binding's index (noEntity(): the row's scene has no such node), found in the row's page once and
+# kept while the ListView is the one they were found for (its stamp). A row's scene is mounted once,
+# so its nodes stay; a scrolling list re-points its rows with no page name made and no node looked
+# up by name.
+type ListRowTargets {
+  listStamp: Int = -1
+  targets: List(EntityId) = {}
+}
+
+# listViewSystem's memory: each pooled row's binding and binding targets, each list's last reconcile
+# and each list's placeholder
 type ListRowSystem {
   rowsBound: ComponentTable(ListRowBound)
+  rowTargets: ComponentTable(ListRowTargets)
   listsSeen: ComponentTable(ListSyncSeen)
   placeholders: ComponentTable(ListPlaceholder)
   # the row tops of each virtual list whose rows have their own heights (ui/ListRowHeights)
@@ -452,6 +463,7 @@ func createUiSystems() ret UiSystems {
     }
     listRows: ListRowSystem {
       rowsBound: ComponentTable.create(ListRowBound)
+      rowTargets: ComponentTable.create(ListRowTargets)
       listsSeen: ComponentTable.create(ListSyncSeen)
       placeholders: ComponentTable.create(ListPlaceholder)
       rowTops: ComponentTable.create(ListRowTops)
@@ -508,6 +520,7 @@ func clearUiSystemsEntity(uiSystems: mod UiSystems, entityId: view EntityId) {
   componentRemove(this: uiSystems.button.interactions, entityId: entityId)
   componentRemove(this: uiSystems.button.hoverFades, entityId: entityId)
   componentRemove(this: uiSystems.listRows.rowsBound, entityId: entityId)
+  componentRemove(this: uiSystems.listRows.rowTargets, entityId: entityId)
   componentRemove(this: uiSystems.listSelection.seen, entityId: entityId)
   componentRemove(this: uiSystems.scrollBars.states, entityId: entityId)
   componentRemove(this: uiSystems.thumbnails.nodes, entityId: entityId)

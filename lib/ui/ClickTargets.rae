@@ -208,17 +208,17 @@ func setOnClickField(
   }
   let click: mod OnClick = componentMod(this: world.onClicks, entityId: entityId)
   if fieldName is "actionIdDouble" {
-    click.actionIdDouble = "{value}"
+    click.actionIdDouble = value
   } else if fieldName is "actionIdTriple" {
-    click.actionIdTriple = "{value}"
+    click.actionIdTriple = value
   } else if fieldName is "label" {
-    click.label = "{value}"
+    click.label = value
   } else if fieldName is "labelDouble" {
-    click.labelDouble = "{value}"
+    click.labelDouble = value
   } else if fieldName is "labelTriple" {
-    click.labelTriple = "{value}"
+    click.labelTriple = value
   } else {
-    click.actionId = "{value}"
+    click.actionId = value
   }
 }
 
@@ -264,9 +264,9 @@ func setSecondaryClickField(
   }
   let click: mod OnSecondaryClick = componentMod(this: world.onSecondaryClicks, entityId: entityId)
   if fieldName is "label" {
-    click.label = "{value}"
+    click.label = value
   } else {
-    click.actionId = "{value}"
+    click.actionId = value
   }
 }
 

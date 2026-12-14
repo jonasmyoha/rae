@@ -34,6 +34,8 @@ type HitSpace {
   rootEntityId: EntityId
   cellSize: Float64 = 64.0
   cells: IntMap(List(Int))
+  # whether the rebuild under way found a node in it (hitIndexRebuild keeps a space it finds again)
+  used: Bool = false
 }
 
 type HitIndex {

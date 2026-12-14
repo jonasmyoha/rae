@@ -68,6 +68,11 @@ func createScrollMemory() ret ScrollMemory {
 }
 
 func rememberScroll(memory: mod ScrollMemory, pageId: view String, position: view Float) {
+  # a page it knows: written in place (a scrolling frame makes no key)
+  if let kept: mod Float = memory.positions.modGet(key: pageId) {
+    kept = position
+    ret
+  }
   memory.positions.set(k: "{pageId}", value: position)
 }
 
