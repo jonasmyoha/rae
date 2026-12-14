@@ -283,15 +283,15 @@ With every tree rebuilt (tasks 2 - 11), the old ones are gone:
   meadow flowers use them), not its palm and broadleaf builders;
   FluffyFoliage keeps the leaf-patch forms (broadleaf, bush, umbrella), not
   the lime, cypress and spruce dispatch.
-- **The umbrella pine** is the one species not rebuilt (it is only planted
-  with RAE_STYLIZED_UMBRELLA=1; the warm broadleaf takes its share), so
-  StylizedTrees keeps its leaf-patch path (addUmbrellaKind) and nothing
-  else of the old trees: every other species and the bush are always
-  treeGen kinds. `RAE_STYLIZED_OLD` is removed.
+- **The umbrella pine** was the one species not rebuilt; since 2026-12-14
+  it is not in the stylized set at all (it is the low-poly set's leaf-patch
+  tree, lowPolyTrees/LowPolyTrees), and the warm broadleaf has its share of
+  the stands. Every species of the set and the bush are treeGen kinds.
+  `RAE_STYLIZED_OLD` and `RAE_STYLIZED_UMBRELLA` are removed.
 - **Cases:** 1235, 1242, 1243, 1245 - 1251, 1142 and 1147 tested only the
   removed trees and are removed; 1141 checks the three leaf-patch forms;
-  1228 checks the umbrella pine's levels (the low-poly set's are 1254, the
-  rebuilt kinds' 1256). The GPU checks impostorBake and canopyCoverage bake
+  the low-poly set's levels are 1254 (1228, the stylized set's umbrella
+  pine, went with it on 2026-12-14), the rebuilt kinds' 1256. The GPU checks impostorBake and canopyCoverage bake
   the low-poly set's species (the same kind of meshes); the birch's bark
   and spray pictures stay as their test textures, the other old tree
   pictures are removed.

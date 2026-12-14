@@ -28,7 +28,18 @@ func main() {
     }
   }
   log("heights in range: {inRange}")
-  # the umbrella pine is built at unit height: its scale is its height (the
-  # rebuilt trees' units are their grown heights, StylizedKinds)
-  log("umbrella pine unit: {speciesOf(treeSet: treeSet, species: speciesUmbrella).heightUnit}")
+  # the warm broadleaf has the stands between the spruce and the cypress, a
+  # fifth of them each variety
+  log("stand 0.41: {speciesForPick(picks: treeSet.standPicks, pick: 0.41) is speciesWarmBroadleaf}")
+  log(
+    "stand 0.45: {speciesForPick(picks: treeSet.standPicks, pick: 0.45) is speciesWarmBroadleaf + 4}"
+  )
+  # the umbrella pine is the low-poly set's leaf-patch tree, not this set's
+  var umbrella: Bool = false
+  loop let species: view TreeSpecies in treeSet.species {
+    if species.name is "umbrella pine" {
+      umbrella = true
+    }
+  }
+  log("an umbrella pine: {umbrella}")
 }

@@ -4,6 +4,19 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.280, 2026-12-14: the umbrella pine leaves the stylized tree set
+
+- The stylized tree set (stylizedTrees/StylizedTrees) listed the umbrella pine as its species 1,
+  though it was the one tree there still built from the old leaf-patch forms, the low-poly set's
+  technique (that set keeps its own umbrella pine). It was planted only with
+  `RAE_STYLIZED_UMBRELLA=1`, but built, baked into the impostor atlas and listed. Now the set has
+  nine species and the warm broadleaf's five varieties; the species after it move down by one
+  (`speciesCypress` 1 to `speciesBirch` 8, `speciesWarmBroadleaf` 9, `stylizedBushKind` 14). A
+  program that names the constants needs no change; one that wrote the numbers does. The warm
+  broadleaf keeps the same share of the stands, so the same trees stand in the same places.
+- `RAE_STYLIZED_UMBRELLA` is removed, and case 1228 with it (the low-poly set's levels are case
+  1254); case 1253 checks the set has no umbrella pine.
+
 ## 0.4.279, 2026-12-14: a list re-points its rows without making what it already has
 
 - A virtual list re-pointing a pooled row at a row coming into view (as it scrolls) found each

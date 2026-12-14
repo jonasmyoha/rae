@@ -3,8 +3,7 @@
 # one a treeGen TreeKind with the old tree's own numbers (height, crown,
 # leaf and bark colors, leaf outline), drawn as stylizedTrees/ReferenceTrees
 # draws T02 (bark mesh, leaf cards in three tones, near / middle / impostor
-# levels). The umbrella pine is the one species not rebuilt
-# (stylizedTrees/StylizedTrees draws it as before).
+# levels). Every species of the set is rebuilt.
 # Written new.
 import Vec3
 import RendererDeferred
@@ -47,10 +46,10 @@ const palmHeight: Float = 5.5
 
 const palmVariety: Int = 1
 
-# The bush: a forest kind after the trees' (the ten species and the warm
+# The bush: a forest kind after the trees' (the nine species and the warm
 # broadleaf's varieties), its impostor the atlas layer of the same number.
 # It has no species: the walkers place bushes themselves (app3d/WalkerTerrain).
-const stylizedBushKind: Int = 15
+const stylizedBushKind: Int = 14
 
 # The bush's grown height at scale 1 (m): the old bush form's (unit
 # geometry, 1 m wide and 0.58 m tall), so the walkers' bush scales (1.5 -
@@ -579,11 +578,11 @@ func spruceKind() ret TreeKind {
   }
 }
 
-# Whether `species`, one of the set's ten species, is drawn as a treeGen
-# kind: every one but the umbrella pine (the bush, not a species, is a kind
-# of its own: stylizedBushKind)
+# Whether `species` is one of the set's nine species, each drawn as a
+# treeGen kind (the warm broadleaf's varieties are ReferenceTrees' kinds; the
+# bush, not a species, is a kind of its own: stylizedBushKind)
 func stylizedNewKind(species: view Int) ret Bool {
-  ret species >= speciesBroadleaf and species <= speciesBirch and species is not speciesUmbrella
+  ret species >= speciesBroadleaf and species <= speciesBirch
 }
 
 # The treeGen kind of a rebuilt species (or of the bush, stylizedBushKind)
@@ -706,28 +705,4 @@ func addStylizedNewKind(
     images: images
     ends: ends
   )
-}
-
-# `picks` with the umbrella pine's entry split evenly among the warm
-# broadleaf's varieties (each a stand of its own variety)
-func warmBroadleafPicks(picks: view List(SpeciesPick)) ret List(SpeciesPick) {
-  var result: List(SpeciesPick) = List.create(SpeciesPick, cap: picks.length + 4)
-  var low: Float = 0.0
-  loop let pick: view SpeciesPick in picks {
-    if pick.species is speciesUmbrella {
-      let share: Float = (pick.upTo - low) / stylizedWarmBroadleafVarieties.toFloat()
-      loop var variety: Int = 0, variety < stylizedWarmBroadleafVarieties, ++variety {
-        result.add(
-          value: {
-            upTo: low + share * (variety + 1).toFloat()
-            species: speciesWarmBroadleaf + variety
-          }
-        )
-      }
-    } else {
-      result.add(value: pick)
-    }
-    low = pick.upTo
-  }
-  ret result
 }

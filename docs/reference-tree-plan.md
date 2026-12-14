@@ -358,7 +358,8 @@ the T02 tree is in the stylized set as the **warm broadleaf**
 (`StylizedTrees.speciesWarmBroadleaf`, kinds 10-14: the traced tree and
 the four grown varieties, built by `ReferenceTrees.addReferenceKind` into
 the set's own impostor atlas), 10 to 13 m tall, at the walkers' distances.
-It takes the umbrella pine's (`speciesUmbrella`) share of the stand and
+(2026-12-14: the umbrella pine left the stylized set; the warm broadleaf's
+stand picks are written in createStylizedTrees.) It takes the umbrella pine's (`speciesUmbrella`) share of the stand and
 mixed picks, split among its five varieties (`warmBroadleafPicks`);
 `RAE_STYLIZED_UMBRELLA=1` keeps the umbrella pine. (The first version
 replaced the lime; 2026-10-28: not the lime, the umbrella

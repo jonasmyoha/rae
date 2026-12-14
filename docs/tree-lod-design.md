@@ -38,7 +38,8 @@ units, so a taller level is not hidden by the bake's framing) and from 8
 sides with `app3d/TreeCoverage`, the middle crowns were further off than the
 side view above showed: broadleaf 122%, umbrella 128%, cypress 118%, spruce
 94%, the autumn trees 105-106%, the palm 103%. Now every species' middle
-level covers 97-103% from every side (case 1228 holds it):
+level covers 97-103% from every side (case 1228 held it; the leaf-patch
+species are now the low-poly set's, case 1254):
 
 * leaf-patch crowns (`procgen/FluffyFoliage fluffyCrown`): a bigger patch is
   pulled inward by its extra half size, so it reaches no further than the

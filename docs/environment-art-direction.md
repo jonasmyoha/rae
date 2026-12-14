@@ -28,6 +28,9 @@ does not show the shared numeric kinds directly.
 The old constant remains the compatibility key until its later species task
 renames code and all consumers together.
 
+(2026-12-14: the umbrella pine, kind 1 below, is no longer in the stylized set: it is
+the low-poly set's leaf-patch tree. The stylized set's kinds after it moved down by one.)
+
 | Kind | Old code name | Chosen common and botanical identity | Current source | Current placed height | Season or preset | Finished silhouette and wood target |
 |---:|---|---|---|---:|---|---|
 | 0 | `speciesBroadleaf` | Small-leaved lime / littleleaf linden (*Tilia cordata*) | `FluffyForm.broadleaf` | 4.8–7.2 m | green summer crown | Broad oval to rounded crown with an uneven loose edge. Use several unequal ascending scaffold limbs. Young bark is gray-brown and lightly furrowed; old bark has dark ridges. This is the main rounded-crown tree. |
