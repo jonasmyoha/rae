@@ -38,13 +38,29 @@ type StampLeaf {
 # flower), each pointing outward with a wide angle jitter
 func stampLeaves(leafKind: view LeafKind, layer: view Int) ret List(StampLeaf) {
   var random: TreeRandom = createTreeRandom(seed: leafKind.seed + layer * 37)
-  let count: Int = leafKind.countMin + (nextUnit(random: random) * leafKind.countSpread.toFloat()).toInt()
+  var count: Int = leafKind.countMin + (nextUnit(random: random) * leafKind.countSpread.toFloat()).toInt()
+  # few, big cards (TreeKind treeCardsFew): the stamp covers a card grow
+  # times as wide with the same leaves, as many to the square meter and as
+  # big, so grow squared times the leaves, each 1 / grow the size in the
+  # picture; and its splat reaches treeFewSplatReach times as far, nearly to
+  # the card's edges (with the leaves to keep their spacing), so a card is a
+  # full patch of leaves and the few layers close the crown
+  var leafScale: Float = 1.0
+  var reachScale: Float = 1.0
+  if treeCardsFew() {
+    let more: Float = treeFewCardGrow * treeFewCardGrow * treeFewSplatReach * treeFewSplatReach
+    count = (count.toFloat() * more + 0.5).toInt()
+    leafScale = 1.0 / treeFewCardGrow
+    reachScale = treeFewSplatReach
+  }
   var result: List(StampLeaf) = List.create(StampLeaf, cap: count)
   let center: Float = leafImageSize.toFloat() * 0.5
   loop var i: Int = 0, i < count, ++i {
     # the leaf's middle anywhere in the disc (evenly over its area)
     let around: Float = nextUnit(random: random) * 6.2831853
-    let reach: Float = leafKind.reach * Math.sqrt(x: nextUnit(random: random))
+    let reach: Float = Math.min(a: leafKind.reach * reachScale, b: treeFewSplatMost) * Math.sqrt(
+      x: nextUnit(random: random)
+    )
     let middleX: Float = center + reach * Math.cos(x: around)
     let middleY: Float = center + reach * Math.sin(x: around)
     let angle: Float = around + nextBetween(
@@ -56,7 +72,7 @@ func stampLeaves(leafKind: view LeafKind, layer: view Int) ret List(StampLeaf) {
       random: random
       low: leafKind.lengthMin
       high: leafKind.lengthMax
-    )
+    ) * leafScale
     result.add(value: StampLeaf {
       x: middleX - 0.5 * length * Math.cos(x: angle)
       y: middleY - 0.5 * length * Math.sin(x: angle)

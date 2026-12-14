@@ -346,6 +346,12 @@ func addReferenceKind(
   )
   let nearLeaves: LeafCardLevel = leaves.near
   let middleLeaves: LeafCardLevel = leaves.middle
+  log(
+    "[trees] {treeKind.name} variety {variety}: {leaves.count} leaf cards near, about {leaves.count / Math.max(
+      a: treeKind.middleKeep
+      b: 1
+    )} middle"
+  )
   let bark: Material3d = barkMaterial(barkKind: treeKind.bark, layer: images.barkLayer)
   let barkHandle: MeshHandle = uploadFoliage(renderer: renderer, mesh: barkData)
   let barkTriangles: Int = barkData.indices.length / 3

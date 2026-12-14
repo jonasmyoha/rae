@@ -98,9 +98,23 @@ func leafCards(skeleton: view TreeSkeleton, treeKind: view TreeKind, seed: view 
   var floats: List(Float) = List.create(Float, cap: 0)
   var anchors: List(Float) = List.create(Float, cap: 0)
   var count: Int = 0
+  # few, big cards (TreeKind treeCardsFew): wider (their stamps carry the
+  # same leaves at the same size), fewer layers deep, at least
+  # treeFewCardsMin a mass, set into the mass by part of their size so the
+  # crown keeps its outline
+  let few: Bool = treeCardsFew()
+  var cardLayers: Float = treeKind.cardLayers
+  var cardSize: Float = treeKind.cardSize
+  if few {
+    cardLayers = Math.min(a: cardLayers, b: treeFewCardLayers)
+    cardSize = cardSize * treeFewCardGrow
+  }
   loop let clump: view TracedClump in skeleton.clumps {
     let anchor: Vec3 = clumpAnchor(skeleton: skeleton, clump: clump)
-    let cards: Int = (treeKind.cardLayers * ellipsoidArea(radii: clump.radii) / (treeKind.cardSize * treeKind.cardSize)).toInt()
+    var cards: Int = (cardLayers * ellipsoidArea(radii: clump.radii) / (cardSize * cardSize)).toInt()
+    if few {
+      cards = Math.max(a: cards, b: treeFewCardsMin)
+    }
     # this mass's own slight shift of all three greens
     let tint: Vec3 = Vec3.create(
       x: nextBetween(random: random, low: 0.92, high: 1.08)
@@ -112,7 +126,12 @@ func leafCards(skeleton: view TreeSkeleton, treeKind: view TreeKind, seed: view 
       # the cards make a leafy skin near the mass's surface, so the mass
       # reads as one lump (deeper ones were noise seen through the gaps)
       let depth: Float = 0.75 + 0.25 * Math.sqrt(x: nextUnit(random: random))
-      let local: Vec3 = Vec3.vscale(a: clumpSurface(clump: clump, direction: direction), s: depth)
+      let surface: Vec3 = clumpSurface(clump: clump, direction: direction)
+      var local: Vec3 = Vec3.vscale(a: surface, s: depth)
+      if few {
+        let reach: Float = Math.max(a: Vec3.vlen(a: local), b: 0.001)
+        local = Vec3.vscale(a: local, s: Math.max(a: 0.5, b: (reach - 0.25 * cardSize) / reach))
+      }
       let position: Vec3 = Vec3.vadd(
         a: clump.center
         b: turnInPicture(value: local, turn: clump.turn)
@@ -132,7 +151,7 @@ func leafCards(skeleton: view TreeSkeleton, treeKind: view TreeKind, seed: view 
         fallback: treeKind.greens.copyAtDefault(index: 0)
       )
       let shade: Float = nextBetween(random: random, low: 0.9, high: 1.1)
-      let size: Float = treeKind.cardSize * nextBetween(random: random, low: 0.8, high: 1.2)
+      let size: Float = cardSize * nextBetween(random: random, low: 0.8, high: 1.2)
       pushVec4(
         floats: floats
         a: position.x

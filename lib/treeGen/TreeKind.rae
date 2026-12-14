@@ -7,6 +7,7 @@
 # is the first kind, warmBroadleafKind; each stylized tree becomes one more.
 # Masses are one technique, not a rule: a kind that needs another foliage
 # (a column, fronds, tiers) adds it here when its task comes. Written new.
+import Sys
 import Vec3
 open treeGen/TreeParams
 open treeGen/TreeGrower
@@ -135,6 +136,29 @@ type TreeKind {
   # a dense crown or a conifer's skirts hide the rest)
   innerWood: Bool = true
 }
+
+# Few cards (RAE_TREE_CARDS=few, a run-time option; the default is every
+# kind's own cards): every kind's leaf masses get cards treeFewCardGrow times
+# as wide, at most treeFewCardLayers deep and at least treeFewCardsMin a mass,
+# so a crown is far fewer cards and each of its pixels is drawn fewer times.
+# The leaves stay as many and as big: a card's stamp (LeafImage) is a splat
+# of treeFewCardGrow squared times the leaves, each that much smaller in the
+# picture, so a bigger card carries a whole patch of the same leaves
+func treeCardsFew() ret Bool {
+  ret Sys.getEnv(name: "RAE_TREE_CARDS") is "few"
+}
+
+const treeFewCardGrow: Float = 2.0
+
+const treeFewCardLayers: Float = 1.5
+
+const treeFewCardsMin: Int = 3
+
+const treeFewSplatReach: Float = 1.5
+
+# How far from the stamp's middle (pixels of its 512) a splat reaches at most, so its leaves stay on
+# the card
+const treeFewSplatMost: Float = 225.0
 
 # The T02 tree: warm orange-brown bark, an olive yellow-green crown of round
 # masses, small almond leaves
