@@ -292,6 +292,7 @@ type KindLeafLevels {
   near: LeafCardLevel
   middle: LeafCardLevel
   count: Int
+  middleCount: Int
 }
 
 # The leaf levels of `treeKind`'s variety on `skeleton`: masses filled with
@@ -321,27 +322,29 @@ func kindLeafLevels(
         segments: 18
       )
       count: 0
+      middleCount: 0
     }
   }
-  # crown cards (TreeKind treeCardsCrown): a few cards near, one at the
-  # middle distance
+  # crown cards (TreeKind treeCardsCrown): about treeCrownCardsNear() near,
+  # a quarter of them at the middle distance
   if treeCardsCrown() {
     let nearCards: LeafCards = leafCrownCards(
       skeleton: skeleton
       treeKind: treeKind
       seed: seed
-      count: treeCrownCardsNear
+      count: treeCrownCardsNear()
     )
     let middleCards: LeafCards = leafCrownCards(
       skeleton: skeleton
       treeKind: treeKind
       seed: seed
-      count: 1
+      count: treeCrownCardsMiddle()
     )
     ret KindLeafLevels {
       near: leafCardLevel(cards: nearCards, keepEvery: 1, grow: 1.0)
       middle: leafCardLevel(cards: middleCards, keepEvery: 1, grow: 1.0)
       count: nearCards.count
+      middleCount: middleCards.count
     }
   }
   let cards: LeafCards = leafCards(skeleton: skeleton, treeKind: treeKind, seed: seed)
@@ -349,6 +352,7 @@ func kindLeafLevels(
     near: leafCardLevel(cards: cards, keepEvery: 1, grow: 1.0)
     middle: leafCardLevel(cards: cards, keepEvery: keepEvery, grow: grow)
     count: cards.count
+    middleCount: cards.count / Math.max(a: keepEvery, b: 1)
   }
 }
 
@@ -378,10 +382,7 @@ func addReferenceKind(
   let nearLeaves: LeafCardLevel = leaves.near
   let middleLeaves: LeafCardLevel = leaves.middle
   log(
-    "[trees] {treeKind.name} variety {variety}: {leaves.count} leaf cards near, about {leaves.count / Math.max(
-      a: treeKind.middleKeep
-      b: 1
-    )} middle"
+    "[trees] {treeKind.name} variety {variety}: {leaves.count} leaf cards near, about {leaves.middleCount} middle"
   )
   let bark: Material3d = barkMaterial(barkKind: treeKind.bark, layer: images.barkLayer)
   let barkHandle: MeshHandle = uploadFoliage(renderer: renderer, mesh: barkData)

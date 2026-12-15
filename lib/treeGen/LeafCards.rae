@@ -198,8 +198,9 @@ func leafCards(skeleton: view TreeSkeleton, treeKind: view TreeKind, seed: view 
 
 # Crown cards (TreeKind treeCardsCrown): about `count` cards for the whole
 # crown of `skeleton`. Its leaf masses are gathered into `count` local
-# clusters (or as many as there are masses; one: all of them) by nearness
-# (crownClusters); each cluster is one camera-facing card at its middle, wide
+# clusters (one: all of them) by nearness (crownClusters), or with more cards
+# than masses each mass is split into several (leafCrownSplitCards); each cluster is one
+# camera-facing card at its middle, wide
 # enough to cover its masses, lit as the side of the crown it faces, showing
 # a stamp that is a splat of the kind's leaves over the whole card
 # (LeafImage)
@@ -219,6 +220,16 @@ func leafCrownCards(
     weights = weights + weight
   }
   middle = Vec3.vscale(a: middle, s: 1.0 / Math.max(a: weights, b: 0.0001))
+  if count > skeleton.clumps.length and weights > 0.0 {
+    ret leafCrownSplitCards(
+      skeleton: skeleton
+      treeKind: treeKind
+      seed: seed
+      count: count
+      middle: middle
+      weights: weights
+    )
+  }
   let clusters: Int = Math.max(a: Math.min(a: count, b: skeleton.clumps.length), b: 1)
   let groups: List(Int) = crownClusters(skeleton: skeleton, count: clusters)
   var floats: List(Float) = List.create(Float, cap: clusters * leafCardFloats)
@@ -263,13 +274,8 @@ func leafCrownCards(
     let normal: Vec3 = Vec3.vnorm(
       a: Vec3.vadd(a: Vec3.vnorm(a: outward), b: Vec3.create(x: 0.0, y: 0.0, z: 0.6))
     )
-    # the kind's average green and no occlusion: the section picture
-    # (LeafSection) carries each leaf card's own, relative to it
-    var green: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
-    loop let one: view Vec3 in treeKind.greens {
-      green = Vec3.vadd(a: green, b: one)
-    }
-    green = Vec3.vscale(a: green, s: 1.0 / Math.max(a: treeKind.greens.length.toFloat(), b: 1.0))
+    # the kind's average green and no occlusion (crownGreen)
+    let green: Vec3 = crownGreen(treeKind: treeKind)
     pushVec4(
       floats: floats
       a: center.x
@@ -302,6 +308,113 @@ func leafCrownCards(
     anchors.add(value: center.y)
     anchors.add(value: center.z - 0.5 * reach)
     made = made + 1
+  }
+  ret LeafCards { floats: own floats, count: made, anchors: own anchors }
+}
+
+# The kind's average green, the crown cards' color: the section picture
+# (LeafSection) carries each leaf card's own, relative to it
+func crownGreen(treeKind: view TreeKind) ret Vec3 {
+  var green: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  loop let one: view Vec3 in treeKind.greens {
+    green = Vec3.vadd(a: green, b: one)
+  }
+  ret Vec3.vscale(a: green, s: 1.0 / Math.max(a: treeKind.greens.length.toFloat(), b: 1.0))
+}
+
+# How wide a split mass's card is, as a part of the mass's largest radius
+# before the cube root of its cards: neighbors overlap so no gap shows
+const crownSplitCover: Float = 1.3
+
+# Crown cards when `count` is more than `skeleton` has leaf masses: each
+# mass gets cards for its share of the crown's volume (at least one), each
+# at a point inside the mass (halfway out along a random direction of its
+# ellipsoid), as wide as the mass's largest radius times crownSplitCover
+# over the cube root of its cards, facing as the side of the crown it is on.
+# `middle` is the crown's middle and `weights` its masses' summed volumes
+func leafCrownSplitCards(
+  skeleton: view TreeSkeleton
+  treeKind: view TreeKind
+  seed: view Int
+  count: view Int
+  middle: view Vec3
+  weights: view Float
+) ret LeafCards {
+  var random: TreeRandom = createTreeRandom(seed: seed + 4247)
+  let green: Vec3 = crownGreen(treeKind: treeKind)
+  var floats: List(Float) = List.create(Float, cap: count * 2 * leafCardFloats)
+  var anchors: List(Float) = List.create(Float, cap: count * 2 * 3)
+  var made: Int = 0
+  loop let clump: view TracedClump in skeleton.clumps {
+    let weight: Float = clump.radii.x * clump.radii.y * clump.radii.z
+    let cards: Int = Math.max(a: Math.round(x: count.toFloat() * weight / weights).toInt(), b: 1)
+    let largest: Float = Math.max(a: clump.radii.x, b: Math.max(a: clump.radii.y, b: clump.radii.z))
+    let reach: Float = largest * crownSplitCover / Math.pow(base: cards.toFloat(), exp: 1.0 / 3.0)
+    let turnCos: Float = Math.cos(x: clump.turn)
+    let turnSin: Float = Math.sin(x: clump.turn)
+    loop var card: Int = 0, card < cards, ++card {
+      var center: Vec3 = clump.center
+      if cards > 1 {
+        var direction: Vec3 = Vec3.create(
+          x: nextUnit(random: random) * 2.0 - 1.0
+          y: nextUnit(random: random) * 2.0 - 1.0
+          z: nextUnit(random: random) * 2.0 - 1.0
+        )
+        if Vec3.vlen(a: direction) < 0.001 {
+          direction = Vec3.create(x: 0.0, y: 0.0, z: 1.0)
+        }
+        direction = Vec3.vnorm(a: direction)
+        let across: Float = direction.x * clump.radii.x * 0.5
+        let deep: Float = direction.y * clump.radii.y * 0.5
+        center = Vec3.vadd(
+          a: clump.center
+          b: Vec3.create(
+            x: across * turnCos - deep * turnSin
+            y: across * turnSin + deep * turnCos
+            z: direction.z * clump.radii.z * 0.5
+          )
+        )
+      }
+      var outward: Vec3 = Vec3.vsub(a: center, b: middle)
+      if Vec3.vlen(a: outward) < 0.001 {
+        outward = Vec3.create(x: 0.0, y: 0.0, z: 1.0)
+      }
+      let normal: Vec3 = Vec3.vnorm(
+        a: Vec3.vadd(a: Vec3.vnorm(a: outward), b: Vec3.create(x: 0.0, y: 0.0, z: 0.6))
+      )
+      pushVec4(
+        floats: floats
+        a: center.x
+        b: center.y
+        c: center.z
+        d: reach * 2.0
+      )
+      pushVec4(
+        floats: floats
+        a: normal.x
+        b: normal.y
+        c: normal.z
+        d: 1.0
+      )
+      pushVec4(
+        floats: floats
+        a: green.x
+        b: green.y
+        c: green.z
+        d: nextUnit(random: random) * 6.2831853
+      )
+      pushVec4(
+        floats: floats
+        a: (made % leafImageLayers).toFloat()
+        b: 0.0
+        c: 0.0
+        d: 0.3
+      )
+      anchors.add(value: center.x)
+      anchors.add(value: center.y)
+      anchors.add(value: center.z - 0.5 * reach)
+      made = made + 1
+    }
   }
   ret LeafCards { floats: own floats, count: made, anchors: own anchors }
 }

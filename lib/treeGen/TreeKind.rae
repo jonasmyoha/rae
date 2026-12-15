@@ -7,6 +7,7 @@
 # is the first kind, warmBroadleafKind; each stylized tree becomes one more.
 # Masses are one technique, not a rule: a kind that needs another foliage
 # (a column, fronds, tiers) adds it here when its task comes. Written new.
+import Math
 import Sys
 import Vec3
 open treeGen/TreeParams
@@ -149,15 +150,34 @@ func treeCardsFew() ret Bool {
 }
 
 # Crown cards (RAE_TREE_CARDS=crown, a run-time option): nearly billboards.
-# A tree's leaf masses are gathered into about treeCrownCardsNear local
+# A tree's leaf masses are gathered into about treeCrownCardsNear() local
 # clusters, each drawn as one camera-facing card that covers it (LeafCards
-# leafCrownCards). Every card shows the kind's section picture
-# (LeafSection): one of its leaf masses as today's cards draw it, baked once
+# leafCrownCards); the middle level gathers them into about a quarter as
+# many. Every card shows the kind's section picture (LeafSection): one of
+# its leaf masses as today's cards draw it, baked once
 func treeCardsCrown() ret Bool {
   ret Sys.getEnv(name: "RAE_TREE_CARDS") is "crown"
 }
 
-const treeCrownCardsNear: Int = 12
+# The near level's crown cards a tree when RAE_TREE_CROWN_CARDS sets none
+# (12 looked far too few: the crown broke into a few flat patches)
+const treeCrownCardsDefault: Int = 100
+
+# The near level's crown cards a tree: RAE_TREE_CROWN_CARDS, or
+# treeCrownCardsDefault (never fewer than one). A tree with fewer leaf
+# masses gets one card a mass
+func treeCrownCardsNear() ret Int {
+  let setting: String = Sys.getEnv(name: "RAE_TREE_CROWN_CARDS").trim()
+  if setting.length() > 0 {
+    ret Math.max(a: setting.toInt(), b: 1)
+  }
+  ret treeCrownCardsDefault
+}
+
+# The middle level's crown cards a tree: about a quarter of the near level's
+func treeCrownCardsMiddle() ret Int {
+  ret Math.max(a: treeCrownCardsNear() / 4, b: 1)
+}
 
 const treeFewCardGrow: Float = 2.0
 
