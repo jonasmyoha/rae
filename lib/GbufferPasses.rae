@@ -11,6 +11,7 @@
 # bindings and submitted on the shared queue (gbSubmit) so graph order is
 # preserved; the draw is recorded from the IDs.
 import String
+import Sys
 open Gpu2dCanvas
 open Gbuffer
 open Scene3d
@@ -72,6 +73,10 @@ type CompositePassCache {
   # The bloom the binds were built over: targets.bloomGen, -1 for none
   bloomKey: Int
   args: ArgWriter
+  # The scene drawn below the screen's size comes up by the spatial upscale
+  # (deferred_composite.wgsl upscaled), or with RAE_UPSCALE=bilinear by the one
+  # bilinear sample it replaced (for comparing); read once
+  upscaleBilinear: Bool = false
 }
 
 type LightPassCache {
@@ -160,12 +165,13 @@ func neutralGrade() pub ret ColorGrade {
 
 # The composite's own objects, created once: the fullscreen pipeline in the
 # presentable format, the 64-byte CompositeU uniform and the linear clamp
-# sampler for the dynamic-resolution upscale (#530).
+# sampler for the bilinear upscale (#530; the spatial one reads texels).
 func ensureCompositeObjects(cache: mod CompositePassCache, resources: mod GpuResources) {
   if cache.pipeMade {
     ret
   }
   cache.pipeMade = true
+  cache.upscaleBilinear = Sys.getEnv(name: "RAE_UPSCALE").trim() is "bilinear"
   let compositeShader: Shader = shader(
     files: ["lib/hdr_finite.wgsl", "lib/deferred_composite.wgsl"]
   )
@@ -300,12 +306,17 @@ func composite(
     z: grade.shadowTint.z
     w: bloomStrength(targets: targets)
   )
+  # w: the spatial upscale (1) or the bilinear stretch (0)
+  var upscaleFlag: Float = 1.0
+  if cache.upscaleBilinear {
+    upscaleFlag = 0.0
+  }
   pushVec4F(
     writer: cache.args
     x: grade.highlightTint.x
     y: grade.highlightTint.y
     z: grade.highlightTint.z
-    w: 0.0
+    w: upscaleFlag
   )
   let uploaded: Bool = uploadArgs(writer: cache.args, resources: resources, buffer: cache.uniform)
 
