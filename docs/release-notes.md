@@ -4,6 +4,21 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.282, 2026-12-15: tree leaf cards a setting, crown cards the default
+
+- How trees' leaves are drawn is a setting an app passes (treeGen/TreeKind `TreeCards`:
+  `treeCardsFull()`, or `treeCardsCrownOf(near:)`, the middle level a quarter of it). **Crown cards
+  with 100 a tree are the default** (`treeCardsDefault`); a program that wants today's full cards
+  passes `treeCardsFull()`. `RAE_TREE_CARDS=full|few|crown` and `RAE_TREE_CROWN_CARDS` still
+  override (`treeCardsWanted`).
+- `addTreeSetKinds` takes `cards:`; so do the stylized and reference sets' builders, `kindLeafLevels`,
+  `referenceLevelParts`, `referenceImages` and `addReferenceKind`. `TreeForestSettings.cards` (the
+  default unless set). The crown cards' leaf picture has its own name.
+- `rebuildTreeSetKinds` changes a finished field's tree kinds to another setting while the app runs
+  (built apart, swapped in, impostors baked again, `propFieldBatchesAgain`); each setting is built
+  once and kept in `TreeSetBuilds`, as meshes are never freed. Tree lab:
+  `RAE_TREELAB_REBUILD_CARDS=full|<count>`.
+
 ## 0.4.281, 2026-12-15: crown cards, their count a setting; tree run-time shapes
 
 - Crown cards (`RAE_TREE_CARDS=crown`, a run-time option, treeGen/LeafCards `leafCrownCards`):
