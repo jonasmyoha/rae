@@ -1,0 +1,33 @@
+# A const can use any const (no order, no file needed): one declared later in this file, one of
+# another file of the program (bare or qualified by its module), one of an imported stdlib module,
+# and a struct const whose fields do the same. Each is folded to its value at compile time.
+import Math
+
+type Spot {
+  x: Float
+  y: Float
+}
+
+const later: Float = early * 2.0
+
+const early: Float = 0.5
+
+const ratio: Float = Tuning.sandShare / 0.58
+
+const bare: Float = sandTwice + 1.0
+
+const home: Spot = { x: width / 2.0, y: Math.tau }
+
+const width: Float = 300.0
+
+const rows: Int = columns * 2 + 1
+
+const columns: Int = 4
+
+func main() {
+  log("later {later}")
+  log("ratio {ratio}")
+  log("bare {bare}")
+  log("home {home.x} {home.y}")
+  log("rows {rows}")
+}

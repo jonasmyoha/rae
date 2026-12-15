@@ -3993,15 +3993,36 @@ static double cr_num(ConstResult r) { return r.is_float ? r.d : (double)r.i; }
 
 static ConstResult const_eval(SymbolTable* symbols, AstExpr* e);
 
-/* A module-level const's value, by its decl (a qualified `Target.os`, or a
- * const of another module): its initializer evaluated, depth-limited */
+/* A module-level const's value, by its decl (a qualified `Target.os`, a const of another module or
+ * file, or one declared later in this file): its initializer evaluated. The consts being evaluated
+ * are kept in order, so one that needs itself (`a = b + 1`, `b = a`) is a cycle: its consts are
+ * written to s_const_cycle for the error, and the evaluation fails. */
 static int s_const_eval_depth = 0;
+static AstDecl* s_const_eval_stack[64];
+static char s_const_cycle[512];
 
 static ConstResult const_eval_decl(SymbolTable* symbols, AstDecl* decl) {
     ConstResult fail = {0};
     if (!decl || decl->kind != AST_DECL_GLOBAL_LET || !decl->as.let_decl.is_const) return fail;
-    if (s_const_eval_depth > 32) return fail;
-    s_const_eval_depth++;
+    for (int i = 0; i < s_const_eval_depth && i < 64; i++) {
+        if (s_const_eval_stack[i] != decl) continue;
+        if (!s_const_cycle[0]) {
+            size_t used = 0;
+            for (int j = i; j < s_const_eval_depth && j < 64; j++) {
+                Str name = s_const_eval_stack[j]->as.let_decl.name;
+                used += (size_t)snprintf(s_const_cycle + used, sizeof s_const_cycle - used, "%.*s -> ",
+                                         (int)name.len, name.data);
+                if (used >= sizeof s_const_cycle) break;
+            }
+            if (used < sizeof s_const_cycle) {
+                snprintf(s_const_cycle + used, sizeof s_const_cycle - used, "%.*s",
+                         (int)decl->as.let_decl.name.len, decl->as.let_decl.name.data);
+            }
+        }
+        return fail;
+    }
+    if (s_const_eval_depth >= 64) return fail;
+    s_const_eval_stack[s_const_eval_depth++] = decl;
     ConstResult r = const_eval(symbols, decl->as.let_decl.value);
     s_const_eval_depth--;
     return r;
@@ -4072,10 +4093,14 @@ static ConstResult const_eval(SymbolTable* symbols, AstExpr* e) {
                 Symbol* global = sema_resolve_bare_global(symbols, e->as.ident, s_current_decl_origin, NULL, 0, 0);
                 if (global) s = global;
             }
-            if (!s || s->bind_kind != BIND_CONST) return fail;
+            /* A const declared later, or in a file analyzed after this one, is not marked
+             * BIND_CONST until its declaration is reached: its decl says what it is */
+            bool pending_const = s && s->bind_kind != BIND_CONST && s->decl
+                                 && s->decl->kind == AST_DECL_GLOBAL_LET && s->decl->as.let_decl.is_const;
+            if (!s || (s->bind_kind != BIND_CONST && !pending_const)) return fail;
             if (s->const_value && s->const_value != e) {
-                if (s_const_eval_depth > 32) return fail;
-                s_const_eval_depth++;
+                if (s_const_eval_depth >= 64) return fail;
+                s_const_eval_stack[s_const_eval_depth++] = NULL;  /* folded already: no cycle through it */
                 ConstResult known = const_eval(symbols, s->const_value);
                 s_const_eval_depth--;
                 if (known.is_bool || known.is_enum) return known;
@@ -4083,7 +4108,8 @@ static ConstResult const_eval(SymbolTable* symbols, AstExpr* e) {
                 /* Not folded yet (declared later, or in another module):
                  * evaluate its initializer */
                 ConstResult known = const_eval_decl(symbols, s->decl);
-                if (known.is_bool || known.is_enum) return known;
+                if (known.ok) return known;
+                return fail;
             }
             if (s->const_is_number) {
                 return (ConstResult){ .ok = true, .numeric = true, .is_float = s->const_is_float, .is_unsigned = s->const_is_unsigned, .d = s->const_d, .i = s->const_i };
@@ -4281,7 +4307,12 @@ static void sema_fold_const_literal(CompilerContext* ctx, SymbolTable* symbols, 
 static void sema_fold_const(CompilerContext* ctx, AstModule* module, SymbolTable* symbols,
                             AstExpr* init, Symbol* sym, size_t line, size_t col) {
     if (!init) return;
-    ConstResult r = const_eval(symbols, init);
+    s_const_cycle[0] = '\0';
+    /* through its own decl when it is a module-level const, so a cycle back to it is seen */
+    ConstResult r = (sym && sym->decl && sym->decl->kind == AST_DECL_GLOBAL_LET
+                     && sym->decl->as.let_decl.value == init)
+                        ? const_eval_decl(symbols, sym->decl)
+                        : const_eval(symbols, init);
     /* A struct literal: name the field (given, or a default written in) that
      * is not a compile-time value */
     for (AstExpr* literal = init; !r.ok && literal && literal->kind == AST_EXPR_OBJECT;) {
@@ -4294,15 +4325,23 @@ static void sema_fold_const(CompilerContext* ctx, AstModule* module, SymbolTable
         char msg[256];
         snprintf(msg, sizeof(msg),
                  "'const' initializer must be evaluable at compile time: field '%.*s' (written here or its "
-                 "default in the type) is not a literal, an earlier constant, an enum case or arithmetic on them",
+                 "default in the type) is not a literal, a constant, an enum case or arithmetic on them",
                  (int)bad->name.len, bad->name.data);
+        diag_error(sema_diag_file(module), (int)line, (int)col, msg);
+        module->had_error = true;
+        return;
+    }
+    if (!r.ok && s_const_cycle[0]) {
+        char msg[700];
+        snprintf(msg, sizeof msg, "'const' initializer is circular: %s", s_const_cycle);
+        s_const_cycle[0] = '\0';
         diag_error(sema_diag_file(module), (int)line, (int)col, msg);
         module->had_error = true;
         return;
     }
     if (!r.ok) {
         diag_error(sema_diag_file(module), (int)line, (int)col,
-                   "'const' initializer must be evaluable at compile time (only literals, earlier constants, enum cases, arithmetic on them, and struct literals of them are allowed)");
+                   "'const' initializer must be evaluable at compile time (only literals, constants, enum cases, arithmetic on them, and struct literals of them are allowed)");
         module->had_error = true;
         return;
     }

@@ -36,7 +36,7 @@ const shadowSpriteMax: Int = 8192
 # Per sprite: three vec4 (foot and height; layer and fade; yaw)
 const shadowSpriteFloats: Int = 12
 
-const shadowSpriteBytes: Int = 393216  # shadowSpriteMax * 48
+const shadowSpriteBytes: Int = shadowSpriteMax * shadowSpriteFloats * 4
 
 type ShadowSpriteCache {
   pipeMade: Bool

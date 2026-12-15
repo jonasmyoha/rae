@@ -229,7 +229,7 @@ These instructions define **how Codex should work**, communicate progress, and i
 
 ### `const` / `let` / `var` — and a `let` is FROZEN (docs/let-is-frozen.md):
 - Rae has Nim's three bindings (decision 2026-10-07):
-  `const` is a compile-time value (literals, earlier consts, enum cases and
+  `const` is a compile-time value (literals, other consts, enum cases and
   arithmetic on them); `let` is a runtime value that is **frozen as a whole**
   — like Rust's `let` or a Swift struct `let`, nothing in it changes after
   that line: no `x.field = ...`, no `x.list.add(...)`, no `x` or `x.part`
@@ -305,7 +305,7 @@ These instructions define **how Codex should work**, communicate progress, and i
   module-level `let` is a compile error ("a module-level value is a `const`,
   not a `let`"). There is no hidden, program-wide, mutable channel between
   functions.
-- **A `const` is a compile-time value, not state**: literals, earlier consts,
+- **A `const` is a compile-time value, not state**: literals, other consts,
   enum cases, arithmetic on them, and a **struct literal of them**
   (`const maxRetries: Int = 5`, `const title: String = "Rae"`,
   `const walkerClock: Clock = { daySeconds: 1800.0, startHour: 9.0 }`). A

@@ -1,0 +1,11 @@
+# Consts that need their own value are an error naming the consts in the cycle, and each of them is
+# reported: two that refer to each other, and one that refers to itself
+const first: Int = second + 1
+
+const second: Int = first
+
+const itself: Int = itself * 2
+
+func main() {
+  log("{first} {itself}")
+}

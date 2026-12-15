@@ -36,13 +36,13 @@ const shadowSdfMaxClusters: Int = 8
 
 const shadowSdfMaxBalls: Int = 64
 
-const shadowSdfBallBytes: Int = 1024  # shadowSdfMaxBalls vec4s
+const shadowSdfBallBytes: Int = shadowSdfMaxBalls * 16  # a vec4 a ball
 
 const shadowSdfUniformFloats: Int = 44  # 2 mat4 + lightDir + params + ndc bounds
 
-const shadowSdfUniformBytes: Int = 176
+const shadowSdfUniformBytes: Int = shadowSdfUniformFloats * 4
 
-const shadowSdfSlots: Int = 32  # shadowMaxCascades * shadowSdfMaxClusters
+const shadowSdfSlots: Int = shadowMaxCascades * shadowSdfMaxClusters
 
 const shadowSdfFar: Float = 1000000000.0  # an "unset" AABB bound
 

@@ -1,0 +1,9 @@
+tests/cases/1765_const_cycle/Main.rae:3:1: 'const' initializer is circular: first -> second -> first
+     3 | const first: Int = second + 1
+       | ^~~~
+tests/cases/1765_const_cycle/Main.rae:5:1: 'const' initializer is circular: second -> first -> second
+     5 | const second: Int = first
+       | ^~~~
+tests/cases/1765_const_cycle/Main.rae:7:1: 'const' initializer is circular: itself -> itself
+     7 | const itself: Int = itself * 2
+       | ^~~~

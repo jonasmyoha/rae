@@ -12,7 +12,7 @@ Rae takes Nim's model:
 
 | keyword | what it is | can it change? |
 |---|---|---|
-| `const` | a compile-time value: literals, earlier constants, enum cases and arithmetic on them (no calls, no struct values) | never |
+| `const` | a compile-time value: literals, other constants (in any order, of any module), enum cases and arithmetic on them (no calls, no struct values) | never |
 | `let` | a runtime value, **frozen as a whole** | nothing in it, at any depth |
 | `var` | a runtime value | yes: rebinding, members, elements, `mod` arguments |
 

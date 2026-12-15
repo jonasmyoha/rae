@@ -4,7 +4,7 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
-## 0.4.285, 2026-12-15: a const can use any const
+## 0.4.286, 2026-12-15: a const can use any const
 
 - A const's initializer can name a const declared later in its file, one of another file of the
   program (by its name or qualified, `Tuning.sandShare`) and one of an imported module, not only
