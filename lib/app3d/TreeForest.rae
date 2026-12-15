@@ -11,6 +11,7 @@ import Math
 import Noise
 import RendererDeferred
 import RendererDeferredShadow
+open treeGen/TreeKind
 open Vec3
 open Scene3d
 open Gbuffer
@@ -41,6 +42,8 @@ type TreeForestSettings {
   canopyFrom: Float
   canopyFadeWidth: Float
   farReach: Float
+  # How the trees' leaves are drawn (treeGen/TreeKind TreeCards)
+  cards: TreeCards = treeCardsDefault()
 }
 
 type TreeForest {
@@ -113,6 +116,7 @@ func createTreeForest(
     sprites: sprites
     midDistance: settings.midDistance
     farDistance: settings.farDistance
+    cards: settings.cards
   )
   # The far billboards from a fade band before the field's own end to where
   # the canopy holds every tree (a tree is measured from its cluster's

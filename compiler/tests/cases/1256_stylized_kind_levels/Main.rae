@@ -38,12 +38,14 @@ func checkKind(check: view KindCheck) ret Bool {
     variety: variety
     keepEvery: 1
     grow: 1.0
+    cards: treeCardsFull()
   )
   let middle: List(MeshData) = referenceLevelParts(
     treeKind: treeKind
     variety: variety
     keepEvery: treeKind.middleKeep
     grow: treeKind.middleGrow
+    cards: treeCardsFull()
   )
   let shares: List(Float) = levelCoverageShares(
     near: near

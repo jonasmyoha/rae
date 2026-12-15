@@ -527,6 +527,28 @@ func finishPropField(field: mod PropField) {
   field.cellRadius = sorted.cellRadius
   field.kindCounts = sorted.kindCounts
   field.lodStates = createPropLodStates(count: field.placements.length)
+  buildPropBatches(field: field)
+  field.finished = true
+}
+
+# The field's draw batches made again from its kinds as they are now, after
+# an app changed them in a finished field (treeSets/TreeSetKinds
+# rebuildTreeSetKinds): its placements, cells and groups stay as they are
+func propFieldBatchesAgain(field: mod PropField) {
+  buildPropBatches(field: field)
+}
+
+# The batches of every kind's levels and parts, and the sprite batch, made
+# new (finishPropField, propFieldBatchesAgain)
+func buildPropBatches(field: mod PropField) {
+  field.batches.clear()
+  field.batchMeshes.clear()
+  field.batchMaterials.clear()
+  field.batchSways.clear()
+  field.batchCastsShadow.clear()
+  field.lodFirstBatch.clear()
+  field.kindFirstLod.clear()
+  field.spriteCastsShadow = false
   # The batches: per kind, per level, per part, as many as the kind's props
   # (at most batchLimit when it is set)
   field.drawDistance = 0.0
@@ -569,7 +591,6 @@ func finishPropField(field: mod PropField) {
     }
   }
   field.spriteBatch = createInstanceBatch(mesh: meshHandleNone(), capacity: spriteCapacity)
-  field.finished = true
 }
 
 # How many instances one batch of `kind` holds: its props, the field's own

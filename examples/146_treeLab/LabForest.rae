@@ -10,6 +10,8 @@
 # RAE_TREELAB_CAMERA=high looks from 35 m over the forest instead of eye
 # height.
 import Sys
+open treeGen/TreeKind
+open treeSets/TreeSetKinds
 open Vec3
 open Mesh3d
 open Scene3d
@@ -198,10 +200,11 @@ func labLevelsForest(
   if scaleName.length() > 0 {
     scale = scaleName.toFloat()
   }
+  let settings: TreeForestSettings = defaultTreeForestSettings(extent: 800.0, farReach: 400.0)
   var forest: TreeForest = createTreeForest(
     treeSet: treeSet
     renderer: renderer
-    settings: defaultTreeForestSettings(extent: 800.0, farReach: 400.0)
+    settings: settings
     toon: false
   )
   addPropPlacement(
@@ -213,7 +216,45 @@ func labLevelsForest(
     renderer: renderer
     allocator: allocator
   )
+  labRebuildCards(
+    treeSet: treeSet
+    forest: forest
+    renderer: renderer
+    settings: settings
+  )
   ret forest
+}
+
+# RAE_TREELAB_REBUILD_CARDS=full|<count>: the finished forest's trees built
+# again with full cards or that many crown cards, as an app changes them
+# while it runs (treeSets/TreeSetKinds rebuildTreeSetKinds)
+func labRebuildCards(
+  treeSet: view TreeSet
+  forest: mod TreeForest
+  renderer: mod DeferredRenderer
+  settings: view TreeForestSettings
+) {
+  let rebuildName: String = Sys.getEnv(name: "RAE_TREELAB_REBUILD_CARDS").trim()
+  if rebuildName.length() is 0 {
+    ret
+  }
+  var cards: TreeCards = treeCardsFull()
+  if rebuildName is not "full" {
+    cards = treeCardsCrownOf(near: rebuildName.toInt())
+  }
+  var builds: TreeSetBuilds = createTreeSetBuilds()
+  let rebuilt: Bool = rebuildTreeSetKinds(
+    treeSet: treeSet
+    field: forest.field
+    renderer: renderer
+    sprites: forest.sprites
+    builds: builds
+    midDistance: settings.midDistance
+    farDistance: settings.farDistance
+    firstKind: 0
+    cards: cards
+  )
+  log("[treeLab] the trees rebuilt with {treeCardsText(cards: cards)}: {rebuilt}")
 }
 
 # The tree kind One tree shows (RAE_TREELAB_SPECIES): -1 the reference T02 tree, else a kind of

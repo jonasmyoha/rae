@@ -490,9 +490,14 @@ func addStylizedBushKind(
   field: mod PropField
   renderer: mod DeferredRenderer
   ends: view Vec3
+  cards: view TreeCards
 ) ret ImpostorSubject {
   let treeKind: TreeKind = bushKind()
-  let images: ReferenceImages = referenceImages(renderer: renderer, treeKind: treeKind)
+  let images: ReferenceImages = referenceImages(
+    renderer: renderer
+    treeKind: treeKind
+    cards: cards
+  )
   let subject: ImpostorSubject = addReferenceKind(
     field: field
     renderer: renderer
@@ -501,6 +506,7 @@ func addStylizedBushKind(
     layer: stylizedBushKind
     images: images
     ends: ends
+    cards: cards
   )
   # no trunk body and no grass kept off it: the walkers slow in a bush
   if let propKind: mod PropKind = field.kinds.modAt(index: stylizedBushKind) {
@@ -693,9 +699,14 @@ func addStylizedNewKind(
   renderer: mod DeferredRenderer
   species: view Int
   ends: view Vec3
+  cards: view TreeCards
 ) ret ImpostorSubject {
   let treeKind: TreeKind = stylizedTreeKind(species: species)
-  let images: ReferenceImages = referenceImages(renderer: renderer, treeKind: treeKind)
+  let images: ReferenceImages = referenceImages(
+    renderer: renderer
+    treeKind: treeKind
+    cards: cards
+  )
   ret addReferenceKind(
     field: field
     renderer: renderer
@@ -704,5 +715,6 @@ func addStylizedNewKind(
     layer: species
     images: images
     ends: ends
+    cards: cards
   )
 }

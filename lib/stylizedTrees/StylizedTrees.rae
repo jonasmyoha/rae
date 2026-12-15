@@ -134,30 +134,40 @@ func createStylizedTrees() ret TreeSet {
   }
 }
 
-# Every tree species as a PropField kind (kind index = species) at three
-# levels of detail, then the warm broadleaf's varieties and the bush, and
-# their impostors baked into one atlas (a layer each, drawn by the sprite
-# pass). `midDistance` is where the middle levels end (keep it inside the
-# shadows' reach), `farDistance` where the impostors end.
+# Every species of the stylized set as a kind of `field` (kind index =
+# species), the warm broadleaf's varieties after them and the bush last,
+# their leaves as `cards` says, and their impostor pictures baked into
+# `sprites`' atlas (a layer each, drawn by the sprite pass). `midDistance`
+# is where the middle levels end (keep it inside the shadows' reach),
+# `farDistance` where the impostors end.
 func addStylizedForestKinds(
   field: mod PropField
   renderer: mod DeferredRenderer
   sprites: mod SpriteCache
   midDistance: view Float
   farDistance: view Float
+  cards: view TreeCards
 ) {
+  let subjects: List(ImpostorSubject) = stylizedForestKindsBuild(
+    field: field
+    renderer: renderer
+    midDistance: midDistance
+    farDistance: farDistance
+    cards: cards
+  )
+  bakeTreeSetPictures(renderer: renderer, sprites: sprites, subjects: subjects)
+}
+
+# The stylized set's kinds, added to `field` (addStylizedForestKinds), their
+# pictures built; the subjects of their impostors, not yet baked
+func stylizedForestKindsBuild(
+  field: mod PropField
+  renderer: mod DeferredRenderer
+  midDistance: view Float
+  farDistance: view Float
+  cards: view TreeCards
+) ret List(ImpostorSubject) {
   RendererDeferred.ensureRendererResources(renderer: renderer)
-  if let resources: mod GpuResources = renderer.gpuResources {
-    spriteSetParams(
-      cache: sprites
-      resources: resources
-      heightK: 1.0
-      aspect: spritePictureAspect
-      cutoff: spriteCutoff
-      time: 0.0
-      tilt: 0.0
-    )
-  }
   var subjects: List(ImpostorSubject) = List.create(ImpostorSubject, cap: stylizedSpeciesCount)
   let warmEnds: Vec3 = referenceLevelEnds(midDistance: midDistance, farDistance: farDistance)
   loop var species: Int = 0, species < stylizedSpeciesCount, ++species {
@@ -167,12 +177,17 @@ func addStylizedForestKinds(
       renderer: renderer
       species: species
       ends: warmEnds
+      cards: cards
     ))
   }
   # the warm broadleaf's varieties (ReferenceTrees), their pictures in the
   # same atlas after the nine above
   let warmKind: TreeKind = warmBroadleafKind()
-  let warmImages: ReferenceImages = referenceImages(renderer: renderer, treeKind: warmKind)
+  let warmImages: ReferenceImages = referenceImages(
+    renderer: renderer
+    treeKind: warmKind
+    cards: cards
+  )
   loop var variety: Int = 0, variety < stylizedWarmBroadleafVarieties, ++variety {
     subjects.add(value: addReferenceKind(
       field: field
@@ -182,21 +197,17 @@ func addStylizedForestKinds(
       layer: speciesWarmBroadleaf + variety
       images: warmImages
       ends: warmEnds
+      cards: cards
     ))
   }
   # the bush (StylizedKinds), a kind after the trees'
-  subjects.add(value: addStylizedBushKind(field: field, renderer: renderer, ends: warmEnds))
+  subjects.add(value: addStylizedBushKind(
+    field: field
+    renderer: renderer
+    ends: warmEnds
+    cards: cards
+  ))
   # the rebuilt kinds' pictures were queued (referenceImages): build once
   rendererFlushSurfaceImages(renderer: renderer)
-  if let resources: mod GpuResources = renderer.gpuResources {
-    let atlas: ImpostorAtlas = bakeTexturedImpostorAtlas(
-      resources: resources
-      meshes: renderer.passes.gbuffer.meshes
-      subjects: subjects
-      settings: defaultImpostorSettings()
-      cutoff: spriteCutoff
-      images: renderer.passes.gbuffer.surfaceImages
-    )
-    setSpriteImpostors(cache: sprites, resources: resources, atlas: atlas)
-  }
+  ret subjects
 }

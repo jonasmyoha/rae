@@ -10,10 +10,14 @@ open stylizedTrees/StylizedTrees
 open lowPolyTrees/LowPolyTrees
 open stylizedTrees/ReferenceTrees
 open stylizedTrees/StylizedKinds
+open treeGen/TreeKind
+open ImpostorAtlas
 
 # Every species of `treeSet` as a kind of `field`, at its levels of detail:
 # `midDistance` is where the sparser crowns end (keep it inside the
-# shadows' reach), `farDistance` where the impostors end
+# shadows' reach), `farDistance` where the impostors end; the leaves as
+# `cards` says (treeGen/TreeKind TreeCards, the RAE_TREE_CARDS switches over
+# it; the low-poly set has no cards)
 func addTreeSetKinds(
   treeSet: view TreeSet
   field: mod PropField
@@ -21,7 +25,9 @@ func addTreeSetKinds(
   sprites: mod SpriteCache
   midDistance: view Float
   farDistance: view Float
+  cards: view TreeCards
 ) {
+  let wanted: TreeCards = treeCardsWanted(cards: cards)
   if treeSet.style is TreeSetStyle.stylized {
     addStylizedForestKinds(
       field: field
@@ -29,6 +35,7 @@ func addTreeSetKinds(
       sprites: sprites
       midDistance: midDistance
       farDistance: farDistance
+      cards: wanted
     )
   }
   if treeSet.style is TreeSetStyle.reference {
@@ -38,6 +45,7 @@ func addTreeSetKinds(
       sprites: sprites
       midDistance: midDistance
       farDistance: farDistance
+      cards: wanted
     )
   }
   if treeSet.style is TreeSetStyle.lowPoly {
@@ -73,4 +81,144 @@ func createTreeSetBushParts(
   }
   # the stylized set's bush is a forest kind (stylizedBushKind)
   ret List.create(PropInstancer, cap: 0)
+}
+
+# One card setting's build of a tree set's kinds (rebuildTreeSetKinds): the
+# kinds as a field holds them, their pictures' layers, and the subjects their
+# impostor atlas is baked from
+type TreeSetBuild {
+  cards: TreeCards
+  kinds: List(PropKind)
+  spriteLayers: List(Int)
+  spriteHeights: List(Float)
+  spriteRims: List(Bool)
+  subjects: List(ImpostorSubject)
+}
+
+# The card settings a tree set has been built at, kept by the app: a mesh,
+# once made, stays (the renderer frees none), so each setting is built once
+# and switching back to it is a swap, which keeps the memory to one build of
+# each setting used
+type TreeSetBuilds {
+  builds: List(TreeSetBuild)
+}
+
+func createTreeSetBuilds() ret TreeSetBuilds {
+  ret TreeSetBuilds { builds: List.create(TreeSetBuild, cap: 4) }
+}
+
+# `treeSet`'s kinds in a finished `field` (where addTreeSetKinds put them,
+# from `firstKind` on) changed to the leaves `cards` asks for (the RAE_
+# switches over it), while it runs: built new (about 2 s on a phone for the
+# stylized set) or taken from `builds` when this setting was built before,
+# swapped into the field's kinds, their impostors baked again into
+# `sprites`, and the field's batches made again. Its placements stay. False
+# when the set has no cards (low poly) or the field holds too few kinds.
+func rebuildTreeSetKinds(
+  treeSet: view TreeSet
+  field: mod PropField
+  renderer: mod DeferredRenderer
+  sprites: mod SpriteCache
+  builds: mod TreeSetBuilds
+  midDistance: view Float
+  farDistance: view Float
+  firstKind: view Int
+  cards: view TreeCards
+) ret Bool {
+  if treeSet.style is TreeSetStyle.lowPoly {
+    ret false
+  }
+  let wanted: TreeCards = treeCardsWanted(cards: cards)
+  var found: Int = -1
+  loop var i: Int = 0, i < builds.builds.length, ++i {
+    if let build: view TreeSetBuild = builds.builds.viewAt(index: i) {
+      if treeCardsSame(a: build.cards, b: wanted) {
+        found = i
+      }
+    }
+  }
+  var builtNew: Bool = false
+  if found < 0 {
+    builds.builds.add(value: treeSetBuildOf(
+      treeSet: treeSet
+      renderer: renderer
+      midDistance: midDistance
+      farDistance: farDistance
+      cards: wanted
+    ))
+    found = builds.builds.length - 1
+    builtNew = true
+  }
+  if let build: view TreeSetBuild = builds.builds.viewAt(index: found) {
+    if firstKind + build.kinds.length > field.kinds.length {
+      log(
+        "[trees] the field has {field.kinds.length} kinds, too few for the set's {build.kinds.length} from {firstKind}"
+      )
+      ret false
+    }
+    loop var i: Int = 0, i < build.kinds.length, ++i {
+      field.kinds.set(index: firstKind + i, value: build.kinds.copyAtDefault(index: i))
+      field.spriteLayers.set(
+        index: firstKind + i
+        value: build.spriteLayers.copyAtFallback(index: i, fallback: -1)
+      )
+      field.spriteHeights.set(
+        index: firstKind + i
+        value: build.spriteHeights.copyAtFallback(index: i, fallback: 0.0)
+      )
+      field.spriteRims.set(
+        index: firstKind + i
+        value: build.spriteRims.copyAtFallback(index: i, fallback: true)
+      )
+    }
+    bakeTreeSetPictures(renderer: renderer, sprites: sprites, subjects: build.subjects)
+    propFieldBatchesAgain(field: field)
+    log(
+      "[trees] the {treeSet.name} set now has {treeCardsText(cards: wanted)} (built new: {builtNew}, {builds.builds.length} settings kept)"
+    )
+  }
+  ret true
+}
+
+# `treeSet`'s kinds built at `cards` in a field of their own, kept as a build
+func treeSetBuildOf(
+  treeSet: view TreeSet
+  renderer: mod DeferredRenderer
+  midDistance: view Float
+  farDistance: view Float
+  cards: view TreeCards
+) ret TreeSetBuild {
+  var scratch: PropField = createPropField(
+    originX: 0.0
+    originY: 0.0
+    size: 1.0
+    cellSize: 1.0
+  )
+  var subjects: List(ImpostorSubject) = List.create(ImpostorSubject, cap: 0)
+  if treeSet.style is TreeSetStyle.stylized {
+    subjects = stylizedForestKindsBuild(
+      field: scratch
+      renderer: renderer
+      midDistance: midDistance
+      farDistance: farDistance
+      cards: cards
+    )
+  }
+  if treeSet.style is TreeSetStyle.reference {
+    subjects = referenceForestKindsBuild(
+      field: scratch
+      renderer: renderer
+      midDistance: midDistance
+      farDistance: farDistance
+      cards: cards
+    )
+  }
+  ret TreeSetBuild {
+    cards: cards
+    kinds: scratch.kinds
+    spriteLayers: scratch.spriteLayers
+    spriteHeights: scratch.spriteHeights
+    spriteRims: scratch.spriteRims
+    subjects: subjects
+  }
 }

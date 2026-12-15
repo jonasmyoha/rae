@@ -202,10 +202,15 @@ type ReferenceImages {
   impostorLeafLayer: Int
 }
 
-# The kind's pictures, queued (RendererImages.rendererQueueSurfaceImage):
+# The kind's pictures for `cards`, queued (RendererImages.rendererQueueSurfaceImage):
 # the caller builds them with rendererFlushSurfaceImages once all kinds are
-# added, before baking or drawing with them
-func referenceImages(renderer: mod DeferredRenderer, treeKind: view TreeKind) ret ReferenceImages {
+# added, before baking or drawing with them. The crown cards' leaf picture
+# has a name of its own, so both styles' pictures can be held at once
+func referenceImages(
+  renderer: mod DeferredRenderer
+  treeKind: view TreeKind
+  cards: view TreeCards
+) ret ReferenceImages {
   ret ReferenceImages {
     barkLayer: rendererQueueSurfaceImagePixels(
       renderer: renderer
@@ -214,8 +219,8 @@ func referenceImages(renderer: mod DeferredRenderer, treeKind: view TreeKind) re
     )
     leafLayer: rendererQueueSurfaceImagePixels(
       renderer: renderer
-      name: leafCardImageName(treeKind: treeKind)
-      pixels: referenceLeafPixels(treeKind: treeKind)
+      name: referenceLeafImageName(treeKind: treeKind, cards: cards)
+      pixels: referenceLeafPixels(treeKind: treeKind, cards: cards)
     )
     impostorLeafLayer: rendererQueueSurfaceImagePixels(
       renderer: renderer
@@ -225,13 +230,22 @@ func referenceImages(renderer: mod DeferredRenderer, treeKind: view TreeKind) re
   }
 }
 
-# The kind's leaf card picture: the stamp, or with crown cards
-# (TreeKind treeCardsCrown) its section picture (LeafSection)
-func referenceLeafPixels(treeKind: view TreeKind) ret List(Float) {
-  if treeCardsCrown() {
+# The kind's leaf card picture: the stamp, or with crown cards its section
+# picture (LeafSection)
+func referenceLeafPixels(treeKind: view TreeKind, cards: view TreeCards) ret List(Float) {
+  if cards.style is TreeCardStyle.crown {
     ret leafSectionPixels(treeKind: treeKind)
   }
   ret leafCardImagePixels(leafKind: treeKind.leaf)
+}
+
+# The kind's leaf card picture's name: the stamp's (TreeLevels
+# leafCardImageName), or the crown cards' section picture's
+func referenceLeafImageName(treeKind: view TreeKind, cards: view TreeCards) ret String {
+  if cards.style is TreeCardStyle.crown {
+    ret "{leafCardImageName(treeKind: treeKind)}Crown"
+  }
+  ret leafCardImageName(treeKind: treeKind)
 }
 
 # Where a T02 kind's levels end (x near, y middle, z far): the walkers'
@@ -258,6 +272,7 @@ func referenceLevelParts(
   variety: view Int
   keepEvery: view Int
   grow: view Float
+  cards: view TreeCards
 ) ret List(MeshData) {
   let skeleton: TreeSkeleton = growSkeleton(
     params: kindParams(treeKind: treeKind, variety: variety)
@@ -268,6 +283,7 @@ func referenceLevelParts(
     variety: variety
     keepEvery: keepEvery
     grow: grow
+    cards: cards
   )
   var parts: List(MeshData) = List.create(MeshData, cap: 4)
   parts.add(value: kindBarkMesh(skeleton: skeleton, treeKind: treeKind))
@@ -296,13 +312,15 @@ type KindLeafLevels {
 }
 
 # The leaf levels of `treeKind`'s variety on `skeleton`: masses filled with
-# camera-facing cards (LeafCards), or a conifer's solid tiers (SkirtTiers)
+# camera-facing cards (LeafCards) as `cards` says, or a conifer's solid
+# tiers (SkirtTiers)
 func kindLeafLevels(
   skeleton: view TreeSkeleton
   treeKind: view TreeKind
   variety: view Int
   keepEvery: view Int
   grow: view Float
+  cards: view TreeCards
 ) ret KindLeafLevels {
   let seed: Int = kindCardSeed(treeKind: treeKind, variety: variety)
   if treeKind.foliage is TreeFoliage.skirts {
@@ -325,20 +343,20 @@ func kindLeafLevels(
       middleCount: 0
     }
   }
-  # crown cards (TreeKind treeCardsCrown): about treeCrownCardsNear() near,
-  # a quarter of them at the middle distance
-  if treeCardsCrown() {
+  # crown cards (TreeKind TreeCards): about cards.crownNear near, a quarter
+  # of them at the middle distance
+  if cards.style is TreeCardStyle.crown {
     let nearCards: LeafCards = leafCrownCards(
       skeleton: skeleton
       treeKind: treeKind
       seed: seed
-      count: treeCrownCardsNear()
+      count: cards.crownNear
     )
     let middleCards: LeafCards = leafCrownCards(
       skeleton: skeleton
       treeKind: treeKind
       seed: seed
-      count: treeCrownCardsMiddle()
+      count: treeCrownCardsMiddle(cards: cards)
     )
     ret KindLeafLevels {
       near: leafCardLevel(cards: nearCards, keepEvery: 1, grow: 1.0)
@@ -347,12 +365,12 @@ func kindLeafLevels(
       middleCount: middleCards.count
     }
   }
-  let cards: LeafCards = leafCards(skeleton: skeleton, treeKind: treeKind, seed: seed)
+  let fullCards: LeafCards = leafCards(skeleton: skeleton, treeKind: treeKind, seed: seed)
   ret KindLeafLevels {
-    near: leafCardLevel(cards: cards, keepEvery: 1, grow: 1.0)
-    middle: leafCardLevel(cards: cards, keepEvery: keepEvery, grow: grow)
-    count: cards.count
-    middleCount: cards.count / Math.max(a: keepEvery, b: 1)
+    near: leafCardLevel(cards: fullCards, keepEvery: 1, grow: 1.0)
+    middle: leafCardLevel(cards: fullCards, keepEvery: keepEvery, grow: grow)
+    count: fullCards.count
+    middleCount: fullCards.count / Math.max(a: keepEvery, b: 1)
   }
 }
 
@@ -368,6 +386,7 @@ func addReferenceKind(
   layer: view Int
   images: view ReferenceImages
   ends: view Vec3
+  cards: view TreeCards
 ) ret ImpostorSubject {
   let params: TreeParams = kindParams(treeKind: treeKind, variety: variety)
   let skeleton: TreeSkeleton = growSkeleton(params: params)
@@ -378,6 +397,7 @@ func addReferenceKind(
     variety: variety
     keepEvery: treeKind.middleKeep
     grow: treeKind.middleGrow
+    cards: cards
   )
   let nearLeaves: LeafCardLevel = leaves.near
   let middleLeaves: LeafCardLevel = leaves.middle
@@ -484,13 +504,66 @@ func addReferenceKind(
 
 # Every variety as a PropField kind (kind index = species) at three levels,
 # the far one an impostor of the near level (a layer of the atlas baked
-# here, drawn by the sprite pass)
+# here, drawn by the sprite pass), its leaves as `cards` says
 func addReferenceForestKinds(
   field: mod PropField
   renderer: mod DeferredRenderer
   sprites: mod SpriteCache
   midDistance: view Float
   farDistance: view Float
+  cards: view TreeCards
+) {
+  let subjects: List(ImpostorSubject) = referenceForestKindsBuild(
+    field: field
+    renderer: renderer
+    midDistance: midDistance
+    farDistance: farDistance
+    cards: cards
+  )
+  bakeTreeSetPictures(renderer: renderer, sprites: sprites, subjects: subjects)
+}
+
+# The varieties' kinds, added to `field` (addReferenceForestKinds), their
+# pictures built; the subjects of their impostors, not yet baked
+func referenceForestKindsBuild(
+  field: mod PropField
+  renderer: mod DeferredRenderer
+  midDistance: view Float
+  farDistance: view Float
+  cards: view TreeCards
+) ret List(ImpostorSubject) {
+  RendererDeferred.ensureRendererResources(renderer: renderer)
+  let treeKind: TreeKind = warmBroadleafKind()
+  let images: ReferenceImages = referenceImages(
+    renderer: renderer
+    treeKind: treeKind
+    cards: cards
+  )
+  let ends: Vec3 = referenceLevelEnds(midDistance: midDistance, farDistance: farDistance)
+  var subjects: List(ImpostorSubject) = List.create(ImpostorSubject, cap: referenceSpeciesCount)
+  loop var species: Int = 0, species < referenceSpeciesCount, ++species {
+    subjects.add(value: addReferenceKind(
+      field: field
+      renderer: renderer
+      treeKind: treeKind
+      variety: species
+      layer: species
+      images: images
+      ends: ends
+      cards: cards
+    ))
+  }
+  # the kinds' pictures were queued (referenceImages): build them once
+  rendererFlushSurfaceImages(renderer: renderer)
+  ret subjects
+}
+
+# A tree set's impostor pictures: `subjects` baked into one atlas, which
+# `sprites` draws from then on (its earlier atlas replaced)
+func bakeTreeSetPictures(
+  renderer: mod DeferredRenderer
+  sprites: mod SpriteCache
+  subjects: view List(ImpostorSubject)
 ) {
   RendererDeferred.ensureRendererResources(renderer: renderer)
   if let resources: mod GpuResources = renderer.gpuResources {
@@ -503,25 +576,6 @@ func addReferenceForestKinds(
       time: 0.0
       tilt: 0.0
     )
-  }
-  let treeKind: TreeKind = warmBroadleafKind()
-  let images: ReferenceImages = referenceImages(renderer: renderer, treeKind: treeKind)
-  let ends: Vec3 = referenceLevelEnds(midDistance: midDistance, farDistance: farDistance)
-  var subjects: List(ImpostorSubject) = List.create(ImpostorSubject, cap: referenceSpeciesCount)
-  loop var species: Int = 0, species < referenceSpeciesCount, ++species {
-    subjects.add(value: addReferenceKind(
-      field: field
-      renderer: renderer
-      treeKind: treeKind
-      variety: species
-      layer: species
-      images: images
-      ends: ends
-    ))
-  }
-  # the kinds' pictures were queued (referenceImages): build them once
-  rendererFlushSurfaceImages(renderer: renderer)
-  if let resources: mod GpuResources = renderer.gpuResources {
     let atlas: ImpostorAtlas = bakeTexturedImpostorAtlas(
       resources: resources
       meshes: renderer.passes.gbuffer.meshes
