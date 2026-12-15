@@ -43,136 +43,50 @@ fn vibrance(c: vec3<f32>, amount: f32) -> vec3<f32> {
   let w = 1.0 - (mx - mn);
   return mix(vec3<f32>(luma(c)), c, 1.0 + amount * w);
 }
-// The scene's HDR color at texel `p`, clamped into the lit target
-fn litAt(p: vec2<i32>, last: vec2<i32>) -> vec3<f32> {
-  return hdrFinite(textureLoad(litTex, clamp(p, vec2<i32>(0), last), 0).rgb);
+// The scene's exposed color at `uv` (the hardware's bilinear read), in half precision: exposure
+// brings it near 1, well inside a half float's range (the lit target is held under HDR_TOP)
+fn exposedAt(uv: vec2<f32>, exposure: f32) -> half3 {
+  let c = hdrFinite(textureSampleLevel(litTex, litSamp, uv, 0.0).rgb) * exposure;
+  return half3(min(c, vec3<f32>(30000.0)));
 }
-// A brightness for finding edges in HDR: luma, squeezed into 0..1 so a bright
-// sky does not hide every edge beside it
-fn edgeLuma(c: vec3<f32>) -> f32 {
-  let l = luma(c);
-  return l / (1.0 + l);
-}
-// How strong an edge is across three texels in a row (a, the middle b, c): 1
-// for one clean step, near 0 for a smooth slope or flat ground
-fn edgeLength(a: f32, b: f32, c: f32) -> f32 {
-  let across = abs(c - a);
-  let most = max(abs(b - a), abs(c - b));
-  let len = clamp(across / max(most, 1.0 / 4096.0), 0.0, 1.0);
-  return len * len;
-}
-// One tap of the edge-aware kernel: offset `v` from the sample point turned
-// into the edge's frame (`dir`) and stretched (`stretch`), a Lanczos-2-like
-// weight with its negative lobe `lobe`, cut at `clip`
-fn upscaleWeight(v: vec2<f32>, dir: vec2<f32>, stretch: vec2<f32>, lobe: f32, clip: f32) -> f32 {
-  var turned = vec2<f32>(v.x * dir.x + v.y * dir.y, v.y * dir.x - v.x * dir.y);
-  turned = turned * stretch;
-  let d2 = min(dot(turned, turned), clip);
-  var wb = 2.0 / 5.0 * d2 - 1.0;
-  var wa = lobe * d2 - 1.0;
-  wb = wb * wb;
-  wa = wa * wa;
-  wb = 25.0 / 16.0 * wb - (25.0 / 16.0 - 1.0);
-  return wb * wa;
-}
-// The spatial upscale of the scene to native pixel `pos` (after the ideas of
-// AMD's FSR 1 EASU, written new): 12 texels round the sample point, the local
-// edge's direction and strength from their brightness, a kernel stretched
-// along the edge and sharper across it, a light sharpening against the four
-// nearest texels' blend, and the result kept between the four nearest texels'
-// darkest and brightest so it does not ring.
+// The spatial upscale of the scene to native pixel `pos`: a Catmull-Rom bicubic, sharper than a
+// bilinear stretch, in five bilinear reads (its 4x4 texels with the corners left out, each pair of
+// middle texels read as one by placing the read between them), a light sharpening, and the result
+// kept between the five reads' darkest and brightest so it does not ring. Weights and blending in
+// `half` (the precision prelude: f16 with shader-f16, else f32), on the exposed color.
 fn upscaled(pos: vec2<f32>) -> vec3<f32> {
-  let last = vec2<i32>(textureDimensions(litTex)) - vec2<i32>(1);
-  let src = pos * P.p0.y - vec2<f32>(0.5);
-  let base = floor(src);
-  let f = src - base;
-  let b = vec2<i32>(base);
-  // the 4x4 square round the sample point without its corners
-  let cB = litAt(b + vec2<i32>(0, -1), last);
-  let cC = litAt(b + vec2<i32>(1, -1), last);
-  let cE = litAt(b + vec2<i32>(-1, 0), last);
-  let cF = litAt(b + vec2<i32>(0, 0), last);
-  let cG = litAt(b + vec2<i32>(1, 0), last);
-  let cH = litAt(b + vec2<i32>(2, 0), last);
-  let cI = litAt(b + vec2<i32>(-1, 1), last);
-  let cJ = litAt(b + vec2<i32>(0, 1), last);
-  let cK = litAt(b + vec2<i32>(1, 1), last);
-  let cL = litAt(b + vec2<i32>(2, 1), last);
-  let cN = litAt(b + vec2<i32>(0, 2), last);
-  let cO = litAt(b + vec2<i32>(1, 2), last);
-  let lB = edgeLuma(cB);
-  let lC = edgeLuma(cC);
-  let lE = edgeLuma(cE);
-  let lF = edgeLuma(cF);
-  let lG = edgeLuma(cG);
-  let lH = edgeLuma(cH);
-  let lI = edgeLuma(cI);
-  let lJ = edgeLuma(cJ);
-  let lK = edgeLuma(cK);
-  let lL = edgeLuma(cL);
-  let lN = edgeLuma(cN);
-  let lO = edgeLuma(cO);
-  // the edge at each of the four nearest texels, blended by nearness
-  let wF = (1.0 - f.x) * (1.0 - f.y);
-  let wG = f.x * (1.0 - f.y);
-  let wJ = (1.0 - f.x) * f.y;
-  let wK = f.x * f.y;
-  var dir = vec2<f32>(lG - lE, lJ - lB) * wF;
-  dir = dir + vec2<f32>(lH - lF, lK - lC) * wG;
-  dir = dir + vec2<f32>(lK - lI, lN - lF) * wJ;
-  dir = dir + vec2<f32>(lL - lJ, lO - lG) * wK;
-  var len = (edgeLength(lE, lF, lG) + edgeLength(lB, lF, lJ)) * wF;
-  len = len + (edgeLength(lF, lG, lH) + edgeLength(lC, lG, lK)) * wG;
-  len = len + (edgeLength(lI, lJ, lK) + edgeLength(lF, lJ, lN)) * wJ;
-  len = len + (edgeLength(lJ, lK, lL) + edgeLength(lG, lK, lO)) * wK;
-  len = len * 0.5;
-  len = len * len;
-  let dir2 = dot(dir, dir);
-  var unit = vec2<f32>(1.0, 0.0);
-  if (dir2 > 1.0 / 32768.0) {
-    unit = dir * inverseSqrt(dir2);
-  }
-  let most = max(abs(unit.x), abs(unit.y));
-  let square = 1.0 / (most * most);
-  let stretch = vec2<f32>(1.0 + (square - 1.0) * len, 1.0 - 0.5 * len);
-  let lobe = 0.5 + (1.0 / 4.0 - 0.04 - 0.5) * len;
-  let clip = 1.0 / lobe;
-  var sum = vec3<f32>(0.0);
-  var weights = 0.0;
-  var w = upscaleWeight(vec2<f32>(0.0, -1.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cB * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(1.0, -1.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cC * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(-1.0, 0.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cE * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(0.0, 0.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cF * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(1.0, 0.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cG * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(2.0, 0.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cH * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(-1.0, 1.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cI * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(0.0, 1.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cJ * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(1.0, 1.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cK * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(2.0, 1.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cL * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(0.0, 2.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cN * w; weights = weights + w;
-  w = upscaleWeight(vec2<f32>(1.0, 2.0) - f, unit, stretch, lobe, clip);
-  sum = sum + cO * w; weights = weights + w;
-  var c = sum / max(weights, 1.0 / 4096.0);
-  // a light sharpening against the four nearest texels' blend
-  let blend = cF * wF + cG * wG + cJ * wJ + cK * wK;
-  c = c + (c - blend) * upscaleSharpen;
-  let low = min(min(cF, cG), min(cJ, cK));
-  let high = max(max(cF, cG), max(cJ, cK));
-  return clamp(c, low, high);
+  let size = vec2<f32>(textureDimensions(litTex));
+  let src = pos * P.p0.y;
+  let t1 = floor(src - vec2<f32>(0.5)) + vec2<f32>(0.5);
+  let f = half2(src - t1);
+  let w0 = f * (half2(-0.5) + f * (half2(1.0) - half2(0.5) * f));
+  let w1 = half2(1.0) + f * f * (half2(-2.5) + half2(1.5) * f);
+  let w2 = f * (half2(0.5) + f * (half2(2.0) - half2(1.5) * f));
+  let w3 = f * f * (half2(-0.5) + half2(0.5) * f);
+  let w12 = w1 + w2;
+  let inv = vec2<f32>(1.0) / size;
+  let uv0 = (t1 - vec2<f32>(1.0)) * inv;
+  let uv3 = (t1 + vec2<f32>(2.0)) * inv;
+  let uv12 = (t1 + vec2<f32>(w2 / w12)) * inv;
+  let e = max(P.p0.x, 1.0e-6);
+  let cN = exposedAt(vec2<f32>(uv12.x, uv0.y), e);
+  let cW = exposedAt(vec2<f32>(uv0.x, uv12.y), e);
+  let cC = exposedAt(uv12, e);
+  let cE = exposedAt(vec2<f32>(uv3.x, uv12.y), e);
+  let cS = exposedAt(vec2<f32>(uv12.x, uv3.y), e);
+  let wN = w12.x * w0.y;
+  let wW = w0.x * w12.y;
+  let wC = w12.x * w12.y;
+  let wE = w3.x * w12.y;
+  let wS = w12.x * w3.y;
+  var c = (cN * wN + cW * wW + cC * wC + cE * wE + cS * wS) / (wN + wW + wC + wE + wS);
+  c = c + (c - cC) * half(upscaleSharpen);
+  let low = min(min(min(cN, cW), min(cE, cS)), cC);
+  let high = max(max(max(cN, cW), max(cE, cS)), cC);
+  return vec3<f32>(clamp(c, low, high)) / e;
 }
 // How much the upscale sharpens beyond its kernel (0 none)
-const upscaleSharpen: f32 = 0.25;
+const upscaleSharpen: f32 = 0.15;
 // The scene at native pixel `pos`: the spatial upscale (P.p3.w 1) or the one
 // bilinear sample it replaced (0, RAE_UPSCALE=bilinear), or the texel itself
 // at full resolution

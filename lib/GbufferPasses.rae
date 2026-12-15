@@ -27,6 +27,7 @@ open LightUnits
 open webgpu/Webgpu
 open webgpu/Context
 open gpu/GpuResources
+open gpu/DeviceFeatures
 open gpu/GpuLifetime
 open gpu/GpuRender
 open gpu/GpuArgs
@@ -172,9 +173,15 @@ func ensureCompositeObjects(cache: mod CompositePassCache, resources: mod GpuRes
   }
   cache.pipeMade = true
   cache.upscaleBilinear = Sys.getEnv(name: "RAE_UPSCALE").trim() is "bilinear"
-  let compositeShader: Shader = shader(
-    files: ["lib/hdr_finite.wgsl", "lib/deferred_composite.wgsl"]
+  # the upscale's arithmetic in `half` (f16 with shader-f16, else f32: render-perf-12)
+  var compositeShader: Shader = shader(
+    files: ["lib/precision_f32.wgsl", "lib/hdr_finite.wgsl", "lib/deferred_composite.wgsl"]
   )
+  if deviceHasShaderF16() {
+    compositeShader = shader(
+      files: ["lib/precision_f16.wgsl", "lib/hdr_finite.wgsl", "lib/deferred_composite.wgsl"]
+    )
+  }
   unsafe {
     cache.pipeline = createFullscreenPipeline(
       resources: resources
