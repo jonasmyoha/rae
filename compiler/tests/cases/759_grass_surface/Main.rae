@@ -15,14 +15,14 @@ func main() ret Int {
   log(standard.text.contains(sub: "// --- lib/grass_compute.wgsl"))
   log(standard.text.contains(sub: "// --- lib/grass_obstacles.wgsl"))
   log(standard.text.contains(sub: "distanceWidth"))
-  let render: Shader = shader(
-    files: [
-      "lib/grass_field.wgsl"
-      "lib/grass_motion.wgsl"
-      "lib/snow.wgsl"
-      "lib/grass_render.wgsl"
-    ]
-  )
+  # the precision prelude first, as GrassDraw composes it (grass_render.wgsl's `half`)
+  let render: Shader = shader(files: [
+    "lib/precision_f32.wgsl"
+    "lib/grass_field.wgsl"
+    "lib/grass_motion.wgsl"
+    "lib/snow.wgsl"
+    "lib/grass_render.wgsl"
+  ])
   log(render.text.contains(sub: "fn grassWindOffset"))
   log(render.text.contains(sub: "rooted * rooted"))
   log(standard.sources.length() is 7)

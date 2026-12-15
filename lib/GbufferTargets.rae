@@ -317,12 +317,13 @@ func ensureDeferredTargets(
       targets.litFormat = WGPUTextureFormat_RGBA16Float
     }
   }
+  # (logged when it is rgba16float, or with RAE_DEVICE_LOG=1: deviceLogAll)
   let narrow: Bool = targets.litFormat is WGPUTextureFormat_RG11B10Ufloat
-  if narrow {
+  if narrow and deviceLogAll() {
     log(
       "[gpu] the lit image and its bloom in rg11b10ufloat (RAE_LIT_FORMAT=rgba16f for rgba16float)"
     )
-  } else {
+  } else if not narrow {
     log(
       "[gpu] the lit image and its bloom in rgba16float (rg11b10ufloat not renderable here, or RAE_LIT_FORMAT=rgba16f)"
     )

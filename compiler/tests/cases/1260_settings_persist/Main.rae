@@ -36,7 +36,8 @@ func main() ret Int {
   changed.toon = true
   changed.shadows = false
   changed.antialias = SettingsAntialias.fxaa
-  changed.quality = SettingsQuality.ultra
+  # picked by hand, as the panel does (Auto off: a line on Auto saves quality=auto)
+  settingsQualityPick(settingsState: changed, quality: SettingsQuality.ultra)
   changed.grassDensity = 30
   changed.frameRate = 30
   changed.skyModel = SettingsSkyModel.hosek

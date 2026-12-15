@@ -14,14 +14,14 @@ func main() ret Int {
   let standard: Shader = GrassCompute.defaultGrassComputeShader()
   log(standard.text.contains(sub: "fn grassPaintAt"))
   log(standard.text.contains(sub: "grassPaintColor(tipValue"))
-  let render: Shader = shader(
-    files: [
-      "lib/grass_field.wgsl"
-      "lib/grass_motion.wgsl"
-      "lib/snow.wgsl"
-      "lib/grass_render.wgsl"
-    ]
-  )
+  # the precision prelude first, as GrassDraw composes it (grass_render.wgsl's `half`)
+  let render: Shader = shader(files: [
+    "lib/precision_f32.wgsl"
+    "lib/grass_field.wgsl"
+    "lib/grass_motion.wgsl"
+    "lib/snow.wgsl"
+    "lib/grass_render.wgsl"
+  ])
   log(render.text.contains(sub: "fn grassPaintColor"))
   # a ground painted as grass: the static surface paints a texel of alpha 0.75
   # with the same field and palette

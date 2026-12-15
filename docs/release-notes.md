@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.293, 2026-12-16: the device's choices logged where they are the lesser path
+
+- The once-a-run lines of 0.4.288 to 0.4.291 (`[gpu] shader-f16`, the lit image's format, the
+  `[quality]` detection) are logged only where the device took the lesser path: no 16-bit shader
+  floats, the lit image in rgba16float, a step detected below High or named by `RAE_QUALITY`.
+  `RAE_DEVICE_LOG=1` logs all three. A capable machine's log, and so a test's output, is the same on
+  every such machine again: eight windowed cases had failed on them (docs/profiling.md "The device's
+  choices in the log").
+
 ## 0.4.292, 2026-12-16: the 2D canvas draws a triangle
 
 - `Gpu2d.drawTriangle(canvas:, x0:, y0:, x1:, y1:, x2:, y2:, color:)` (`canvasDrawTriangle`) fills a

@@ -52,16 +52,27 @@ func chooseDeviceFeatures() {
         }
       }
     }
-    # once a run: whether the shaders' `half` is 16-bit here (precision_f16.wgsl) or f32
-    var halfType: String = "f32"
-    if halfFloats {
-      halfType = "f16"
+    # once a run, when the shaders' `half` is f32 here (no shader-f16, or turned off), or with
+    # RAE_DEVICE_LOG=1 (deviceLogAll): a run with 16-bit halves (precision_f16.wgsl) says nothing
+    if not halfFloats or deviceLogAll() {
+      var halfType: String = "f32"
+      if halfFloats {
+        halfType = "f16"
+      }
+      log(
+        "[gpu] shader-f16: {halfFloats} (the shaders' half is {halfType}; RAE_SHADER_F16=0 turns it off)"
+      )
     }
-    log(
-      "[gpu] shader-f16: {halfFloats} (the shaders' half is {halfType}; RAE_SHADER_F16=0 turns it off)"
-    )
     nativeSetDeviceFeatures(features: features.data, count: features.length)
   }
+}
+
+# Whether the device's choices are logged whatever they are (RAE_DEVICE_LOG=1). By default a
+# choice is logged only where the device took the lesser path (no 16-bit shader floats, the lit
+# image in rgba16float, a quality step below High or named by RAE_QUALITY): what a run on a capable
+# machine chose is the default, and its log and a test's output stay the same on every such machine.
+func deviceLogAll() ret Bool {
+  ret Sys.getEnv(name: "RAE_DEVICE_LOG").trim() is "1"
 }
 
 # Shaders that may read neighboring texels four at a time (a textureGather, or one bilinear read

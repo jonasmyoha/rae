@@ -244,6 +244,20 @@ so `compiler/runtime/runtime_gpu_metal_timing.c` replaces `-commit` of the comma
 one that adds a completed handler, then calls the original. It is installed only when `RAE_GPU2D_TIMING` is set,
 never in a normal run. The total counts every buffer of the program, and the frame's work is the longest one.
 
+## The device's choices in the log: `RAE_DEVICE_LOG`
+
+A run logs a choice the device made only where it took the lesser path, so a capable machine's log
+(and a test's output) is the same on every such machine:
+
+| line | logged by default when | switch to compare |
+|---|---|---|
+| `[gpu] shader-f16: false (the shaders' half is f32; ...)` | the device has no 16-bit shader floats, or they are turned off | `RAE_SHADER_F16=0` |
+| `[gpu] the lit image and its bloom in rgba16float (...)` | rg11b10ufloat is not renderable here, or it is asked for (each time the targets are made) | `RAE_LIT_FORMAT=rgba16f` |
+| `[quality] the device is detected at Medium; starting at Medium (auto true)` | the detected step is below High, or `RAE_QUALITY` names the step | `RAE_QUALITY=<step>` |
+
+`RAE_DEVICE_LOG=1` logs all three whatever they are (shader-f16 true, rg11b10ufloat, the detected
+step), for a measuring session on a phone or a new machine.
+
 ## What each pass drew: the `[draws]` lines
 
 `RAE_FRAME_TIMING=1` in a walker app logs, after each `[frames]` line (every 5 s), one line a pass

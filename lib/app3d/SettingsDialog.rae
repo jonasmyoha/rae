@@ -23,6 +23,7 @@
 import Math
 import String
 import Sys
+open gpu/DeviceFeatures
 open ui/Ecs
 open ui/Components
 open ui/InputSystem
@@ -315,11 +316,16 @@ func createSettingsState(
   skyModel: SettingsSkyModel
 ) ret SettingsState {
   let qualityStart: SettingsQualityStart = settingsQualityStart()
-  log(
-    "[quality] the device is detected at {settingsQualityLabel(quality: qualityStart.detected)}; starting at {settingsQualityLabel(
-      quality: qualityStart.quality
-    )} (auto {qualityStart.auto})"
-  )
+  # (logged when the device is detected below High or RAE_QUALITY names the step, or with
+  # RAE_DEVICE_LOG=1: gpu/DeviceFeatures deviceLogAll)
+  let lesser: Bool = qualityStart.detected is SettingsQuality.low or qualityStart.detected is SettingsQuality.mid
+  if lesser or not qualityStart.auto or deviceLogAll() {
+    log(
+      "[quality] the device is detected at {settingsQualityLabel(quality: qualityStart.detected)}; starting at {settingsQualityLabel(
+        quality: qualityStart.quality
+      )} (auto {qualityStart.auto})"
+    )
+  }
   var settingsState: SettingsState = {
     playing: true
     # the panel starts closed; its edge tab opens it (RAE_SETTINGS_OPEN=1
