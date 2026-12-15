@@ -4,6 +4,24 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.285, 2026-12-15: a const can use any const
+
+- A const's initializer can name a const declared later in its file, one of another file of the
+  program (by its name or qualified, `Tuning.sandShare`) and one of an imported module, not only
+  earlier ones in the same file: consts are folded in the order they need each other. Consts that
+  need their own value are an error naming them (`'const' initializer is circular: first -> second
+  -> first`). What a const may contain is unchanged. Hand-folded sizes in lib/ (shadow and SDF
+  buffer sizes) are written as the expression now. Cases 1764, 1765.
+
+## 0.4.285, 2026-12-15: profiles show the wait for the screen's drawable
+
+- The frame pacer records a zone "drawable acquire" around the wait for the screen's next drawable
+  (gpu/FramePacing, gpu/Surface). `tools/perf-frames.py` counts it as waiting, not as the main
+  thread's work, and says whether the frame was GPU bound; it notes that the GPU pass "composite"
+  holds the upscale.
+- The "[frames]" line (app3d/FrameLog `frameLogLine`, which takes the screen's size now) ends with
+  "; screen WxH, the scene S of it (the scale is of the render ceiling)" after its earlier fields.
+
 ## 0.4.284, 2026-12-15: the spatial upscale made cheap
 
 - The composite's spatial upscale is a Catmull-Rom bicubic in five bilinear reads with a light
