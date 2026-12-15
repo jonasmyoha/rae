@@ -62,20 +62,24 @@ func settingsGrassShare(settingsState: view SettingsState) ret Float {
 
 # A rendering action from the panel: true when it was one
 func settingsRenderingAction(settingsState: mod SettingsState, actionId: view String) ret Bool {
+  if actionId is "settings.quality.auto" {
+    settingsQualitySetAuto(settingsState: settingsState)
+    ret true
+  }
   if actionId is "settings.quality.low" {
-    settingsState.quality = SettingsQuality.low
+    settingsQualityPick(settingsState: settingsState, quality: SettingsQuality.low)
     ret true
   }
   if actionId is "settings.quality.mid" {
-    settingsState.quality = SettingsQuality.mid
+    settingsQualityPick(settingsState: settingsState, quality: SettingsQuality.mid)
     ret true
   }
   if actionId is "settings.quality.high" {
-    settingsState.quality = SettingsQuality.high
+    settingsQualityPick(settingsState: settingsState, quality: SettingsQuality.high)
     ret true
   }
   if actionId is "settings.quality.ultra" {
-    settingsState.quality = SettingsQuality.ultra
+    settingsQualityPick(settingsState: settingsState, quality: SettingsQuality.ultra)
     ret true
   }
   if actionId.startsWith(prefix: "settings.frameRate.") {
@@ -112,25 +116,38 @@ func settingsRenderingApplyToWorld(settingsState: view SettingsState, world: mod
     nodeId: "SettingsFrameRateMax"
     slot: settingsSlotFor(on: settingsState.frameRate is 0)
   )
+  # Auto lit while it holds (its label says the detected step: "Auto (Medium)"); a step lit
+  # only when picked by hand
+  let picked: Bool = not settingsState.qualityAuto
+  setNodeFillSlot(
+    world: world
+    nodeId: "SettingsQualityAuto"
+    slot: settingsSlotFor(on: settingsState.qualityAuto)
+  )
+  setNodeText(
+    world: world
+    nodeId: "SettingsQualityAutoLabel"
+    value: "Auto ({settingsQualityLabel(quality: settingsState.qualityDetected)})"
+  )
   setNodeFillSlot(
     world: world
     nodeId: "SettingsQualityLow"
-    slot: settingsSlotFor(on: settingsState.quality is SettingsQuality.low)
+    slot: settingsSlotFor(on: picked and settingsState.quality is SettingsQuality.low)
   )
   setNodeFillSlot(
     world: world
     nodeId: "SettingsQualityMid"
-    slot: settingsSlotFor(on: settingsState.quality is SettingsQuality.mid)
+    slot: settingsSlotFor(on: picked and settingsState.quality is SettingsQuality.mid)
   )
   setNodeFillSlot(
     world: world
     nodeId: "SettingsQualityHigh"
-    slot: settingsSlotFor(on: settingsState.quality is SettingsQuality.high)
+    slot: settingsSlotFor(on: picked and settingsState.quality is SettingsQuality.high)
   )
   setNodeFillSlot(
     world: world
     nodeId: "SettingsQualityUltra"
-    slot: settingsSlotFor(on: settingsState.quality is SettingsQuality.ultra)
+    slot: settingsSlotFor(on: picked and settingsState.quality is SettingsQuality.ultra)
   )
   setNodeFillSlot(
     world: world

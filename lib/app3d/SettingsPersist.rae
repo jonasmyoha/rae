@@ -36,6 +36,14 @@ func settingsSkyNamed(name: view String, fallback: view SettingsSkyModel) ret Se
   ret fallback
 }
 
+# The quality setting as saved: "auto", or the step picked by hand
+func settingsPersistQuality(settingsState: view SettingsState) ret String {
+  if settingsState.qualityAuto {
+    ret "auto"
+  }
+  ret settingsState.quality.toString()
+}
+
 # The quality step named `name`, else `fallback`
 func settingsQualityNamed(name: view String, fallback: view SettingsQuality) ret SettingsQuality {
   loop var i: Int = 0, i < 4, ++i {
@@ -77,7 +85,9 @@ func serializeSettingsState(settingsState: view SettingsState, editor: view Bool
     options: settingsState.clouds
   )} cloudSteps={settingsState.clouds.steps} cloudShadows={settingsFlag(
     value: settingsState.clouds.shadows
-  )} shadows={settingsFlag(value: settingsState.shadows)} antialias={settingsState.antialias.toString()} quality={settingsState.quality.toString()} grassDensity={settingsState.grassDensity} frameRate={settingsState.frameRate}"
+  )} shadows={settingsFlag(value: settingsState.shadows)} antialias={settingsState.antialias.toString()} quality={settingsPersistQuality(
+    settingsState: settingsState
+  )} grassDensity={settingsState.grassDensity} frameRate={settingsState.frameRate}"
   let light: String = "sky={settingsState.skyModel.toString()} sunLux={settingsState.sunNoonLux} exposure={settingsState.exposureCompensation} autoExposure={settingsFlag(
     value: settingsState.autoExposure
   )} moon={settingsFlag(value: settingsState.moon)} moons={settingsState.moonCount} eclipse={settingsState.eclipse}"
@@ -188,7 +198,14 @@ func restoreSettingsState(
         fallback: settingsState.antialias
       )
     } else if name is "quality" and not settingsEnvSets(name: "RAE_QUALITY") {
-      settingsState.quality = settingsQualityNamed(name: value, fallback: settingsState.quality)
+      if value is "auto" {
+        settingsQualitySetAuto(settingsState: settingsState)
+      } else {
+        settingsQualityPick(
+          settingsState: settingsState
+          quality: settingsQualityNamed(name: value, fallback: settingsState.quality)
+        )
+      }
     } else if name is "grassDensity" and not settingsEnvSets(name: "RAE_GRASS_DENSITY") {
       if settingsGrassStep(percent: value.toInt()) {
         settingsState.grassDensity = value.toInt()

@@ -1,0 +1,270 @@
+# app3d/SettingsSliders — the settings panel's sliders under the pointer: the time of day, the
+# date, the latitude, the longitude and the sun's light, each a drag read every frame (split from
+# app3d/SettingsDialog, whose panel they belong to; the actions arrive there as events).
+import Math
+import String
+import Sys
+open ui/Ecs
+open ui/Components
+open ui/InputSystem
+open app3d/UiShell
+open app3d/QualityDetect
+open app3d/Playback
+open app3d/Slider
+open ui/UiValues
+open app3d/SettingsSky
+open Vec3
+open SkyHosek
+open Sky
+open CloudTier
+open Calendar
+open app3d/TimeOfDay
+open Moon
+open app3d/SettingsEclipse
+open app3d/SettingsPersist
+open Cities
+open app3d/SettingsClimate
+open app3d/CameraBar
+open ecs/Entity
+open ui/SceneFile
+open ui/SceneInstance
+open ui/UiSystems
+open Weather
+open app3d/SettingsWeather
+open app3d/SettingsWind
+open app3d/SettingsRendering
+open app3d/SettingsDialog
+
+# The date slider, over the real length of the current year.
+func settingsUpdateDatePointer(
+  settingsState: mod SettingsState
+  world: view UiWorld
+  uiSystems: view UiSystems
+  input: view UiInput
+) ret Bool {
+  if settingsState.open is false {
+    ret false
+  }
+  if settingsState.timeDragging or settingsState.latDragging or settingsState.lonDragging {
+    ret false
+  }
+  var pressedInside: Bool = false
+  if input.pointer.pressed {
+    pressedInside = pointInNode(
+      world: world
+      uiSystems: uiSystems
+      nodeId: "SettingsDateTrack"
+      x: input.pointer.x
+      y: input.pointer.y
+    )
+  }
+  settingsState.dateDragging = dragActive(
+    wasDragging: settingsState.dateDragging
+    pressedInside: pressedInside
+    down: input.pointer.down
+    released: input.pointer.released
+  )
+  if settingsState.dateDragging is false {
+    ret false
+  }
+  let f: Float = fractionAcrossNode(
+    world: world
+    uiSystems: uiSystems
+    nodeId: "SettingsDateTrack"
+    x: input.pointer.x
+  )
+  let span: Int = daysInYear(year: settingsState.timeOfDay.year)
+  var next: Int = 1 + (f * (span - 1).toFloat() + 0.5).toInt()
+  next = clampDayOfYear(year: settingsState.timeOfDay.year, dayOfYear: next)
+  if next is settingsState.timeOfDay.dayOfYear {
+    ret false
+  }
+  settingsState.timeOfDay.dayOfYear = next
+  ret true
+}
+
+# Pointer half: drag the time slider. Separate from the action half because
+# actions arrive as discrete events while a drag is a per-frame sample.
+func settingsUpdatePointer(
+  settingsState: mod SettingsState
+  world: view UiWorld
+  uiSystems: view UiSystems
+  input: view UiInput
+) ret Bool {
+  if settingsState.open is false {
+    ret false
+  }
+  # A press anywhere on the track starts a drag and jumps the handle there: the
+  # handle is small and the track is the affordance.
+  var pressedInside: Bool = false
+  if input.pointer.pressed {
+    pressedInside = pointInNode(
+      world: world
+      uiSystems: uiSystems
+      nodeId: "SettingsTimeTrack"
+      x: input.pointer.x
+      y: input.pointer.y
+    )
+  }
+  settingsState.timeDragging = dragActive(
+    wasDragging: settingsState.timeDragging
+    pressedInside: pressedInside
+    down: input.pointer.down
+    released: input.pointer.released
+  )
+  if settingsState.timeDragging is false {
+    ret false
+  }
+  let f: Float = fractionAcrossNode(
+    world: world
+    uiSystems: uiSystems
+    nodeId: "SettingsTimeTrack"
+    x: input.pointer.x
+  )
+  let next: Float = settingsHourMin + f * (settingsHourMax - settingsHourMin)
+  if next is settingsState.timeOfDay.hour {
+    ret false
+  }
+  settingsState.timeOfDay.hour = next
+  ret true
+}
+
+# The latitude slider, the same shape as the time one. Separate function rather
+# than a second block inside settingsUpdatePointer so that neither drag can
+# swallow the other's press: whichever track was hit owns the pointer.
+func settingsUpdateLatitudePointer(
+  settingsState: mod SettingsState
+  world: view UiWorld
+  uiSystems: view UiSystems
+  input: view UiInput
+) ret Bool {
+  if settingsState.open is false {
+    ret false
+  }
+  if settingsState.timeDragging or settingsState.lonDragging {
+    ret false
+  }
+  var pressedInside: Bool = false
+  if input.pointer.pressed {
+    pressedInside = pointInNode(
+      world: world
+      uiSystems: uiSystems
+      nodeId: "SettingsLatTrack"
+      x: input.pointer.x
+      y: input.pointer.y
+    )
+  }
+  settingsState.latDragging = dragActive(
+    wasDragging: settingsState.latDragging
+    pressedInside: pressedInside
+    down: input.pointer.down
+    released: input.pointer.released
+  )
+  if settingsState.latDragging is false {
+    ret false
+  }
+  let f: Float = fractionAcrossNode(
+    world: world
+    uiSystems: uiSystems
+    nodeId: "SettingsLatTrack"
+    x: input.pointer.x
+  )
+  let next: Float = skyLatitudeMin + f * (skyLatitudeMax - skyLatitudeMin)
+  if next is settingsState.latitude {
+    ret false
+  }
+  settingsState.latitude = next
+  ret true
+}
+
+# The sun slider (the sun's illuminance at noon, settingsState.sunNoonLux),
+# the same shape as the latitude one
+func settingsUpdateSunLuxPointer(
+  settingsState: mod SettingsState
+  world: view UiWorld
+  uiSystems: view UiSystems
+  input: view UiInput
+) ret Bool {
+  if settingsState.open is false {
+    ret false
+  }
+  if settingsState.timeDragging or settingsState.latDragging or settingsState.lonDragging or settingsState.dateDragging {
+    ret false
+  }
+  var pressedInside: Bool = false
+  if input.pointer.pressed {
+    pressedInside = pointInNode(
+      world: world
+      uiSystems: uiSystems
+      nodeId: "SettingsSunLuxTrack"
+      x: input.pointer.x
+      y: input.pointer.y
+    )
+  }
+  settingsState.luxDragging = dragActive(
+    wasDragging: settingsState.luxDragging
+    pressedInside: pressedInside
+    down: input.pointer.down
+    released: input.pointer.released
+  )
+  if settingsState.luxDragging is false {
+    ret false
+  }
+  let next: Float = sunLuxAt(fraction: fractionAcrossNode(
+    world: world
+    uiSystems: uiSystems
+    nodeId: "SettingsSunLuxTrack"
+    x: input.pointer.x
+  ))
+  if next is settingsState.sunNoonLux {
+    ret false
+  }
+  settingsState.sunNoonLux = next
+  ret true
+}
+
+# The longitude slider, the same shape as the latitude one: -180..180 east
+func settingsUpdateLongitudePointer(
+  settingsState: mod SettingsState
+  world: view UiWorld
+  uiSystems: view UiSystems
+  input: view UiInput
+) ret Bool {
+  if settingsState.open is false {
+    ret false
+  }
+  if settingsState.timeDragging or settingsState.latDragging {
+    ret false
+  }
+  var pressedInside: Bool = false
+  if input.pointer.pressed {
+    pressedInside = pointInNode(
+      world: world
+      uiSystems: uiSystems
+      nodeId: "SettingsLonTrack"
+      x: input.pointer.x
+      y: input.pointer.y
+    )
+  }
+  settingsState.lonDragging = dragActive(
+    wasDragging: settingsState.lonDragging
+    pressedInside: pressedInside
+    down: input.pointer.down
+    released: input.pointer.released
+  )
+  if settingsState.lonDragging is false {
+    ret false
+  }
+  let f: Float = fractionAcrossNode(
+    world: world
+    uiSystems: uiSystems
+    nodeId: "SettingsLonTrack"
+    x: input.pointer.x
+  )
+  let next: Float = -180.0 + f * 360.0
+  if next is settingsState.longitude {
+    ret false
+  }
+  settingsState.longitude = next
+  ret true
+}

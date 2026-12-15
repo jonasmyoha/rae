@@ -1,0 +1,165 @@
+# app3d/QualityDetect — the quality step a device starts at when its setting is Auto (app3d/
+# SettingsDialog qualityAuto): what the device is and tells (lib/DeviceInfo), and the rules.
+#
+#   a desktop (macOS, Windows, Linux, a browser with a mouse)   High
+#   an iPhone or an iPad (iOS), a browser on a touch screen     Medium
+#   an Android                                                  by its memory and its GPU:
+#     4 GB of memory or less                                    Low
+#     Adreno 830 to 850                                         Ultra
+#     Adreno 700 and up, Immortalis, Mali-G 700 and up, Mali G1 Ultra and G1 Premium,
+#     Xclipse 900s                                              High
+#     Adreno 600s, Mali G1 Pro, Mali-G 60 to 699, Xclipse 500s  Medium
+#     an older Adreno                                           Low
+#     anything else                                             Medium
+#
+# The tiers are numbers (qualityTierLow 0 .. qualityTierUltra 3; SettingsDialog maps them to its
+# SettingsQuality). RAE_DEVICE_PLATFORM=ios|android|desktop, RAE_DEVICE_GPU=<name> and
+# RAE_DEVICE_MEMORY_MB=<n> fake a device anywhere, to look at the choice (RAE_DEVICE_GPU or the
+# memory alone fakes an Android). The rules are pure; compiler/tests/cases/1767_quality_detect.
+import Sys
+import Device
+import DeviceInfo
+
+const qualityTierLow: Int = 0
+
+const qualityTierMid: Int = 1
+
+const qualityTierHigh: Int = 2
+
+const qualityTierUltra: Int = 3
+
+# The memory (MiB) at or under which an Android starts at Low: 4 GiB
+const qualityLowMemoryMb: Int = 4096
+
+# What decides a device's tier
+type QualityDevice {
+  # "ios", "android", "touch" (a browser on a touch screen) or "desktop"
+  platform: String
+  # The GPU's name ("Adreno (TM) 740"; an Android's Vulkan device, "" elsewhere)
+  gpuName: String
+  # The physical memory in MiB, -1 when not known
+  memoryMb: Int
+}
+
+# This device, or the one RAE_DEVICE_PLATFORM, RAE_DEVICE_GPU and RAE_DEVICE_MEMORY_MB fake
+func qualityDeviceHere() ret QualityDevice {
+  var platform: String = "desktop"
+  if Target.isMobileOs {
+    platform = "ios"
+  }
+  when Target.os is Os.android {
+    platform = "android"
+  }
+  when Target.os is Os.web {
+    if Device.primaryPointer() is Pointer.coarse {
+      platform = "touch"
+    }
+  }
+  var device: QualityDevice = {
+    platform: platform
+    gpuName: DeviceInfo.gpuName()
+    memoryMb: DeviceInfo.physicalMemoryMb()
+  }
+  let fakeGpu: String = Sys.getEnv(name: "RAE_DEVICE_GPU").trim()
+  let fakeMemory: String = Sys.getEnv(name: "RAE_DEVICE_MEMORY_MB").trim()
+  if fakeGpu.length() > 0 or fakeMemory.length() > 0 {
+    device.platform = "android"
+    device.gpuName = fakeGpu
+    device.memoryMb = -1
+    if fakeMemory.length() > 0 {
+      device.memoryMb = fakeMemory.toInt()
+    }
+  }
+  let fakePlatform: String = Sys.getEnv(name: "RAE_DEVICE_PLATFORM").trim()
+  if fakePlatform.length() > 0 {
+    device.platform = fakePlatform
+  }
+  ret device
+}
+
+# The tier `device` starts at
+func qualityTierFor(device: view QualityDevice) ret Int {
+  if device.platform is "android" {
+    ret qualityAndroidTier(gpuName: device.gpuName, memoryMb: device.memoryMb)
+  }
+  if device.platform is "ios" or device.platform is "touch" {
+    ret qualityTierMid
+  }
+  ret qualityTierHigh
+}
+
+# The number after `family` in `name` ("Adreno (TM) 740", "Adreno" give 740): the first run of
+# digits after it; 0 when the family is not in the name or no digits follow
+func qualityGpuModel(name: view String, family: view String) ret Int {
+  if let at: Int = name.indexOf(sub: family) {
+    var index: Int = at + family.length()
+    loop index < name.length() and not qualityIsDigit(byte: name.byteAt(index: index)) {
+      index = index + 1
+    }
+    var model: Int = 0
+    loop index < name.length() and qualityIsDigit(byte: name.byteAt(index: index)) {
+      model = model * 10 + (name.byteAt(index: index) - 48)
+      index = index + 1
+    }
+    ret model
+  }
+  ret 0
+}
+
+func qualityIsDigit(byte: view Int) ret Bool {
+  ret byte >= 48 and byte <= 57
+}
+
+# Is the GPU one of the newer Mali G1 line ("Mali-G1-Ultra", "Mali G1 Pro"), not a Mali-G1xx?
+func qualityMaliG1(name: view String) ret Bool {
+  loop let family: view String in List(String) { "Mali-G1", "Mali G1" } {
+    if let at: Int = name.indexOf(sub: family) {
+      let after: Int = at + family.length()
+      if after >= name.length() or not qualityIsDigit(byte: name.byteAt(index: after)) {
+        ret true
+      }
+    }
+  }
+  ret false
+}
+
+# The tier an Android with GPU `gpuName` and `memoryMb` of memory (-1 not known) starts at
+func qualityAndroidTier(gpuName: view String, memoryMb: view Int) ret Int {
+  if memoryMb > 0 and memoryMb <= qualityLowMemoryMb {
+    ret qualityTierLow
+  }
+  if gpuName.contains(sub: "Immortalis") {
+    ret qualityTierHigh
+  }
+  let adreno: Int = qualityGpuModel(name: gpuName, family: "Adreno")
+  if adreno > 0 {
+    if adreno >= 830 and adreno <= 850 {
+      ret qualityTierUltra
+    }
+    if adreno >= 700 {
+      ret qualityTierHigh
+    }
+    if adreno >= 600 {
+      ret qualityTierMid
+    }
+    ret qualityTierLow
+  }
+  let xclipse: Int = qualityGpuModel(name: gpuName, family: "Xclipse")
+  if xclipse >= 900 and xclipse < 1000 {
+    ret qualityTierHigh
+  }
+  if xclipse >= 500 and xclipse < 600 {
+    ret qualityTierMid
+  }
+  if qualityMaliG1(name: gpuName) {
+    if gpuName.contains(sub: "Ultra") or gpuName.contains(sub: "Premium") {
+      ret qualityTierHigh
+    }
+    ret qualityTierMid
+  }
+  let mali: Int = qualityGpuModel(name: gpuName, family: "Mali-G")
+  if mali >= 700 {
+    ret qualityTierHigh
+  }
+  ret qualityTierMid
+}

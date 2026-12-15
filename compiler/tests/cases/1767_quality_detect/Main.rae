@@ -1,0 +1,79 @@
+# app3d/QualityDetect: the step a device starts at on Auto — a desktop High, an iPhone or a
+# touch browser Medium, an Android by its memory and its GPU's name.
+open app3d/QualityDetect
+
+func check(label: view String, ok: view Bool) {
+  if ok {
+    log("ok   {label}")
+  } else {
+    log("FAIL {label}")
+  }
+}
+
+func android(gpu: view String, memoryMb: view Int) ret Int {
+  ret qualityTierFor(
+    device: QualityDevice { platform: "android", gpuName: gpu, memoryMb: memoryMb }
+  )
+}
+
+func main() {
+  let roomy: Int = 8192
+  check(
+    label: "a desktop High, an iPhone and a touch browser Medium"
+    ok: qualityTierFor(device: QualityDevice { platform: "desktop", gpuName: "", memoryMb: 32768 }) is qualityTierHigh and qualityTierFor(
+      device: QualityDevice { platform: "ios", gpuName: "", memoryMb: 8192 }
+    ) is qualityTierMid and qualityTierFor(
+      device: QualityDevice { platform: "touch", gpuName: "", memoryMb: -1 }
+    ) is qualityTierMid
+  )
+  check(
+    label: "the number after the family"
+    ok: qualityGpuModel(name: "Adreno (TM) 740", family: "Adreno") is 740 and qualityGpuModel(
+      name: "Mali-G57"
+      family: "Adreno"
+    ) is 0
+  )
+  check(
+    label: "4 GB or less Low, whatever the GPU"
+    ok: android(gpu: "Adreno (TM) 740", memoryMb: 3800) is qualityTierLow
+  )
+  check(
+    label: "Adreno 830 to 850 Ultra"
+    ok: android(gpu: "Adreno (TM) 840", memoryMb: roomy) is qualityTierUltra
+  )
+  check(
+    label: "Adreno 700s High, 600s Medium, older Low"
+    ok: android(gpu: "Adreno (TM) 740", memoryMb: roomy) is qualityTierHigh and android(
+      gpu: "Adreno (TM) 642L"
+      memoryMb: roomy
+    ) is qualityTierMid and android(gpu: "Adreno (TM) 506", memoryMb: roomy) is qualityTierLow
+  )
+  check(
+    label: "Mali-G 700s High, 60 to 699 Medium"
+    ok: android(gpu: "Mali-G715", memoryMb: roomy) is qualityTierHigh and android(
+      gpu: "Mali-G610"
+      memoryMb: roomy
+    ) is qualityTierMid
+  )
+  check(
+    label: "Mali G1 Ultra High, G1 Pro Medium"
+    ok: android(gpu: "Mali-G1-Ultra", memoryMb: roomy) is qualityTierHigh and android(
+      gpu: "Mali G1 Pro"
+      memoryMb: roomy
+    ) is qualityTierMid
+  )
+  check(
+    label: "Immortalis and Xclipse 900s High, Xclipse 500s Medium"
+    ok: android(gpu: "Immortalis-G925", memoryMb: roomy) is qualityTierHigh and android(
+      gpu: "Samsung Xclipse 940"
+      memoryMb: roomy
+    ) is qualityTierHigh and android(gpu: "Samsung Xclipse 540", memoryMb: roomy) is qualityTierMid
+  )
+  check(
+    label: "anything else, or nothing known, Medium"
+    ok: android(gpu: "PowerVR B-Series", memoryMb: roomy) is qualityTierMid and android(
+      gpu: ""
+      memoryMb: -1
+    ) is qualityTierMid
+  )
+}

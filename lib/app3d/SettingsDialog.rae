@@ -27,6 +27,7 @@ open ui/Ecs
 open ui/Components
 open ui/InputSystem
 open app3d/UiShell
+open app3d/QualityDetect
 open app3d/Playback
 open app3d/Slider
 open ui/UiValues
@@ -96,9 +97,81 @@ func formatExposureCompensation(value: view Float) ret String {
 }
 
 # RAE_QUALITY=low|mid|high|ultra starts at that step (screenshots, frame
-# times); otherwise High
+# times); otherwise (or RAE_QUALITY=auto) the step this device is detected at
+# (settingsQualityStart)
 func settingsQualityFromEnv() ret SettingsQuality {
-  ret settingsQualityNamed(name: Sys.getEnv(name: "RAE_QUALITY"), fallback: SettingsQuality.high)
+  ret settingsQualityStart().quality
+}
+
+# How a run starts: on Auto with the device's step (app3d/QualityDetect), unless
+# RAE_QUALITY names a step
+type SettingsQualityStart {
+  quality: SettingsQuality
+  auto: Bool
+  detected: SettingsQuality
+}
+
+func settingsQualityStart() ret SettingsQualityStart {
+  let detected: SettingsQuality = settingsQualityOfTier(
+    tier: qualityTierFor(device: qualityDeviceHere())
+  )
+  let named: String = Sys.getEnv(name: "RAE_QUALITY").trim()
+  if named.length() > 0 and named is not "auto" {
+    ret SettingsQualityStart {
+      quality: settingsQualityNamed(name: named, fallback: detected)
+      auto: false
+      detected: detected
+    }
+  }
+  ret SettingsQualityStart { quality: detected, auto: true, detected: detected }
+}
+
+# A tier of app3d/QualityDetect (0 Low .. 3 Ultra) as a step
+func settingsQualityOfTier(tier: view Int) ret SettingsQuality {
+  if tier <= qualityTierLow {
+    ret SettingsQuality.low
+  }
+  if tier is qualityTierMid {
+    ret SettingsQuality.mid
+  }
+  if tier >= qualityTierUltra {
+    ret SettingsQuality.ultra
+  }
+  ret SettingsQuality.high
+}
+
+# A step's name for people: "Low", "Medium", "High", "Ultra"
+func settingsQualityLabel(quality: view SettingsQuality) ret String {
+  if quality is SettingsQuality.low {
+    ret "Low"
+  }
+  if quality is SettingsQuality.mid {
+    ret "Medium"
+  }
+  if quality is SettingsQuality.ultra {
+    ret "Ultra"
+  }
+  ret "High"
+}
+
+# The setting for people: "Auto (Medium)" on Auto, else the step's name
+func settingsQualitySettingLabel(settingsState: view SettingsState) ret String {
+  if settingsState.qualityAuto {
+    ret "Auto ({settingsQualityLabel(quality: settingsState.qualityDetected)})"
+  }
+  ret settingsQualityLabel(quality: settingsState.quality)
+}
+
+# The setting Auto: the step follows the device's (on) or stays as picked (off)
+func settingsQualitySetAuto(settingsState: mod SettingsState) {
+  settingsState.qualityAuto = true
+  settingsState.quality = settingsState.qualityDetected
+}
+
+# A step picked by hand: Auto off
+func settingsQualityPick(settingsState: mod SettingsState, quality: view SettingsQuality) {
+  settingsState.qualityAuto = false
+  settingsState.quality = quality
 }
 
 # RAE_SKY=preetham|hosek|stylized|solid starts on that sky (screenshots);
@@ -171,8 +244,12 @@ type SettingsState {
   # flags in the renderer, not a skipped pass.
   shadows: Bool
   clouds: CloudOptions = CloudOptions {}  # the cloud renderer chosen (app3d/SettingsClouds)
-  # The renderer's quality step (High: today's renderer)
+  # The renderer's quality step (High: today's renderer). On Auto (qualityAuto) it is the
+  # step this device is detected at (qualityDetected: app3d/QualityDetect); a step picked by
+  # hand turns Auto off
   quality: SettingsQuality = SettingsQuality.high
+  qualityAuto: Bool = true
+  qualityDetected: SettingsQuality = SettingsQuality.high
   # How much grass an app draws, % of its blades (app3d/SettingsRendering)
   grassDensity: Int = 100
   # The frames a second the app is capped to: 30, 60, or 0 for the screen's most
@@ -237,6 +314,12 @@ func createSettingsState(
   hour: view Float
   skyModel: SettingsSkyModel
 ) ret SettingsState {
+  let qualityStart: SettingsQualityStart = settingsQualityStart()
+  log(
+    "[quality] the device is detected at {settingsQualityLabel(quality: qualityStart.detected)}; starting at {settingsQualityLabel(
+      quality: qualityStart.quality
+    )} (auto {qualityStart.auto})"
+  )
   var settingsState: SettingsState = {
     playing: true
     # the panel starts closed; its edge tab opens it (RAE_SETTINGS_OPEN=1
@@ -247,7 +330,9 @@ func createSettingsState(
     speed: speed
     toon: toon
     skyModel: skyModel
-    quality: settingsQualityFromEnv()
+    quality: qualityStart.quality
+    qualityAuto: qualityStart.auto
+    qualityDetected: qualityStart.detected
     grassDensity: settingsGrassDensityFromEnv()
     frameRate: settingsFrameRateFromEnv()
     timeOfDay: createTimeOfDay(hour: hour)
@@ -296,54 +381,6 @@ func settingsAdvanceTime(settingsState: mod SettingsState, deltaTime: view Float
   # The arithmetic — date and year roll, the refused negative delta — is the
   # clock's own (app3d/TimeOfDay).
   ret timeOfDayAdvance(timeOfDay: settingsState.timeOfDay, deltaTime: deltaTime)
-}
-
-# The date slider, over the real length of the current year.
-func settingsUpdateDatePointer(
-  settingsState: mod SettingsState
-  world: view UiWorld
-  uiSystems: view UiSystems
-  input: view UiInput
-) ret Bool {
-  if settingsState.open is false {
-    ret false
-  }
-  if settingsState.timeDragging or settingsState.latDragging or settingsState.lonDragging {
-    ret false
-  }
-  var pressedInside: Bool = false
-  if input.pointer.pressed {
-    pressedInside = pointInNode(
-      world: world
-      uiSystems: uiSystems
-      nodeId: "SettingsDateTrack"
-      x: input.pointer.x
-      y: input.pointer.y
-    )
-  }
-  settingsState.dateDragging = dragActive(
-    wasDragging: settingsState.dateDragging
-    pressedInside: pressedInside
-    down: input.pointer.down
-    released: input.pointer.released
-  )
-  if settingsState.dateDragging is false {
-    ret false
-  }
-  let f: Float = fractionAcrossNode(
-    world: world
-    uiSystems: uiSystems
-    nodeId: "SettingsDateTrack"
-    x: input.pointer.x
-  )
-  let span: Int = daysInYear(year: settingsState.timeOfDay.year)
-  var next: Int = 1 + (f * (span - 1).toFloat() + 0.5).toInt()
-  next = clampDayOfYear(year: settingsState.timeOfDay.year, dayOfYear: next)
-  if next is settingsState.timeOfDay.dayOfYear {
-    ret false
-  }
-  settingsState.timeOfDay.dayOfYear = next
-  ret true
 }
 
 # The date this state is on.
@@ -522,100 +559,6 @@ func settingsSelectScene(settingsState: mod SettingsState, scene: view Int) ret 
   ret true
 }
 
-# Pointer half: drag the time slider. Separate from the action half because
-# actions arrive as discrete events while a drag is a per-frame sample.
-func settingsUpdatePointer(
-  settingsState: mod SettingsState
-  world: view UiWorld
-  uiSystems: view UiSystems
-  input: view UiInput
-) ret Bool {
-  if settingsState.open is false {
-    ret false
-  }
-  # A press anywhere on the track starts a drag and jumps the handle there: the
-  # handle is small and the track is the affordance.
-  var pressedInside: Bool = false
-  if input.pointer.pressed {
-    pressedInside = pointInNode(
-      world: world
-      uiSystems: uiSystems
-      nodeId: "SettingsTimeTrack"
-      x: input.pointer.x
-      y: input.pointer.y
-    )
-  }
-  settingsState.timeDragging = dragActive(
-    wasDragging: settingsState.timeDragging
-    pressedInside: pressedInside
-    down: input.pointer.down
-    released: input.pointer.released
-  )
-  if settingsState.timeDragging is false {
-    ret false
-  }
-  let f: Float = fractionAcrossNode(
-    world: world
-    uiSystems: uiSystems
-    nodeId: "SettingsTimeTrack"
-    x: input.pointer.x
-  )
-  let next: Float = settingsHourMin + f * (settingsHourMax - settingsHourMin)
-  if next is settingsState.timeOfDay.hour {
-    ret false
-  }
-  settingsState.timeOfDay.hour = next
-  ret true
-}
-
-# The latitude slider, the same shape as the time one. Separate function rather
-# than a second block inside settingsUpdatePointer so that neither drag can
-# swallow the other's press: whichever track was hit owns the pointer.
-func settingsUpdateLatitudePointer(
-  settingsState: mod SettingsState
-  world: view UiWorld
-  uiSystems: view UiSystems
-  input: view UiInput
-) ret Bool {
-  if settingsState.open is false {
-    ret false
-  }
-  if settingsState.timeDragging or settingsState.lonDragging {
-    ret false
-  }
-  var pressedInside: Bool = false
-  if input.pointer.pressed {
-    pressedInside = pointInNode(
-      world: world
-      uiSystems: uiSystems
-      nodeId: "SettingsLatTrack"
-      x: input.pointer.x
-      y: input.pointer.y
-    )
-  }
-  settingsState.latDragging = dragActive(
-    wasDragging: settingsState.latDragging
-    pressedInside: pressedInside
-    down: input.pointer.down
-    released: input.pointer.released
-  )
-  if settingsState.latDragging is false {
-    ret false
-  }
-  let f: Float = fractionAcrossNode(
-    world: world
-    uiSystems: uiSystems
-    nodeId: "SettingsLatTrack"
-    x: input.pointer.x
-  )
-  let next: Float = skyLatitudeMin + f * (skyLatitudeMax - skyLatitudeMin)
-  if next is settingsState.latitude {
-    ret false
-  }
-  settingsState.latitude = next
-  ret true
-}
-
 # The sun slider's range (lux at noon): even in ratio, not in steps, so a
 # dim sun and a bright one get as much of the track
 const settingsSunLuxMin: Float = 5000.0
@@ -654,98 +597,6 @@ func formatLux(lux: view Float) ret String {
     restText = "0{rest}"
   }
   ret "{thousands},{restText}"
-}
-
-# The sun slider (the sun's illuminance at noon, settingsState.sunNoonLux),
-# the same shape as the latitude one
-func settingsUpdateSunLuxPointer(
-  settingsState: mod SettingsState
-  world: view UiWorld
-  uiSystems: view UiSystems
-  input: view UiInput
-) ret Bool {
-  if settingsState.open is false {
-    ret false
-  }
-  if settingsState.timeDragging or settingsState.latDragging or settingsState.lonDragging or settingsState.dateDragging {
-    ret false
-  }
-  var pressedInside: Bool = false
-  if input.pointer.pressed {
-    pressedInside = pointInNode(
-      world: world
-      uiSystems: uiSystems
-      nodeId: "SettingsSunLuxTrack"
-      x: input.pointer.x
-      y: input.pointer.y
-    )
-  }
-  settingsState.luxDragging = dragActive(
-    wasDragging: settingsState.luxDragging
-    pressedInside: pressedInside
-    down: input.pointer.down
-    released: input.pointer.released
-  )
-  if settingsState.luxDragging is false {
-    ret false
-  }
-  let next: Float = sunLuxAt(fraction: fractionAcrossNode(
-    world: world
-    uiSystems: uiSystems
-    nodeId: "SettingsSunLuxTrack"
-    x: input.pointer.x
-  ))
-  if next is settingsState.sunNoonLux {
-    ret false
-  }
-  settingsState.sunNoonLux = next
-  ret true
-}
-
-# The longitude slider, the same shape as the latitude one: -180..180 east
-func settingsUpdateLongitudePointer(
-  settingsState: mod SettingsState
-  world: view UiWorld
-  uiSystems: view UiSystems
-  input: view UiInput
-) ret Bool {
-  if settingsState.open is false {
-    ret false
-  }
-  if settingsState.timeDragging or settingsState.latDragging {
-    ret false
-  }
-  var pressedInside: Bool = false
-  if input.pointer.pressed {
-    pressedInside = pointInNode(
-      world: world
-      uiSystems: uiSystems
-      nodeId: "SettingsLonTrack"
-      x: input.pointer.x
-      y: input.pointer.y
-    )
-  }
-  settingsState.lonDragging = dragActive(
-    wasDragging: settingsState.lonDragging
-    pressedInside: pressedInside
-    down: input.pointer.down
-    released: input.pointer.released
-  )
-  if settingsState.lonDragging is false {
-    ret false
-  }
-  let f: Float = fractionAcrossNode(
-    world: world
-    uiSystems: uiSystems
-    nodeId: "SettingsLonTrack"
-    x: input.pointer.x
-  )
-  let next: Float = -180.0 + f * 360.0
-  if next is settingsState.longitude {
-    ret false
-  }
-  settingsState.longitude = next
-  ret true
 }
 
 # 24.9E, as formatLatitude reads a latitude
