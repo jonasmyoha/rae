@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.283, 2026-12-15: a spatial upscale for the render scale
+
+- A scene drawn below the screen's size (dynamic resolution, app3d/RenderScale) comes up by an
+  edge-aware spatial upscale in the composite pass (`lib/deferred_composite.wgsl` `upscaled`, after
+  the ideas of AMD's FSR 1 EASU, written new) instead of one bilinear sample: 12 texels, the local
+  edge's direction and strength, a kernel stretched along the edge, a light sharpening, the result
+  clamped to the four nearest texels. Same on every backend; the UI is still drawn after it at full
+  resolution. `RAE_UPSCALE=bilinear` keeps the old stretch for comparing.
+
 ## 0.4.282, 2026-12-15: tree leaf cards a setting, crown cards the default
 
 - How trees' leaves are drawn is a setting an app passes (treeGen/TreeKind `TreeCards`:
