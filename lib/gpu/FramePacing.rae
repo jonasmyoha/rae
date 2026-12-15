@@ -1,8 +1,10 @@
 # gpu/FramePacing — the frame loop in the event recorder (docs/perf-tools-design.md §4.1). Every
 # frame that presents through Gpu2d (EventLoop, mainLoop, the walker and the UI loops) is recorded
 # while a capture has its runtime table installed, with no code in the app:
-#   - a mark "frame start" when the frame begins (the pacer returned), a zone "present" around
-#     the present call, and a mark "presented" when the frame is shown: the iOS display link's
+#   - a mark "frame start" when the frame begins (the pacer returned), a zone "drawable
+#     acquire" around the wait for the screen's next drawable (where a GPU-bound frame waits: the
+#     GPU still holds the others), a zone "present" around the present call, and a mark "presented"
+#     when the frame is shown: the iOS display link's
 #     target presentation time for the drawable it handed out, else the time the present
 #     returned;
 #   - counters of the pacing: the time between two "presented" (frame.interval us), its change
@@ -27,6 +29,7 @@ type FramePacing {
   generation: Int = 0
   frameStartId: Int = -1
   presentId: Int = -1
+  acquireId: Int = -1
   presentedId: Int = -1
   intervalId: Int = -1
   jitterId: Int = -1
@@ -52,6 +55,7 @@ func pacingNames(pacing: mod FramePacing) ret Bool {
     pacing.generation = generation
     pacing.frameStartId = perfRuntimeName(name: "frame start")
     pacing.presentId = perfRuntimeName(name: "present")
+    pacing.acquireId = perfRuntimeName(name: "drawable acquire")
     pacing.presentedId = perfRuntimeName(name: "presented")
     pacing.intervalId = perfRuntimeName(name: "frame.interval us")
     pacing.jitterId = perfRuntimeName(name: "frame.jitter us")
@@ -71,6 +75,32 @@ func pacingFrameStart(pacing: mod FramePacing) {
   perfRuntimeNamedEvent(
     kind: PerfKind.mark
     nameId: pacing.frameStartId
+    value: 0
+    extra: 0
+  )
+}
+
+# Right before the screen's next drawable is asked for (gpu/Surface acquireDrawable)
+func pacingAcquireStart(pacing: mod FramePacing) {
+  if not pacingNames(pacing: pacing) {
+    ret
+  }
+  perfRuntimeNamedEvent(
+    kind: PerfKind.zoneBegin
+    nameId: pacing.acquireId
+    value: 0
+    extra: 0
+  )
+}
+
+# The drawable came (or did not)
+func pacingAcquireEnd(pacing: mod FramePacing) {
+  if not pacingNames(pacing: pacing) {
+    ret
+  }
+  perfRuntimeNamedEvent(
+    kind: PerfKind.zoneEnd
+    nameId: pacing.acquireId
     value: 0
     extra: 0
   )

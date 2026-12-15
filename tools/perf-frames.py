@@ -12,8 +12,9 @@ With --out, writes an HTML page with two groups of three frames in a row: three 
 frame, and three around a slow frame (one past 1.5 times the median) when the capture has one.
 Each frame is a strip: the main thread's zones by depth and the GPU passes under them, hover for a
 zone's time, the mouse wheel zooms, a drag pans, a double-click resets; beside it, the zones by
-their own time. A zone takes its top-level zone's color; zones with "present" in their name, and
-spans of the category "wait", count as waiting, also inside a working zone.
+their own time. A zone takes its top-level zone's color; zones with "present" or "acquire" in their
+name (the present, the wait for the screen's next drawable), and spans of the category "wait",
+count as waiting, also inside a working zone.
 
 Frames start at the zone named by --frame-zone (default "app.frame begin", app3d's frame loop);
 without it in the capture, at each top-level zone named like the first one."""
@@ -35,7 +36,9 @@ def load(path):
 
 
 def waits(name, category):
-    return category == "wait" or "present" in name
+    # the frame pacer's sleep, the present, and the wait for the screen's next drawable (gpu/
+    # FramePacing "drawable acquire": a GPU-bound frame waits there for the GPU)
+    return category == "wait" or "present" in name or "acquire" in name
 
 
 def mainSpans(events):
@@ -138,6 +141,14 @@ def summary(events, spans, starts, sites):
         waiting.append((sum(s[1] - s[0] for s in tops if waits(s[3], s[4])) + nested) / 1000.0)
     if work:
         lines.append(f"main thread a frame: work {median(work):.1f} ms, waiting {median(waiting):.1f} ms (medians)")
+    acquire = []
+    for a, b in zip(starts, starts[1:]):
+        acquire.append(sum(s[1] - s[0] for s in spans if a <= s[0] < b and s[3] == "drawable acquire") / 1000.0)
+    if any(acquire):
+        held = median(acquire)
+        reading = ("the GPU still held the screen's drawables: the frame is GPU bound" if held >= 2.0
+                   else "a drawable was free: the GPU kept up")
+        lines.append(f"waiting for the screen's next drawable: {held:.1f} ms a frame (median; counted as waiting): {reading}")
     zones = {}
     for span in spans:
         zones.setdefault(span[3], []).append((span[1] - span[0]) / 1000.0)
@@ -155,6 +166,8 @@ def summary(events, spans, starts, sites):
         ranked = sorted(passes.items(), key=lambda item: -median(item[1]))[:6]
         lines.append("GPU passes (median ms; a timestamp slot, not a cost, on a tile GPU): "
                      + ", ".join(f"{name} {median(values):.2f}" for name, values in ranked))
+        if "composite" in passes:
+            lines.append(f"GPU pass composite (the tone mapping and grading, and the upscale of a scene drawn below the screen's size): {median(passes['composite']):.2f} ms median slot")
     allocations = [e["args"]["v"] for e in events if e.get("name") == "mem.frame allocations"]
     if allocations:
         lines.append(f"allocations a frame: median {median(allocations):.0f}, p95 {percentile(allocations, 0.95):.0f}")

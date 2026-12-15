@@ -27,6 +27,7 @@ open gpu/GpuResources
 open gpu/GpuRender
 open gpu/GpuIds
 open gpu/FramePacer
+open gpu/FramePacing
 open gpu/GpuFault
 open gpu/SurfaceRecovery
 
@@ -101,7 +102,9 @@ func acquireDrawable(target: mod FrameTarget, pacer: mod FramePacer) unsafe ret 
       texture: webgpuNull()
       status: 0
     }
+    pacingAcquireStart(pacing: pacer.pacing)
     wgpuSurfaceGetCurrentTexture(surface: surface, surfaceTexture: surfaceTexture)
+    pacingAcquireEnd(pacing: pacer.pacing)
     noteAcquireTime(pacer: pacer, seconds: frameClock() - started, startedAt: started)
     let status: Int = surfaceTexture.status as Int
     if surfaceTexture.texture is not webgpuNull() and (status is WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal as Int or status is WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal as Int) {

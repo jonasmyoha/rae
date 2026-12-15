@@ -3,8 +3,10 @@
 # test's): every `frameLogPeriodSeconds` one "[frames]" line with how the last
 # period's frames went — their median and 95th percentile, how many missed the
 # dynamic-resolution controller's budget — and where the resolution stands
-# (the 3D scene's size in pixels, the dynamic scale, the frame cap, the OS
-# thermal state). On a phone the line lands in the app's log file, where a
+# (the 3D scene's size in pixels, the dynamic scale, which is a share of the
+# render ceiling and not of the screen, the frame cap, the OS thermal state, and
+# the screen's size with the scene's share of its short side). On a phone the line lands in the
+# app's log file, where a
 # device profile (tools/ios/profile-ios.sh) reads it. The line's rules are
 # pure. After it, one "[draws]" line a pass (lib/DrawStats): what the last frame's
 # G-buffer or pre-pass, forward pass and each shadow cascade drew, by kind.
@@ -21,6 +23,7 @@ open gpu/GpuReadback
 open gpu/GpuRender
 open gpu/GpuMemory
 open RendererDeferred
+open GbufferNative
 open app3d/RenderScale
 
 const frameLogPeriodSeconds: Float = 5.0
@@ -84,6 +87,8 @@ func frameLogLine(
   thermal: view Int
   sceneWidth: view Int
   sceneHeight: view Int
+  screenWidth: view Int
+  screenHeight: view Int
 ) ret String {
   let median: String = millisecondsText(
     seconds: frameTimePercentile(frameTimes: frameTimes, share: 0.5)
@@ -94,7 +99,27 @@ func frameLogLine(
   let slow: Int = slowFrameCount(frameTimes: frameTimes, overSeconds: overSeconds)
   ret "[frames] {frameTimes.length} in {frameLogPeriodSeconds.toInt()} s: median {median} ms, p95 {p95} ms, {slow} over {millisecondsText(
     seconds: overSeconds
-  )} ms; scene {sceneWidth}x{sceneHeight}, scale {hundredthsText(value: scale)}, cap {capFps.toInt()} fps, thermal {thermal}"
+  )} ms; scene {sceneWidth}x{sceneHeight}, scale {hundredthsText(value: scale)}, cap {capFps.toInt()} fps, thermal {thermal}; screen {screenWidth}x{screenHeight}, the scene {frameLogScreenShare(
+    sceneWidth: sceneWidth
+    sceneHeight: sceneHeight
+    screenWidth: screenWidth
+    screenHeight: screenHeight
+  )} of it (the scale is of the render ceiling)"
+}
+
+# The scene's short side as a share of the screen's ("0.50"); "?" when the screen is not known
+func frameLogScreenShare(
+  sceneWidth: view Int
+  sceneHeight: view Int
+  screenWidth: view Int
+  screenHeight: view Int
+) ret String {
+  let screenShort: Int = Math.min(a: screenWidth, b: screenHeight)
+  if screenShort <= 0 {
+    ret "?"
+  }
+  let sceneShort: Int = Math.min(a: sceneWidth, b: sceneHeight)
+  ret hundredthsText(value: sceneShort.toFloat() / screenShort.toFloat())
 }
 
 # The frames since the last line, and the time since it
@@ -130,6 +155,8 @@ func frameLogUpdate(
     thermal: thermalState()
     sceneWidth: renderer.passes.gbuffer.targetWidth
     sceneHeight: renderer.passes.gbuffer.targetHeight
+    screenWidth: gbSurfaceWidth()
+    screenHeight: gbSurfaceHeight()
   ))
   frameLog.times.clear()
   frameLog.sinceLog = 0.0

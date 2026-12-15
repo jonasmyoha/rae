@@ -57,10 +57,12 @@ func main() {
     thermal: 1
     sceneWidth: 1564
     sceneHeight: 720
+    screenWidth: 2556
+    screenHeight: 1179
   )
   log(line)
   check(
     label: "the whole line"
-    ok: line is "[frames] 20 in 5 s: median 16.7 ms, p95 25.0 ms, 2 over 20.8 ms; scene 1564x720, scale 0.70, cap 60 fps, thermal 1"
+    ok: line is "[frames] 20 in 5 s: median 16.7 ms, p95 25.0 ms, 2 over 20.8 ms; scene 1564x720, scale 0.70, cap 60 fps, thermal 1; screen 2556x1179, the scene 0.61 of it (the scale is of the render ceiling)"
   )
 }
