@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.289, 2026-12-15: neighboring texels four at a read
+
+- The deferred lighting's SSAO upsample gathers the AO's four half texels in one `textureGather`
+  (`lib/ssao_upsample_gather.wgsl`), its cloud map is read with one bilinear read instead of four
+  texels blended, and the depth pyramid's first level gathers its four depths. The lighting pass
+  binds a clamp-to-edge sampler (binding 12). `RAE_GATHER=0` composes `lib/reads_single.wgsl`
+  instead of `lib/reads_gathered.wgsl`, the reads one at a time, for comparing.
+- The lighting shader's variants are chosen in the new `GbufferLightShader` module.
+
 ## 0.4.288, 2026-12-15: half floats in more of the per-pixel work
 
 - The precision prelude (`half` = f16 with shader-f16, else f32) now reaches the composite's tone
