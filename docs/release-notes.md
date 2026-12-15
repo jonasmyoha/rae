@@ -4,6 +4,12 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.290, 2026-12-15: the lit image's format switch
+
+- The lit HDR image and its bloom chain stay rg11b10ufloat where the device renders to it.
+  `RAE_LIT_FORMAT=rgba16f` keeps rgba16float on any device, for comparing, and a "[gpu] the lit
+  image and its bloom in ..." line says which a run got.
+
 ## 0.4.289, 2026-12-15: neighboring texels four at a read
 
 - The deferred lighting's SSAO upsample gathers the AO's four half texels in one `textureGather`
