@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.284, 2026-12-15: the spatial upscale made cheap
+
+- The composite's spatial upscale is a Catmull-Rom bicubic in five bilinear reads with a light
+  sharpening and an anti-ringing clamp, its weights and blending in `half` (f16 with shader-f16,
+  else f32), instead of the edge-aware 12-read one (about 5.6 ms of GPU a frame on a phone). Same
+  switch: `RAE_UPSCALE=bilinear`.
+
 ## 0.4.283, 2026-12-15: a spatial upscale for the render scale
 
 - A scene drawn below the screen's size (dynamic resolution, app3d/RenderScale) comes up by an
