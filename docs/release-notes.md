@@ -4,6 +4,20 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.291, 2026-12-15: quality on Auto, by the device
+
+- The quality setting starts on Auto: the step the device is detected at (`app3d/QualityDetect`): a
+  desktop High, an iPhone, iPad or touch browser Medium, an Android by its memory and its GPU's name
+  (the list in the module). `SettingsState.qualityAuto` and `qualityDetected` sit beside `quality`,
+  which still holds the step in force; `settingsQualityPick` picks one by hand (Auto off),
+  `settingsQualitySetAuto` returns to Auto, `settingsQualityLabel` / `settingsQualitySettingLabel`
+  name them ("Auto (Medium)"). Saved as `quality=auto` or the step. `RAE_QUALITY` names a step;
+  `RAE_DEVICE_PLATFORM`, `RAE_DEVICE_GPU`, `RAE_DEVICE_MEMORY_MB` fake a device.
+- **A change for apps:** with no `RAE_QUALITY`, an iPhone now starts at Medium (it was High).
+- The settings panel has an Auto button; its Mid button reads Medium.
+- The panel's slider handling moves to `app3d/SettingsSliders` (an app calling
+  `settingsUpdatePointer` and the other slider updates opens it).
+
 ## 0.4.290, 2026-12-15: the lit image's format switch
 
 - The lit HDR image and its bloom chain stay rg11b10ufloat where the device renders to it.
