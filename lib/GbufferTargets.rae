@@ -306,12 +306,26 @@ func ensureDeferredTargets(
   retireDeferredTargets(targets: targets, resources: resources)
   let w: Int = gbuffer.targetWidth
   let h: Int = gbuffer.targetHeight
+  # rg11b10ufloat (4 bytes a pixel, half rgba16float's traffic; it ends at 64512, the lit image is
+  # held under 60000: hdr_finite.wgsl) where the device renders to it, and its bloom chain too;
+  # RAE_LIT_FORMAT=rgba16f keeps rgba16float, for comparing
+  let wider: Bool = Sys.getEnv(name: "RAE_LIT_FORMAT").trim() is "rgba16f"
   unsafe {
-    if webgpuHaveRg11b10() is 1 {
+    if webgpuHaveRg11b10() is 1 and not wider {
       targets.litFormat = WGPUTextureFormat_RG11B10Ufloat
     } else {
       targets.litFormat = WGPUTextureFormat_RGBA16Float
     }
+  }
+  let narrow: Bool = targets.litFormat is WGPUTextureFormat_RG11B10Ufloat
+  if narrow {
+    log(
+      "[gpu] the lit image and its bloom in rg11b10ufloat (RAE_LIT_FORMAT=rgba16f for rgba16float)"
+    )
+  } else {
+    log(
+      "[gpu] the lit image and its bloom in rgba16float (rg11b10ufloat not renderable here, or RAE_LIT_FORMAT=rgba16f)"
+    )
   }
   let attach: UInt64 = WGPUTextureUsage_RenderAttachment + WGPUTextureUsage_TextureBinding
   var ok: Bool = makeTarget(
