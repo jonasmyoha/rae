@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.281, 2026-12-15: crown cards, their count a setting; tree run-time shapes
+
+- Crown cards (`RAE_TREE_CARDS=crown`, a run-time option, treeGen/LeafCards `leafCrownCards`):
+  `RAE_TREE_CROWN_CARDS` sets the near level's cards a tree (100 when unset, `treeCrownCardsNear`),
+  the middle level about a quarter (`treeCrownCardsMiddle`). A tree asked for more cards than it has
+  leaf masses splits each mass into cards for its share of the crown (`leafCrownSplitCards`). Every
+  card shows the kind's section picture (treeGen/LeafSection), baked from its own leaf cards.
+- `RAE_TREE_CARDS=few`: bigger leaf cards, each carrying a splat of the same leaves.
+- Grass tufts: a card a clump of blades, as a run-time shape.
+- Today's leaf cards stay the default.
+
 ## 0.4.280, 2026-12-14: the umbrella pine leaves the stylized tree set
 
 - The stylized tree set (stylizedTrees/StylizedTrees) listed the umbrella pine as its species 1,
