@@ -153,11 +153,13 @@ func glyphAdvance(font: view SdfFont, cp: view Int, sizePx: view Float) ret Floa
   }
 }
 
-# One line of word-wrapped text: the bytes [start, end) are drawn, and the
-# next line starts at `next` (past the space or newline the line broke at)
+# One line of word-wrapped text: the bytes [start, end) are drawn, `width` wide (their advances, in
+# the size's pixels), and the next line starts at `next` (past the space or newline the line broke
+# at)
 type WrapLine {
   end: Int
   next: Int
+  width: Float = 0.0
 }
 
 # Where the line that starts at byte `start` of `text` ends when it may be
@@ -173,19 +175,20 @@ func nextWrapLine(
 ) ret WrapLine {
   let n: Int = text.length()
   var lastSpace: Int = -1
+  var widthAtSpace: Float = 0.0
   var width: Float = 0.0
   var i: Int = start
   loop i < n {
     let cp: Int = text.at(index: i).toInt()
     if cp is 10 {
-      ret WrapLine { end: i, next: i + 1 }
+      ret WrapLine { end: i, next: i + 1, width: width }
     }
     # "\r\n" is one break, a lone "\r" one too (SdfText sdfHardLines)
     if cp is 13 {
       if i + 1 < n and text.at(index: i + 1).toInt() is 10 {
-        ret WrapLine { end: i, next: i + 2 }
+        ret WrapLine { end: i, next: i + 2, width: width }
       }
-      ret WrapLine { end: i, next: i + 1 }
+      ret WrapLine { end: i, next: i + 1, width: width }
     }
     var advance: Float = glyphAdvance(font: font, cp: cp, sizePx: sizePx)
     # an emoji is one piece: its whole grapheme, one emoji's width
@@ -199,17 +202,18 @@ func nextWrapLine(
     }
     if cp is 32 {
       lastSpace = i
+      widthAtSpace = width
     }
     if width + advance > maxWidth and i > start {
       if lastSpace >= start {
-        ret WrapLine { end: lastSpace, next: lastSpace + 1 }
+        ret WrapLine { end: lastSpace, next: lastSpace + 1, width: widthAtSpace }
       }
-      ret WrapLine { end: i, next: i }
+      ret WrapLine { end: i, next: i, width: width }
     }
     width = width + advance
     i = i + step
   }
-  ret WrapLine { end: n, next: n }
+  ret WrapLine { end: n, next: n, width: width }
 }
 
 # How many lines drawTextWrapped draws `text` in, `maxWidth` wide: a
@@ -241,7 +245,8 @@ func wrappedLineCount(
 }
 
 # Draw allocation-free word-wrapped text, line by line as nextWrapLine breaks
-# it. Returns the number of lines drawn (wrappedLineCount's number).
+# it. Returns the number of lines drawn (wrappedLineCount's number). `align` places each line in
+# the `maxWidth` from `x`: 0 starts it at x, 0.5 centers it, 1 ends it at x + maxWidth.
 func drawTextWrapped(
   canvas: mod Gpu2dCanvas
   font: view SdfFont
@@ -254,6 +259,7 @@ func drawTextWrapped(
   lineHeight: copy Float
   outlineWidth: copy Float = 0.0
   outlineColor: copy Int = 0
+  align: copy Float = 0.0
 ) ret Int {
   if maxWidth <= 0.0 {
     emitRun(
@@ -288,7 +294,7 @@ func drawTextWrapped(
       text: text
       start: start
       end: line.end
-      x: x
+      x: x + (maxWidth - line.width) * align
       y: baseline
       sizePx: sizePx
       color: color

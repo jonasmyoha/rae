@@ -1543,7 +1543,9 @@ code) is a hard line break; `"\r\n"` counts as one break, and so does a lone
   an end-aligned one ends each line at the node's right. A style that centers
   vertically (`vAlign`, or `OpticalAlign.centerY`) centers the block of lines.
 - A text that wraps (`wrapWidthMode: NodeWidth`) breaks at a hard break too and
-  wraps each part on its own. Its `Size.h: Hug` height is its wrapped lines at
+  wraps each part on its own. Its alignment applies per wrapped line too: a centered style
+  centers each line in the node, an end-aligned one ends each at the node's right (case 1766;
+  before 0.4.287 such lines were placed as if the text were one line, left of the node). Its `Size.h: Hug` height is its wrapped lines at
   the node's width (the width layout gave it last; its authored width before the
   first layout), measured again when its text or its width changes, so a longer
   text set later grows the node and a parent that hugs it.
