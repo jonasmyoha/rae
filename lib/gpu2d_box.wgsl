@@ -14,7 +14,9 @@
 // fill at the center, grad from the stop out), mode 4 a cubic Bezier stroke
 // (Gpu2dCanvasCurve: its four points relative to the rect's corner in `radius`
 // (p0, p1) and `border` (p2, p3), params.x its width, grad.x how many straight
-// pieces the distance is measured against).
+// pieces the distance is measured against), mode 5 a filled triangle
+// (Gpu2dCanvasTriangle: its corners relative to the rect's corner in `radius`
+// (a, b) and `border.xy` (c), antialiased along its edges).
 struct Prim {
   rect: vec4<f32>,
   radius: vec4<f32>,
@@ -74,6 +76,20 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut
   o.inst = ii;
   o.posD = posDesign;  // design-space pos for the clip SDF
   return o;
+}
+// Signed distance from `p` to the triangle a, b, c (negative inside), either winding; a triangle
+// with no area is its edges as lines
+fn sdTriangle(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
+  let e0 = b - a; let e1 = c - b; let e2 = a - c;
+  let v0 = p - a; let v1 = p - b; let v2 = p - c;
+  let q0 = v0 - e0 * clamp(dot(v0, e0) / max(dot(e0, e0), 1e-8), 0.0, 1.0);
+  let q1 = v1 - e1 * clamp(dot(v1, e1) / max(dot(e1, e1), 1e-8), 0.0, 1.0);
+  let q2 = v2 - e2 * clamp(dot(v2, e2) / max(dot(e2, e2), 1e-8), 0.0, 1.0);
+  let s = select(-1.0, 1.0, e0.x * e2.y - e0.y * e2.x >= 0.0);
+  let d = min(min(vec2<f32>(dot(q0, q0), s * (v0.x * e0.y - v0.y * e0.x)),
+                  vec2<f32>(dot(q1, q1), s * (v1.x * e1.y - v1.y * e1.x))),
+              vec2<f32>(dot(q2, q2), s * (v2.x * e2.y - v2.y * e2.x)));
+  return -sqrt(d.x) * sign(d.y);
 }
 // Distance from `p` to the segment a..b
 fn sdSegment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
@@ -140,13 +156,17 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
   var d = sdRoundBox(center, halfSize, rad4);
   let arc = p.params.z > 1.5 && p.params.z < 2.5;
   let radial = p.params.z > 2.5 && p.params.z < 3.5;
-  let curve = p.params.z > 3.5;
+  let curve = p.params.z > 3.5 && p.params.z < 4.5;
+  let triangle = p.params.z > 4.5 && p.params.z < 5.5;
   if (arc) {
     d = sdRingArc(center, rmax, p.params.x, p.params.w);
   }
   if (curve) {
     let pieces = i32(clamp(p.grad.x, 2.0, 64.0));
     d = sdCubic(in.local, p.radius.xy, p.radius.zw, p.border.xy, p.border.zw, pieces) - p.params.x * 0.5;
+  }
+  if (triangle) {
+    d = sdTriangle(in.local, p.radius.xy, p.radius.zw, p.border.xy);
   }
   let aa = max(fwidth(d), 0.0001);
   var cov = 1.0 - smoothstep(-aa, aa, d);
@@ -156,7 +176,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     cov = cov * (1.0 - smoothstep(-caa, caa, cd));
   }
   var col = p.fill;
-  if (arc || curve) {
+  if (arc || curve || triangle) {
     return col * cov;
   }
   if (radial) {

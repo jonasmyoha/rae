@@ -4,6 +4,7 @@ open Gpu2dCanvasImage
 open Gpu2dCanvasClip
 open Gpu2dCanvasText
 open Gpu2dCanvasFrame
+open Gpu2dCanvasTriangle
 open webgpu/Webgpu
 open webgpu/Context
 open gpu/FramePacer
@@ -129,6 +130,30 @@ func drawLine(
     x1: x1
     y1: y1
     thickness: thickness
+    color: color
+  )
+}
+
+# Filled, antialiased triangle with corners (x0,y0), (x1,y1), (x2,y2), in either winding: a
+# compass needle, an arrow head, a play button.
+func drawTriangle(
+  canvas: mod Gpu2dCanvas
+  x0: copy Float
+  y0: copy Float
+  x1: copy Float
+  y1: copy Float
+  x2: copy Float
+  y2: copy Float
+  color: copy Int
+) {
+  canvasDrawTriangle(
+    canvas: canvas
+    x0: x0
+    y0: y0
+    x1: x1
+    y1: y1
+    x2: x2
+    y2: y2
     color: color
   )
 }

@@ -1,0 +1,77 @@
+# Gpu2dCanvasTriangle — a filled triangle on the 2D canvas, in the box shader's triangle mode
+# (gpu2d_box.wgsl, mode 5): one primitive of the frame's one box draw, a quad round the triangle
+# where the shader measures each pixel's signed distance to it, so its edges are antialiased like
+# every box's at any angle and size (a compass needle, an arrow head, a play button).
+import Math
+open Gpu2dCanvas
+open Gpu2dCanvasFrame
+
+# A triangle with corners (x0, y0), (x1, y1), (x2, y2), in either winding, filled with `color`
+# (0xAARRGGBB), in design units like every primitive. One with no area draws nothing.
+func canvasDrawTriangle(
+  canvas: mod Gpu2dCanvas
+  x0: copy Float
+  y0: copy Float
+  x1: copy Float
+  y1: copy Float
+  x2: copy Float
+  y2: copy Float
+  color: copy Int
+) {
+  let area: Float = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+  if colorAlpha(color: color) is 0 or Math.abs(value: area) < 0.000001 {
+    ret
+  }
+  canvasKeepOrder(canvas: canvas, level: 0, atlas: -1)
+  # The canvas rotation (#1003) turns the corners about its pivot
+  if canvas.spinAngle is not 0.0 {
+    let a: SpinPoint = spinPoint(canvas: canvas, x: x0, y: y0)
+    let b: SpinPoint = spinPoint(canvas: canvas, x: x1, y: y1)
+    let c: SpinPoint = spinPoint(canvas: canvas, x: x2, y: y2)
+    x0 = a.x
+    y0 = a.y
+    x1 = b.x
+    y1 = b.y
+    x2 = c.x
+    y2 = c.y
+  }
+  # The stage (Gpu2dCanvas Transform.rae), after the rotation: the area's coordinates to the
+  # window's points
+  if canvasHasStage(canvas: canvas) {
+    x0 = stageX(canvas: canvas, x: x0)
+    y0 = stageY(canvas: canvas, y: y0)
+    x1 = stageX(canvas: canvas, x: x1)
+    y1 = stageY(canvas: canvas, y: y1)
+    x2 = stageX(canvas: canvas, x: x2)
+    y2 = stageY(canvas: canvas, y: y2)
+  }
+  # the quad: the triangle's bounds and a point of antialiasing all round
+  let left: Float = Math.min(a: x0, b: Math.min(a: x1, b: x2)) - 1.0
+  let top: Float = Math.min(a: y0, b: Math.min(a: y1, b: y2)) - 1.0
+  let right: Float = Math.max(a: x0, b: Math.max(a: x1, b: x2)) + 1.0
+  let bottom: Float = Math.max(a: y0, b: Math.max(a: y1, b: y2)) + 1.0
+  canvas.prims.add(value: left)
+  canvas.prims.add(value: top)
+  canvas.prims.add(value: right - left)
+  canvas.prims.add(value: bottom - top)
+  # the corners from the quad's corner: a and b in `radius`, c in `border`
+  canvas.prims.add(value: x0 - left)
+  canvas.prims.add(value: y0 - top)
+  canvas.prims.add(value: x1 - left)
+  canvas.prims.add(value: y1 - top)
+  pushPremultiplied(canvas: canvas, color: color)
+  canvas.prims.add(value: x2 - left)
+  canvas.prims.add(value: y2 - top)
+  canvas.prims.add(value: 0.0)
+  canvas.prims.add(value: 0.0)
+  # params: no width, no turn, mode 5
+  canvas.prims.add(value: 0.0)
+  canvas.prims.add(value: 0.0)
+  canvas.prims.add(value: 5.0)
+  canvas.prims.add(value: 0.0)
+  canvas.prims.add(value: 0.0)
+  canvas.prims.add(value: 0.0)
+  canvas.prims.add(value: 0.0)
+  canvas.prims.add(value: 0.0)
+  canvas.primClips.add(value: canvas.currentClip)
+}

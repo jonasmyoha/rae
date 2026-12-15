@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.292, 2026-12-16: the 2D canvas draws a triangle
+
+- `Gpu2d.drawTriangle(canvas:, x0:, y0:, x1:, y1:, x2:, y2:, color:)` (`canvasDrawTriangle`) fills a
+  triangle given by its corners, in either winding, antialiased at any angle: one primitive of the
+  frame's box draw (`gpu2d_box.wgsl` mode 5, the signed distance to the triangle), turned by the
+  canvas rotation and placed by a stage like a box. docs/gpu2d-quality.md "A filled triangle",
+  checks/gpu2dTriangle.
+
 ## 0.4.291, 2026-12-15: quality on Auto, by the device
 
 - The quality setting starts on Auto: the step the device is detected at (`app3d/QualityDetect`): a

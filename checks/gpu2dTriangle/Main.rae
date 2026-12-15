@@ -1,0 +1,368 @@
+# Hardware check that the 2D canvas draws a filled triangle (Gpu2d.drawTriangle, the box shader's
+# triangle mode): white triangles on black in a 256 x 256 slot (a design unit is a pixel): a
+# compass needle (a tall thin one, its tip up), the same turned and wound the other way, a wide one
+# at fractional corners, and one under a stage scaled by 0.75. Read back: every pixel more than 1.5
+# pixels inside a triangle is white, every pixel more than 1.5 pixels outside all of them is black,
+# and each triangle's edge has pixels between the two (antialiased). Exit code 0 = passed.
+import Gpu2d
+import Math
+open webgpu/Context
+open webgpu/WebgpuEnums
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuReadback
+open gpu/GpuRenderTransfer
+open Gpu2dCanvas
+open Gpu2dCanvasCache
+
+const slotWidth: Int = 256
+
+const slotHeight: Int = 256
+
+const checkWaitTries: Int = 1000
+
+const stageScale: Float = 0.75
+
+const stageOffset: Float = 140.0
+
+# A triangle as drawn (design units) and, for the check, its corners in pixels
+type Triangle {
+  x0: Float
+  y0: Float
+  x1: Float
+  y1: Float
+  x2: Float
+  y2: Float
+  staged: Bool = false
+}
+
+func triangles() ret List(Triangle) {
+  ret List(Triangle) {
+    # a compass needle: tip up, clockwise on screen
+    Triangle {
+      x0: 40.0
+      y0: 10.0
+      x1: 52.0
+      y1: 110.0
+      x2: 28.0
+      y2: 110.0
+    }
+    # turned and wound the other way
+    Triangle {
+      x0: 120.0
+      y0: 20.0
+      x1: 70.0
+      y1: 60.0
+      x2: 200.0
+      y2: 100.0
+    }
+    # wide, at fractional corners
+    Triangle {
+      x0: 10.5
+      y0: 130.25
+      x1: 120.75
+      y1: 135.5
+      x2: 60.3
+      y2: 240.6
+    }
+    # under the stage: (stageOffset + p * stageScale) in pixels
+    Triangle {
+      x0: 20.0
+      y0: 10.0
+      x1: 140.0
+      y1: 60.0
+      x2: 40.0
+      y2: 140.0
+      staged: true
+    }
+  }
+}
+
+func checkWaitForGpu() {
+  unsafe {
+    webgpuPoll(wait: 1)
+  }
+}
+
+func byteAt(bytes: view List(UInt8), index: view Int) ret Int {
+  if let value: UInt8 = bytes.copyAt(index: index) {
+    ret value as Int
+  }
+  ret -1
+}
+
+func readTexture(
+  resources: mod GpuResources
+  texture: view TextureId
+  rowBytes: view Int
+  height: view Int
+) ret opt List(UInt8) {
+  let size: Int = rowBytes * height
+  if let buffer: BufferId = createBuffer(
+    resources: resources
+    size: size
+    usage: WGPUBufferUsage_MapRead + WGPUBufferUsage_CopyDst
+  ) {
+    if var recording: Recording = beginRecording(resources: resources) {
+      if not recordCopyTextureToBuffer(
+        recording: recording
+        resources: resources
+        texture: texture
+        buffer: buffer
+        bytesPerRow: rowBytes
+      ) {
+        log("FAIL: texture copy refused")
+        ret none
+      }
+      if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+        var status: Int = 0
+        loop var tries: Int = 0, status is 0 and tries < checkWaitTries, ++tries {
+          status = pollSubmission(resources: resources, id: submission)
+          if status is 0 {
+            checkWaitForGpu()
+          }
+        }
+        retireSubmission(resources: resources, id: submission)
+        if let read: ReadbackId = startReadback(resources: resources, buffer: buffer, size: size) {
+          var done: Int = 0
+          loop var tries: Int = 0, done is 0 and tries < checkWaitTries, ++tries {
+            done = pollReadback(resources: resources, id: read)
+            if done is 0 {
+              checkWaitForGpu()
+            }
+          }
+          var bytes: List(UInt8) = List.create(UInt8, cap: size)
+          loop var i: Int = 0, i < size, ++i {
+            bytes.add(value: 0)
+          }
+          let copied: Bool = copyReadback(resources: resources, id: read, destination: bytes)
+          retireReadback(resources: resources, id: read)
+          let retired: Bool = retireBuffer(resources: resources, id: buffer)
+          if copied {
+            ret bytes
+          }
+        }
+      }
+    }
+  }
+  log("FAIL: readback")
+  ret none
+}
+
+# The triangle's corner `index` in pixels (the stage applied to a staged one)
+func cornerX(triangle: view Triangle, x: view Float) ret Float {
+  if triangle.staged {
+    ret stageOffset + x * stageScale
+  }
+  ret x
+}
+
+func cornerY(triangle: view Triangle, y: view Float) ret Float {
+  if triangle.staged {
+    ret stageOffset + y * stageScale
+  }
+  ret y
+}
+
+# How far (px, py) is inside the edge from (ax, ay) to (bx, by), whose third corner is (cx, cy):
+# positive on the third corner's side
+func insideEdge(
+  px: view Float
+  py: view Float
+  ax: view Float
+  ay: view Float
+  bx: view Float
+  by: view Float
+  cx: view Float
+  cy: view Float
+) ret Float {
+  let ex: Float = bx - ax
+  let ey: Float = by - ay
+  let length: Float = Math.sqrt(x: ex * ex + ey * ey)
+  var side: Float = (ex * (py - ay) - ey * (px - ax)) / length
+  if ex * (cy - ay) - ey * (cx - ax) < 0.0 {
+    side = -side
+  }
+  ret side
+}
+
+# The pixel's least distance inside the triangle's three edges: more than 1.5 is well inside, less
+# than -1.5 well outside
+func insideTriangle(triangle: view Triangle, px: view Float, py: view Float) ret Float {
+  let ax: Float = cornerX(triangle: triangle, x: triangle.x0)
+  let ay: Float = cornerY(triangle: triangle, y: triangle.y0)
+  let bx: Float = cornerX(triangle: triangle, x: triangle.x1)
+  let by: Float = cornerY(triangle: triangle, y: triangle.y1)
+  let cx: Float = cornerX(triangle: triangle, x: triangle.x2)
+  let cy: Float = cornerY(triangle: triangle, y: triangle.y2)
+  let first: Float = insideEdge(
+    px: px
+    py: py
+    ax: ax
+    ay: ay
+    bx: bx
+    by: by
+    cx: cx
+    cy: cy
+  )
+  let second: Float = insideEdge(
+    px: px
+    py: py
+    ax: bx
+    ay: by
+    bx: cx
+    by: cy
+    cx: ax
+    cy: ay
+  )
+  let third: Float = insideEdge(
+    px: px
+    py: py
+    ax: cx
+    ay: cy
+    bx: ax
+    by: ay
+    cx: bx
+    cy: by
+  )
+  ret Math.min(a: first, b: Math.min(a: second, b: third))
+}
+
+func drawTriangles(canvas: mod Gpu2dCanvas) ret Int {
+  let slot: Int = canvasCacheBegin(
+    canvas: canvas
+    key: 70
+    width: slotWidth
+    height: slotHeight
+  )
+  Gpu2d.drawRect(
+    canvas: canvas
+    x: 0.0
+    y: 0.0
+    w: slotWidth.toFloat()
+    h: slotHeight.toFloat()
+    color: 0xFF000000
+  )
+  loop let triangle: view Triangle in triangles() {
+    if triangle.staged {
+      canvasPushStage(
+        canvas: canvas
+        stage: CanvasStage { scale: stageScale, offsetX: stageOffset, offsetY: stageOffset }
+      )
+    }
+    Gpu2d.drawTriangle(
+      canvas: canvas
+      x0: triangle.x0
+      y0: triangle.y0
+      x1: triangle.x1
+      y1: triangle.y1
+      x2: triangle.x2
+      y2: triangle.y2
+      color: 0xFFFFFFFF
+    )
+    if triangle.staged {
+      canvasPopStage(canvas: canvas)
+    }
+  }
+  canvasCacheEnd(canvas: canvas)
+  ret slot
+}
+
+func checkTriangles(canvas: mod Gpu2dCanvas, slot: view Int) ret Bool {
+  let rowBytes: Int = slotWidth * 4
+  let shapes: List(Triangle) = triangles()
+  if let resources: mod GpuResources = canvas.gpuResources {
+    if let bytes: List(UInt8) = readTexture(
+      resources: resources
+      texture: canvasCacheTexture(canvas: canvas, slot: slot)
+      rowBytes: rowBytes
+      height: slotHeight
+    ) {
+      var wrongInside: Int = 0
+      var wrongOutside: Int = 0
+      var inside: Int = 0
+      var outside: Int = 0
+      # each triangle's edge pixels between black and white
+      var softEdges: List(Int) = {}
+      loop var t: Int = 0, t < shapes.length, ++t {
+        softEdges.add(value: 0)
+      }
+      loop var y: Int = 0, y < slotHeight, ++y {
+        loop var x: Int = 0, x < slotWidth, ++x {
+          let px: Float = x.toFloat() + 0.5
+          let py: Float = y.toFloat() + 0.5
+          let green: Int = byteAt(bytes: bytes, index: y * rowBytes + x * 4 + 1)
+          var nearest: Float = -1000.0
+          var nearestIndex: Int = -1
+          loop var t: Int = 0, t < shapes.length, ++t {
+            let depth: Float = insideTriangle(
+              triangle: shapes.copyAtDefault(index: t)
+              px: px
+              py: py
+            )
+            if depth > nearest {
+              nearest = depth
+              nearestIndex = t
+            }
+          }
+          if nearest > 1.5 {
+            inside = inside + 1
+            if green < 250 {
+              wrongInside = wrongInside + 1
+            }
+          } else if nearest < -1.5 {
+            outside = outside + 1
+            if green > 5 {
+              wrongOutside = wrongOutside + 1
+            }
+          } else if green > 20 and green < 235 and nearestIndex >= 0 {
+            softEdges.set(
+              index: nearestIndex
+              value: softEdges.copyAtDefault(index: nearestIndex) + 1
+            )
+          }
+        }
+      }
+      var allSoft: Bool = true
+      loop var t: Int = 0, t < shapes.length, ++t {
+        log("triangle {t}: {softEdges.copyAtDefault(index: t)} antialiased edge pixels")
+        if softEdges.copyAtDefault(index: t) < 10 {
+          allSoft = false
+        }
+      }
+      log(
+        "{inside} pixels inside, {wrongInside} not white; {outside} pixels outside, {wrongOutside} not black"
+      )
+      ret inside > 1000 and wrongInside is 0 and wrongOutside is 0 and allSoft
+    }
+  }
+  ret false
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 400, height: 300, title: "2D triangle check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  var slot: Int = -1
+  var frames: Int = 0
+  # a few frames, so a drawable is there; the last one is the one read back
+  loop not Gpu2d.pollClose() and frames < 3 {
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+    )
+    slot = drawTriangles(canvas: canvas)
+    Gpu2d.endFrame(canvas: canvas)
+    frames = frames + 1
+  }
+  let passed: Bool = checkTriangles(canvas: canvas, slot: slot)
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  if not passed {
+    log("TRIANGLE FAILED (the lines above say which part)")
+    ret 1
+  }
+  log("TRIANGLE OK: filled where the triangles are, black where they are not, soft edges")
+  ret 0
+}

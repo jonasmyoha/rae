@@ -155,6 +155,18 @@ scales. One pose has a box smaller than its borders, another a stage scaled by 0
 more than 1.5 pixels inside must be white. With nine quads the slice boundaries read green 142 to
 153 of 255; with one quad 255.
 
+## A filled triangle
+
+`Gpu2d.drawTriangle(canvas:, x0:, y0:, x1:, y1:, x2:, y2:, color:)` (`canvasDrawTriangle` in
+`lib/Gpu2dCanvasTriangle.rae`) fills a triangle given by its three corners in design units, in
+either winding: a compass needle, an arrow head, a play button. It is one primitive of the frame's
+box draw, like a rect or a line: a quad round the triangle, where the box shader's triangle mode
+(`gpu2d_box.wgsl` mode 5) measures each pixel's signed distance to it, so its edges are smoothed at
+any angle and size with no MSAA. The canvas rotation, a stage and a clip apply to it as to a box;
+one with no area draws nothing. `checks/gpu2dTriangle` reads back four (a thin needle, one wound
+the other way, one at fractional corners, one under a stage): every pixel 1.5 pixels inside is the
+color, every pixel 1.5 pixels outside is untouched, and each edge is antialiased.
+
 ## Many images
 
 Since 0.4.257 the image pass draws consecutive images on one texture (with one mask and one clip)
