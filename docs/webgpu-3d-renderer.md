@@ -299,10 +299,40 @@ GGX reaches about 7.8e4 on a smooth surface, above f16's 65504.
   mode): 33.4 ms per frame and 7.5 / 7.6 ms waiting for the GPU in both. The
   phone heats up over a series (the first run was at 23 ms), so only
   interleaved runs are comparable.
-- **Decision:** f16 does not pay on Apple GPUs here (M-series Mac, A17 Pro),
-  so composite, SSAO, bloom and AA stay f32. The mechanism stays: the
-  lighting pass's half path costs nothing and matches the f32 image, and a
-  GPU with faster f16 math (some Android GPUs) would use it.
+- **Decision (2026-10):** f16 did not pay on Apple GPUs here (M-series Mac, A17 Pro), so
+  composite, SSAO, bloom and AA stayed f32 then. Since 0.4.288 the composite's grading, the AA's
+  edge lumas, the SSAO and more use `half` too, again with no measurable change on the A17 Pro, for
+  GPUs with faster f16 math (next paragraph); the bloom's HDR sums stay f32.
+
+**What paid on a phone, measured (2026-12-15, Rae 0.4.283 to 0.4.290).** Measured in game proto2
+on an iPhone 15 Pro (A17 Pro), its 74-bot match, the scene at 720p (Rae's phone render ceiling),
+180 s of rest before each run and runs interleaved, as GPU busy time a frame:
+
+- **Reading neighboring texels four at a time pays the most.** With the deferred lighting's SSAO
+  upsample gathering the AO's four half texels, its cloud map read with one bilinear read instead
+  of four texels blended, and the depth pyramid's first level gathered (0.4.289), the frame took
+  13.7 and 14.0 ms; the build before it took 17.9 and 22.1 ms, and the same build with
+  `RAE_GATHER=0` 22.0 ms. About 6 to 8 ms a frame from a handful of reads: in a pass that runs for
+  every pixel, single `textureLoad`s cost far more on a tile GPU than their count suggests. Where a
+  format can be sampled (not r32float or rg32float on every device), read a 2x2 block with
+  `textureGather` or one bilinear read.
+- **Half floats still did not pay on this phone.** Moving the composite's tone mapping and
+  grading, the AA's edge lumas, the SSAO's occlusion and blur, the grass's color and the cloud
+  look-up to `half` (0.4.288) changed nothing measurable (`RAE_SHADER_F16=0` gave the same time),
+  as in October. The mechanism stays: GPUs with faster f16 math (many Android GPUs) would gain,
+  not measured yet. HDR color sums (bloom, AA blends) stay f32: two of them can pass 65504.
+- **The 11-11-10 lit image changed nothing measurable either** (`RAE_LIT_FORMAT=rgba16f` against
+  rg11b10ufloat), nor did it band the sky; it stays the default where renderable.
+- **An upscale's reads are paid at the screen's size.** The composite's first spatial upscale
+  (12 texels a pixel, edge analysis) cost about 5.6 ms a frame at the phone's 2556x1179; the
+  Catmull-Rom in five bilinear reads that replaced it (0.4.284) about 2.0 ms against the bilinear
+  stretch. Keep a full-screen pass's reads few. `RAE_UPSCALE=bilinear` compares.
+- **Read a phone profile by its wait.** Until 0.4.285 the profile page counted the wait for the
+  screen's next drawable as the main thread's work, so a GPU-bound phone frame looked CPU bound
+  (16 ms of "work", 12 of it waiting inside the composite). The frame pacer now records a
+  "drawable acquire" zone, `tools/perf-frames.py` counts it as waiting and says whether the frame
+  was GPU bound, and the "[frames]" line gives the scene's share of the screen (its "scale" is a
+  share of the render ceiling, not of the screen).
 
 **Pipelines at load (render-perf-13).** Creating a pipeline compiles its
 shaders and can stall the frame it happens in, so the deferred renderer
