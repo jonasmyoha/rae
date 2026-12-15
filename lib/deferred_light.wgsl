@@ -40,11 +40,14 @@ fn cloudMapHalf(uv: vec2<f32>, part: i32) -> vec4<f32> {
   let cell = clamp(vec2<i32>(floor(at)), vec2<i32>(0), vec2<i32>(i32(side) - 2));
   let f = clamp(at - vec2<f32>(cell), vec2<f32>(0.0), vec2<f32>(1.0));
   let corner = cell + vec2<i32>(part * i32(side), 0);
-  let a = textureLoad(cloudSlabTex, corner, 0);
-  let b = textureLoad(cloudSlabTex, corner + vec2<i32>(1, 0), 0);
-  let c = textureLoad(cloudSlabTex, corner + vec2<i32>(0, 1), 0);
-  let d = textureLoad(cloudSlabTex, corner + vec2<i32>(1, 1), 0);
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  // the blend in `half` (the precision prelude): the map holds 16-bit floats and a blend never
+  // passes its brightest corner
+  let a = half4(textureLoad(cloudSlabTex, corner, 0));
+  let b = half4(textureLoad(cloudSlabTex, corner + vec2<i32>(1, 0), 0));
+  let c = half4(textureLoad(cloudSlabTex, corner + vec2<i32>(0, 1), 0));
+  let d = half4(textureLoad(cloudSlabTex, corner + vec2<i32>(1, 1), 0));
+  let hf = half2(f);
+  return vec4<f32>(mix(mix(a, b, hf.x), mix(c, d, hf.x), hf.y));
 }
 fn cloudBakedHalf(dir: vec3<f32>, part: i32) -> vec4<f32> {
   let eyeThen = L.cloudBake[part];

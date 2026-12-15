@@ -20,17 +20,18 @@ fn fs(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
   let px = vec2<i32>(fc.xy);
   let center = textureLoad(aoDepthTex, px, 0).x;
   if (center <= 0.0) { return vec4<f32>(1.0, 1.0, 1.0, 1.0); }
-  var weights = array<f32, 5>(0.12, 0.22, 0.32, 0.22, 0.12);
-  var sum = 0.0;
-  var total = 0.0;
+  // depths in f32; the AO (0..1) and the weights in `half` (the precision prelude)
+  var weights = array<half, 5>(half(0.12), half(0.22), half(0.32), half(0.22), half(0.12));
+  var sum = half(0.0);
+  var total = half(0.0);
   for (var k = -2; k <= 2; k = k + 1) {
     let q = clamp(px + blurDirection * k, vec2<i32>(0), dim - vec2<i32>(1));
     let d = textureLoad(aoDepthTex, q, 0).x;
     if (d <= 0.0) { continue; }
-    let w = weights[k + 2] / (1.0 + abs(d - center) / center * DEPTH_SHARPNESS);
-    sum = sum + textureLoad(aoTex, q, 0).r * w;
+    let w = weights[k + 2] / half(1.0 + min(abs(d - center) / center * DEPTH_SHARPNESS, 1000.0));
+    sum = sum + half(textureLoad(aoTex, q, 0).r) * w;
     total = total + w;
   }
-  let ao = sum / max(total, 1e-6);
+  let ao = f32(sum / max(total, half(1.0e-4)));
   return vec4<f32>(ao, ao, ao, 1.0);
 }

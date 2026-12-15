@@ -297,18 +297,20 @@ fn gbufferSurface(in: VsOut) -> FsOut {
   let motion = (now - prev) * vec2<f32>(0.5, -0.5);
   let mEnc = clamp(motion, vec2<f32>(-0.5), vec2<f32>(0.5)) + vec2<f32>(0.50196078);
   var o: FsOut;
-  let botCol = d.albedoMetallic.rgb;
-  let topCol = botCol * GW.g.w;
-  let height = clamp(in.height, 0.0, 1.0);
-  let grounded = mix(0.58, 1.0, smoothstep(0.0, 0.32, height));
+  // the blade's color (0..1 and a little over) in `half` (the precision prelude); positions,
+  // motion and the normal stay f32
+  let botCol = half3(d.albedoMetallic.rgb);
+  let topCol = botCol * half(GW.g.w);
+  let height = half(clamp(in.height, 0.0, 1.0));
+  let grounded = mix(half(0.58), half(1.0), smoothstep(half(0.0), half(0.32), height));
   var albedo = mix(botCol, topCol, height) * grounded;
   // Sample outside the uniform branch so derivatives remain valid in both paths.
   // (layer 0 the textured shape's picture, 1 the tuft cards')
-  let tuft = textureSample(tuftImage, tuftSampler, in.uv, select(0, 1, GW.i.w > 4.5));
+  let tuft = half4(textureSample(tuftImage, tuftSampler, in.uv, select(0, 1, GW.i.w > 4.5)));
   if (GW.i.w > 2.5 && GW.i.w < 3.5) {
-    if (tuft.a < 0.5) { discard; }
-    let tone = clamp(dot(tuft.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) / 0.16, 0.62, 1.18);
-    albedo = mix(botCol, topCol, height) * mix(0.94, tone, smoothstep(0.0, 0.32, height));
+    if (tuft.a < half(0.5)) { discard; }
+    let tone = clamp(dot(tuft.rgb, half3(0.2126, 0.7152, 0.0722)) / half(0.16), half(0.62), half(1.18));
+    albedo = mix(botCol, topCol, height) * mix(half(0.94), tone, smoothstep(half(0.0), half(0.32), height));
   }
   // The flat blade: the root exactly the ground's color (grass_compute.wgsl),
   // no darkening, so it blends into the terrain
@@ -320,24 +322,24 @@ fn gbufferSurface(in: VsOut) -> FsOut {
   // the grass grows out of the ground in a gradient, not a flat bright
   // carpet over a darker ground
   if (GW.i.w > 0.5 && GW.i.w < 1.5) {
-    let tipCol = d.fade.yzw * GW.g.w;
-    albedo = mix(botCol, tipCol, pow(height, 1.8));
+    let tipCol = half3(d.fade.yzw * GW.g.w);
+    albedo = mix(botCol, tipCol, pow(height, half(1.8)));
   }
   // The painted blade: its root's and its tip's colors from the compute pass
   // (grass_compute.wgsl, grass_field.wgsl's palette), blended up the blade (the
   // palette is two straight pieces, so this runs close to its own path)
-  if (GW.i.w > 3.5 && GW.i.w < 4.5) { albedo = mix(botCol, d.fade.yzw, grassPaintBand(height)); }
+  if (GW.i.w > 3.5 && GW.i.w < 4.5) { albedo = mix(botCol, half3(d.fade.yzw), half(grassPaintBand(f32(height)))); }
   // The tuft card: its picture's blades (red: how far up its own blade, green:
   // the blade's shade) in the painted blade's colors, each blade a little
   // lighter or darker than the next, so the clump reads as blades
   if (GW.i.w > 4.5) {
-    if (tuft.a < 0.5) { discard; }
-    let along = clamp(tuft.r, 0.0, 1.0);
-    albedo = mix(botCol, d.fade.yzw, grassPaintBand(along)) * mix(0.92, 1.12, tuft.g) * mix(0.98, 1.06, along);
+    if (tuft.a < half(0.5)) { discard; }
+    let along = clamp(tuft.r, half(0.0), half(1.0));
+    albedo = mix(botCol, half3(d.fade.yzw), half(grassPaintBand(f32(along)))) * mix(half(0.92), half(1.12), tuft.g) * mix(half(0.98), half(1.06), along);
   }
   // z = 1: TAA-reactive (render-perf-10): thin, wind-blown blades ghost on history
   o.gba = vec4<f32>(oct.x, oct.y, 1.0, d.params.z);
-  o.gbb = vec4<f32>(albedo, rough);
+  o.gbb = vec4<f32>(vec3<f32>(albedo), rough);
   o.gbc = vec4<f32>(mEnc.x, mEnc.y, clamp(d.albedoMetallic.a, 0.0, 1.0), d.params.y);
   return o;
 }

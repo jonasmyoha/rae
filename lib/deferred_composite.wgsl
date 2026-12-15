@@ -16,32 +16,40 @@ fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
     vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
   return vec4<f32>(points[vi], 0.0, 1.0);
 }
-fn aces(x: vec3<f32>) -> vec3<f32> {
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14),
-               vec3<f32>(0.0), vec3<f32>(1.0));
+// The tone curves and the grading in `half` (the precision prelude): their input is the exposed
+// color held under toneTop, where both curves are already at 1, so nothing passes a half float
+fn aces(x: half3) -> half3 {
+  return clamp((x * (half(2.51) * x + half3(0.03))) / (x * (half(2.43) * x + half3(0.59)) + half3(0.14)),
+               half3(0.0), half3(1.0));
 }
-fn pbrNeutral(color: vec3<f32>) -> vec3<f32> {
-  let startCompression = 0.8 - 0.04;
-  let desaturation = 0.04;
+fn pbrNeutral(color: half3) -> half3 {
+  let startCompression = half(0.8 - 0.04);
+  let desaturation = half(0.04);
   var c = color;
   let x = min(c.r, min(c.g, c.b));
-  var offset = 0.04;
-  if (x < 0.08) { offset = x - 6.25 * x * x; }
-  c = c - vec3<f32>(offset);
+  var offset = half(0.04);
+  if (x < half(0.08)) { offset = x - half(6.25) * x * x; }
+  c = c - half3(offset);
   let peak = max(c.r, max(c.g, c.b));
-  if (peak < startCompression) { return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)); }
-  let d = 1.0 - startCompression;
-  let newPeak = 1.0 - d * d / (peak + d - startCompression);
+  if (peak < startCompression) { return clamp(c, half3(0.0), half3(1.0)); }
+  let d = half(1.0) - startCompression;
+  let newPeak = half(1.0) - d * d / (peak + d - startCompression);
   c = c * (newPeak / peak);
-  let g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
-  return clamp(mix(c, vec3<f32>(newPeak), g), vec3<f32>(0.0), vec3<f32>(1.0));
+  let g = half(1.0) - half(1.0) / (desaturation * (peak - newPeak) + half(1.0));
+  return clamp(mix(c, half3(newPeak), g), half3(0.0), half3(1.0));
 }
-fn luma(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
-fn vibrance(c: vec3<f32>, amount: f32) -> vec3<f32> {
+fn luma(c: half3) -> half { return dot(c, half3(0.2126, 0.7152, 0.0722)); }
+fn vibrance(c: half3, amount: half) -> half3 {
   let mx = max(c.r, max(c.g, c.b));
   let mn = min(c.r, min(c.g, c.b));
-  let w = 1.0 - (mx - mn);
-  return mix(vec3<f32>(luma(c)), c, 1.0 + amount * w);
+  let w = half(1.0) - (mx - mn);
+  return mix(half3(luma(c)), c, half(1.0) + amount * w);
+}
+// The exposed color's brightest channel at most toneTop, its hue kept (f32 in, `half` out)
+const toneTop: f32 = 64.0;
+fn toneInput(exposed: vec3<f32>) -> half3 {
+  let most = max(exposed.r, max(exposed.g, exposed.b));
+  return half3(exposed * min(1.0, toneTop / max(most, 1.0e-6)));
 }
 // The scene's exposed color at `uv` (the hardware's bilinear read), in half precision: exposure
 // brings it near 1, well inside a half float's range (the lit target is held under HDR_TOP)
@@ -103,18 +111,18 @@ fn shade(pos: vec2<f32>, uv: vec2<f32>) -> vec3<f32> {
   if (P.p2.w > 0.0) {
     hdr = hdr + textureSampleLevel(bloomTex, litSamp, uv, 0.0).rgb * P.p2.w;
   }
-  let exposed = hdr * P.p0.x;
+  let exposed = toneInput(hdr * P.p0.x);
   var c = aces(exposed);
   if (P.p0.z > 0.5) { c = pbrNeutral(exposed); }
-  c = pow(c, vec3<f32>(1.0 / 2.2));
-  c = clamp((c - vec3<f32>(0.5)) * P.p0.w + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
-  c = vibrance(c, P.p1.x);
-  c = mix(vec3<f32>(luma(c)), c, P.p1.y);
+  c = pow(c, half3(1.0 / 2.2));
+  c = clamp((c - half3(0.5)) * half(P.p0.w) + half3(0.5), half3(0.0), half3(1.0));
+  c = vibrance(c, half(P.p1.x));
+  c = mix(half3(luma(c)), c, half(P.p1.y));
   let l = luma(c);
-  let sw = 1.0 - smoothstep(0.0, 0.5, l);
-  let hw = smoothstep(0.5, 1.0, l);
-  c = c + P.p2.rgb * (sw * P.p1.z) + P.p3.rgb * (hw * P.p1.w);
-  return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+  let sw = half(1.0) - smoothstep(half(0.0), half(0.5), l);
+  let hw = smoothstep(half(0.5), half(1.0), l);
+  c = c + half3(P.p2.rgb) * (sw * half(P.p1.z)) + half3(P.p3.rgb) * (hw * half(P.p1.w));
+  return vec3<f32>(clamp(c, half3(0.0), half3(1.0)));
 }
 // Anti-aliasing ran before this, at the scene resolution (the antialias pass,
 // deferred_antialias.wgsl); the composite only upscales, tone-maps and grades,

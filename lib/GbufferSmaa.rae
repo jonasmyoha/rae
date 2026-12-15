@@ -13,6 +13,7 @@
 # (smaa_area.wgsl, 160 x 80, the subsample-0 band SMAA 1x reads) and the
 # search texture in Rae (SmaaSearchTexture.rae).
 import Sys
+open gpu/DeviceFeatures
 open Gbuffer
 open webgpu/Webgpu
 open webgpu/Context
@@ -133,7 +134,12 @@ func ensureSmaaObjects(
     ret
   }
   cache.objectsMade = true
-  let edgesShader: Shader = shader(files: ["lib/smaa_edges.wgsl"])
+  # the edges' lumas in `half` (f16 with shader-f16, else f32: render-perf-12); the weights'
+  # searches and the blend of HDR colors stay f32
+  var edgesShader: Shader = shader(files: ["lib/precision_f32.wgsl", "lib/smaa_edges.wgsl"])
+  if deviceHasShaderF16() {
+    edgesShader = shader(files: ["lib/precision_f16.wgsl", "lib/smaa_edges.wgsl"])
+  }
   let weightsShader: Shader = shader(files: ["lib/smaa_weights.wgsl"])
   let blendShader: Shader = shader(files: ["lib/smaa_blend.wgsl"])
   let areaShader: Shader = shader(files: ["lib/smaa_area.wgsl"])

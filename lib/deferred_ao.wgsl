@@ -73,11 +73,12 @@ fn fs(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
   var marchPx = length((sideClip - pClip) * vec2<f32>(dim)) * 0.5;
   marchPx = clamp(marchPx, 2.0, 48.0);
   let stepPxLen = marchPx / f32(AO_STEPS);
-  var occl = 0.0;
+  // positions and depth in f32; the occlusion (0..1) in `half` (the precision prelude)
+  var occl = half(0.0);
   for (var s = 0; s < AO_SLICES; s = s + 1) {
     let ang = (f32(s) + noise) * 3.14159265 / f32(AO_SLICES);
     let dir = vec2<f32>(cos(ang), sin(ang));
-    var maxSin = 0.0;
+    var maxSin = half(0.0);
     let radialJitter = fract(noise * 7.0 + f32(s) * 0.6180339887);
     for (var t = 1; t <= AO_STEPS; t = t + 1) {
       let stepPx = dir * ((f32(t) - 1.0 + radialJitter) * stepPxLen);
@@ -89,12 +90,13 @@ fn fs(@builtin(position) fc: vec4<f32>) -> @location(0) vec4<f32> {
       let v = S - P;
       let dist = length(v);
       if (dist < 0.001 || dist > AO_RADIUS) { continue; }
-      let sinE = dot(N, v) / dist - AO_BIAS;
-      let falloff = 1.0 - (dist / AO_RADIUS) * (dist / AO_RADIUS);
+      let sinE = half(dot(N, v) / dist - AO_BIAS);
+      let near = half(dist / AO_RADIUS);
+      let falloff = half(1.0) - near * near;
       maxSin = max(maxSin, sinE * falloff);
     }
-    occl = occl + clamp(maxSin, 0.0, 1.0);
+    occl = occl + clamp(maxSin, half(0.0), half(1.0));
   }
-  let ao = clamp(1.0 - occl / f32(AO_SLICES), 0.0, 1.0);
+  let ao = f32(clamp(half(1.0) - occl / half(AO_SLICES), half(0.0), half(1.0)));
   return vec4<f32>(ao, ao, ao, 1.0);
 }

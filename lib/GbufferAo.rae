@@ -10,6 +10,7 @@
 # Lighting then upsamples the result with depth-aware weights
 # (deferred_light.wgsl). The full-size version marched every pixel and
 # lighting filtered it with 9 AO + 9 depth loads per pixel.
+open gpu/DeviceFeatures
 open Gbuffer
 open Scene3d
 open webgpu/Webgpu
@@ -58,13 +59,27 @@ func ensureAoPipelines(cache: mod AoPassCache, resources: mod GpuResources) {
   }
   cache.pipeMade = true
   let depthShader: Shader = shader(files: ["lib/deferred_ao_depth.wgsl"])
-  let aoShader: Shader = shader(files: ["lib/gbuffer_octahedral.wgsl", "lib/deferred_ao.wgsl"])
-  let blurXShader: Shader = shader(
-    files: ["lib/deferred_ao_blur_x.wgsl", "lib/deferred_ao_blur.wgsl"]
+  # the occlusion and the blur's AO in `half` (f16 with shader-f16, else f32: render-perf-12)
+  var aoShader: Shader = shader(
+    files: ["lib/precision_f32.wgsl", "lib/gbuffer_octahedral.wgsl", "lib/deferred_ao.wgsl"]
   )
-  let blurYShader: Shader = shader(
-    files: ["lib/deferred_ao_blur_y.wgsl", "lib/deferred_ao_blur.wgsl"]
+  var blurXShader: Shader = shader(
+    files: ["lib/precision_f32.wgsl", "lib/deferred_ao_blur_x.wgsl", "lib/deferred_ao_blur.wgsl"]
   )
+  var blurYShader: Shader = shader(
+    files: ["lib/precision_f32.wgsl", "lib/deferred_ao_blur_y.wgsl", "lib/deferred_ao_blur.wgsl"]
+  )
+  if deviceHasShaderF16() {
+    aoShader = shader(
+      files: ["lib/precision_f16.wgsl", "lib/gbuffer_octahedral.wgsl", "lib/deferred_ao.wgsl"]
+    )
+    blurXShader = shader(
+      files: ["lib/precision_f16.wgsl", "lib/deferred_ao_blur_x.wgsl", "lib/deferred_ao_blur.wgsl"]
+    )
+    blurYShader = shader(
+      files: ["lib/precision_f16.wgsl", "lib/deferred_ao_blur_y.wgsl", "lib/deferred_ao_blur.wgsl"]
+    )
+  }
   cache.depthPipeline = createFullscreenPipeline(
     resources: resources
     shader: depthShader

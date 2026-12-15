@@ -370,131 +370,6 @@ func releaseGrassGpu(grass: mod GrassCompute, resources: mod GpuResources) {
   grass.forwardBindGen = -1
 }
 
-# The grass in the FORWARD main pass: the grass composition after the shading
-# prelude, with forward_entry.wgsl last, 4x into the lit format; and its bind,
-# the draw bind's three entries + the renderer's lighting inputs, adopted into
-# this manager. Rebuilt when the lighting inputs are recreated.
-func ensureGrassForward(
-  grass: mod GrassCompute
-  resources: mod GpuResources
-  gbuffer: view GbufferCache
-  gbufferResources: view GpuResources
-) {
-  let litFormat: Int32 = gbuffer.forward.litFormat
-  if litFormat is (0 as Int32) or not grass.drawBindMade {
-    ret
-  }
-  if not (grass.forwardPipelineFormat is litFormat) {
-    retireBindGroup(resources: resources, id: grass.forwardBind)
-    retireRenderPipeline(resources: resources, id: grass.forwardPipeline)
-    grass.forwardBind = noBindGroupId()
-    grass.forwardPipeline = noRenderPipelineId()
-    grass.forwardPipelineFormat = litFormat
-    var grassShader: Shader = shader(files: [
-      "lib/precision_f32.wgsl"
-      "lib/sky_hosek.wgsl"
-      "lib/deferred_uniforms.wgsl"
-      "lib/deferred_shade.wgsl"
-      "lib/ssao_upsample.wgsl"
-      "lib/grass_field.wgsl"
-      "lib/grass_motion.wgsl"
-      "lib/snow.wgsl"
-      "lib/grass_render.wgsl"
-      "lib/forward_entry.wgsl"
-    ])
-    if deviceHasShaderF16() {
-      grassShader = shader(files: [
-        "lib/precision_f16.wgsl"
-        "lib/sky_hosek.wgsl"
-        "lib/deferred_uniforms.wgsl"
-        "lib/deferred_shade.wgsl"
-        "lib/ssao_upsample.wgsl"
-        "lib/grass_field.wgsl"
-        "lib/grass_motion.wgsl"
-        "lib/snow.wgsl"
-        "lib/grass_render.wgsl"
-        "lib/forward_entry.wgsl"
-      ])
-    }
-    if let pipeline: RenderPipelineId = createRenderPipelineWithConstants(
-      resources: resources
-      shader: grassShader
-      fragmentEntry: "fsForward"
-      spec: forwardMaterialSpec(
-        litFormat: litFormat
-        stride: 0
-        attributes: List.create(VertexAttributeSpec, cap: 0)
-        depthWrite: true
-        depthCompare: WGPUCompareFunction_Greater
-        cullMode: WGPUCullMode_None
-      )
-      constants: forwardSsaoConstants(ssao: gbuffer.forward.ssao)
-    ) {
-      grass.forwardPipeline = pipeline
-    }
-  }
-  let inputsGen: Int = gbuffer.forward.inputsGen
-  if grass.forwardBindGen is inputsGen and bindGroupIsUsable(
-    resources: resources
-    id: grass.forwardBind
-  ) {
-    ret
-  }
-  retireBindGroup(resources: resources, id: grass.forwardBind)
-  grass.forwardBind = noBindGroupId()
-  releaseExternalIds(resources: resources, list: grass.forwardAdopted)
-  if gbuffer.forward.inputs.length < forwardInputCount {
-    ret
-  }
-  # The inputs are the renderer's manager objects: adopt them here
-  # (two buffers, the cascades' view, their sampler, the two AO views)
-  var adopted: List(ResourceRef) = List.create(ResourceRef, cap: forwardInputCount)
-  unsafe {
-    loop var i: Int = 0, i < forwardInputCount, ++i {
-      let input: ResourceRef = gbuffer.forward.inputs.copyAtFallback(index: i, fallback: noRef())
-      let handle: Ptr = refHandle(resources: gbufferResources, ref: input)
-      if i < 2 {
-        adopted.add(
-          value: adoptBufferRef(resources: resources, adopted: grass.forwardAdopted, handle: handle)
-        )
-      } else if i is not 3 {
-        adopted.add(
-          value: adoptTextureViewRef(
-            resources: resources
-            adopted: grass.forwardAdopted
-            handle: handle
-          )
-        )
-      } else {
-        adopted.add(
-          value: adoptSamplerRef(
-            resources: resources
-            adopted: grass.forwardAdopted
-            handle: handle
-          )
-        )
-      }
-    }
-  }
-  var entries: List(ResourceRef) = List.create(ResourceRef, cap: 16)
-  entries.add(value: externalRef(id: grass.frameUniform))
-  entries.add(value: bufferRef(id: grass.instances))
-  entries.add(value: bufferRef(id: grass.uniform))
-  entries.add(value: textureViewRef(id: grass.images.textureView))
-  entries.add(value: samplerRef(id: grass.images.sampler))
-  if not addForwardInputs(entries: entries, inputs: adopted) {
-    ret
-  }
-  if let bind: BindGroupId = createRenderBindGroup(
-    resources: resources
-    pipeline: grass.forwardPipeline
-    entries: entries
-  ) {
-    grass.forwardBind = bind
-    grass.forwardBindGen = inputsGen
-  }
-}
-
 # Create the instance buffer, uniform, compute pipeline, compute bind group and
 # grass render pipeline once. Safe after the device + static pipeline exist.
 func ensureGrassGpu(grass: mod GrassCompute, resources: mod GpuResources) {
@@ -578,14 +453,23 @@ func ensureGrassGpu(grass: mod GrassCompute, resources: mod GpuResources) {
       grass.computeBind = computeBind
     }
   }
-  let renderShader: Shader = shader(
-    files: [
+  # the blade's color in `half` (f16 with shader-f16, else f32: render-perf-12)
+  var renderShader: Shader = shader(files: [
+    "lib/precision_f32.wgsl"
+    "lib/grass_field.wgsl"
+    "lib/grass_motion.wgsl"
+    "lib/snow.wgsl"
+    "lib/grass_render.wgsl"
+  ])
+  if deviceHasShaderF16() {
+    renderShader = shader(files: [
+      "lib/precision_f16.wgsl"
       "lib/grass_field.wgsl"
       "lib/grass_motion.wgsl"
       "lib/snow.wgsl"
       "lib/grass_render.wgsl"
-    ]
-  )
+    ])
+  }
   if let renderPipeline: RenderPipelineId = createRenderPipeline(
     resources: resources
     shader: renderShader
@@ -831,53 +715,6 @@ func grassGenerate(
         )
       }
     }
-  }
-}
-
-# Draw the whole GPU-generated grass field in one instanced, non-indexed indirect
-# draw inside the G-buffer geometry pass (call between beginPass and endPass).
-# The grass render pipeline generates each blade's geometry in-shader from
-# vertex_index (no mesh), reading its per-blade transform from the instance
-# buffer; instanceCount was written by the culling compute, so only the
-# surviving (visible) blades are drawn. Restores the shared static pipeline +
-# bind group after so any following static draw is unaffected.
-func grassDraw(
-  grass: mod GrassCompute
-  resources: mod GpuResources
-  gbuffer: view GbufferCache
-  gbufferResources: view GpuResources
-) {
-  ensureGrassGpu(grass: grass, resources: resources)
-  ensureGrassDrawBind(
-    grass: grass
-    resources: resources
-    gbuffer: gbuffer
-    gbufferResources: gbufferResources
-  )
-  var pipeline: RenderPipelineId = grass.renderPipeline
-  var bind: BindGroupId = grass.drawBind
-  if gbuffer.forwardFrame {
-    ensureGrassForward(
-      grass: grass
-      resources: resources
-      gbuffer: gbuffer
-      gbufferResources: gbufferResources
-    )
-    pipeline = grass.forwardPipeline
-    bind = grass.forwardBind
-  }
-  unsafe {
-    if not gbufferFrameActive(cache: gbuffer) {
-      ret
-    }
-    # No static re-bind after: every G-buffer draw binds its own pipeline (#912).
-    recordDrawIndirectInPass(
-      resources: resources
-      pass: gbuffer.pass
-      pipeline: pipeline
-      bindGroup: bind
-      indirect: bufferRef(id: grass.indirect)
-    )
   }
 }
 

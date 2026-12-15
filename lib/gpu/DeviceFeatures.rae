@@ -42,11 +42,24 @@ func chooseDeviceFeatures() {
       wanted.add(value: WGPUFeatureName_TextureCompressionETC2)
     }
     var features: List(Int32) = List.create(Int32, cap: 3)
+    var halfFloats: Bool = false
     loop let feature: Int32 in wanted {
       if wgpuAdapterHasFeature(adapter: adapter, feature: feature) is not 0 {
         features.add(value: feature)
+        let isHalf: Bool = feature is WGPUFeatureName_ShaderF16
+        if isHalf {
+          halfFloats = true
+        }
       }
     }
+    # once a run: whether the shaders' `half` is 16-bit here (precision_f16.wgsl) or f32
+    var halfType: String = "f32"
+    if halfFloats {
+      halfType = "f16"
+    }
+    log(
+      "[gpu] shader-f16: {halfFloats} (the shaders' half is {halfType}; RAE_SHADER_F16=0 turns it off)"
+    )
     nativeSetDeviceFeatures(features: features.data, count: features.length)
   }
 }

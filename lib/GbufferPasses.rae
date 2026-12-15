@@ -615,7 +615,13 @@ func ensureAntialiasObjects(
     ret
   }
   cache.pipeMade = true
-  let antialiasShader: Shader = shader(files: ["lib/deferred_antialias.wgsl"])
+  # the luma and the edge in `half` (f16 with shader-f16, else f32: render-perf-12)
+  var antialiasShader: Shader = shader(
+    files: ["lib/precision_f32.wgsl", "lib/deferred_antialias.wgsl"]
+  )
+  if deviceHasShaderF16() {
+    antialiasShader = shader(files: ["lib/precision_f16.wgsl", "lib/deferred_antialias.wgsl"])
+  }
   cache.pipeline = createFullscreenPipeline(
     resources: resources
     shader: antialiasShader

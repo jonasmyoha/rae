@@ -8,7 +8,9 @@
 // Edges are found on a tone-mapped, gamma-encoded luma (the FXAA thresholds
 // assume display values, and raw HDR luma is unbounded; without the gamma, dark
 // edges fall under the threshold); the colors blended are the HDR ones, so the
-// composite's tone map and grade see exactly what they did.
+// composite's tone map and grade see exactly what they did. The luma and the
+// edge's direction are worked in `half` (the precision prelude; a display luma
+// is 0..1); the HDR colors stay f32, as two of them can pass a half float.
 struct AntialiasU {
   p0: vec4<f32>,  // x: exposure
 };
@@ -26,10 +28,10 @@ fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
 fn hdr(uv: vec2<f32>) -> vec3<f32> {
   return textureSampleLevel(litTex, litSamp, uv, 0.0).rgb;
 }
-fn displayLuma(c: vec3<f32>) -> f32 {
+fn displayLuma(c: vec3<f32>) -> half {
   let exposed = c * P.p0.x;
-  let mapped = exposed / (vec3<f32>(1.0) + exposed);
-  return pow(dot(mapped, vec3<f32>(0.2126, 0.7152, 0.0722)), 1.0 / 2.2);
+  let mapped = half3(exposed / (vec3<f32>(1.0) + exposed));
+  return pow(dot(mapped, half3(0.2126, 0.7152, 0.0722)), half(1.0 / 2.2));
 }
 @fragment
 fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
@@ -45,11 +47,11 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
   let lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
   let range = lMax - lMin;
-  if (range < max(0.0312, lMax * 0.125)) { return vec4<f32>(center, 1.0); }
-  var dir = vec2<f32>(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
-  let dirReduce = max((lNW + lNE + lSW + lSE) * 0.25 * 0.125, 0.0078125);
-  let rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-  dir = clamp(dir * rcpDirMin, vec2<f32>(-8.0), vec2<f32>(8.0)) * texel;
+  if (range < max(half(0.0312), lMax * half(0.125))) { return vec4<f32>(center, 1.0); }
+  var edge = half2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
+  let dirReduce = max((lNW + lNE + lSW + lSE) * half(0.25 * 0.125), half(0.0078125));
+  let rcpDirMin = half(1.0) / (min(abs(edge.x), abs(edge.y)) + dirReduce);
+  let dir = vec2<f32>(clamp(edge * rcpDirMin, half2(-8.0), half2(8.0))) * texel;
   let rgbA = 0.5 * (hdr(uv + dir * (1.0 / 3.0 - 0.5)) + hdr(uv + dir * (2.0 / 3.0 - 0.5)));
   let rgbB = rgbA * 0.5 + 0.25 * (hdr(uv + dir * -0.5) + hdr(uv + dir * 0.5));
   let lB = displayLuma(rgbB);
