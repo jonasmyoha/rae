@@ -178,7 +178,9 @@ func paintTextG(
     )
     drawY = rect.y + boxH / 2.0 - (capital.top + capital.bottom) / 2.0
   }
-  if centerX or rightX {
+  # (a wrapping text places each of its lines on its own: below)
+  let wraps: Bool = t.wrapWidthMode is WrapWidthMode.nodeWidth
+  if (centerX or rightX) and not wraps {
     let bounds: SdfTextBounds = visualBoundsAt(
       world: world
       entityId: entityId
@@ -220,7 +222,20 @@ func paintTextG(
     scale: wt.scale.x * canvasPixelsPerUnit(canvas: canvas)
   )
   let pixelsPerUnit: Float = Math.abs(value: wt.scale.x) * canvasPixelsPerUnit(canvas: canvas)
-  if t.wrapWidthMode is WrapWidthMode.nodeWidth {
+  if wraps {
+    # Each line is placed in the node on its own (drawTextWrapped's align): centered in it, ended
+    # at its right, or started at its left. The drawX above is the whole text's on one line, which
+    # for a text wider than the node starts left of it.
+    var lineAlign: Float = 0.0
+    if centerX {
+      lineAlign = 0.5
+    } else if rightX {
+      lineAlign = 1.0
+    }
+    var wrapX: Float = rect.x
+    if opticalEnabled and opticalCenterX {
+      wrapX = rect.x + opticalBias.x
+    }
     let lineHeight: Float = size * resolveTextLineHeight(theme: res.theme, styleId: t.styleId)
     warnTextRange(
       canvas: canvas
@@ -235,7 +250,7 @@ func paintTextG(
         canvas: canvas
         font: textFont
         text: content
-        x: drawX
+        x: wrapX
         y: drawY
         sizePx: size
         color: outline.color
@@ -243,13 +258,14 @@ func paintTextG(
         lineHeight: lineHeight
         outlineWidth: boldWidth + outline.width
         outlineColor: outline.color
+        align: lineAlign
       )
     }
     Gpu2dText.drawTextWrapped(
       canvas: canvas
       font: textFont
       text: content
-      x: drawX
+      x: wrapX
       y: drawY
       sizePx: size
       color: g2dColor(color: col)
@@ -257,6 +273,7 @@ func paintTextG(
       lineHeight: lineHeight
       outlineWidth: boldWidth
       outlineColor: g2dColor(color: col)
+      align: lineAlign
     )
     ret
   }

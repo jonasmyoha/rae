@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.287, 2026-12-15: a centered text that wraps stays in its node
+
+- A wrapped Text (`wrapWidthMode: NodeWidth`) with a centered or end-aligned style places each line
+  in the node: centered on its middle, or ended at its right. Before, it was placed as if the whole
+  text were one line, so its lines started far left of the node (half of each outside a dialog).
+  `Gpu2dText.drawTextWrapped` takes `align` (0 start, 0.5 center, 1 end) and `nextWrapLine`'s
+  WrapLine has the line's `width`. Case 1766.
+
 ## 0.4.286, 2026-12-15: a const can use any const
 
 - A const's initializer can name a const declared later in its file, one of another file of the
