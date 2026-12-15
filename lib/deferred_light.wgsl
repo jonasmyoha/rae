@@ -18,6 +18,9 @@
 // and how much of the sky they hide, upsampled over the sky; with the baked
 // clouds (lib/CloudBake) the map of the sky, its two halves side by side
 @group(0) @binding(11) var cloudSlabTex: texture_2d<f32>;
+// A clamp-to-edge sampler for the reads of neighboring texels four at a time (gatherReads:
+// reads_gathered.wgsl): the AO's gather (ssao_upsample_gather.wgsl) and the cloud map's bilinear read
+@group(0) @binding(12) var readSamp: sampler;
 fn cloudSlabAt(uv: vec2<f32>) -> vec4<f32> {
   let size = vec2<f32>(textureDimensions(cloudSlabTex, 0));
   let at = uv * size - 0.5;
@@ -39,6 +42,13 @@ fn cloudMapHalf(uv: vec2<f32>, part: i32) -> vec4<f32> {
   let at = uv * f32(side) - 0.5;
   let cell = clamp(vec2<i32>(floor(at)), vec2<i32>(0), vec2<i32>(i32(side) - 2));
   let f = clamp(at - vec2<f32>(cell), vec2<f32>(0.0), vec2<f32>(1.0));
+  if (gatherReads) {
+    // the same four texels' blend in one bilinear read (the map is rgba16float, filterable): the
+    // read sits f past the cell's texel, never past the half's last texel, so never in the other half
+    let mapSize = vec2<f32>(textureDimensions(cloudSlabTex, 0));
+    let texelAt = vec2<f32>(cell + vec2<i32>(part * i32(side), 0)) + vec2<f32>(0.5) + f;
+    return textureSampleLevel(cloudSlabTex, readSamp, texelAt / mapSize, 0.0);
+  }
   let corner = cell + vec2<i32>(part * i32(side), 0);
   // the blend in `half` (the precision prelude): the map holds 16-bit floats and a blend never
   // passes its brightest corner
@@ -124,6 +134,10 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     surface.emissive = exp(gbc.w * 6.91) - 1.0;
     surface.ao = 1.0;
   }
-  surface.ssao = ssaoAt(px, depth);
+  if (gatherReads) {
+    surface.ssao = ssaoAtGathered(px, depth);
+  } else {
+    surface.ssao = ssaoAt(px, depth);
+  }
   return vec4<f32>(shadeSurface(surface), 1.0);
 }

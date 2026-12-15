@@ -64,6 +64,13 @@ func chooseDeviceFeatures() {
   }
 }
 
+# Shaders that may read neighboring texels four at a time (a textureGather, or one bilinear read
+# between texels) do so unless RAE_GATHER=0, for comparing with the reads one at a time; a renderer
+# composes lib/reads_gathered.wgsl or lib/reads_single.wgsl into them by this
+func gatherReadsWanted() ret Bool {
+  ret not (Sys.getEnv(name: "RAE_GATHER").trim() is "0")
+}
+
 # The device has 16-bit shader floats: the renderer then builds its
 # precision-tolerant passes from the f16 variant of their shaders.
 func deviceHasShaderF16() ret Bool {

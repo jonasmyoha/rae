@@ -14,6 +14,7 @@
 # switch (#20, mirrored onto the GbufferCache so the geometry jitter follows).
 import Math
 import Sys
+open GbufferLightShader
 open Scene3d
 open Math3d
 open Vec3
@@ -113,6 +114,8 @@ type DeferredTargets {
   lightUniform: BufferId
   taaUniform: BufferId
   lightPipeline: RenderPipelineId
+  # the lighting's clamp-to-edge sampler for its reads four at a time (deferred_light.wgsl readSamp)
+  readSampler: SamplerId
   taaPipeline: RenderPipelineId
   pyrFromDepth: RenderPipelineId
   pyrReduce: RenderPipelineId
@@ -184,6 +187,7 @@ func createDeferredTargets() ret DeferredTargets {
       lightUniform: noBufferId()
       taaUniform: noBufferId()
       lightPipeline: noRenderPipelineId()
+      readSampler: noSamplerId()
       taaPipeline: noRenderPipelineId()
       pyrFromDepth: noRenderPipelineId()
       pyrReduce: noRenderPipelineId()
@@ -401,30 +405,22 @@ func ensureDeferredPipelines(targets: mod DeferredTargets, resources: mod GpuRes
     ret
   }
   targets.pipesMade = true
-  # The f16 variant when the device has shader-f16 (render-perf-12)
-  var lightShader: Shader = shader(files: [
-    "lib/precision_f32.wgsl"
-    "lib/gbuffer_octahedral.wgsl"
-    "lib/sky_hosek.wgsl"
-    "lib/deferred_uniforms.wgsl"
-    "lib/deferred_shade.wgsl"
-    "lib/ssao_upsample.wgsl"
-    "lib/deferred_light.wgsl"
-  ])
-  if deviceHasShaderF16() {
-    lightShader = shader(files: [
-      "lib/precision_f16.wgsl"
-      "lib/gbuffer_octahedral.wgsl"
-      "lib/sky_hosek.wgsl"
-      "lib/deferred_uniforms.wgsl"
-      "lib/deferred_shade.wgsl"
-      "lib/ssao_upsample.wgsl"
-      "lib/deferred_light.wgsl"
-    ])
-  }
+  # the f16 or f32 variant, its reads four at a time or one (GbufferLightShader)
+  let lightShader: Shader = deferredLightShader()
   let taaShader: Shader = shader(files: ["lib/hdr_finite.wgsl", "lib/deferred_taa.wgsl"])
-  let pyramidFromDepthShader: Shader = shader(files: ["lib/deferred_pyramid_from_depth.wgsl"])
+  # its four depths in one gather unless RAE_GATHER=0 (gatherReadsWanted)
+  var pyramidFromDepthShader: Shader = shader(
+    files: ["lib/reads_gathered.wgsl", "lib/deferred_pyramid_from_depth.wgsl"]
+  )
+  if not gatherReadsWanted() {
+    pyramidFromDepthShader = shader(
+      files: ["lib/reads_single.wgsl", "lib/deferred_pyramid_from_depth.wgsl"]
+    )
+  }
   let pyramidReduceShader: Shader = shader(files: ["lib/deferred_pyramid_reduce.wgsl"])
+  if let readSampler: SamplerId = createSampler(resources: resources) {
+    targets.readSampler = readSampler
+  }
   targets.lightPipeline = createFullscreenPipeline(
     resources: resources
     shader: lightShader

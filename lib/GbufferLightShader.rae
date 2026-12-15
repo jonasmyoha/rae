@@ -1,0 +1,60 @@
+# GbufferLightShader — the deferred lighting pass's shader as this device and the switches have
+# it: `half` as f16 when the device has shader-f16 (render-perf-12; RAE_SHADER_F16=0 turns it
+# off), and its reads of neighboring texels four at a time unless RAE_GATHER=0 (the AO's gather,
+# the cloud map's bilinear read: deferred_light.wgsl gatherReads). Shaders are composed when the
+# program is built, so each variant is written out whole.
+open gpu/DeviceFeatures
+
+func deferredLightShader() ret Shader {
+  let halfFloats: Bool = deviceHasShaderF16()
+  let gathered: Bool = gatherReadsWanted()
+  var lightShader: Shader = shader(files: [
+    "lib/precision_f32.wgsl"
+    "lib/reads_gathered.wgsl"
+    "lib/gbuffer_octahedral.wgsl"
+    "lib/sky_hosek.wgsl"
+    "lib/deferred_uniforms.wgsl"
+    "lib/deferred_shade.wgsl"
+    "lib/ssao_upsample.wgsl"
+    "lib/ssao_upsample_gather.wgsl"
+    "lib/deferred_light.wgsl"
+  ])
+  if halfFloats and gathered {
+    lightShader = shader(files: [
+      "lib/precision_f16.wgsl"
+      "lib/reads_gathered.wgsl"
+      "lib/gbuffer_octahedral.wgsl"
+      "lib/sky_hosek.wgsl"
+      "lib/deferred_uniforms.wgsl"
+      "lib/deferred_shade.wgsl"
+      "lib/ssao_upsample.wgsl"
+      "lib/ssao_upsample_gather.wgsl"
+      "lib/deferred_light.wgsl"
+    ])
+  } else if halfFloats {
+    lightShader = shader(files: [
+      "lib/precision_f16.wgsl"
+      "lib/reads_single.wgsl"
+      "lib/gbuffer_octahedral.wgsl"
+      "lib/sky_hosek.wgsl"
+      "lib/deferred_uniforms.wgsl"
+      "lib/deferred_shade.wgsl"
+      "lib/ssao_upsample.wgsl"
+      "lib/ssao_upsample_gather.wgsl"
+      "lib/deferred_light.wgsl"
+    ])
+  } else if not gathered {
+    lightShader = shader(files: [
+      "lib/precision_f32.wgsl"
+      "lib/reads_single.wgsl"
+      "lib/gbuffer_octahedral.wgsl"
+      "lib/sky_hosek.wgsl"
+      "lib/deferred_uniforms.wgsl"
+      "lib/deferred_shade.wgsl"
+      "lib/ssao_upsample.wgsl"
+      "lib/ssao_upsample_gather.wgsl"
+      "lib/deferred_light.wgsl"
+    ])
+  }
+  ret lightShader
+}

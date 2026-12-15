@@ -582,6 +582,7 @@ func lightingPassSky(
     } else {
       entries.add(value: textureViewRef(id: targets.cloudShadow.slab.resolvedView))
     }
+    entries.add(value: samplerRef(id: targets.readSampler))
     if let bind: BindGroupId = createRenderBindGroup(
       resources: resources
       pipeline: targets.lightPipeline
@@ -819,8 +820,12 @@ func buildDepthPyramid(
         source = gbufferTargetRef(cache: gbuffer, index: gbufferTargetDepth)
       }
       if not bindSlotUsable(resources: resources, binds: cache.binds, idx: i) {
-        var entries: List(ResourceRef) = List.create(ResourceRef, cap: 1)
+        var entries: List(ResourceRef) = List.create(ResourceRef, cap: 2)
         entries.add(value: source)
+        if i is 0 {
+          # the first level's gather sampler (deferred_pyramid_from_depth.wgsl readSamp)
+          entries.add(value: samplerRef(id: targets.readSampler))
+        }
         if let bind: BindGroupId = createRenderBindGroup(
           resources: resources
           pipeline: pipeline
