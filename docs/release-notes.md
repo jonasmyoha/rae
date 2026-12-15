@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.288, 2026-12-15: half floats in more of the per-pixel work
+
+- The precision prelude (`half` = f16 with shader-f16, else f32) now reaches the composite's tone
+  curves and grading (on the exposed color brought under 64, hue kept), FXAA's luma and edge
+  direction, SMAA's edge lumas, the SSAO's occlusion and blur, the grass blade's color and the baked
+  clouds' blend. HDR color sums (the bloom, the AA's blends) stay f32. A "[gpu] shader-f16" log line
+  says which `half` a run got.
+- Drawing the GPU grass (`grassDraw`, its forward pipeline) moves from `GrassCompute` to the new
+  `GrassDraw` module: a program calling `grassDraw` opens `GrassDraw` too.
+
 ## 0.4.287, 2026-12-15: a centered text that wraps stays in its node
 
 - A wrapped Text (`wrapWidthMode: NodeWidth`) with a centered or end-aligned style places each line
