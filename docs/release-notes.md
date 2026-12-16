@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.296, 2026-12-16: an image's size by its key allocates nothing
+
+- `Gpu2d.imageKeyWidth` / `imageKeyHeight` (and the canvas's GPU-bytes counts) copied the whole
+  image record to read one number: its source path and, for an image made in memory, its kept
+  pixels, one allocation (or more) a call. They read it through a view now and allocate nothing, so
+  a frame can ask (checks/gpu2dStillFrame asks every frame).
+
 ## 0.4.295, 2026-12-16: additive blending and a glow for 2D effects
 
 - `Gpu2d.setBlendAdditive(canvas:, on:)` draws the next shapes and images additively (their

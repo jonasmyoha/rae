@@ -1,5 +1,7 @@
 # A still 2D frame allocates nothing (docs/profiling.md "Allocations a frame"): a window draws
-# vector shapes straight through Gpu2d (as example 101 does) and a mounted HUD scene (a bar of
+# vector shapes straight through Gpu2d (as example 101 does), asking an image's size by its key
+# (Gpu2d.imageKeyWidth / imageKeyHeight, as a game cover-crops a background) and a mounted HUD
+# scene (a bar of
 # rounded rects and texts) for 570 presented frames, nothing on it changing: once painted with the
 # program's
 # own StandardLayers (renderStandardLayersGpu2d), and the same scene in a second world with the
@@ -27,6 +29,7 @@ open ui/UiSystems
 open ui/RenderSystem
 open ui/UiLayers
 open Gpu2dCanvas
+open Gpu2dCanvasImage
 
 # presented frames counted (after warmFrames), and the most frames run to get them (a covered
 # window presents nothing, and those frames are not counted)
@@ -38,6 +41,19 @@ const warmFrames: Int = 30
 
 # The plain 2D part: a header and a grid of rounded cards, as 101 draws them
 func drawShapes(canvas: mod Gpu2dCanvas) {
+  # an image's size looked up by its key every frame (as a game cover-crops a background), and a key
+  # that names no image: both allocate nothing
+  let coverWidth: Int = Gpu2d.imageKeyWidth(canvas: canvas, key: "cover")
+  let coverHeight: Int = Gpu2d.imageKeyHeight(canvas: canvas, key: "cover")
+  let missing: Int = Gpu2d.imageKeyWidth(canvas: canvas, key: "noSuchImage")
+  Gpu2d.drawRect(
+    canvas: canvas
+    x: 16.0
+    y: 40.0
+    w: coverWidth.toFloat() + missing.toFloat()
+    h: coverHeight.toFloat()
+    color: 0xFF506070
+  )
   Gpu2d.drawRoundedRect(
     canvas: canvas
     x: 16.0
@@ -77,6 +93,29 @@ func main() ret Int {
     iconFontName: "MaterialIconsRound-Regular"
     themeFile: "Theme.raescene"
   )
+  # a 16 x 16 image whose pixels the canvas keeps (to write them again on a new device), under the
+  # key `cover`: its size is asked every frame (drawShapes)
+  var coverHandle: Int = 0
+  unsafe {
+    let pixels: Buffer(Int) = rae_ext_rae_buf_alloc(size: 256, elemSize: sizeof(Int))
+    loop var i: Int = 0, i < 256, ++i {
+      rae_ext_rae_buf_set(buf: pixels, index: i, value: 0xFF8040C0)
+    }
+    coverHandle = canvasRegisterImageRgba(
+      canvas: canvas
+      pixels: pixels
+      width: 16
+      height: 16
+    )
+    rae_ext_rae_buf_free(buf: pixels)
+  }
+  canvasRegisterImageKey(canvas: canvas, key: "cover", handle: coverHandle)
+  let registeredWidth: Int = Gpu2d.imageKeyWidth(canvas: canvas, key: "cover")
+  if registeredWidth is not 16 {
+    log("STILL FRAME FAILED: the image under `cover` is {registeredWidth} wide, not 16")
+    Gpu2d.closeWindow()
+    ret 1
+  }
   var world: UiWorld = create()
   var uiSystems: UiSystems = createUiSystems()
   seedWorldTheme(world: world, res: gpuUi)

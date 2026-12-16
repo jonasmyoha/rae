@@ -42,7 +42,8 @@ func setImageSizeCap(canvas: mod Gpu2dCanvas, threshold: copy Int, target: copy 
   canvasSetImageSizeCap(canvas: canvas, threshold: threshold, target: target)
 }
 
-# The size of the texture under `key` as it was uploaded (0 x 0 for no image)
+# The size of the texture under `key` as it was uploaded (0 x 0 for no image). Both allocate
+# nothing, so a frame can ask every time (to cover-crop a background, say).
 func imageKeyWidth(canvas: view Gpu2dCanvas, key: view String) ret Int {
   ret canvasImageKeyWidth(canvas: canvas, key: key)
 }

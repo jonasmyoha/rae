@@ -567,21 +567,23 @@ func canvasLoadImageKey(
   ret handle
 }
 
-# The uploaded size of the image under `key`, 0 for none
+# The uploaded size of the image under `key`, 0 for none. Allocates nothing (a lookup of the view
+# `key` and a view of the image: copying the image would copy its path and its kept pixels), so a
+# frame can ask every time.
 func canvasImageKeyWidth(canvas: view Gpu2dCanvas, key: view String) ret Int {
   let handle: Int = canvasImageHandleForKey(canvas: canvas, key: key)
-  if handle <= 0 or handle > canvas.images.length {
-    ret 0
+  if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
+    ret image.width
   }
-  ret canvas.images.copyAtDefault(index: handle - 1).width
+  ret 0
 }
 
 func canvasImageKeyHeight(canvas: view Gpu2dCanvas, key: view String) ret Int {
   let handle: Int = canvasImageHandleForKey(canvas: canvas, key: key)
-  if handle <= 0 or handle > canvas.images.length {
-    ret 0
+  if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
+    ret image.height
   }
-  ret canvas.images.copyAtDefault(index: handle - 1).height
+  ret 0
 }
 
 # True if `key` resolves to a loaded image (so a renderer can fall back to a

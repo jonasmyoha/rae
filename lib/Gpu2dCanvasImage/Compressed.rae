@@ -327,7 +327,10 @@ func canvasImagesGpuBytes(canvas: view Gpu2dCanvas) ret Int {
   var total: Int = 0
   loop var i: Int = 0, i < canvas.images.length, ++i {
     if canvasImageLive(canvas: canvas, handle: i + 1) {
-      total = total + canvas.images.copyAtDefault(index: i).gpuBytes
+      # (a view: a copy would copy each image's path and kept pixels)
+      if let image: view Gpu2dImage = canvas.images.viewAt(index: i) {
+        total = total + image.gpuBytes
+      }
     }
   }
   ret total
@@ -336,8 +339,8 @@ func canvasImagesGpuBytes(canvas: view Gpu2dCanvas) ret Int {
 # The bytes the image under `key` takes on the GPU, 0 for none
 func canvasImageKeyGpuBytes(canvas: view Gpu2dCanvas, key: view String) ret Int {
   let handle: Int = canvasImageHandleForKey(canvas: canvas, key: key)
-  if handle <= 0 {
-    ret 0
+  if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
+    ret image.gpuBytes
   }
-  ret canvas.images.copyAtDefault(index: handle - 1).gpuBytes
+  ret 0
 }
