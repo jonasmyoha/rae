@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.297, 2026-12-16: remote walkers put at their walker's height
+
+- A remote walker's character more than 3 m from its pose is put there at once at the pose's
+  height (`RemoteCopyDrive.remoteSnapFeet`), not its own old height: one that went up onto a hill (a
+  teleport, a respawn) was put inside it, one that went down into a valley fell from the old height.
+- A character lying knocked down far from a walker that stands gets up at the next step and is put
+  there (`remoteGetsUpToFollow`), instead of lying where it fell until it got up by itself.
+  Case 1769_remote_walker_snap.
+
 ## 0.4.296, 2026-12-16: an image's size by its key allocates nothing
 
 - `Gpu2d.imageKeyWidth` / `imageKeyHeight` (and the canvas's GPU-bytes counts) copied the whole
