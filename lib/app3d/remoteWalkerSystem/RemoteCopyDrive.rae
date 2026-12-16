@@ -12,6 +12,27 @@ open app3d/walkerNetSystem/WalkerNetSystem
 # Farther than this (m) from its remote walker, a character is put there
 const remoteTeleportDistance: Float = 3.0
 
+# Put there, its feet this far (m) over its remote walker's: it lands on this side's ground
+const remoteSnapLift: Float = 0.5
+
+# Where a character put at its remote walker's pose stands (`groundZ` the world's ground offset):
+# at the pose's height, so a walker that went up a hill or down into a valley is put there, not
+# at the height it left
+func remoteSnapFeet(pose: view WalkerPose, groundZ: view Float) ret Vec3 {
+  ret Vec3.create(
+    x: pose.position.x
+    y: pose.position.y
+    z: pose.position.z + groundZ + remoteSnapLift
+  )
+}
+
+# A character lying knocked down `distance` m from its remote walker gets up at once to be put
+# there, when its walker stands (it went on: a teleport, a respawn). Lying, it was never put, and
+# lay where it fell until it got up by itself. One whose walker lies too lies on.
+func remoteGetsUpToFollow(down: view Bool, poseDown: view Bool, distance: view Float) ret Bool {
+  ret down and not poseDown and distance > remoteTeleportDistance
+}
+
 # Nearer than this (m), it stands
 const remoteArriveDistance: Float = 0.15
 

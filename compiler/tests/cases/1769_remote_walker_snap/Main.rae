@@ -1,0 +1,83 @@
+# A remote walker's character put at once where its walker went (more than remoteTeleportDistance
+# off: a teleport, a respawn): at the walker's height, not the height it left, so one that went up
+# onto a hill is not put inside it; and one lying knocked down gets up to be put there when its
+# walker stands, not left lying where it fell (app3d/remoteWalkerSystem/RemoteCopyDrive).
+import Math
+import Vec3
+open app3d/walkerNetSystem/WalkerNetSystem
+open app3d/remoteWalkerSystem/RemoteCopyDrive
+
+func pose(
+  x: view Float
+  y: view Float
+  z: view Float
+  down: view Bool
+) ret WalkerPose {
+  ret WalkerPose {
+    position: Vec3.create(x: x, y: y, z: z)
+    heading: 0.0
+    speed: 0.0
+    airborne: false
+    knockedDown: down
+    clip: 0
+  }
+}
+
+func main() {
+  # The copy at the foot of a 4 m hill (feet at 0), its walker teleported 20 m on, up on the hill
+  let up: Vec3 = remoteSnapFeet(
+    pose: pose(
+      x: 20.0
+      y: 5.0
+      z: 4.0
+      down: false
+    )
+    groundZ: 10.0
+  )
+  log("a walker put up a 4 m hill:")
+  log("  at its place: {up.x is 20.0 and up.y is 5.0}")
+  log("  its feet over the hilltop: {up.z > 14.0 and up.z < 15.0}")
+  # ...and back down into a valley 3 m below where it was
+  let downHill: Vec3 = remoteSnapFeet(
+    pose: pose(
+      x: -30.0
+      y: 0.0
+      z: -3.0
+      down: false
+    )
+    groundZ: 10.0
+  )
+  log("a walker put down into a valley:")
+  log(
+    "  its feet over the valley floor, not 3 m in the air: {downHill.z > 7.0 and downHill.z < 8.0}"
+  )
+  log("knocked down:")
+  log(
+    "  lying, its walker standing 20 m on, it gets up: {remoteGetsUpToFollow(
+      down: true
+      poseDown: false
+      distance: 20.0
+    )}"
+  )
+  log(
+    "  lying, its walker lying too, it lies on: {remoteGetsUpToFollow(
+      down: true
+      poseDown: true
+      distance: 20.0
+    )}"
+  )
+  log(
+    "  lying, its walker standing near, it gets up by itself: {remoteGetsUpToFollow(
+      down: true
+      poseDown: false
+      distance: 1.0
+    )}"
+  )
+  log(
+    "  standing, nothing to get up from: {remoteGetsUpToFollow(
+      down: false
+      poseDown: false
+      distance: 20.0
+    )}"
+  )
+}

@@ -361,16 +361,23 @@ func driveRemoteWalker(
   let distance: Float = Math.sqrt(x: dx * dx + dy * dy)
   let down: Bool = componentHas(this: physicsSystem.knockedDown, entityId: entityId)
   if distance > remoteTeleportDistance and not down {
-    # Put it there, a little above its present height: it lands on this
+    # Put it there, at its walker's height (RemoteCopyDrive remoteSnapFeet): it lands on this
     # side's ground
     placeCharacter(
       physicsSystem: physicsSystem
       world: world
       entityId: entityId
-      feet: Vec3.create(x: pose.position.x, y: pose.position.y, z: at.z + groundZ + 0.5)
+      feet: remoteSnapFeet(pose: pose, groundZ: groundZ)
       heading: pose.heading
       groundZ: groundZ
     )
+  }
+  # Lying far from a walker that stands: up at the next step (Rae's get-up), then put there
+  if remoteGetsUpToFollow(down: down, poseDown: pose.knockedDown, distance: distance) {
+    let lying: mod KnockedDown = componentMod(this: physicsSystem.knockedDown, entityId: entityId)
+    lying.readyAfterSeconds = 0.0
+    lying.downSeconds = Math.max(a: lying.downSeconds, b: getUpLatestSeconds)
+    lying.wantsUp = true
   }
   var drive: MoverDrive = remoteCopyDrive(at: at, pose: pose)
   if remoteAirStep(air: air, pose: pose) {
