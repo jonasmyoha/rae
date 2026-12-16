@@ -1,0 +1,36 @@
+# The scenes' text fields in an app on this shell: ui/textFieldSystem run every frame, so a tap on a
+# .raescene TextField gives it the focus, a tap elsewhere takes it away, what is typed edits the
+# focused field, Return sends its action, and the OS's text input (a phone's keyboard) is on while a
+# field has the focus. runWalkerGame (WalkerAppRun) calls it after the game's update, so the frame's
+# presses are in `world.uiActions`, and before the render; an app with its own frame loop calls it
+# there too, on paused frames and an idle menu's as well. True when something on screen changed: the
+# app then asks for a frame (an idle menu draws only when something happens).
+import Gpu2d
+open ui/Ecs
+open ui/UiSystems
+open ui/textFieldSystem/TextFieldSystem
+
+func uiTextFieldsStep(world: mod UiWorld, uiSystems: mod UiSystems) ret Bool {
+  ret uiTextFieldsStepWith(
+    world: world
+    uiSystems: uiSystems
+    input: readTextInputFrame(tapped: Gpu2d.pointerPressed())
+    now: Gpu2d.nowSeconds()
+  )
+}
+
+# The same with this frame's typing and time given (a test, a scripted run)
+func uiTextFieldsStepWith(
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  input: view TextInputFrame
+  now: view Float64
+) ret Bool {
+  ret textFieldSystem(
+    world: world
+    textFieldSystem: uiSystems.textField
+    actions: world.uiActions
+    input: input
+    now: now
+  )
+}

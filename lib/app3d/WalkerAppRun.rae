@@ -49,6 +49,7 @@ open app3d/WalkerWorld
 open app3d/FarCanopy
 open app3d/WalkerAppSetup
 open app3d/WalkerRenderWalk
+open app3d/UiTextFields
 open app3d/WalkerAppUpdate
 open app3d/WalkerSplash
 open app3d/WalkerSelfTest
@@ -103,6 +104,10 @@ func runWalkerGame(G: type, game: mod G, settings: view WalkerAppSettings) ret I
   loop walkerRunGoing(run: run, app: app) {
     walkerRunUpdate(app: app)
     walkerGameUpdate(game: game, app: app)
+    # the scenes' text fields: focus, typing, a phone's keyboard (app3d/UiTextFields)
+    if uiTextFieldsStep(world: app.inputSystem.world, uiSystems: app.inputSystem.uiSystems) {
+      app.frame.needsRender = true
+    }
     if walkerRunRender(app: app) {
       walkerGamePaint(game: game, app: app)
       walkerRunPresent(app: app)

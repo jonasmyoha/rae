@@ -1,0 +1,80 @@
+# An app shell's text fields (app3d/UiTextFields): a tap on a TextField gives it the focus, typing
+# edits it, Return sends its action and ends the edit, and a tap elsewhere takes the focus away.
+# runWalkerGame calls this step every frame; before, only the file browser ran the text field
+# system,
+# so a field in an app on the shell never got the focus.
+open app3d/UiTextFields
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/Event
+open ui/BindingComponents
+open ui/Ecs
+open ui/UiSystems
+open ui/textFieldSystem/TextFieldSystem
+
+func typing(typed: view String, enter: view Bool, tapped: view Bool) ret TextInputFrame {
+  ret TextInputFrame { typed: "{typed}", backspaces: 0, enter: enter, tapped: tapped }
+}
+
+func say(world: view UiWorld, field: view EntityId, label: view String) {
+  let text: view TextField = componentView(this: world.textFields, entityId: field)
+  var sent: List(String) = {}
+  loop var i: Int = 0, i < eventCount(this: world.uiActions), ++i {
+    let action: UiAction = eventAt(this: world.uiActions, i: i)
+    sent.add(value: "{action.actionId}")
+  }
+  log("{label}: text '{text.text}', focused {text.focused}, sent [{sent.join(sep: " ")}]")
+}
+
+func main() {
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  let field: EntityId = createEntity(world: world)
+  componentSet(this: world.textFields, entityId: field, data: TextField { actionId: "nameDone" })
+  let button: EntityId = createEntity(world: world)
+  var now: Float64 = 1.0
+  # a tap on the field: the press the shell's input put in uiActions this frame
+  eventSend(this: world.uiActions, value: UiAction { entityId: field, actionId: "" })
+  let tapped: Bool = uiTextFieldsStepWith(
+    world: world
+    uiSystems: uiSystems
+    input: typing(typed: "", enter: false, tapped: true)
+    now: now
+  )
+  say(world: world, field: field, label: "tapped (changed {tapped})")
+  eventClear(this: world.uiActions)
+  now = now + 0.02
+  let typed: Bool = uiTextFieldsStepWith(
+    world: world
+    uiSystems: uiSystems
+    input: typing(typed: "Ada", enter: false, tapped: false)
+    now: now
+  )
+  say(world: world, field: field, label: "typed (changed {typed})")
+  now = now + 0.02
+  let returned: Bool = uiTextFieldsStepWith(
+    world: world
+    uiSystems: uiSystems
+    input: typing(typed: "", enter: true, tapped: false)
+    now: now
+  )
+  say(world: world, field: field, label: "return (changed {returned})")
+  eventClear(this: world.uiActions)
+  # focused again, then a tap on something else
+  eventSend(this: world.uiActions, value: UiAction { entityId: field, actionId: "" })
+  let again: Bool = uiTextFieldsStepWith(
+    world: world
+    uiSystems: uiSystems
+    input: typing(typed: "", enter: false, tapped: true)
+    now: now
+  )
+  eventClear(this: world.uiActions)
+  eventSend(this: world.uiActions, value: UiAction { entityId: button, actionId: "other" })
+  let away: Bool = uiTextFieldsStepWith(
+    world: world
+    uiSystems: uiSystems
+    input: typing(typed: "x", enter: false, tapped: true)
+    now: now
+  )
+  say(world: world, field: field, label: "tapped away (changed {again} {away})")
+}

@@ -54,6 +54,12 @@ exactly as before. A game ends the frame loop with
   it and `qrCodePaint(qrCodeSystem:, world: app.inputSystem.world, uiSystems:
   app.inputSystem.uiSystems, canvas: app.renderSystem.renderer.canvas)` in
   `walkerGamePaint`; `qrCodeSetText` changes one.
+  A scene's `TextField`s work with no code in the game: the shell runs the
+  text field system every frame after `walkerGameUpdate` (app3d/UiTextFields
+  `uiTextFieldsStep`): a tap focuses a field, typing edits it, Return sends its
+  action, and a phone's keyboard shows while a field has the focus. An app with
+  its own frame loop calls `uiTextFieldsStep` itself, on paused frames too, and
+  asks for a frame when it returns true.
 
 ## Shared assets
 
