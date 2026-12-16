@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.300, 2026-12-16: text fields work in every app on the 3D app shell
+
+- Only the file browser and example 106 ran the text field system, so in an app on the walker
+  shell (app3d) a tap on a .raescene `TextField` gave it no focus, a phone's keyboard never came
+  up and nothing typed reached it. `runWalkerGame` now runs it every frame after the game's update
+  (app3d/UiTextFields `uiTextFieldsStep`) and asks for a frame when it changes something; an app
+  with its own frame loop calls the same step. Case 1770.
+
 ## 0.4.299, 2026-12-16: iOS, the view stays whole when the keyboard comes and goes
 
 - On iOS, SDL moved its view for the on-screen keyboard and set its frame from the status bar's
