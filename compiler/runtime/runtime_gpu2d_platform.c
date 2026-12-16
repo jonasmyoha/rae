@@ -1257,8 +1257,31 @@ static void rae_g2d_keyboard_observe(void) {
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
     }
 }
+/* SDL's own view kept at its window's whole bounds. SDL moves its view for the keyboard
+ * (SDL_uikitviewcontroller updateKeyboard, on each show and hide) and sets its frame from
+ * UIKit_ComputeViewFrame, whose landscape test is the status bar's orientation: in a landscape-only
+ * app that can say portrait, the frame's width and height are swapped, and the app drew in about
+ * half the screen from the first keyboard on, after it had gone too. An app here lays itself out
+ * round the keyboard (keyboardHeight), so the view never moves: read each frame with the keyboard's
+ * height, a frame that is not the window's bounds is put back. */
+static void rae_g2d_keep_view_frame(void) {
+    if (!g_g2d_metal_view) return;
+    void* metal = (void*)g_g2d_metal_view;
+    void* view = ((void* (*)(void*, SEL))objc_msgSend)(metal, sel_registerName("superview"));
+    if (!view) return;
+    void* window = ((void* (*)(void*, SEL))objc_msgSend)(view, sel_registerName("window"));
+    if (!window) return;
+    RaeKeyboardRect bounds = ((RaeKeyboardRect (*)(void*, SEL))objc_msgSend)(window, sel_registerName("bounds"));
+    RaeKeyboardRect frame = ((RaeKeyboardRect (*)(void*, SEL))objc_msgSend)(view, sel_registerName("frame"));
+    if (bounds.width <= 0.0 || bounds.height <= 0.0) return;
+    if (frame.x == bounds.x && frame.y == bounds.y && frame.width == bounds.width && frame.height == bounds.height) return;
+    ((void (*)(void*, SEL, RaeKeyboardRect))objc_msgSend)(view, sel_registerName("setFrame:"), bounds);
+    fprintf(stderr, "[gpu2d] the view was moved to (%.0f, %.0f) %.0f x %.0f; back to its window's %.0f x %.0f\n",
+            frame.x, frame.y, frame.width, frame.height, bounds.width, bounds.height);
+}
 float rae_ext_Gpu2d_keyboardHeight(void) {
     rae_g2d_keyboard_observe();
+    rae_g2d_keep_view_frame();
     return (float)g_g2d_keyboard_height;
 }
 float rae_ext_Gpu2d_keyboardSeconds(void) {
