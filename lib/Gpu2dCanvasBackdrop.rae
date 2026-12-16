@@ -434,42 +434,75 @@ func recordBackdropPass(
   source: view ResourceRef
   target: view TextureViewId
 ) {
+  if let bind: BindGroupId = backdropPassBind(
+    canvas: canvas
+    resources: resources
+    pipeline: pipeline
+    uniform: uniform
+    source: source
+  ) {
+    canvas.frameBinds.add(value: bind)
+    recordBackdropPassWith(
+      canvas: canvas
+      recording: recording
+      resources: resources
+      pipeline: pipeline
+      bind: bind
+      target: target
+    )
+  }
+}
+
+# A pass's bind group: its numbers, what it reads and the sampler (the glow keeps its own:
+# Gpu2dCanvasGlow)
+func backdropPassBind(
+  canvas: view Gpu2dCanvas
+  resources: mod GpuResources
+  pipeline: view RenderPipelineId
+  uniform: view BufferId
+  source: view ResourceRef
+) ret opt BindGroupId {
   var entries: List(ResourceRef) = List.create(ResourceRef, cap: 3)
   entries.add(value: bufferRef(id: uniform))
   entries.add(value: source)
   entries.add(value: samplerRef(id: canvas.backdrop.sampler))
-  if let bind: BindGroupId = createRenderBindGroup(
-    resources: resources
-    pipeline: pipeline
-    entries: entries
-  ) {
-    canvas.frameBinds.add(value: bind)
-    unsafe {
-      let pass: Ptr = beginRenderPassWrites(
-        recording: recording
-        resources: resources
-        target: renderTarget(
-          colorView: textureViewRef(id: target)
-          clear: true
-          r: 0.0
-          g: 0.0
-          b: 0.0
-          a: 0.0
-        )
-        timestampWrites: webgpuNull()
+  ret createRenderBindGroup(resources: resources, pipeline: pipeline, entries: entries)
+}
+
+# One full-screen pass with a bind group made already: `pipeline` writes all of `target`
+func recordBackdropPassWith(
+  canvas: mod Gpu2dCanvas
+  recording: mod Recording
+  resources: mod GpuResources
+  pipeline: view RenderPipelineId
+  bind: view BindGroupId
+  target: view TextureViewId
+) {
+  unsafe {
+    let pass: Ptr = beginRenderPassWrites(
+      recording: recording
+      resources: resources
+      target: renderTarget(
+        colorView: textureViewRef(id: target)
+        clear: true
+        r: 0.0
+        g: 0.0
+        b: 0.0
+        a: 0.0
       )
-      let drawn: Bool = recordDrawInPass(
-        resources: resources
-        pass: pass
-        pipeline: pipeline
-        bindGroup: bind
-        vertexCount: 3
-      )
-      if drawn {
-        canvas.drawCalls = canvas.drawCalls + 1
-      }
-      endRenderPass(pass: pass)
+      timestampWrites: webgpuNull()
+    )
+    let drawn: Bool = recordDrawInPass(
+      resources: resources
+      pass: pass
+      pipeline: pipeline
+      bindGroup: bind
+      vertexCount: 3
+    )
+    if drawn {
+      canvas.drawCalls = canvas.drawCalls + 1
     }
+    endRenderPass(pass: pass)
   }
 }
 

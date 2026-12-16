@@ -187,6 +187,11 @@ a block are drawn sharp but add no halo; a clip limits a glow draw in the frame,
 by the clip's rounded shape (no scissor in the layer). The halo is drawn once a frame, where the
 frame's first block ends.
 
+A frame with glow blocks allocates no more than one without (checks/gpu2dGlowAllocations: a busy
+block of about 40 runs, 0 allocations a frame either way): the blur's bind groups are kept for the
+layer's views, each image run's by its texture, mask and buffer, and the glow's command buffer
+takes the manager's second spare set of use lists (gpu/GpuLifetime keepRecordingLists).
+
 What it costs: a frame that opens no block pays nothing, and the layer follows the frame's render
 size (the render scale cap shrinks it with the frame). `Gpu2d.setGlowEnabled(canvas:, on: false)`
 is the quality lever for a low tier: a block then only draws into the frame, sharp, with no halo

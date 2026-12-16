@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.298, 2026-12-16: the 2D glow allocates nothing a frame
+
+- A frame with `Gpu2d.beginGlow` blocks allocated a dozen times (more with many image runs: a game
+  saw 84 at the median and 1419 at p95) for the glow's prepass: a bind group for each blur pass
+  and image run, and a command buffer's use lists. The blur's bind groups are now kept for the
+  layer's views and each image run's by its texture, mask and buffer, and the manager keeps a
+  second spare set of recording use lists for a frame's second command buffer. A busy glow frame
+  allocates 0, the same as without the glow (checks/gpu2dGlowAllocations).
+
 ## 0.4.297, 2026-12-16: remote walkers put at their walker's height
 
 - A remote walker's character more than 3 m from its pose is put there at once at the pose's

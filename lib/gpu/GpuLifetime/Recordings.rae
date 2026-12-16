@@ -61,6 +61,22 @@ func beginRecordingNamed(resources: mod GpuResources, label: view String) ret op
         useGenerations: own generations
       }
     }
+    if resources.secondUsesHeld {
+      var kinds: List(Int) = own resources.secondUseKinds
+      var slots: List(Int) = own resources.secondUseSlots
+      var generations: List(Int) = own resources.secondUseGenerations
+      resources.secondUsesHeld = false
+      kinds.clear()
+      slots.clear()
+      generations.clear()
+      ret Recording {
+        managerTag: resources.managerTag
+        encoder: encoder
+        useKinds: own kinds
+        useSlots: own slots
+        useGenerations: own generations
+      }
+    }
     # room for a frame's uses up front: a 2D frame records about a hundred, and growing from 8
     # was several allocations a frame
     ret Recording {
@@ -74,9 +90,17 @@ func beginRecordingNamed(resources: mod GpuResources, label: view String) ret op
 }
 
 # After a submit has copied a recording's uses into the arena: its use lists go to the manager for
-# the next beginRecordingNamed, unless it holds some already
+# the next beginRecordingNamed, unless it holds two sets already (two recordings a frame: the 2D
+# glow's and the frame's)
 func keepRecordingLists(resources: mod GpuResources, recording: mod Recording) {
   if resources.spareUsesHeld {
+    if resources.secondUsesHeld {
+      ret
+    }
+    resources.secondUseKinds = own recording.useKinds
+    resources.secondUseSlots = own recording.useSlots
+    resources.secondUseGenerations = own recording.useGenerations
+    resources.secondUsesHeld = true
     ret
   }
   resources.spareUseKinds = own recording.useKinds

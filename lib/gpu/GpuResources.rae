@@ -337,6 +337,12 @@ type GpuResources {
   spareUseSlots: List(Int) = {}
   spareUseGenerations: List(Int) = {}
   spareUsesHeld: Bool = false
+  # a second set: a frame with two recordings in flight (the 2D glow's prepass beside the frame's,
+  # Gpu2dCanvasGlow) gives both sets back and takes both again
+  secondUseKinds: List(Int) = {}
+  secondUseSlots: List(Int) = {}
+  secondUseGenerations: List(Int) = {}
+  secondUsesHeld: Bool = false
   depSpareKinds: List(Int) = {}
   depSpareSlots: List(Int) = {}
   depSpareGenerations: List(Int) = {}

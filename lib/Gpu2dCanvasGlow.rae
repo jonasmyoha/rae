@@ -72,6 +72,17 @@ type Gpu2dGlow {
   compositeUniform: BufferId = noBufferId()
   compositeBind: BindGroupId = noBindGroupId()
   compositeView: TextureViewId = noTextureViewId()
+  # kept from frame to frame, so a frame with a glow allocates no more than one without: the blur's
+  # two bind groups, made for the layer's views (blurView), and each image run's, by its key, the
+  # instance buffer and the image's and mask's views (made again when one changes)
+  blurAcross: BindGroupId = noBindGroupId()
+  blurDown: BindGroupId = noBindGroupId()
+  blurView: TextureViewId = noTextureViewId()
+  imageBindKeys: List(Int) = {}
+  imageBindBuffers: List(BufferId) = {}
+  imageBindViews: List(TextureViewId) = {}
+  imageBindMasks: List(TextureViewId) = {}
+  imageBinds: List(BindGroupId) = {}
   # the layer's viewport transform and the two blur passes' numbers
   viewport: BufferId = noBufferId()
   uniforms: List(BufferId) = {}
@@ -296,27 +307,34 @@ func glowPrepass(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
         timestampWrites: webgpuNull()
       )
       glowDrawBoxes(canvas: canvas, resources: resources, pass: pass)
-      glowDrawImages(canvas: canvas, resources: resources, pass: pass)
+      glowDrawImages(
+        canvas: canvas
+        resources: resources
+        recording: recording
+        pass: pass
+      )
       endRenderPass(pass: pass)
     }
-    recordBackdropPass(
-      canvas: canvas
-      recording: recording
-      resources: resources
-      pipeline: canvas.backdrop.blur
-      uniform: canvas.glow.uniforms.copyAtFallback(index: 0, fallback: noBufferId())
-      source: textureViewRef(id: canvas.glow.viewA)
-      target: canvas.glow.viewB
-    )
-    recordBackdropPass(
-      canvas: canvas
-      recording: recording
-      resources: resources
-      pipeline: canvas.backdrop.blur
-      uniform: canvas.glow.uniforms.copyAtFallback(index: 1, fallback: noBufferId())
-      source: textureViewRef(id: canvas.glow.viewB)
-      target: canvas.glow.viewA
-    )
+    if ensureGlowBlurBinds(canvas: canvas, resources: resources) {
+      recordBackdropPassWith(
+        canvas: canvas
+        recording: recording
+        resources: resources
+        pipeline: canvas.backdrop.blur
+        bind: canvas.glow.blurAcross
+        target: canvas.glow.viewB
+      )
+      recordBackdropPassWith(
+        canvas: canvas
+        recording: recording
+        resources: resources
+        pipeline: canvas.backdrop.blur
+        bind: canvas.glow.blurDown
+        target: canvas.glow.viewA
+      )
+      recordBindGroupUse(recording: recording, resources: resources, id: canvas.glow.blurAcross)
+      recordBindGroupUse(recording: recording, resources: resources, id: canvas.glow.blurDown)
+    }
     loop var i: Int = 0, i < canvas.frameBinds.length, ++i {
       if let bind: BindGroupId = canvas.frameBinds.copyAt(index: i) {
         recordBindGroupUse(recording: recording, resources: resources, id: bind)
@@ -368,40 +386,22 @@ func glowDrawBoxes(canvas: mod Gpu2dCanvas, resources: mod GpuResources, pass: v
 }
 
 # The noted image runs into the layer's pass: each a bind group like the frame's
-# (Gpu2dCanvasImage imageBatchBind) but with the layer's viewport, let go of at the frame's end
-func glowDrawImages(canvas: mod Gpu2dCanvas, resources: mod GpuResources, pass: view Ptr) {
+# (Gpu2dCanvasImage imageBatchBind) but with the layer's viewport, kept for the next frames
+func glowDrawImages(
+  canvas: mod Gpu2dCanvas
+  resources: mod GpuResources
+  recording: mod Recording
+  pass: view Ptr
+) {
   loop var r: Int = 0, r < canvas.glow.imageBuffers.length, ++r {
-    let key: Int = canvas.glow.imageRuns.copyAtDefault(index: r * 3 + 2)
-    let handle: Int = key % 1048576
-    let mask: Int = key / 1048576
-    var bind: BindGroupId = noBindGroupId()
-    if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
-      var maskView: TextureViewId = image.textureView
-      if mask >= 1 and mask <= canvas.images.length {
-        if let maskImage: view Gpu2dImage = canvas.images.viewAt(index: mask - 1) {
-          maskView = maskImage.textureView
-        }
-      }
-      var entries: List(ResourceRef) = List.create(ResourceRef, cap: 5)
-      entries.add(value: bufferRef(id: canvas.glow.viewport))
-      entries.add(
-        value: bufferRef(
-          id: canvas.glow.imageBuffers.copyAtFallback(index: r, fallback: noBufferId())
-        )
-      )
-      entries.add(value: textureViewRef(id: image.textureView))
-      entries.add(value: samplerRef(id: canvas.imageSampler))
-      entries.add(value: textureViewRef(id: maskView))
-      if let made: BindGroupId = createRenderBindGroup(
-        resources: resources
-        pipeline: canvas.imagePipeline
-        entries: entries
-      ) {
-        bind = made
-      }
-    }
+    let bind: BindGroupId = glowImageBind(
+      canvas: canvas
+      resources: resources
+      key: canvas.glow.imageRuns.copyAtDefault(index: r * 3 + 2)
+      buffer: canvas.glow.imageBuffers.copyAtFallback(index: r, fallback: noBufferId())
+    )
     if bindGroupIsUsable(resources: resources, id: bind) {
-      canvas.frameBinds.add(value: bind)
+      recordBindGroupUse(recording: recording, resources: resources, id: bind)
       unsafe {
         let unusedDrawn: Bool = recordDrawInPass(
           resources: resources
@@ -415,6 +415,119 @@ func glowDrawImages(canvas: mod Gpu2dCanvas, resources: mod GpuResources, pass: 
       }
     }
   }
+}
+
+# An image run's bind group in the layer: the kept one when its key, instance buffer and views are
+# the same, else one made (and kept). More than 64 kept are let go of together.
+func glowImageBind(
+  canvas: mod Gpu2dCanvas
+  resources: mod GpuResources
+  key: view Int
+  buffer: view BufferId
+) ret BindGroupId {
+  let handle: Int = key % 1048576
+  let mask: Int = key / 1048576
+  var imageView: TextureViewId = noTextureViewId()
+  if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
+    imageView = image.textureView
+  } else {
+    ret noBindGroupId()
+  }
+  var maskView: TextureViewId = imageView
+  if mask >= 1 and mask <= canvas.images.length {
+    if let maskImage: view Gpu2dImage = canvas.images.viewAt(index: mask - 1) {
+      maskView = maskImage.textureView
+    }
+  }
+  loop var i: Int = 0, i < canvas.glow.imageBinds.length, ++i {
+    if canvas.glow.imageBindKeys.copyAtDefault(index: i) is key and canvas.glow.imageBindBuffers.copyAtFallback(
+      index: i
+      fallback: noBufferId()
+    ) is buffer and canvas.glow.imageBindViews.copyAtFallback(index: i, fallback: noTextureViewId()) is imageView and canvas.glow.imageBindMasks.copyAtFallback(
+      index: i
+      fallback: noTextureViewId()
+    ) is maskView {
+      let kept: BindGroupId = canvas.glow.imageBinds.copyAtFallback(
+        index: i
+        fallback: noBindGroupId()
+      )
+      if bindGroupIsUsable(resources: resources, id: kept) {
+        ret kept
+      }
+    }
+  }
+  if canvas.glow.imageBinds.length >= 64 {
+    forgetGlowImageBinds(glow: canvas.glow, resources: resources)
+  }
+  var entries: List(ResourceRef) = List.create(ResourceRef, cap: 5)
+  entries.add(value: bufferRef(id: canvas.glow.viewport))
+  entries.add(value: bufferRef(id: buffer))
+  entries.add(value: textureViewRef(id: imageView))
+  entries.add(value: samplerRef(id: canvas.imageSampler))
+  entries.add(value: textureViewRef(id: maskView))
+  if let made: BindGroupId = createRenderBindGroup(
+    resources: resources
+    pipeline: canvas.imagePipeline
+    entries: entries
+  ) {
+    canvas.glow.imageBindKeys.add(value: key)
+    canvas.glow.imageBindBuffers.add(value: buffer)
+    canvas.glow.imageBindViews.add(value: imageView)
+    canvas.glow.imageBindMasks.add(value: maskView)
+    canvas.glow.imageBinds.add(value: made)
+    ret made
+  }
+  ret noBindGroupId()
+}
+
+# The kept image runs' bind groups let go of (the lifetime manager keeps each until the GPU is done
+# with the submissions that used it)
+func forgetGlowImageBinds(glow: mod Gpu2dGlow, resources: mod GpuResources) {
+  loop let bind: view BindGroupId in glow.imageBinds {
+    retireBindGroup(resources: resources, id: bind)
+  }
+  glow.imageBindKeys.clear()
+  glow.imageBindBuffers.clear()
+  glow.imageBindViews.clear()
+  glow.imageBindMasks.clear()
+  glow.imageBinds.clear()
+}
+
+# The blur's two bind groups, made again when the layer's views are new
+func ensureGlowBlurBinds(canvas: mod Gpu2dCanvas, resources: mod GpuResources) ret Bool {
+  if canvas.glow.blurView is canvas.glow.viewA and bindGroupIsUsable(
+    resources: resources
+    id: canvas.glow.blurAcross
+  ) and bindGroupIsUsable(resources: resources, id: canvas.glow.blurDown) {
+    ret true
+  }
+  retireBindGroup(resources: resources, id: canvas.glow.blurAcross)
+  retireBindGroup(resources: resources, id: canvas.glow.blurDown)
+  canvas.glow.blurAcross = noBindGroupId()
+  canvas.glow.blurDown = noBindGroupId()
+  if let across: BindGroupId = backdropPassBind(
+    canvas: canvas
+    resources: resources
+    pipeline: canvas.backdrop.blur
+    uniform: canvas.glow.uniforms.copyAtFallback(index: 0, fallback: noBufferId())
+    source: textureViewRef(id: canvas.glow.viewA)
+  ) {
+    canvas.glow.blurAcross = across
+  }
+  if let down: BindGroupId = backdropPassBind(
+    canvas: canvas
+    resources: resources
+    pipeline: canvas.backdrop.blur
+    uniform: canvas.glow.uniforms.copyAtFallback(index: 1, fallback: noBufferId())
+    source: textureViewRef(id: canvas.glow.viewB)
+  ) {
+    canvas.glow.blurDown = down
+  }
+  canvas.glow.blurView = canvas.glow.viewA
+  ret bindGroupIsUsable(resources: resources, id: canvas.glow.blurAcross) and bindGroupIsUsable(
+    resources: resources
+    id: canvas.glow.blurDown
+  )
 }
 
 # The halo's pipeline, uniform and bind group (the bind group made again for a new layer view)
@@ -617,6 +730,12 @@ func glowShutdown(glow: mod Gpu2dGlow, resources: mod GpuResources) {
   let unusedB: Bool = retireTexture(resources: resources, id: glow.textureB)
   let unusedViewport: Bool = retireBuffer(resources: resources, id: glow.viewport)
   retireBindGroup(resources: resources, id: glow.compositeBind)
+  retireBindGroup(resources: resources, id: glow.blurAcross)
+  retireBindGroup(resources: resources, id: glow.blurDown)
+  glow.blurAcross = noBindGroupId()
+  glow.blurDown = noBindGroupId()
+  glow.blurView = noTextureViewId()
+  forgetGlowImageBinds(glow: glow, resources: resources)
   glow.compositeBind = noBindGroupId()
   glow.compositeView = noTextureViewId()
   let unusedComposite: Bool = retireRenderPipeline(resources: resources, id: glow.compositePipeline)

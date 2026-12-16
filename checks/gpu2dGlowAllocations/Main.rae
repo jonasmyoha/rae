@@ -1,0 +1,185 @@
+# A frame with a glow block allocates no more than the same frame without one (docs/gpu2d-quality.md
+# "Additive and glow"): each frame draws a busy glow block (Gpu2d.beginGlow / endGlow with
+# Gpu2d.setBlendAdditive: 300 sparks as rounded rects, 200 more as images and rects in turns of ten
+# (about 40 runs, as a game's mixed effects make), three
+# lightning bolts of 32 lines, a flash) over a background, 300 frames with the glow on and 300 with
+# Gpu2d.setGlowEnabled(false). Sys.allocationCount is read around each frame; after each half's
+# first 30 frames (pipelines, textures and pools made on first use) the glow's frames must allocate
+# no more than the others, at the median and at the most. A frame that presented nothing (the
+# window covered) is not counted. With RAE_GLOW_ALLOC_SITES=<path> the counted glow frames'
+# allocation stacks are written there. Exit code 0 = passed.
+import Gpu2d
+import Math
+import Sys
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+open Gpu2dCanvasGlow
+
+const framesEach: Int = 300
+
+const warmFrames: Int = 30
+
+func median(values: view List(Int)) ret Int {
+  var sorted: List(Int) = values
+  sorted.sort()
+  ret sorted.copyAtDefault(index: sorted.length / 2)
+}
+
+func most(values: view List(Int)) ret Int {
+  var top: Int = 0
+  loop let value: Int in values {
+    top = Math.max(a: top, b: value)
+  }
+  ret top
+}
+
+# One busy frame, the light in a glow block
+func drawFrame(canvas: mod Gpu2dCanvas, frame: view Int) {
+  Gpu2d.beginFrame(
+    canvas: canvas
+    r: 0.04
+    g: 0.05
+    b: 0.09
+  )
+  loop var i: Int = 0, i < 40, ++i {
+    Gpu2d.drawRoundedRect(
+      canvas: canvas
+      x: 10.0 + (i % 8).toFloat() * 46.0
+      y: 60.0 + (i / 8).toFloat() * 46.0
+      w: 40.0
+      h: 40.0
+      radius: 8.0
+      color: 0xFF3A4A7A
+    )
+  }
+  let time: Float = frame.toFloat() * 0.016
+  Gpu2d.beginGlow(canvas: canvas)
+  Gpu2d.setBlendAdditive(canvas: canvas, on: true)
+  loop var i: Int = 0, i < 300, ++i {
+    let angle: Float = i.toFloat() * 0.37 + time
+    let reach: Float = 40.0 + (i % 50).toFloat() * 3.0
+    Gpu2d.drawRoundedRect(
+      canvas: canvas
+      x: 196.0 + Math.cos(x: angle) * reach
+      y: 300.0 + Math.sin(x: angle) * reach
+      w: 4.0
+      h: 4.0
+      radius: 2.0
+      color: 0xC0FFB040
+    )
+  }
+  loop var b: Int = 0, b < 3, ++b {
+    loop var i: Int = 0, i < 32, ++i {
+      let x0: Float = 60.0 + b.toFloat() * 130.0 + Math.sin(x: time * 3.0 + i.toFloat()) * 12.0
+      Gpu2d.drawLine(
+        canvas: canvas
+        x0: x0
+        y0: 40.0 + i.toFloat() * 16.0
+        x1: x0 + Math.sin(x: time * 5.0 + i.toFloat() * 1.7) * 14.0
+        y1: 56.0 + i.toFloat() * 16.0
+        thickness: 3.0
+        color: 0xC066D0FF
+      )
+    }
+  }
+  # boxes and images in turns of ten: each turn ends a run, so the block draws about 40 runs
+  loop var i: Int = 0, i < 200, ++i {
+    let angle: Float = i.toFloat() * 0.61 - time
+    if (i / 10) % 2 is 0 {
+      Gpu2d.drawImageKey(
+        canvas: canvas
+        key: "spark"
+        x: 196.0 + Math.cos(x: angle) * 120.0
+        y: 500.0 + Math.sin(x: angle) * 60.0
+        w: 10.0
+        h: 10.0
+        radius: 5.0
+        tint: 0xFF80FFFF
+      )
+    } else {
+      Gpu2d.drawRoundedRect(
+        canvas: canvas
+        x: 196.0 + Math.cos(x: angle) * 120.0
+        y: 500.0 + Math.sin(x: angle) * 60.0
+        w: 6.0
+        h: 6.0
+        radius: 3.0
+        color: 0xC0FF60A0
+      )
+    }
+  }
+  Gpu2d.drawRoundedRect(
+    canvas: canvas
+    x: 150.0
+    y: 250.0
+    w: 90.0
+    h: 90.0
+    radius: 45.0
+    color: 0x60FFFFFF
+  )
+  Gpu2d.setBlendAdditive(canvas: canvas, on: false)
+  Gpu2d.endGlow(canvas: canvas)
+  Gpu2d.endFrame(canvas: canvas)
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 393, height: 700, title: "2D glow allocations check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  var sparkHandle: Int = 0
+  unsafe {
+    let pixels: Buffer(Int) = rae_ext_rae_buf_alloc(size: 64, elemSize: sizeof(Int))
+    loop var i: Int = 0, i < 64, ++i {
+      rae_ext_rae_buf_set(buf: pixels, index: i, value: 0xFFFFFFFF)
+    }
+    sparkHandle = canvasRegisterImageRgba(
+      canvas: canvas
+      pixels: pixels
+      width: 8
+      height: 8
+    )
+    rae_ext_rae_buf_free(buf: pixels)
+  }
+  canvasRegisterImageKey(canvas: canvas, key: "spark", handle: sparkHandle)
+  let sitesPath: String = Sys.getEnv(name: "RAE_GLOW_ALLOC_SITES")
+  var glowCounts: List(Int) = List.create(Int, cap: framesEach)
+  var plainCounts: List(Int) = List.create(Int, cap: framesEach)
+  var halos: Int = 0
+  loop var frame: Int = 0, frame < framesEach * 2 and not Gpu2d.pollClose(), ++frame {
+    let glowing: Bool = frame < framesEach
+    Gpu2d.setGlowEnabled(canvas: canvas, on: glowing)
+    if frame is warmFrames and sitesPath.length() > 0 {
+      let unusedSites: Bool = Sys.allocationSitesBegin(every: 1)
+    }
+    if frame is framesEach and sitesPath.length() > 0 {
+      let unusedWritten: Bool = Sys.allocationSitesEnd(path: sitesPath)
+    }
+    let start: Int = Sys.allocationCount()
+    drawFrame(canvas: canvas, frame: frame)
+    let made: Int = Sys.allocationCount() - start
+    if frame % framesEach >= warmFrames and Gpu2d.lastPresentOk() {
+      if glowing {
+        glowCounts.add(value: made)
+        halos = halos + canvasGlowHalos(canvas: canvas)
+      } else {
+        plainCounts.add(value: made)
+      }
+    }
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  log(
+    "glow on: {glowCounts.length} frames ({halos} with a halo), allocations a frame median {median(
+      values: glowCounts
+    )}, most {most(values: glowCounts)}; glow off: {plainCounts.length} frames, median {median(
+      values: plainCounts
+    )}, most {most(values: plainCounts)}"
+  )
+  if glowCounts.length < 100 or plainCounts.length < 100 or halos < glowCounts.length or median(
+    values: glowCounts
+  ) > median(values: plainCounts) or most(values: glowCounts) > most(values: plainCounts) {
+    log("GLOW ALLOCATIONS FAILED: a frame with the glow allocated more than one without")
+    ret 1
+  }
+  log("GLOW ALLOCATIONS OK: the glow's frames allocate no more than the others")
+  ret 0
+}
