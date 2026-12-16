@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.299, 2026-12-16: iOS, the view stays whole when the keyboard comes and goes
+
+- On iOS, SDL moved its view for the on-screen keyboard and set its frame from the status bar's
+  orientation, which can say portrait in a landscape-only app: the frame's width and height were
+  swapped and the app drew in about half the screen from the first keyboard on, after it had gone
+  too. The view is now kept at its window's whole bounds (read each frame with `keyboardHeight`;
+  an app lays itself out round the keyboard), and a frame put back is logged.
+
 ## 0.4.298, 2026-12-16: the 2D glow allocates nothing a frame
 
 - A frame with `Gpu2d.beginGlow` blocks allocated a dozen times (more with many image runs: a game
