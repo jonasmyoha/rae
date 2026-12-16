@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.294, 2026-12-16: reliable messages wait for room; unreliable game messages
+
+- A reliable message that finds its connection's send window full waits behind it, in order, and
+  goes out as acks free slots (`lib/net/Connection` connectionSendReliable); only past 16 windows'
+  worth of waiting bytes is one refused, counted in `stats.reliableRefused` (with
+  `reliableWaited` and `reliableWaitingMost`). A game that sent a pose every frame reliably kept a
+  host's window full and lost whatever it sent last in a frame without a word.
+- `walkerNetSendToPlayers` answers false when a player's connection refused;
+  `walkerNetSendToHostUnreliable` and `walkerNetSendToPlayersUnreliable` send state the next
+  message replaces; `walkerNetSendStats` sums a side's waited and refused messages
+  (docs/walker-net.md "A game's own messages", case 1768_reliable_waiting).
+
 ## 0.4.293, 2026-12-16: the device's choices logged where they are the lesser path
 
 - The once-a-run lines of 0.4.288 to 0.4.291 (`[gpu] shader-f16`, the lit image's format, the
