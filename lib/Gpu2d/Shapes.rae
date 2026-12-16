@@ -157,3 +157,10 @@ func drawTriangle(
     color: color
   )
 }
+
+# Draw the next shapes and images additively (`on`) or as before, until set again or the frame
+# ends: their color is added to what is under them, so glows, sparks and flashes add up to light
+# where they overlap (Gpu2dCanvas canvasSetAdditive; docs/gpu2d-quality.md "Additive and glow").
+func setBlendAdditive(canvas: mod Gpu2dCanvas, on: view Bool) {
+  canvasSetAdditive(canvas: canvas, on: on)
+}

@@ -20,6 +20,7 @@ open Gpu2dCanvasImage
 open Gpu2dCanvasClip
 open Gpu2dCanvasBackdrop
 open Gpu2dCanvasCache
+open Gpu2dCanvasGlow
 
 # ----- box batch (#913: the CPU accumulation, was C's rae_g2d_push) ----------
 
@@ -42,7 +43,13 @@ func pushPremultiplied(canvas: mod Gpu2dCanvas, color: copy Int) {
   canvas.prims.add(value: premultipliedChannel(color: color, shift: 65536) * layerAlpha)
   canvas.prims.add(value: premultipliedChannel(color: color, shift: 256) * layerAlpha)
   canvas.prims.add(value: premultipliedChannel(color: color, shift: 1) * layerAlpha)
-  canvas.prims.add(value: ((color / 16777216) % 256).toFloat() / 255.0 * layerAlpha)
+  # additive (canvasSetAdditive): alpha 0, so the premultiplied blend src + dst * (1 - src.a) adds
+  # the color and keeps what is under it
+  if canvas.additive {
+    canvas.prims.add(value: 0.0)
+  } else {
+    canvas.prims.add(value: ((color / 16777216) % 256).toFloat() / 255.0 * layerAlpha)
+  }
 }
 
 # Queue one primitive: rect, four corner radii (top-left, top-right,
@@ -354,6 +361,16 @@ func boxFlushWith(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
       runEnd = runEnd + 1
     }
     let clipOffset: Int = clipUniformFor(canvas: canvas, resources: resources, clip: clip)
+    # inside a glow block: the run is drawn again into the glow layer (Gpu2dCanvasGlow)
+    if canvas.glow.collecting {
+      glowNoteBoxes(
+        glow: canvas.glow
+        first: first + runStart
+        count: runEnd - runStart
+        clipOffset: clipOffset
+        buffer: instances
+      )
+    }
     let key: Gpu2dBindKey = {
       pipeline: canvas.pipeline
       viewport: canvas.viewport

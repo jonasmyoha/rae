@@ -116,5 +116,6 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     cov = cov * (1.0 - smoothstep(-caa, caa, cd));
   }
   let k = tint.a * cov;
-  return vec4<f32>(color.rgb * tint.rgb * k, color.a * k);  // premultiplied
+  // premultiplied; uImg[7].z 1 additive (alpha 0: the blend adds the color)
+  return vec4<f32>(color.rgb * tint.rgb * k, color.a * k * (1.0 - uImg[7].z));
 }

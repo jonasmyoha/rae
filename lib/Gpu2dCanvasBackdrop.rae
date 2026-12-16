@@ -423,22 +423,19 @@ func writeBackdropUniform(
   }
 }
 
-# One full-screen pass: `pipeline` reads `source` and writes all of `target`
+# One full-screen pass: `pipeline` reads `source` and writes all of `target`, its numbers in
+# `uniform` (the backdrop's, or the glow layer's: Gpu2dCanvasGlow)
 func recordBackdropPass(
   canvas: mod Gpu2dCanvas
   recording: mod Recording
   resources: mod GpuResources
   pipeline: view RenderPipelineId
-  uniform: view Int
+  uniform: view BufferId
   source: view ResourceRef
   target: view TextureViewId
 ) {
   var entries: List(ResourceRef) = List.create(ResourceRef, cap: 3)
-  entries.add(
-    value: bufferRef(
-      id: canvas.backdrop.uniforms.copyAtFallback(index: uniform, fallback: noBufferId())
-    )
-  )
+  entries.add(value: bufferRef(id: uniform))
   entries.add(value: source)
   entries.add(value: samplerRef(id: canvas.backdrop.sampler))
   if let bind: BindGroupId = createRenderBindGroup(
@@ -601,7 +598,7 @@ func backdropCopy(canvas: mod Gpu2dCanvas, blurRadius: view Float) ret Bool {
         recording: recording
         resources: resources
         pipeline: down
-        uniform: first
+        uniform: canvas.backdrop.uniforms.copyAtFallback(index: first, fallback: noBufferId())
         source: source
         target: viewA
       )
@@ -610,7 +607,7 @@ func backdropCopy(canvas: mod Gpu2dCanvas, blurRadius: view Float) ret Bool {
         recording: recording
         resources: resources
         pipeline: blur
-        uniform: first + 1
+        uniform: canvas.backdrop.uniforms.copyAtFallback(index: first + 1, fallback: noBufferId())
         source: textureViewRef(id: viewA)
         target: viewB
       )
@@ -619,7 +616,7 @@ func backdropCopy(canvas: mod Gpu2dCanvas, blurRadius: view Float) ret Bool {
         recording: recording
         resources: resources
         pipeline: blur
-        uniform: first + 2
+        uniform: canvas.backdrop.uniforms.copyAtFallback(index: first + 2, fallback: noBufferId())
         source: textureViewRef(id: viewB)
         target: viewA
       )

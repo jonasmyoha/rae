@@ -16,6 +16,7 @@ open ImageScale
 open Gpu2dCanvasClip
 open Gpu2dCanvasFrame
 open Gpu2dUpload
+open Gpu2dCanvasGlow
 
 func tintChannel(color: view Int, shift: view Int) ret Float {
   ret ((color / shift) % 256).toFloat() / 255.0
@@ -153,7 +154,12 @@ func queueImage(
     }
   }
   canvas.imageCommands.add(value: maskKind)
-  canvas.imageCommands.add(value: 0.0)
+  # uImg[7].z: additive (canvasSetAdditive), the shader's output alpha 0
+  var additive: Float = 0.0
+  if canvas.additive {
+    additive = 1.0
+  }
+  canvas.imageCommands.add(value: additive)
   canvas.imageCommands.add(value: 0.0)
   canvas.imageCommands.add(value: canvas.imageMaskX)
   canvas.imageCommands.add(value: canvas.imageMaskY)
@@ -713,6 +719,16 @@ func drawImageRun(canvas: mod Gpu2dCanvas, resources: mod GpuResources, run: vie
     ret
   }
   let bind: BindGroupId = imageBatchBind(canvas: canvas, resources: resources, key: run.key)
+  # inside a glow block: the run is drawn again into the glow layer (Gpu2dCanvasGlow)
+  if canvas.glow.collecting {
+    glowNoteImages(
+      glow: canvas.glow
+      first: run.start
+      count: run.count
+      key: run.key
+      buffer: canvas.imageInstances
+    )
+  }
   g2dScissor(canvas: canvas, clip: run.clip)
   unsafe {
     let drawn: Bool = recordDrawInPass(

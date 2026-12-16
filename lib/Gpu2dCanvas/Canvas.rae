@@ -47,6 +47,7 @@ open Gpu2dCanvasImage
 open Gpu2dCanvasClip
 open Gpu2dCanvasBackdrop
 open Gpu2dCanvasCache
+open Gpu2dCanvasGlow
 open Gpu2dRenderList
 open Gpu2dCanvasRecord
 open Gpu2dUpload
@@ -210,6 +211,7 @@ type Gpu2dCanvas {
   frameTarget: FrameTarget  # the drawable or the offscreen this frame (gpu/Surface)
   backdrop: Gpu2dBackdrop  # BackdropBlur's copy of the frame (Gpu2dCanvasBackdrop)
   caches: Gpu2dCaches  # drawings kept to draw again (Gpu2dCanvasCache)
+  glow: Gpu2dGlow  # the glow layer and its blurred copy (Gpu2dCanvasGlow)
   gpuTiming: Canvas2dTiming  # the frame pass's GPU time under RAE_GPU2D_TIMING (Gpu2dCanvasTiming)
   # draw calls this frame, and their sum over the frames since the last [gpu2d] draws line
   # (RAE_GPU2D_DRAWS=1, Gpu2dCanvasFrame canvasCountDraws)
@@ -264,6 +266,9 @@ type Gpu2dCanvas {
   # grey (BT.601 luminance in every channel); nested pushes multiply ---
   saturation: Float = 1.0
   saturationStack: List(Float) = {}
+  # Additive blending for the image and box draws queued while it is on (canvasSetAdditive): their
+  # color is added to what is under it (premultiplied with alpha 0); off at every frame's start
+  additive: Bool = false
   # --- box pass ---
   pipeMade: Bool
   pipeline: RenderPipelineId
@@ -394,6 +399,7 @@ func createGpu2dCanvas() ret Gpu2dCanvas {
       frameTarget: createFrameTarget()
       backdrop: createGpu2dBackdrop()
       caches: createGpu2dCaches()
+      glow: createGpu2dGlow()
       gpuTiming: createCanvas2dTiming()
       offscreenTexture: noTextureId()
       offscreenView: noTextureViewId()

@@ -116,6 +116,7 @@ func canvasClearStage(canvas: mod Gpu2dCanvas) {
   canvas.layerStack.clear()
   canvas.saturation = 1.0
   canvas.saturationStack.clear()
+  canvas.additive = false
 }
 
 # Draw a UI layer (ui/UiLayers) until canvasPopLayer: every color's alpha times `opacity` (inside
@@ -168,6 +169,16 @@ func stageLength(canvas: view Gpu2dCanvas, length: view Float) ret Float {
 
 func canvasHasStage(canvas: view Gpu2dCanvas) ret Bool {
   ret canvas.stageScale is not 1.0 or canvas.stageX is not 0.0 or canvas.stageY is not 0.0
+}
+
+# Draw the next image and box draws (shapes, lines, curves, triangles, images) additively until it
+# is
+# set off, or the frame ends: each one's color is added to what is under it, so light adds up where
+# glows overlap. The canvas draws premultiplied color with the blend src + dst * (1 - src.a); an
+# additive draw is the same color with alpha 0, so it needs no other pipeline and keeps its place in
+# the draw order. Text is drawn as before.
+func canvasSetAdditive(canvas: mod Gpu2dCanvas, on: view Bool) {
+  canvas.additive = on
 }
 
 # Draw with `saturation` (1 unchanged, 0 grey) until canvasPopSaturation: every queued color, and an

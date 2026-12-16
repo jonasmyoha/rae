@@ -1,0 +1,27 @@
+# Gpu2d: light on the 2D canvas, the additive blend and the glow layer (docs/gpu2d-quality.md
+# "Additive and glow"; Gpu2dCanvasGlow)
+open Gpu2dCanvas
+open Gpu2dCanvasGlow
+
+# Draw what follows into the glow layer until endGlow: at endGlow it is drawn into the frame as it
+# was drawn, and a blurred copy of it added over it, so every line, spark and flash in it blooms
+# (a halo that adds up where they overlap). Draw the glowing things only; the rest as before.
+func beginGlow(canvas: mod Gpu2dCanvas) {
+  canvasBeginGlow(canvas: canvas)
+}
+
+func endGlow(canvas: mod Gpu2dCanvas) {
+  canvasEndGlow(canvas: canvas)
+}
+
+# How bright the halo is added (1 as bright as what is drawn; 2 a strong bloom) and how far it
+# reaches from what is drawn, in design units (16 by default)
+func setGlow(canvas: mod Gpu2dCanvas, intensity: view Float, radius: view Float) {
+  canvasSetGlow(canvas: canvas, intensity: intensity, radius: radius)
+}
+
+# The quality lever: off (a low tier), a glow block is drawn straight into the frame, sharp, with no
+# halo and no cost. On by default.
+func setGlowEnabled(canvas: mod Gpu2dCanvas, on: view Bool) {
+  canvasSetGlowEnabled(canvas: canvas, on: on)
+}

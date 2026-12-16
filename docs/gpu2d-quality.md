@@ -155,6 +155,55 @@ scales. One pose has a box smaller than its borders, another a stage scaled by 0
 more than 1.5 pixels inside must be white. With nine quads the slice boundaries read green 142 to
 153 of 255; with one quad 255.
 
+## Additive and glow
+
+For light: neon lines, sparks, explosion flashes, glowing particles (example 157, `checks/gpu2dGlow`).
+
+**Additive.** `Gpu2d.setBlendAdditive(canvas:, on:)` (`canvasSetAdditive`) draws the next shapes and
+images (rects, rounded rects, lines, curves, triangles, radial gradients, images, sprites) additively
+until it is set off or the frame ends: each one's color is added to what is under it, so light adds
+up where effects overlap. The canvas draws premultiplied color with the blend
+`src + dst * (1 - src.a)`; an additive draw is the same premultiplied color with alpha 0, which that
+blend adds. So it needs no other pipeline and no other batch, keeps its place in the draw order,
+and costs nothing. (A premultiplied color with alpha 0 has always been additive here: the switch
+writes it for you, from an ordinary color.) Text is drawn as before.
+
+**Glow.** What is drawn between `Gpu2d.beginGlow(canvas:)` and `Gpu2d.endGlow(canvas:)` is drawn
+into the frame as usual and also blooms: a halo round every line, spark and flash in the block,
+added over the frame, that adds up where they overlap. `Gpu2d.setGlow(canvas:, intensity:,
+radius:)` sets how bright the halo is (1 as bright as what is drawn; 1.5 to 2 a strong bloom) and
+how far it reaches (design units, 16 by default). Draw the glowing things in the block (usually
+additively), and the rest before or after it.
+
+How it works (`lib/Gpu2dCanvasGlow.rae`): while a block is open, the canvas notes the box and image
+instances it draws. At the frame's close, a command buffer of its own draws those same instances
+again into a glow layer a quarter of the frame's size (an eighth for a reach of 32 pixels or more),
+from the frame's own uploads through a viewport scaled to the layer, with each quad a pixel larger
+so a line thinner than the layer's pixel still covers one; then blurs it across and down
+(BackdropBlur's 25-tap pass), and is submitted before the frame's. In the frame's pass, where the
+first block ends, one full-screen pass (`lib/gpu2d_glow.wgsl`, one bilinear read a pixel) adds the
+blurred layer times the intensity. The frame's render pass is never broken. Text and flow draws in
+a block are drawn sharp but add no halo; a clip limits a glow draw in the frame, and its halo only
+by the clip's rounded shape (no scissor in the layer). The halo is drawn once a frame, where the
+frame's first block ends.
+
+What it costs: a frame that opens no block pays nothing, and the layer follows the frame's render
+size (the render scale cap shrinks it with the frame). `Gpu2d.setGlowEnabled(canvas:, on: false)`
+is the quality lever for a low tier: a block then only draws into the frame, sharp, with no halo
+and no cost. Measured with example 157 (three bolts, a few hundred sparks, a flash):
+
+| device | plain | glow |
+|---|---|---|
+| Mac (Apple GPU), 860 x 1720 | 0.6 ms of GPU a frame | 1.6 ms |
+| Redmi Note 9T 5G (Mali-G57 MC3), 1080 x 2340 | 60 fps | 60 fps; 2.1 to 2.4 ms more a frame when the frame is made heavier (`RAE_NEON_BOARDS=3`, `6`) |
+
+The Mali has no GPU timestamps, so its cost is the difference in frame time at a load where both
+fall below 60. A first version captured the block into a layer the frame's size and drew it back
+with the image shader: it broke the frame's pass twice and ran the phone at 31 frames a second.
+Measured there part by part, the full-screen draw through the general image shader (its rounding,
+clip, mask and nine-slice work over 2.5 million pixels) cost more than all the rest, hence the
+one-read pass. Pictures: looks-development, rendering/gpu2dGlow.html.
+
 ## A filled triangle
 
 `Gpu2d.drawTriangle(canvas:, x0:, y0:, x1:, y1:, x2:, y2:, color:)` (`canvasDrawTriangle` in

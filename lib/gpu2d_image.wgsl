@@ -4,7 +4,8 @@
 // params (radius, rotation about the quad center in radians, tile flag, premultiplied source),
 // uv (origin + size), clip (origin in design units, size in its node's units), clip (radius,
 // enabled), the clip's frame (uImg[6], Gpu2dCanvasClip), the saturation (uImg[7].x), the mask
-// (uImg[7].y its kind, uImg[8] its rect) —
+// (uImg[7].y its kind, uImg[8] its rect), additive (uImg[7].z 1: the output's alpha 0, so the
+// premultiplied blend src + dst * (1 - src.a) adds the color: Gpu2dCanvas canvasSetAdditive) —
 // the last two are the rounded clip the box pass has always had (#1003),
 // written per draw from the clip active when the image was queued; the clip's
 // vec4 ends with the color change (hue turn in radians, brightness less 1;
@@ -66,7 +67,10 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut
   let phys = uXform[0].xy;
   // Rotate the quad about its center (#1003); uv and the rounding SDF stay in
   // the unrotated local frame.
-  let local = c * rect.zw;
+  // uXform[1].z: pixels the quad grows by on every side (0 in the frame; the glow layer's, see
+  // gpu2d_box.wgsl); the uv and the rounding follow local, from -pad to size + pad
+  let pad = uXform[1].z / max(uXform[0].z, 0.0001);
+  let local = c * (rect.zw + vec2<f32>(2.0 * pad)) - vec2<f32>(pad);
   let center = rect.zw * 0.5;
   let a = uImg[2].y;
   let ca = cos(a); let sa = sin(a);
@@ -78,7 +82,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut
   var o: VsOut;
   o.pos = vec4<f32>(ndc, 0.0, 1.0);
   let uv = uImg[3];
-  o.uv = uv.xy + c * uv.zw;
+  o.uv = uv.xy + local / max(rect.zw, vec2<f32>(0.0001, 0.0001)) * uv.zw;
   o.local = local;
   o.posD = posDesign;
   o.inst = ii;
@@ -166,8 +170,8 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
   // A source that is premultiplied already (uImg[2].w: a cached drawing, Gpu2dCanvasCache)
   if (uImg[2].w > 0.5) {
     let k = tint.a * cov;
-    return vec4<f32>(texel.rgb * tint.rgb * k, texel.a * k);
+    return vec4<f32>(texel.rgb * tint.rgb * k, texel.a * k * (1.0 - uImg[7].z));
   }
   let a = texel.a * tint.a * cov;
-  return vec4<f32>(texel.rgb * tint.rgb * a, a);  // premultiplied
+  return vec4<f32>(texel.rgb * tint.rgb * a, a * (1.0 - uImg[7].z));  // premultiplied
 }

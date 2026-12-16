@@ -1,0 +1,633 @@
+# Gpu2dCanvasGlow — light that blooms on the 2D canvas (docs/gpu2d-quality.md "Additive and glow").
+# What is drawn between canvasBeginGlow and canvasEndGlow is drawn into the frame as usual, and the
+# same draws are drawn again, a quarter of the frame's size, into a glow layer that is blurred and
+# added over the frame as a halo, times the glow's intensity: every line, spark and flash in the
+# block
+# blooms, and the halos add up where they overlap.
+#
+# How it is cheap enough for a phone (a Mali-G57 at 1080 x 2400): the frame's render pass is never
+# broken. While a block is open the box and image flushes note the instances they drew
+# (glowNoteBoxes,
+# glowNoteImages); at the frame's close a command buffer of its own draws those same instances into
+# the layer (the frame's own uploads, through a viewport uniform scaled to the layer), blurs it
+# across
+# and down with BackdropBlur's pass (lib/gpu2d_backdrop.wgsl), and is submitted before the frame's.
+# The halo is one image draw in the frame, queued where the frame's first glow block ends, that
+# reads
+# the blurred layer. A first version captured the block into a layer the frame's size and drew it
+# back: it broke the frame's pass twice and drew four full-screen passes, and the phone fell from 60
+# to 31 frames a second (46 to 50 with parts of it left out).
+#
+# Text and flow draws in a block are drawn sharp but add no halo. A frame that opens no block pays
+# nothing; the layer follows the frame's render size (the render scale cap shrinks it with the
+# frame).
+# canvasSetGlowEnabled(false) is the quality lever (off on a low tier): a block then only draws into
+# the frame, sharp, with no halo and no cost. While the canvas records a render list
+# (Gpu2dCanvasRecord), or inside a cache capture, a block is drawn the same way.
+import Math
+open webgpu/Webgpu
+open webgpu/Context
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuRenderPass
+open gpu/GpuRenderTransfer
+open gpu/GpuIds
+open Gpu2dCanvas
+open Gpu2dCanvasFrame
+open Gpu2dCanvasImage
+open Gpu2dCanvasBackdrop
+open Gpu2dBindCache
+open Gpu2dCanvasClip
+
+type Gpu2dGlow {
+  # the quality lever: false draws a glow block into the frame only (canvasSetGlowEnabled)
+  enabled: Bool = true
+  # how bright the halo is added (1 as bright as what is drawn; more for a stronger bloom)
+  intensity: Float = 1.0
+  # how far the halo reaches from what is drawn, in design units
+  radius: Float = 16.0
+  # inside a block, and whether its flushes are noted for the layer
+  open: Bool = false
+  collecting: Bool = false
+  # the halo is queued this frame (at the first block's end)
+  haloQueued: Bool = false
+  # the frame's glow draws: box runs (first instance, count, clip uniform offset) with the box
+  # buffer each read, and image runs (first instance, count, texture and mask key) with theirs
+  boxRuns: List(Int) = {}
+  boxBuffers: List(BufferId) = {}
+  imageRuns: List(Int) = {}
+  imageBuffers: List(BufferId) = {}
+  # the layer (A, the halo's image `handle`) and the blur's other half (B)
+  textureA: TextureId = noTextureId()
+  viewA: TextureViewId = noTextureViewId()
+  textureB: TextureId = noTextureId()
+  viewB: TextureViewId = noTextureViewId()
+  width: Int = 0
+  height: Int = 0
+  handle: Int = 0
+  # the halo's pass (lib/gpu2d_glow.wgsl): its pipeline, its intensity uniform, and its bind group
+  # for the layer's view (made again when the layer is)
+  compositePipeline: RenderPipelineId = noRenderPipelineId()
+  compositeUniform: BufferId = noBufferId()
+  compositeBind: BindGroupId = noBindGroupId()
+  compositeView: TextureViewId = noTextureViewId()
+  # the layer's viewport transform and the two blur passes' numbers
+  viewport: BufferId = noBufferId()
+  uniforms: List(BufferId) = {}
+  scratch: List(Float) = {}
+  # the halos this frame has queued (0 or 1; a check reads it)
+  halos: Int = 0
+}
+
+func createGpu2dGlow() ret Gpu2dGlow {
+  ret Gpu2dGlow {}
+}
+
+# A frame opens: no block drawn yet
+func glowFrameBegin(glow: mod Gpu2dGlow) {
+  glow.open = false
+  glow.collecting = false
+  glow.haloQueued = false
+  glow.halos = 0
+  glow.boxRuns.clear()
+  glow.boxBuffers.clear()
+  glow.imageRuns.clear()
+  glow.imageBuffers.clear()
+}
+
+# The quality lever: off, a glow block draws into the frame only (no layer, no halo, no cost)
+func canvasSetGlowEnabled(canvas: mod Gpu2dCanvas, on: view Bool) {
+  canvas.glow.enabled = on
+}
+
+# How bright the halo is (1 as bright as what is drawn) and how far it reaches (design units)
+func canvasSetGlow(canvas: mod Gpu2dCanvas, intensity: view Float, radius: view Float) {
+  canvas.glow.intensity = Math.max(a: intensity, b: 0.0)
+  canvas.glow.radius = Math.max(a: radius, b: 0.0)
+}
+
+# The halos this frame has queued (0 or 1)
+func canvasGlowHalos(canvas: view Gpu2dCanvas) ret Int {
+  ret canvas.glow.halos
+}
+
+# Draw what follows into the frame and into the glow layer, until canvasEndGlow
+func canvasBeginGlow(canvas: mod Gpu2dCanvas) {
+  if canvas.glow.open {
+    ret
+  }
+  canvas.glow.open = true
+  canvas.glow.collecting = false
+  if not canvas.glow.enabled or canvas.glow.intensity <= 0.0 or canvas.recordOn or not canvasFrameActive(
+    canvas: canvas
+  ) or canvas.caches.capturing >= 0 {
+    ret
+  }
+  # what was queued before the block is the frame's only
+  canvasFlush(canvas: canvas)
+  canvas.glow.collecting = true
+}
+
+# End the glow block: its draws are noted for the layer, and the frame's halo is queued here when
+# this is its first block
+func canvasEndGlow(canvas: mod Gpu2dCanvas) {
+  if not canvas.glow.open {
+    ret
+  }
+  canvas.glow.open = false
+  if not canvas.glow.collecting {
+    ret
+  }
+  canvasFlush(canvas: canvas)
+  canvas.glow.collecting = false
+  if canvas.glow.haloQueued or (canvas.glow.boxRuns.length is 0 and canvas.glow.imageRuns.length is 0) {
+    ret
+  }
+  if let resources: mod GpuResources = canvas.gpuResources {
+    if not ensureGlowTextures(canvas: canvas, resources: resources) {
+      ret
+    }
+    if not ensureGlowComposite(canvas: canvas, resources: resources) {
+      ret
+    }
+    # the halo: one full-screen pass of its own in the frame's pass, here in the draw order (the
+    # block's draws flushed above), the whole frame its scissor
+    canvas.glow.scratch.clear()
+    canvas.glow.scratch.add(value: canvas.glow.intensity)
+    canvas.glow.scratch.add(value: 0.0)
+    canvas.glow.scratch.add(value: 0.0)
+    canvas.glow.scratch.add(value: 0.0)
+    unsafe {
+      let unusedWritten: Bool = writeBufferFromPtr(
+        resources: resources
+        id: canvas.glow.compositeUniform
+        data: canvas.glow.scratch.data
+        size: 16
+      )
+    }
+    g2dScissor(canvas: canvas, clip: 0)
+    unsafe {
+      let drawn: Bool = recordDrawInPass(
+        resources: resources
+        pass: canvas.framePass
+        pipeline: canvas.glow.compositePipeline
+        bindGroup: canvas.glow.compositeBind
+        vertexCount: 3
+      )
+      if drawn {
+        canvas.drawCalls = canvas.drawCalls + 1
+        canvas.glow.haloQueued = true
+        canvas.glow.halos = 1
+      }
+    }
+    if let recording: mod Recording = canvas.recording {
+      recordBindGroupUse(recording: recording, resources: resources, id: canvas.glow.compositeBind)
+      recordRenderPipelineUse(
+        recording: recording
+        resources: resources
+        id: canvas.glow.compositePipeline
+      )
+    }
+  }
+}
+
+# A box flush inside a block: its run of instances, to draw again into the layer
+func glowNoteBoxes(
+  glow: mod Gpu2dGlow
+  first: view Int
+  count: view Int
+  clipOffset: view Int
+  buffer: view BufferId
+) {
+  glow.boxRuns.add(value: first)
+  glow.boxRuns.add(value: count)
+  glow.boxRuns.add(value: clipOffset)
+  glow.boxBuffers.add(value: buffer)
+}
+
+# An image run inside a block (its texture and mask are `key`: Gpu2dCanvasImage imageBatchBind)
+func glowNoteImages(
+  glow: mod Gpu2dGlow
+  first: view Int
+  count: view Int
+  key: view Int
+  buffer: view BufferId
+) {
+  glow.imageRuns.add(value: first)
+  glow.imageRuns.add(value: count)
+  glow.imageRuns.add(value: key)
+  glow.imageBuffers.add(value: buffer)
+}
+
+# At the frame's close, after its uploads are written and before its own submit: the noted draws
+# into the layer, the blur, one command buffer submitted first (nothing when no halo is queued)
+func glowPrepass(canvas: mod Gpu2dCanvas, resources: mod GpuResources) {
+  if not canvas.glow.haloQueued or canvas.viewportStaged.length < 8 {
+    ret
+  }
+  if not ensureGlowBuffers(glow: canvas.glow, resources: resources) {
+    ret
+  }
+  if ensureBackdropResources(backdrop: canvas.backdrop, resources: resources) is false {
+    ret
+  }
+  # the frame's transform, scaled to the layer
+  let frameWidth: Float = Math.max(a: 1.0, b: canvas.viewportStaged.copyAtDefault(index: 0))
+  let frameHeight: Float = Math.max(a: 1.0, b: canvas.viewportStaged.copyAtDefault(index: 1))
+  let fx: Float = canvas.glow.width.toFloat() / frameWidth
+  let fy: Float = canvas.glow.height.toFloat() / frameHeight
+  canvas.glow.scratch.clear()
+  canvas.glow.scratch.add(value: canvas.glow.width.toFloat())
+  canvas.glow.scratch.add(value: canvas.glow.height.toFloat())
+  canvas.glow.scratch.add(value: canvas.viewportStaged.copyAtDefault(index: 2) * fx)
+  canvas.glow.scratch.add(value: canvas.viewportStaged.copyAtDefault(index: 3) * fy)
+  canvas.glow.scratch.add(value: canvas.viewportStaged.copyAtDefault(index: 4) * fx)
+  canvas.glow.scratch.add(value: canvas.viewportStaged.copyAtDefault(index: 5) * fy)
+  # each quad a pixel larger on every side (gpu2d_box.wgsl): a line thinner than the layer's pixel
+  # still covers one
+  canvas.glow.scratch.add(value: 1.0)
+  canvas.glow.scratch.add(value: 0.0)
+  unsafe {
+    let unusedViewport: Bool = writeBufferFromPtr(
+      resources: resources
+      id: canvas.glow.viewport
+      data: canvas.glow.scratch.data
+      size: 32
+    )
+  }
+  # the blur: sigma half the reach, in the layer's texels, its 25 taps a quarter of it apart
+  let sigma: Float = Math.max(
+    a: 0.5
+    b: canvas.glow.radius * canvas.viewportStaged.copyAtDefault(index: 2) * fx / 2.0
+  )
+  let step: Float = sigma / 4.0
+  writeGlowUniform(
+    glow: canvas.glow
+    resources: resources
+    index: 0
+    x: 1.0 / canvas.glow.width.toFloat()
+    y: 1.0 / canvas.glow.height.toFloat()
+    z: step
+    w: 0.0
+  )
+  writeGlowUniform(
+    glow: canvas.glow
+    resources: resources
+    index: 1
+    x: 1.0 / canvas.glow.width.toFloat()
+    y: 1.0 / canvas.glow.height.toFloat()
+    z: 0.0
+    w: step
+  )
+  if var recording: Recording = beginRecording(resources: resources) {
+    unsafe {
+      let pass: Ptr = beginRenderPassWrites(
+        recording: recording
+        resources: resources
+        target: renderTarget(
+          colorView: textureViewRef(id: canvas.glow.viewA)
+          clear: true
+          r: 0.0
+          g: 0.0
+          b: 0.0
+          a: 0.0
+        )
+        timestampWrites: webgpuNull()
+      )
+      glowDrawBoxes(canvas: canvas, resources: resources, pass: pass)
+      glowDrawImages(canvas: canvas, resources: resources, pass: pass)
+      endRenderPass(pass: pass)
+    }
+    recordBackdropPass(
+      canvas: canvas
+      recording: recording
+      resources: resources
+      pipeline: canvas.backdrop.blur
+      uniform: canvas.glow.uniforms.copyAtFallback(index: 0, fallback: noBufferId())
+      source: textureViewRef(id: canvas.glow.viewA)
+      target: canvas.glow.viewB
+    )
+    recordBackdropPass(
+      canvas: canvas
+      recording: recording
+      resources: resources
+      pipeline: canvas.backdrop.blur
+      uniform: canvas.glow.uniforms.copyAtFallback(index: 1, fallback: noBufferId())
+      source: textureViewRef(id: canvas.glow.viewB)
+      target: canvas.glow.viewA
+    )
+    loop var i: Int = 0, i < canvas.frameBinds.length, ++i {
+      if let bind: BindGroupId = canvas.frameBinds.copyAt(index: i) {
+        recordBindGroupUse(recording: recording, resources: resources, id: bind)
+      }
+    }
+    gpu2dBindCacheRecordUses(cache: canvas.bindCache, recording: recording, resources: resources)
+    recordRenderPipelineUse(recording: recording, resources: resources, id: canvas.pipeline)
+    recordRenderPipelineUse(recording: recording, resources: resources, id: canvas.imagePipeline)
+    recordRenderPipelineUse(recording: recording, resources: resources, id: canvas.backdrop.blur)
+    if let unusedSubmission: SubmissionId = trackSubmission(
+      inFlight: canvas.inFlight
+      resources: resources
+      recording: recording
+    ) {
+    }
+  }
+}
+
+# The noted box runs into the layer's pass, through the layer's viewport
+func glowDrawBoxes(canvas: mod Gpu2dCanvas, resources: mod GpuResources, pass: view Ptr) {
+  loop var r: Int = 0, r < canvas.glow.boxBuffers.length, ++r {
+    let key: Gpu2dBindKey = {
+      pipeline: canvas.pipeline
+      viewport: canvas.glow.viewport
+      items: canvas.glow.boxBuffers.copyAtFallback(index: r, fallback: noBufferId())
+      clip: canvas.clipUpload.buffer
+      clipOffset: canvas.glow.boxRuns.copyAtDefault(index: r * 3 + 2)
+      textureView: noTextureViewId()
+      sampler: noSamplerId()
+    }
+    if let bind: BindGroupId = gpu2dBindGroup(
+      cache: canvas.bindCache
+      resources: resources
+      key: key
+    ) {
+      unsafe {
+        let unusedDrawn: Bool = recordDrawInPass(
+          resources: resources
+          pass: pass
+          pipeline: canvas.pipeline
+          bindGroup: bind
+          vertexCount: 6
+          instanceCount: canvas.glow.boxRuns.copyAtDefault(index: r * 3 + 1)
+          firstInstance: canvas.glow.boxRuns.copyAtDefault(index: r * 3)
+        )
+      }
+    }
+  }
+}
+
+# The noted image runs into the layer's pass: each a bind group like the frame's
+# (Gpu2dCanvasImage imageBatchBind) but with the layer's viewport, let go of at the frame's end
+func glowDrawImages(canvas: mod Gpu2dCanvas, resources: mod GpuResources, pass: view Ptr) {
+  loop var r: Int = 0, r < canvas.glow.imageBuffers.length, ++r {
+    let key: Int = canvas.glow.imageRuns.copyAtDefault(index: r * 3 + 2)
+    let handle: Int = key % 1048576
+    let mask: Int = key / 1048576
+    var bind: BindGroupId = noBindGroupId()
+    if let image: view Gpu2dImage = canvas.images.viewAt(index: handle - 1) {
+      var maskView: TextureViewId = image.textureView
+      if mask >= 1 and mask <= canvas.images.length {
+        if let maskImage: view Gpu2dImage = canvas.images.viewAt(index: mask - 1) {
+          maskView = maskImage.textureView
+        }
+      }
+      var entries: List(ResourceRef) = List.create(ResourceRef, cap: 5)
+      entries.add(value: bufferRef(id: canvas.glow.viewport))
+      entries.add(
+        value: bufferRef(
+          id: canvas.glow.imageBuffers.copyAtFallback(index: r, fallback: noBufferId())
+        )
+      )
+      entries.add(value: textureViewRef(id: image.textureView))
+      entries.add(value: samplerRef(id: canvas.imageSampler))
+      entries.add(value: textureViewRef(id: maskView))
+      if let made: BindGroupId = createRenderBindGroup(
+        resources: resources
+        pipeline: canvas.imagePipeline
+        entries: entries
+      ) {
+        bind = made
+      }
+    }
+    if bindGroupIsUsable(resources: resources, id: bind) {
+      canvas.frameBinds.add(value: bind)
+      unsafe {
+        let unusedDrawn: Bool = recordDrawInPass(
+          resources: resources
+          pass: pass
+          pipeline: canvas.imagePipeline
+          bindGroup: bind
+          vertexCount: 6
+          instanceCount: canvas.glow.imageRuns.copyAtDefault(index: r * 3 + 1)
+          firstInstance: canvas.glow.imageRuns.copyAtDefault(index: r * 3)
+        )
+      }
+    }
+  }
+}
+
+# The halo's pipeline, uniform and bind group (the bind group made again for a new layer view)
+func ensureGlowComposite(canvas: mod Gpu2dCanvas, resources: mod GpuResources) ret Bool {
+  if not isValidRenderPipeline(resources: resources, id: canvas.glow.compositePipeline) {
+    let glowShader: Shader = shader(files: ["lib/gpu2d_glow.wgsl"])
+    var format: Int = 0
+    unsafe {
+      format = nativeG2dBoxFormat()
+    }
+    if let pipeline: RenderPipelineId = createRenderPipeline(
+      resources: resources
+      shader: glowShader
+      fragmentEntry: "fs"
+      spec: boxPipelineSpec(format: format as Int32)
+    ) {
+      canvas.glow.compositePipeline = pipeline
+    } else {
+      ret false
+    }
+  }
+  if not isValidBuffer(resources: resources, id: canvas.glow.compositeUniform) {
+    if let uniform: BufferId = createBuffer(
+      resources: resources
+      size: 16
+      usage: WGPUBufferUsage_Uniform + WGPUBufferUsage_CopyDst
+    ) {
+      canvas.glow.compositeUniform = uniform
+    } else {
+      ret false
+    }
+  }
+  if ensureBackdropResources(backdrop: canvas.backdrop, resources: resources) is false {
+    ret false
+  }
+  if canvas.glow.compositeView is canvas.glow.viewA and bindGroupIsUsable(
+    resources: resources
+    id: canvas.glow.compositeBind
+  ) {
+    ret true
+  }
+  retireBindGroup(resources: resources, id: canvas.glow.compositeBind)
+  canvas.glow.compositeBind = noBindGroupId()
+  var entries: List(ResourceRef) = List.create(ResourceRef, cap: 3)
+  entries.add(value: bufferRef(id: canvas.glow.compositeUniform))
+  entries.add(value: textureViewRef(id: canvas.glow.viewA))
+  entries.add(value: samplerRef(id: canvas.backdrop.sampler))
+  if let bind: BindGroupId = createRenderBindGroup(
+    resources: resources
+    pipeline: canvas.glow.compositePipeline
+    entries: entries
+  ) {
+    canvas.glow.compositeBind = bind
+    canvas.glow.compositeView = canvas.glow.viewA
+    ret true
+  }
+  ret false
+}
+
+func writeGlowUniform(
+  glow: mod Gpu2dGlow
+  resources: view GpuResources
+  index: view Int
+  x: view Float
+  y: view Float
+  z: view Float
+  w: view Float
+) {
+  glow.scratch.clear()
+  glow.scratch.add(value: x)
+  glow.scratch.add(value: y)
+  glow.scratch.add(value: z)
+  glow.scratch.add(value: w)
+  unsafe {
+    let written: Bool = writeBufferFromPtr(
+      resources: resources
+      id: glow.uniforms.copyAtFallback(index: index, fallback: noBufferId())
+      data: glow.scratch.data
+      size: 16
+    )
+  }
+}
+
+# The layer's viewport uniform and the blur's two
+func ensureGlowBuffers(glow: mod Gpu2dGlow, resources: mod GpuResources) ret Bool {
+  if not isValidBuffer(resources: resources, id: glow.viewport) {
+    if let viewport: BufferId = createBuffer(
+      resources: resources
+      size: 32
+      usage: WGPUBufferUsage_Uniform + WGPUBufferUsage_CopyDst
+    ) {
+      glow.viewport = viewport
+    } else {
+      ret false
+    }
+  }
+  loop glow.uniforms.length < 2 {
+    if let uniform: BufferId = createBuffer(
+      resources: resources
+      size: 16
+      usage: WGPUBufferUsage_Uniform + WGPUBufferUsage_CopyDst
+    ) {
+      glow.uniforms.add(value: uniform)
+    } else {
+      ret false
+    }
+  }
+  ret true
+}
+
+# The layer's two textures, the frame's size over a quarter, or an eighth when the glow reaches 32
+# pixels or more (backdropShrinkFor: the blur's taps then still a texel or so apart, and the layer
+# and its blur a quarter of the work; on the phone the eighth was what made 60 frames a second); the
+# layer is the image `handle`
+func ensureGlowTextures(canvas: mod Gpu2dCanvas, resources: mod GpuResources) ret Bool {
+  let shrink: Int = backdropShrinkFor(
+    blurPixels: canvas.glow.radius * Math.max(a: 0.0001, b: xformAt(canvas: canvas, index: 2))
+  )
+  let width: Int = Math.max(a: 1, b: canvas.offscreenWidth / shrink)
+  let height: Int = Math.max(a: 1, b: canvas.offscreenHeight / shrink)
+  if width is canvas.glow.width and height is canvas.glow.height and isValidTextureView(
+    resources: resources
+    id: canvas.glow.viewA
+  ) {
+    ret true
+  }
+  let unusedViewA: Bool = retireTextureView(resources: resources, id: canvas.glow.viewA)
+  let unusedA: Bool = retireTexture(resources: resources, id: canvas.glow.textureA)
+  let unusedViewB: Bool = retireTextureView(resources: resources, id: canvas.glow.viewB)
+  let unusedB: Bool = retireTexture(resources: resources, id: canvas.glow.textureB)
+  var format: Int32 = 0
+  unsafe {
+    format = nativeG2dBoxFormat() as Int32
+  }
+  let usage: UInt64 = WGPUTextureUsage_RenderAttachment + WGPUTextureUsage_TextureBinding
+  if let textureA: TextureId = createTexture(
+    resources: resources
+    width: width
+    height: height
+    format: format
+    usage: usage
+  ) {
+    canvas.glow.textureA = textureA
+  }
+  if let textureB: TextureId = createTexture(
+    resources: resources
+    width: width
+    height: height
+    format: format
+    usage: usage
+  ) {
+    canvas.glow.textureB = textureB
+  }
+  if let viewA: TextureViewId = createTextureView(
+    resources: resources
+    texture: canvas.glow.textureA
+  ) {
+    canvas.glow.viewA = viewA
+  }
+  if let viewB: TextureViewId = createTextureView(
+    resources: resources
+    texture: canvas.glow.textureB
+  ) {
+    canvas.glow.viewB = viewB
+  }
+  if not isValidTextureView(resources: resources, id: canvas.glow.viewA) or not isValidTextureView(
+    resources: resources
+    id: canvas.glow.viewB
+  ) {
+    ret false
+  }
+  canvas.glow.width = width
+  canvas.glow.height = height
+  let image: Gpu2dImage = {
+    texture: canvas.glow.textureA
+    textureView: canvas.glow.viewA
+    width: width
+    height: height
+  }
+  if canvas.glow.handle is 0 {
+    canvas.images.add(value: image)
+    canvas.glow.handle = canvas.images.length
+  } else {
+    canvas.images.set(index: canvas.glow.handle - 1, value: image)
+    # a draw slot's bind group was made for the old view
+    loop var i: Int = 0, i < canvas.imageBindHandles.length, ++i {
+      if canvas.imageBindHandles.copyAtFallback(index: i, fallback: 0) is canvas.glow.handle {
+        canvas.imageBindHandles.set(index: i, value: 0)
+      }
+    }
+    markImageBatchBindsStale(canvas: canvas, handle: canvas.glow.handle)
+  }
+  ret true
+}
+
+func glowShutdown(glow: mod Gpu2dGlow, resources: mod GpuResources) {
+  let unusedViewA: Bool = retireTextureView(resources: resources, id: glow.viewA)
+  let unusedA: Bool = retireTexture(resources: resources, id: glow.textureA)
+  let unusedViewB: Bool = retireTextureView(resources: resources, id: glow.viewB)
+  let unusedB: Bool = retireTexture(resources: resources, id: glow.textureB)
+  let unusedViewport: Bool = retireBuffer(resources: resources, id: glow.viewport)
+  retireBindGroup(resources: resources, id: glow.compositeBind)
+  glow.compositeBind = noBindGroupId()
+  glow.compositeView = noTextureViewId()
+  let unusedComposite: Bool = retireRenderPipeline(resources: resources, id: glow.compositePipeline)
+  glow.compositePipeline = noRenderPipelineId()
+  let unusedUniform: Bool = retireBuffer(resources: resources, id: glow.compositeUniform)
+  glow.compositeUniform = noBufferId()
+  glow.viewport = noBufferId()
+  loop let uniform: view BufferId in glow.uniforms {
+    let unusedBuffer: Bool = retireBuffer(resources: resources, id: uniform)
+  }
+  glow.uniforms.clear()
+  glow.width = 0
+  glow.height = 0
+}

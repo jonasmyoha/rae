@@ -4,6 +4,21 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.295, 2026-12-16: additive blending and a glow for 2D effects
+
+- `Gpu2d.setBlendAdditive(canvas:, on:)` draws the next shapes and images additively (their
+  premultiplied color with alpha 0, which the canvas's blend adds): light adds up where effects
+  overlap, with no other pipeline and in the same draw order. Text is drawn as before.
+- `Gpu2d.beginGlow` / `endGlow` make what is drawn between them bloom: drawn into the frame as
+  usual, and drawn again a quarter (or an eighth) of the frame's size, blurred and added over the
+  frame where the first block ends. `setGlow(intensity:, radius:)` and `setGlowEnabled` (the quality
+  lever). It never breaks the frame's render pass: a command buffer of its own draws and blurs the
+  layer before the frame's, and the halo is one bilinear read a pixel. On a Mali-G57 phone at
+  1080 x 2340 it holds 60 fps and costs 2.1 to 2.4 ms a frame; on the Mac about 1 ms.
+- The 2D box and image shaders read `uXform[1].z`, pixels each quad grows by (0 in the frame).
+- Example 157 (lightning, sparks and a flash over a busy board, three looks), `checks/gpu2dGlow`,
+  docs/gpu2d-quality.md "Additive and glow".
+
 ## 0.4.294, 2026-12-16: reliable messages wait for room; unreliable game messages
 
 - A reliable message that finds its connection's send window full waits behind it, in order, and

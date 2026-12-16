@@ -1,0 +1,440 @@
+# Neon light on the 2D canvas (docs/gpu2d-quality.md "Additive and glow"): lightning, sparks and a
+# flash over a busy puzzle board, drawn additively in a glow block so they bloom and add up to light
+# where they overlap.
+#
+# Three looks, to compare (G cycles them, or RAE_NEON_LOOK=plain|additive|glow starts on one):
+#   plain     the same draws with the usual blending and no glow: what a game had before;
+#   additive  Gpu2d.setBlendAdditive: overlapping light adds up, still no halo;
+#   glow      additive inside Gpu2d.beginGlow / endGlow: every line, spark and flash blooms.
+#
+# Every two seconds a line logs the look and the CPU's time drawing a frame; RAE_GPU2D_TIMING=1
+# adds the
+# GPU's (each command buffer's on Apple). RAE_NEON_SECONDS=<s> ends the run after that long, and
+# RAE_NEON_BOARDS=<n> draws the board n times (a heavier frame, to see how much room is left).
+#   rae run --target compiled examples/157_neonGlow/Main.rae
+import Gpu2d
+import Keys
+import Math
+import Sdl3
+import Sys
+open Gpu2dCanvas
+open Gpu2dCanvasRadial
+open app3d/UiShell
+
+const boardColumns: Int = 9
+
+const boardRows: Int = 14
+
+const boltCount: Int = 3
+
+const boltPoints: Int = 33
+
+const sparkMax: Int = 240
+
+enum NeonLook { plain, additive, glow }
+
+type Spark {
+  x: Float
+  y: Float
+  vx: Float
+  vy: Float
+  life: Float
+  color: Int
+}
+
+type Neon {
+  look: NeonLook
+  seed: Int
+  # each bolt's points, x then y, boltPoints a bolt
+  bolts: List(Float) = {}
+  sparks: List(Spark) = {}
+  flashX: Float = 0.0
+  flashY: Float = 0.0
+  flashAge: Float = 10.0
+  nextFlash: Float = 0.5
+  frames: Int = 0
+  cpuSeconds: Float64 = 0.0
+  reportAt: Float64 = 0.0
+}
+
+# 0..1 from the state's own random sequence (a linear congruential step)
+func random(neon: mod Neon) ret Float {
+  neon.seed = (neon.seed * 1103515245 + 12345) % 2147483648
+  ret neon.seed.toFloat() / 2147483648.0
+}
+
+func lookNamed(name: view String) ret NeonLook {
+  if name is "plain" {
+    ret NeonLook.plain
+  } else if name is "additive" {
+    ret NeonLook.additive
+  }
+  ret NeonLook.glow
+}
+
+func lookName(look: view NeonLook) ret String {
+  match look {
+    case NeonLook.plain {
+      ret "plain"
+    }
+    case NeonLook.additive {
+      ret "additive"
+    }
+    case NeonLook.glow {
+      ret "glow"
+    }
+  }
+  ret "glow"
+}
+
+func nextLook(look: view NeonLook) ret NeonLook {
+  match look {
+    case NeonLook.plain {
+      ret NeonLook.additive
+    }
+    case NeonLook.additive {
+      ret NeonLook.glow
+    }
+    case NeonLook.glow {
+      ret NeonLook.plain
+    }
+  }
+  ret NeonLook.glow
+}
+
+# A jagged bolt from (x0, y0) to (x1, y1): the middle of each piece pushed sideways, by half as much
+# at each finer step
+func makeBolt(
+  neon: mod Neon
+  x0: view Float
+  y0: view Float
+  x1: view Float
+  y1: view Float
+) {
+  let first: Int = neon.bolts.length
+  loop var i: Int = 0, i < boltPoints, ++i {
+    let t: Float = i.toFloat() / (boltPoints - 1).toFloat()
+    neon.bolts.add(value: x0 + (x1 - x0) * t)
+    neon.bolts.add(value: y0 + (y1 - y0) * t)
+  }
+  let length: Float = Math.sqrt(x: (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
+  let normalX: Float = (y0 - y1) / Math.max(a: length, b: 1.0)
+  let normalY: Float = (x1 - x0) / Math.max(a: length, b: 1.0)
+  var span: Int = boltPoints - 1
+  var push: Float = length * 0.18
+  loop span > 1 {
+    loop var start: Int = 0, start + span < boltPoints, start += span {
+      let middle: Int = start + span / 2
+      let shift: Float = (random(neon: neon) - 0.5) * 2.0 * push
+      let ax: Float = neon.bolts.copyAtDefault(index: first + start * 2)
+      let ay: Float = neon.bolts.copyAtDefault(index: first + start * 2 + 1)
+      let bx: Float = neon.bolts.copyAtDefault(index: first + (start + span) * 2)
+      let by: Float = neon.bolts.copyAtDefault(index: first + (start + span) * 2 + 1)
+      neon.bolts.set(index: first + middle * 2, value: (ax + bx) * 0.5 + normalX * shift)
+      neon.bolts.set(index: first + middle * 2 + 1, value: (ay + by) * 0.5 + normalY * shift)
+    }
+    span = span / 2
+    push = push * 0.5
+  }
+}
+
+# The bolts made again (every few frames, so they flicker) and sparks thrown from their ends
+func remakeBolts(
+  neon: mod Neon
+  width: view Float
+  height: view Float
+  time: view Float
+) {
+  neon.bolts.clear()
+  loop var b: Int = 0, b < boltCount, ++b {
+    let phase: Float = time * 0.7 + b.toFloat() * 2.1
+    let x0: Float = width * (0.15 + 0.7 * random(neon: neon))
+    let y0: Float = height * 0.08
+    let x1: Float = width * (0.5 + 0.35 * Math.sin(x: phase))
+    let y1: Float = height * (0.55 + 0.3 * Math.cos(x: phase * 1.3))
+    makeBolt(
+      neon: neon
+      x0: x0
+      y0: y0
+      x1: x1
+      y1: y1
+    )
+    loop var s: Int = 0, s < 4, ++s {
+      throwSpark(
+        neon: neon
+        x: x1
+        y: y1
+        speed: 160.0
+        color: 0xFF66E0FF
+      )
+    }
+  }
+}
+
+func throwSpark(
+  neon: mod Neon
+  x: view Float
+  y: view Float
+  speed: view Float
+  color: view Int
+) {
+  if neon.sparks.length >= sparkMax {
+    neon.sparks.removeAt(index: 0)
+  }
+  let angle: Float = random(neon: neon) * 6.2831853
+  let pace: Float = speed * (0.3 + random(neon: neon))
+  neon.sparks.add(value: Spark {
+    x: x
+    y: y
+    vx: Math.cos(x: angle) * pace
+    vy: Math.sin(x: angle) * pace - 60.0
+    life: 0.6 + random(neon: neon) * 0.6
+    color: color
+  })
+}
+
+func stepSparks(neon: mod Neon, deltaTime: view Float) {
+  loop var i: Int = neon.sparks.length - 1, i >= 0, --i {
+    var gone: Bool = false
+    if let spark: mod Spark = neon.sparks.modAt(index: i) {
+      spark.vy = spark.vy + 220.0 * deltaTime
+      spark.x = spark.x + spark.vx * deltaTime
+      spark.y = spark.y + spark.vy * deltaTime
+      spark.life = spark.life - deltaTime
+      gone = spark.life <= 0.0
+    }
+    if gone {
+      neon.sparks.swapRemove(index: i)
+    }
+  }
+}
+
+# A color with its alpha replaced (0..1)
+func withAlpha(color: view Int, alpha: view Float) ret Int {
+  let a: Int = Math.max(a: 0, b: Math.min(a: 255, b: (alpha * 255.0).toInt()))
+  ret a * 16777216 + color % 16777216
+}
+
+# The board's five tile colors
+func tileColor(kind: view Int) ret Int {
+  if kind is 0 {
+    ret 0xFFE0475B
+  } else if kind is 1 {
+    ret 0xFF3FA7E0
+  } else if kind is 2 {
+    ret 0xFF5BC46A
+  } else if kind is 3 {
+    ret 0xFFF2B53A
+  }
+  ret 0xFF9A5BE0
+}
+
+# The busy board under the light: tiles of five colors, some bobbing
+func drawBoard(
+  canvas: mod Gpu2dCanvas
+  width: view Float
+  height: view Float
+  time: view Float
+) {
+  Gpu2d.drawGradientRect(
+    canvas: canvas
+    x: 0.0
+    y: 0.0
+    w: width
+    h: height
+    radius: 0.0
+    from: 0xFF1A1033
+    to: 0xFF0B1A2A
+    angleDeg: 90.0
+  )
+  let tile: Float = Math.min(a: width / boardColumns.toFloat(), b: height / boardRows.toFloat())
+  let left: Float = (width - tile * boardColumns.toFloat()) * 0.5
+  let top: Float = (height - tile * boardRows.toFloat()) * 0.5
+  loop var row: Int = 0, row < boardRows, ++row {
+    loop var column: Int = 0, column < boardColumns, ++column {
+      let kind: Int = (row * 7 + column * 3 + row * column) % 5
+      let bob: Float = Math.sin(x: time * 2.0 + (row + column).toFloat() * 0.6) * tile * 0.04
+      Gpu2d.drawRoundedRect(
+        canvas: canvas
+        x: left + column.toFloat() * tile + tile * 0.08
+        y: top + row.toFloat() * tile + tile * 0.08 + bob
+        w: tile * 0.84
+        h: tile * 0.84
+        radius: tile * 0.2
+        color: tileColor(kind: kind)
+      )
+      Gpu2d.drawRoundedRect(
+        canvas: canvas
+        x: left + column.toFloat() * tile + tile * 0.2
+        y: top + row.toFloat() * tile + tile * 0.16 + bob
+        w: tile * 0.6
+        h: tile * 0.2
+        radius: tile * 0.1
+        color: 0x40FFFFFF
+      )
+    }
+  }
+}
+
+# The light: the bolts (a cyan stroke, a white core), the sparks and the flash
+func drawLight(canvas: mod Gpu2dCanvas, neon: view Neon) {
+  loop var b: Int = 0, b < neon.bolts.length / (boltPoints * 2), ++b {
+    let first: Int = b * boltPoints * 2
+    loop var i: Int = 0, i + 1 < boltPoints, ++i {
+      let x0: Float = neon.bolts.copyAtDefault(index: first + i * 2)
+      let y0: Float = neon.bolts.copyAtDefault(index: first + i * 2 + 1)
+      let x1: Float = neon.bolts.copyAtDefault(index: first + i * 2 + 2)
+      let y1: Float = neon.bolts.copyAtDefault(index: first + i * 2 + 3)
+      Gpu2d.drawLine(
+        canvas: canvas
+        x0: x0
+        y0: y0
+        x1: x1
+        y1: y1
+        thickness: 5.0
+        color: 0x9033B5FF
+      )
+      Gpu2d.drawLine(
+        canvas: canvas
+        x0: x0
+        y0: y0
+        x1: x1
+        y1: y1
+        thickness: 1.6
+        color: 0xFFFFFFFF
+      )
+    }
+  }
+  loop let spark: view Spark in neon.sparks {
+    let size: Float = 2.0 + spark.life * 3.0
+    Gpu2d.drawRoundedRect(
+      canvas: canvas
+      x: spark.x - size * 0.5
+      y: spark.y - size * 0.5
+      w: size
+      h: size
+      radius: size * 0.5
+      color: withAlpha(color: spark.color, alpha: Math.min(a: spark.life * 1.5, b: 1.0))
+    )
+  }
+  if neon.flashAge < 0.5 {
+    let strength: Float = 1.0 - neon.flashAge / 0.5
+    let reach: Float = 90.0 + neon.flashAge * 200.0
+    canvasDrawRadialGradientRect(
+      canvas: canvas
+      x: neon.flashX - reach
+      y: neon.flashY - reach
+      w: reach * 2.0
+      h: reach * 2.0
+      radius: reach
+      from: withAlpha(color: 0xFFFFF2C0, alpha: strength)
+      to: 0x00FF8020
+      centerX: 0.5
+      centerY: 0.5
+      reach: 1.0
+      stop: 1.0
+    )
+  }
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 430, height: 860, title: "157: neon light on the 2D canvas")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  syncDesignResolution()
+  var neon: Neon = {
+    look: lookNamed(name: Sys.getEnv(name: "RAE_NEON_LOOK").trim())
+    seed: 20261216
+  }
+  let endAfter: Float = Sys.getEnv(name: "RAE_NEON_SECONDS").trim().toFloat()
+  let boards: Int = Math.max(a: 1, b: Sys.getEnv(name: "RAE_NEON_BOARDS").trim().toInt())
+  let start: Float64 = Gpu2d.nowSeconds()
+  var last: Float64 = start
+  neon.reportAt = start + 2.0
+  log("[neon] look {lookName(look: neon.look)} (G cycles plain, additive, glow)")
+  loop not Gpu2d.pollClose() {
+    let now: Float64 = Gpu2d.nowSeconds()
+    let deltaTime: Float = Math.min(a: (now - last) as Float, b: 0.05)
+    last = now
+    let time: Float = (now - start) as Float
+    if endAfter > 0.0 and time > endAfter {
+      break
+    }
+    if Gpu2d.windowResized() {
+      syncDesignResolution()
+    }
+    if Sdl3.isKeyPressed(key: keyG) {
+      neon.look = nextLook(look: neon.look)
+      log("[neon] look {lookName(look: neon.look)}")
+    }
+    let width: Float = windowExtentW()
+    let height: Float = windowExtentH()
+    if neon.frames % 4 is 0 {
+      remakeBolts(
+        neon: neon
+        width: width
+        height: height
+        time: time
+      )
+    }
+    neon.flashAge = neon.flashAge + deltaTime
+    if time > neon.nextFlash {
+      neon.nextFlash = time + 2.0
+      neon.flashAge = 0.0
+      neon.flashX = width * (0.2 + 0.6 * random(neon: neon))
+      neon.flashY = height * (0.3 + 0.5 * random(neon: neon))
+      loop var s: Int = 0, s < 40, ++s {
+        throwSpark(
+          neon: neon
+          x: neon.flashX
+          y: neon.flashY
+          speed: 260.0
+          color: 0xFFFFB347
+        )
+      }
+    }
+    stepSparks(neon: neon, deltaTime: deltaTime)
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+    )
+    # the CPU's time drawing the frame (not beginFrame's or endFrame's wait for the display)
+    let cpuStart: Float64 = Gpu2d.nowSeconds()
+    # (RAE_NEON_BOARDS=n draws the board n times: a heavier frame, to see how much room is left)
+    loop var board: Int = 0, board < boards, ++board {
+      drawBoard(
+        canvas: canvas
+        width: width
+        height: height
+        time: time
+      )
+    }
+    let glowing: Bool = neon.look is NeonLook.glow
+    Gpu2d.setGlowEnabled(canvas: canvas, on: glowing)
+    Gpu2d.setGlow(canvas: canvas, intensity: 1.6, radius: 14.0)
+    Gpu2d.beginGlow(canvas: canvas)
+    Gpu2d.setBlendAdditive(canvas: canvas, on: neon.look is not NeonLook.plain)
+    drawLight(canvas: canvas, neon: neon)
+    Gpu2d.setBlendAdditive(canvas: canvas, on: false)
+    Gpu2d.endGlow(canvas: canvas)
+    neon.cpuSeconds = neon.cpuSeconds + (Gpu2d.nowSeconds() - cpuStart)
+    Gpu2d.endFrame(canvas: canvas)
+    neon.frames = neon.frames + 1
+    if now >= neon.reportAt {
+      let cpuMs: Float = (neon.cpuSeconds * 1000.0) as Float / Math.max(
+        a: neon.frames.toFloat()
+        b: 1.0
+      )
+      log(
+        "[neon] look {lookName(look: neon.look)}: {neon.frames} frames, the CPU {cpuMs} ms a frame"
+      )
+      neon.frames = 0
+      neon.cpuSeconds = 0.0
+      neon.reportAt = now + 2.0
+    }
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  ret 0
+}

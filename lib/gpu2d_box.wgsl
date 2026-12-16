@@ -60,7 +60,11 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VsOut
   let c = corners[vi];
   let p = prims[ii];
   let phys = uXform[0].xy;
-  let local = c * p.rect.zw;  // box-local, unrotated (0..w, 0..h)
+  // uXform[1].z: pixels the quad grows by on every side (0 in the frame; the glow layer, a quarter
+  // of its size, grows it so a line thinner than a pixel still covers one: Gpu2dCanvasGlow). The
+  // shape's distances stay in its own box: local runs from -pad to size + pad.
+  let pad = uXform[1].z / max(uXform[0].z, 0.0001);
+  let local = c * (p.rect.zw + vec2<f32>(2.0 * pad)) - vec2<f32>(pad);  // box-local, unrotated
   let center = p.rect.zw * 0.5;
   let a = p.params.y;  // rotation (radians), 0 for rects
   let ca = cos(a); let sa = sin(a);

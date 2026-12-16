@@ -23,6 +23,7 @@ open Gpu2dCanvasClip
 open Gpu2dCanvasText
 open Gpu2dCanvasTiming
 open Gpu2dCanvasBackdrop
+open Gpu2dCanvasGlow
 open Gpu2dBindCache
 open Gpu2dUpload
 open Gpu2dCanvasCache
@@ -37,6 +38,7 @@ func canvasFrameBegin(canvas: mod Gpu2dCanvas) {
   # The first frame on a new device after a loss: the canvas made again on it
   canvasRemakeIfNeeded(canvas: canvas)
   backdropFrameBegin(backdrop: canvas.backdrop)
+  glowFrameBegin(glow: canvas.glow)
   canvas.batchLevel = -1
   canvas.batchAtlas = -1
   clearBoxBatch(canvas: canvas)
@@ -116,6 +118,8 @@ func canvasCloseFrame(canvas: mod Gpu2dCanvas) {
       canvas.framePass = webgpuNull()
     }
     canvasWriteUploads(canvas: canvas, resources: resources)
+    # the glow layer's own command buffer, submitted before the frame's (it reads the uploads)
+    glowPrepass(canvas: canvas, resources: resources)
     if let recording: mod Recording = canvas.recording {
       loop var i: Int = 0, i < canvas.frameBinds.length, ++i {
         if let bind: BindGroupId = canvas.frameBinds.copyAt(index: i) {
