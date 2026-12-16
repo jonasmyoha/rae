@@ -120,6 +120,12 @@ type ConnectionStats {
   # Handshake packets whose session-key proof was wrong (a different key,
   # or keys swapped in the path)
   authRefused: Int
+  # Reliable messages that found the window full and waited for room (sent
+  # later, in order), and those refused because the waiting room was full too
+  reliableWaited: Int = 0
+  reliableRefused: Int = 0
+  # The most reliable messages that waited at once
+  reliableWaitingMost: Int = 0
 }
 
 type Connection {
@@ -158,6 +164,11 @@ type Connection {
   unreliableNextSequence: Int
   # The newest unreliable sequence received, -1 for none
   unreliableLatest: Int
+  # Reliable messages sent while the window was full: each a 32-bit length
+  # and its bytes, in the order they were sent; they go into the window
+  # first as acks free its slots (reliableWaitingFlush)
+  reliableWaiting: ByteBuffer
+  reliableWaitingCount: Int = 0
   # The keys and the sealing of packets (unused when not encrypted)
   seal: PacketSeal
   stats: ConnectionStats
@@ -290,6 +301,7 @@ func createConnection(config: view ConnectionConfig) ret Connection {
     unreliableIn: createByteBuffer(capacity: queueBytes)
     unreliableNextSequence: 0
     unreliableLatest: -1
+    reliableWaiting: createByteBuffer(capacity: 0)
     seal: createPacketSeal(
       enabled: settled.encrypted
       maxPacketBytes: settled.maxPacketBytes
@@ -355,23 +367,77 @@ func connectionUpdate(connection: mod Connection, nowMs: view Int) {
   }
 }
 
-# Queue a reliable message (`count` bytes of `bytes` from `start`): false
-# when the send window is full or the connection is closed
+# How many windows' worth of bytes may wait behind a full window before a
+# reliable message is refused
+const reliableWaitingWindows: Int = 16
+
+# Queue a reliable message (`count` bytes of `bytes` from `start`). When the
+# send window is full it waits, in order, and goes as acks free the window's
+# slots: false only when the connection is closed, the range is wrong, or the
+# waiting room (reliableWaitingWindows windows of bytes) is full too, which
+# stats.reliableRefused counts
 func connectionSendReliable(
   connection: mod Connection
   bytes: view List(UInt8)
   start: view Int
   count: view Int
 ) ret Bool {
-  if not connectionCanSend(connection: connection) {
+  if not connectionCanSend(connection: connection) or count < 0 or start < 0 or start + count > bytes.length {
     ret false
   }
-  ret reliableSend(
+  if connection.reliableWaitingCount is 0 and reliableSend(
     sender: connection.sender
     bytes: bytes
     start: start
     count: count
+  ) {
+    ret true
+  }
+  let room: Int = reliableWaitingWindows * connection.config.windowSize * connection.config.fragmentBytes
+  if byteBufferLength(buffer: connection.reliableWaiting) + 4 + count > room {
+    connection.stats.reliableRefused = connection.stats.reliableRefused + 1
+    ret false
+  }
+  appendWord(buffer: connection.reliableWaiting, value: count shr 16)
+  appendWord(buffer: connection.reliableWaiting, value: count)
+  appendBytes(
+    buffer: connection.reliableWaiting
+    bytes: bytes
+    start: start
+    count: count
   )
+  connection.reliableWaitingCount = connection.reliableWaitingCount + 1
+  connection.stats.reliableWaited = connection.stats.reliableWaited + 1
+  if connection.reliableWaitingCount > connection.stats.reliableWaitingMost {
+    connection.stats.reliableWaitingMost = connection.reliableWaitingCount
+  }
+  ret true
+}
+
+# The waiting reliable messages into the window, oldest first, as far as it
+# has room
+func reliableWaitingFlush(connection: mod Connection) {
+  loop connection.reliableWaitingCount > 0 {
+    let count: Int = (bufferWordAt(buffer: connection.reliableWaiting, index: 0) shl 16) + bufferWordAt(
+      buffer: connection.reliableWaiting
+      index: 2
+    )
+    if not reliableSend(
+      sender: connection.sender
+      bytes: connection.reliableWaiting.bytes
+      start: connection.reliableWaiting.start + 4
+      count: count
+    ) {
+      ret
+    }
+    consume(buffer: connection.reliableWaiting, count: 4 + count)
+    connection.reliableWaitingCount = connection.reliableWaitingCount - 1
+  }
+}
+
+# How many reliable messages wait for room in the window now
+func connectionReliableWaiting(connection: view Connection) ret Int {
+  ret connection.reliableWaitingCount
 }
 
 # Queue an unreliable message: false when it is bigger than `fragmentBytes`,
@@ -493,6 +559,7 @@ func connectionWritePacket(
     connection.acceptPending = false
     ret packetWritten(connection: connection, nowMs: nowMs)
   }
+  reliableWaitingFlush(connection: connection)
   ret writeDataPacket(connection: connection, packet: packet, nowMs: nowMs)
 }
 

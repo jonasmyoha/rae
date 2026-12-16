@@ -1,0 +1,203 @@
+# lib/net/Connection, driven by hand with no I/O: reliable messages sent faster
+# than the send window holds wait for room and all arrive, in order, under
+# loss too; past the waiting room's bound a send is refused and counted.
+open net/Wire
+open net/Connection
+open net/BadNetwork
+open net/Udp
+open net/replication/ReplicaValues
+open net/replication/ReplicationHost
+open net/replication/ReplicationPlayer
+
+type Link {
+  client: Connection
+  server: Connection
+  toServer: BadNetwork
+  toClient: BadNetwork
+  packet: List(UInt8)
+  arrived: List(UInt8)
+  message: List(UInt8)
+  nowMs: Int
+}
+
+func createLink(settings: view BadNetworkSettings) ret Link {
+  ret Link {
+    client: createConnection(config: defaultConnectionConfig())
+    server: createConnection(config: defaultConnectionConfig())
+    toServer: createBadNetwork(settings: settings, maxPacketBytes: 1200, capacity: 512)
+    toClient: createBadNetwork(settings: settings, maxPacketBytes: 1200, capacity: 512)
+    packet: List.create(UInt8, cap: 1200)
+    arrived: List.create(UInt8, cap: 1200)
+    message: List.create(UInt8, cap: 1200)
+    nowMs: 0
+  }
+}
+
+func cleanSettings(latencyMs: view Int) ret BadNetworkSettings {
+  var settings: BadNetworkSettings = goodNetworkSettings()
+  settings.latencyMs = latencyMs
+  settings.seed = 11
+  ret settings
+}
+
+func deliver(
+  network: mod BadNetwork
+  connection: mod Connection
+  arrived: mod List(UInt8)
+  nowMs: view Int
+) {
+  loop badNetworkNext(network: network, packet: arrived, nowMs: nowMs).ready {
+    let taken: Bool = connectionReadPacket(
+      connection: connection
+      packet: arrived
+      start: 0
+      count: arrived.length
+      nowMs: nowMs
+    )
+  }
+}
+
+# One 10 ms tick: clocks, every packet each end wants to send, deliveries
+func step(link: mod Link) {
+  link.nowMs = link.nowMs + 10
+  connectionUpdate(connection: link.client, nowMs: link.nowMs)
+  connectionUpdate(connection: link.server, nowMs: link.nowMs)
+  loop connectionWritePacket(connection: link.client, packet: link.packet, nowMs: link.nowMs) {
+    badNetworkSend(
+      network: link.toServer
+      packet: link.packet
+      start: 0
+      count: link.packet.length
+      destination: noNetAddress()
+      nowMs: link.nowMs
+    )
+  }
+  loop connectionWritePacket(connection: link.server, packet: link.packet, nowMs: link.nowMs) {
+    badNetworkSend(
+      network: link.toClient
+      packet: link.packet
+      start: 0
+      count: link.packet.length
+      destination: noNetAddress()
+      nowMs: link.nowMs
+    )
+  }
+  deliver(
+    network: link.toServer
+    connection: link.server
+    arrived: link.arrived
+    nowMs: link.nowMs
+  )
+  deliver(
+    network: link.toClient
+    connection: link.client
+    arrived: link.arrived
+    nowMs: link.nowMs
+  )
+}
+
+func steps(link: mod Link, count: view Int) {
+  loop var i: Int = 0, i < count, ++i {
+    step(link: link)
+  }
+}
+
+func connectLink(link: mod Link) {
+  connectionListen(connection: link.server, nowMs: link.nowMs)
+  connectionConnect(connection: link.client, connectionId: 305419896, nowMs: link.nowMs)
+  loop var i: Int = 0, i < 500 and not (connectionIsConnected(connection: link.client) and connectionIsConnected(
+    connection: link.server
+  )), ++i {
+    step(link: link)
+  }
+}
+
+func sendCounter(link: mod Link, value: view Int) ret Bool {
+  link.message.clear()
+  writeU32(bytes: link.message, value: value)
+  ret connectionSendReliable(
+    connection: link.client
+    bytes: link.message
+    start: 0
+    count: link.message.length
+  )
+}
+
+# The server's received counters: how many arrived, how many out of order
+type Tally {
+  received: Int
+  outOfOrder: Int
+  last: Int
+}
+
+func drainServer(link: mod Link, tally: mod Tally) {
+  loop connectionReceive(connection: link.server, message: link.message) is MessageChannel.reliable {
+    let value: Int = readU32(bytes: link.message, offset: 0)
+    if value is not tally.last + 1 {
+      tally.outOfOrder = tally.outOfOrder + 1
+    }
+    tally.last = value
+    tally.received = tally.received + 1
+  }
+}
+
+# Sends `count` counters from `from` at once, how many were taken
+func burst(link: mod Link, from: view Int, count: view Int) ret Int {
+  var taken: Int = 0
+  loop var i: Int = 0, i < count, ++i {
+    if sendCounter(link: link, value: from + i) {
+      taken = taken + 1
+    }
+  }
+  ret taken
+}
+
+func burstArrives(name: view String, settings: view BadNetworkSettings) {
+  var link: Link = createLink(settings: settings)
+  connectLink(link: link)
+  var tally: Tally = { received: 0, outOfOrder: 0, last: -1 }
+  let taken: Int = burst(link: link, from: 0, count: 300)
+  log(
+    "{name}: 300 sent at once, taken {taken}, waiting {connectionReliableWaiting(
+      connection: link.client
+    )}"
+  )
+  loop var i: Int = 0, i < 6000 and tally.received < 300, ++i {
+    step(link: link)
+    drainServer(link: link, tally: tally)
+  }
+  log("{name}: {tally.received}/300 arrived, out of order {tally.outOfOrder}")
+  log(
+    "{name}: waited {link.client.stats.reliableWaited > 0}, refused {link.client.stats.reliableRefused}, waiting now {connectionReliableWaiting(
+      connection: link.client
+    )}"
+  )
+}
+
+func pastTheRoom() {
+  var link: Link = createLink(settings: cleanSettings(latencyMs: 20))
+  connectLink(link: link)
+  # 16 windows of 64 fragments of fragmentBytes each: 4-byte counters (8 bytes
+  # with their lengths) fit far more than this many before the room is full
+  let taken: Int = burst(link: link, from: 0, count: 200000)
+  log(
+    "past the room: some refused {taken < 200000}, refused counted {link.client.stats.reliableRefused is 200000 - taken}"
+  )
+  log(
+    "past the room: the most that waited {link.client.stats.reliableWaitingMost is connectionReliableWaiting(
+      connection: link.client
+    )}"
+  )
+}
+
+func main() ret Int {
+  burstArrives(name: "clean", settings: cleanSettings(latencyMs: 20))
+  var lossy: BadNetworkSettings = cleanSettings(latencyMs: 30)
+  lossy.lossPercent = 20
+  lossy.jitterMs = 10
+  lossy.reorderPercent = 10
+  lossy.reorderHoldMs = 20
+  burstArrives(name: "loss", settings: lossy)
+  pastTheRoom()
+  ret 0
+}

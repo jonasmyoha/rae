@@ -1,5 +1,10 @@
 # A game's own messages through a walker session, for a game on the kit
-# (docs/walker-net.md): player to host, host to every player, reliable and in order.
+# (docs/walker-net.md): player to host, host to every player, reliable and in order,
+# or unreliable for state the next message replaces (a pose sent every frame): an
+# unreliable one may be lost or come after a newer one, which is then dropped.
+# A reliable message that finds its connection's window full waits for room
+# (Connection connectionSendReliable), so a game sending more than the window
+# holds loses nothing until the waiting room is full too.
 open ecs/Query
 open ecs/ComponentTable
 open net/Connection
@@ -27,24 +32,66 @@ func walkerNetSendToHost(net: mod WalkerNet, bytes: view List(UInt8)) ret Bool {
 # The host's message to every connected player, reliable and in order: false on a
 # side that does not host
 func walkerNetSendToPlayers(net: mod WalkerNet, bytes: view List(UInt8)) ret Bool {
+  ret walkerNetSendToAll(net: net, bytes: bytes, reliable: true)
+}
+
+# A player's message to the host that the next one replaces (a pose): unreliable,
+# at most the connection's fragmentBytes; false when it was not queued
+func walkerNetSendToHostUnreliable(net: mod WalkerNet, bytes: view List(UInt8)) ret Bool {
+  if net.settings.mode is not WalkerNetMode.join or not connectionIsConnected(
+    connection: net.relayPlayer.connection
+  ) {
+    ret false
+  }
+  let wire: List(UInt8) = gameMessageOnWire(bytes: bytes)
+  ret connectionSendUnreliable(
+    connection: net.relayPlayer.connection
+    bytes: wire
+    start: 0
+    count: wire.length
+  )
+}
+
+# The host's message to every connected player that the next one replaces:
+# unreliable; false on a side that does not host, or when a player's queue
+# refused it
+func walkerNetSendToPlayersUnreliable(net: mod WalkerNet, bytes: view List(UInt8)) ret Bool {
+  ret walkerNetSendToAll(net: net, bytes: bytes, reliable: false)
+}
+
+# The host's message to every connected player: false on a side that does not
+# host, or when any player's connection refused it
+func walkerNetSendToAll(net: mod WalkerNet, bytes: view List(UInt8), reliable: view Bool) ret Bool {
   if net.settings.mode is not WalkerNetMode.host {
     ret false
   }
   let wire: List(UInt8) = gameMessageOnWire(bytes: bytes)
+  var allQueued: Bool = true
   loop var i: Int = 0, i < componentCount(this: net.relayHost.peers), ++i {
-    if i >= 0 and i < componentCount(this: net.relayHost.peers) {
-      let hostPeer: mod HostPeer = queryModAt(table: net.relayHost.peers, denseIndex: i)
-      if connectionIsConnected(connection: hostPeer.connection) {
-        let queued: Bool = connectionSendReliable(
+    let hostPeer: mod HostPeer = queryModAt(table: net.relayHost.peers, denseIndex: i)
+    if connectionIsConnected(connection: hostPeer.connection) {
+      var queued: Bool = false
+      if reliable {
+        queued = connectionSendReliable(
+          connection: hostPeer.connection
+          bytes: wire
+          start: 0
+          count: wire.length
+        )
+      } else {
+        queued = connectionSendUnreliable(
           connection: hostPeer.connection
           bytes: wire
           start: 0
           count: wire.length
         )
       }
+      if not queued {
+        allQueued = false
+      }
     }
   }
-  ret true
+  ret allQueued
 }
 
 # The game's messages that came since the last call
@@ -57,4 +104,32 @@ func walkerNetTakeGameMessages(net: mod WalkerNet) ret List(WalkerGameMessage) {
 # Whether the player with this relay peer id is in the session (host)
 func walkerNetHasPeer(net: view WalkerNet, peerId: view Int) ret Bool {
   ret seatIndexOf(net: net, peerId: peerId) >= 0
+}
+
+# How this side's reliable messages fared on its connections (a host's to every
+# player, a player's to the host): waited for room in a full window, refused
+# when the waiting room was full too, and the most that waited at once
+type WalkerNetSendStats {
+  waited: Int = 0
+  refused: Int = 0
+  waitingMost: Int = 0
+}
+
+func walkerNetSendStats(net: view WalkerNet) ret WalkerNetSendStats {
+  var stats: WalkerNetSendStats = {}
+  if net.settings.mode is WalkerNetMode.host {
+    loop var i: Int = 0, i < componentCount(this: net.relayHost.peers), ++i {
+      let hostPeer: view HostPeer = queryViewAt(table: net.relayHost.peers, denseIndex: i)
+      stats.waited = stats.waited + hostPeer.connection.stats.reliableWaited
+      stats.refused = stats.refused + hostPeer.connection.stats.reliableRefused
+      if hostPeer.connection.stats.reliableWaitingMost > stats.waitingMost {
+        stats.waitingMost = hostPeer.connection.stats.reliableWaitingMost
+      }
+    }
+  } else if net.settings.mode is WalkerNetMode.join {
+    stats.waited = net.relayPlayer.connection.stats.reliableWaited
+    stats.refused = net.relayPlayer.connection.stats.reliableRefused
+    stats.waitingMost = net.relayPlayer.connection.stats.reliableWaitingMost
+  }
+  ret stats
 }

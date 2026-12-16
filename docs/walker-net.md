@@ -58,7 +58,17 @@ seconds after it joined. With no `RAE_WALKER_NET` an app is offline, as before. 
 A game on the kit (docs/walker-kit.md) sends its own messages through the session
 (`app3d/walkerNetSystem/WalkerNetGameMessages`): `walkerNetSendToHost(net:, bytes:)`
 from a player, `walkerNetSendToPlayers(net:, bytes:)` from the host, reliable and in
-order; a false answer means no connection to send on yet. `walkerNetTakeGameMessages`
+order; a false answer means no connection to send on yet, or (from the host) that a
+player's connection refused it. A reliable message that finds its connection's send window
+full waits for room and goes out in order (`lib/net/Connection` connectionSendReliable; case
+`compiler/tests/cases/1768_reliable_waiting`): only past 16 windows' worth of bytes waiting is
+one refused, counted in the connection's `stats.reliableRefused`; `walkerNetSendStats` sums a
+side's waited and refused messages for its log. State the next message replaces (a pose
+sent every frame) goes unreliable instead, `walkerNetSendToHostUnreliable` and
+`walkerNetSendToPlayersUnreliable` (at most fragmentBytes): it may be lost, and one older
+than the newest received is dropped, so it never fills the reliable window. A game that
+sent every frame's poses reliably kept a host's window full, and before the waiting room
+lost whatever it sent last in a frame without a word. `walkerNetTakeGameMessages`
 gives what came, each with the sender's relay peer id at the host (-1 at a player);
 `walkerNetHasPeer` says whether that player is still in the session. After a host
 migration they reach the new host; what the old host held is the game's to rebuild.
