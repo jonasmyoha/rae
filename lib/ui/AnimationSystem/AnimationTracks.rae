@@ -941,3 +941,21 @@ func animationRun(world: mod UiWorld, uiSystems: mod UiSystems) {
   uiSystems.animation.lastFrameNs = now
   animationSystem(world: world, uiSystems: uiSystems, deltaTime: step)
 }
+
+# The same on a clock the caller gives, in seconds: the step is the time since this clock's last
+# call. The shell passes Gpu2d.nowSeconds, which RAE_FIXED_DT turns into a virtual clock that moves
+# by exactly that step a frame, so a headless capture lands on the same moment every run
+# (animationRun's real clock does not: frame N fell at another time each run).
+func animationRunAt(world: mod UiWorld, uiSystems: mod UiSystems, nowSeconds: view Float64) {
+  animationTriggers(world: world, uiSystems: uiSystems)
+  if animationInFlight(world: world, uiSystems: uiSystems) is false {
+    uiSystems.animation.lastFrameSeconds = 0.0
+    ret
+  }
+  var step: Float = animationFirstStep
+  if uiSystems.animation.lastFrameSeconds > 0.0 {
+    step = (nowSeconds - uiSystems.animation.lastFrameSeconds) as Float
+  }
+  uiSystems.animation.lastFrameSeconds = nowSeconds
+  animationSystem(world: world, uiSystems: uiSystems, deltaTime: step)
+}

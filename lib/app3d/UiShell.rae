@@ -603,8 +603,13 @@ func runUiSystems(world: mod UiWorld, uiSystems: mod UiSystems, res: view Gpu2dU
   # ScaleToFit stages, Aspect and Overflow scaleToFitY, on the layout's rects
   fitSystem(world: world, uiSystems: uiSystems)
   menuPlaceSystem(world: world, uiSystems: uiSystems)
-  animationRun(world: world, uiSystems: uiSystems)
-  let unusedEffects: Bool = ambientEffectsRun(world: world, uiSystems: uiSystems)
+  # (on the frame's clock: RAE_FIXED_DT makes it a fixed step, so a capture is the same every run)
+  animationRunAt(world: world, uiSystems: uiSystems, nowSeconds: Gpu2d.nowSeconds())
+  let unusedEffects: Bool = ambientEffectsRunAt(
+    world: world
+    uiSystems: uiSystems
+    nowSeconds: Gpu2d.nowSeconds()
+  )
   transformSystem(world: world, uiSystems: uiSystems)
   textFieldScrollSystem(world: world, uiSystems: uiSystems, res: res)
   let unusedBars: Bool = scrollBarPlaceSystem(world: world, uiSystems: uiSystems)
@@ -652,9 +657,14 @@ func runScheduledUiSystems(
     systemDone(schedule: schedule, index: uiSystemFit)
   }
   menuPlaceSystem(world: world, uiSystems: uiSystems)
-  animationRun(world: world, uiSystems: uiSystems)
+  # (on the frame's clock: RAE_FIXED_DT makes it a fixed step, so a capture is the same every run)
+  animationRunAt(world: world, uiSystems: uiSystems, nowSeconds: Gpu2d.nowSeconds())
   # WobbleFx, BackgroundPan and SmokeFx on their pausable clock (setAmbientEffectsPaused)
-  let unusedEffects: Bool = ambientEffectsRun(world: world, uiSystems: uiSystems)
+  let unusedEffects: Bool = ambientEffectsRunAt(
+    world: world
+    uiSystems: uiSystems
+    nowSeconds: Gpu2d.nowSeconds()
+  )
   if uiShouldRun(
     schedule: schedule
     world: world

@@ -234,6 +234,7 @@ const ambientEffectsMaxStep: Float = 0.1
 func setAmbientEffectsPaused(uiSystems: mod UiSystems, paused: view Bool) {
   uiSystems.animation.effectsPaused = paused
   uiSystems.animation.effectLastNs = 0
+  uiSystems.animation.effectLastSeconds = 0.0
 }
 
 # Is there an ambient effect that moves (one exists and the effects are not paused)? An app ORs
@@ -279,6 +280,26 @@ func ambientEffectsRun(world: mod UiWorld, uiSystems: mod UiSystems) ret Bool {
     step = (now - uiSystems.animation.effectLastNs).toFloat() / 1000000000.0
   }
   uiSystems.animation.effectLastNs = now
+  ret ambientEffectsStep(world: world, uiSystems: uiSystems, deltaTime: step)
+}
+
+# The same on a clock the caller gives, in seconds (the shell passes Gpu2d.nowSeconds: with
+# RAE_FIXED_DT a frame is exactly that step, so a headless capture of WobbleFx, BackgroundPan and
+# SmokeFx lands on the same moment every run)
+func ambientEffectsRunAt(
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  nowSeconds: view Float64
+) ret Bool {
+  if not ambientEffectsMoving(world: world, uiSystems: uiSystems) {
+    uiSystems.animation.effectLastSeconds = 0.0
+    ret false
+  }
+  var step: Float = 0.0
+  if uiSystems.animation.effectLastSeconds > 0.0 {
+    step = (nowSeconds - uiSystems.animation.effectLastSeconds) as Float
+  }
+  uiSystems.animation.effectLastSeconds = nowSeconds
   ret ambientEffectsStep(world: world, uiSystems: uiSystems, deltaTime: step)
 }
 

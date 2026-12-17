@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.305, 2026-12-17: the shell's animations and ambient effects follow RAE_FIXED_DT
+
+- `animationRunAt(world:, uiSystems:, nowSeconds:)` and `ambientEffectsRunAt(...)` step on a clock
+  the caller gives; the shell's `runUiSystems` / `runScheduledUiSystems` pass `Gpu2d.nowSeconds()`,
+  which `RAE_FIXED_DT` makes a fixed step a frame. `animationRun` and `ambientEffectsRun` read the
+  real clock, so a headless capture of an animated or smoking scene landed on another moment each
+  run (121's Coverage sample differed from itself by 0.2%); it is now the same every run, and
+  matches its reference again.
+
 ## 0.4.304, 2026-12-17: the UI editor opens data documents read only, and the writer writes scenes only
 
 - `lib/ui/SceneWriter` `sceneWriteRefusal(scene:)` says why a document is not written (a data
