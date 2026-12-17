@@ -3,6 +3,11 @@ struct CompositeU {
   p1: vec4<f32>,
   p2: vec4<f32>,
   p3: vec4<f32>,
+  // The color lookup table: p4.x its strength (0 none), p4.y its size; p5.xyz and p6.xyz the
+  // domain as scale and offset (a display color's place in the table: color * p5 + p6)
+  p4: vec4<f32>,
+  p5: vec4<f32>,
+  p6: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> P: CompositeU;
 @group(0) @binding(1) var litTex: texture_2d<f32>;
@@ -10,6 +15,9 @@ struct CompositeU {
 // The half-size bloom (GbufferBloom, render-perf-8), added before exposure
 // with strength P.p2.w; 0 means bloom is off and the texture is not read.
 @group(0) @binding(3) var bloomTex: texture_2d<f32>;
+// The color lookup table as one strip (lib/ColorLut): size*size wide and size high, blue slice b
+// at x from b*size, red along x inside it, green down y. A 1 x 1 placeholder while there is none.
+@group(0) @binding(4) var lutTex: texture_2d<f32>;
 @vertex
 fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
   var points = array<vec2<f32>, 3>(
@@ -104,6 +112,42 @@ fn sceneAt(pos: vec2<f32>, uv: vec2<f32>) -> vec3<f32> {
   }
   return hdrFinite(textureSampleLevel(litTex, litSamp, uv, 0.0).rgb);
 }
+// The display encoding the lookup table is made in (sRGB), to and from linear light
+fn srgbEncode(l: vec3<f32>) -> vec3<f32> {
+  let c = clamp(l, vec3<f32>(0.0), vec3<f32>(1.0));
+  return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3<f32>(0.0031308));
+}
+fn srgbDecode(s: vec3<f32>) -> vec3<f32> {
+  let c = clamp(s, vec3<f32>(0.0), vec3<f32>(1.0));
+  return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+// A display color (sRGB) through the table: a bilinear read in each of the two blue slices round
+// it, mixed by blue (the trilinear lookup of a 3D texture). Both reads stay on texel centers of
+// their own slice, so a slice never blends into its neighbor.
+fn lutLookup(color: vec3<f32>) -> vec3<f32> {
+  let size = P.p4.y;
+  let last = size - 1.0;
+  let uvw = clamp(color * P.p5.xyz + P.p6.xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+  let blue = uvw.b * last;
+  let slice0 = floor(blue);
+  let slice1 = min(slice0 + 1.0, last);
+  let x = uvw.r * last + 0.5;
+  let y = (uvw.g * last + 0.5) / size;
+  let width = size * size;
+  let a = textureSampleLevel(lutTex, litSamp, vec2<f32>((slice0 * size + x) / width, y), 0.0).rgb;
+  let b = textureSampleLevel(lutTex, litSamp, vec2<f32>((slice1 * size + x) / width, y), 0.0).rgb;
+  return mix(a, b, blue - slice0);
+}
+// The graded display color (gamma 2.2, as the composite writes it) through the lookup table at
+// its strength, mixed in linear light
+fn applyLut(c: vec3<f32>) -> vec3<f32> {
+  if (P.p4.x <= 0.0) {
+    return c;
+  }
+  let linear = pow(c, vec3<f32>(2.2));
+  let mapped = srgbDecode(lutLookup(srgbEncode(linear)));
+  return pow(mix(linear, mapped, P.p4.x), vec3<f32>(1.0 / 2.2));
+}
 // The lit target has one mip, so the explicit level 0 samples exactly what
 // textureSample would, without derivatives.
 fn shade(pos: vec2<f32>, uv: vec2<f32>) -> vec3<f32> {
@@ -131,5 +175,5 @@ fn shade(pos: vec2<f32>, uv: vec2<f32>) -> vec3<f32> {
 fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let dims = vec2<f32>(textureDimensions(litTex));
   let uv = (pos.xy * P.p0.y) / dims;
-  return vec4<f32>(shade(pos.xy, uv), 1.0);
+  return vec4<f32>(applyLut(shade(pos.xy, uv)), 1.0);
 }

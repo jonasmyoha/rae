@@ -1,0 +1,157 @@
+# The composite pass's color lookup table on the GPU (ColorLut, ColorGrade's lutPath): the .cube
+# read when the path changes, uploaded as its RGBA8 strip (ColorLut's layout), and a 1 x 1
+# placeholder bound while there is none, so the composite's binding is always filled. A file that
+# cannot be read is logged once and not tried again until the path changes.
+import Math
+import Vec3
+open ColorLut
+open webgpu/WebgpuEnums
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRenderTransfer
+open gpu/GpuIds
+open GbufferTargets
+
+type ColorLutGpu {
+  # the path last asked for ("" none), and whether its table is on the GPU
+  path: String = ""
+  loaded: Bool = false
+  texture: TextureId = noTextureId()
+  textureView: TextureViewId = noTextureViewId()
+  placeholder: TextureId = noTextureId()
+  placeholderView: TextureViewId = noTextureViewId()
+  size: Int = 0
+  domainMin: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  domainMax: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  # the views' change count: the composite rebuilds its binds when it moves
+  generation: Int = 0
+}
+
+func retireColorLutTable(lutGpu: mod ColorLutGpu, resources: mod GpuResources) {
+  if lutGpu.loaded {
+    retireTextureView(resources: resources, id: lutGpu.textureView)
+    retireTexture(resources: resources, id: lutGpu.texture)
+  }
+  lutGpu.loaded = false
+  lutGpu.texture = noTextureId()
+  lutGpu.textureView = noTextureViewId()
+  lutGpu.size = 0
+}
+
+# A table read on the GPU as its strip; false (and nothing on the GPU) when it could not be made
+func uploadColorLut(
+  lutGpu: mod ColorLutGpu
+  resources: mod GpuResources
+  lut: view ColorLut
+) ret Bool {
+  var texture: TextureId = noTextureId()
+  var textureView: TextureViewId = noTextureViewId()
+  if not makeTarget(
+    resources: resources
+    width: colorLutStripWidth(lut: lut)
+    height: lut.size
+    format: WGPUTextureFormat_RGBA8Unorm
+    usage: WGPUTextureUsage_CopyDst + WGPUTextureUsage_TextureBinding
+    texture: texture
+    textureView: textureView
+  ) {
+    ret false
+  }
+  if not writeTexture(
+    resources: resources
+    texture: texture
+    bytes: colorLutStripBytes(lut: lut)
+    bytesPerRow: colorLutStripWidth(lut: lut) * 4
+  ) {
+    retireTextureView(resources: resources, id: textureView)
+    retireTexture(resources: resources, id: texture)
+    ret false
+  }
+  lutGpu.texture = texture
+  lutGpu.textureView = textureView
+  lutGpu.loaded = true
+  lutGpu.size = lut.size
+  lutGpu.domainMin = lut.domainMin
+  lutGpu.domainMax = lut.domainMax
+  ret true
+}
+
+# The table for `path` on the GPU (read when the path changed), and the placeholder made once.
+# False when the placeholder could not be made (nothing can be bound)
+func ensureColorLutGpu(
+  lutGpu: mod ColorLutGpu
+  resources: mod GpuResources
+  path: view String
+) ret Bool {
+  if not isValidTexture(resources: resources, id: lutGpu.placeholder) {
+    var bytes: List(UInt8) = List.create(UInt8, cap: 4)
+    loop var i: Int = 0, i < 4, ++i {
+      bytes.add(value: 255 as UInt8)
+    }
+    if not makeTarget(
+      resources: resources
+      width: 1
+      height: 1
+      format: WGPUTextureFormat_RGBA8Unorm
+      usage: WGPUTextureUsage_CopyDst + WGPUTextureUsage_TextureBinding
+      texture: lutGpu.placeholder
+      textureView: lutGpu.placeholderView
+    ) {
+      ret false
+    }
+    let unusedWritten: Bool = writeTexture(
+      resources: resources
+      texture: lutGpu.placeholder
+      bytes: bytes
+      bytesPerRow: 4
+    )
+    lutGpu.generation = lutGpu.generation + 1
+  }
+  if path is lutGpu.path {
+    ret true
+  }
+  retireColorLutTable(lutGpu: lutGpu, resources: resources)
+  lutGpu.path = "{path}"
+  lutGpu.generation = lutGpu.generation + 1
+  if path.length() is 0 {
+    ret true
+  }
+  let read: ColorLutRead = readColorLut(path: path)
+  if not read.ok {
+    log("[grade] the color lookup table is not used: {read.error}")
+    ret true
+  }
+  if uploadColorLut(lutGpu: lutGpu, resources: resources, lut: read.lut) {
+    log("[grade] color lookup table {path} ({read.lut.title}, {read.lut.size} per side)")
+  } else {
+    log("[grade] the color lookup table {path} could not be put on the GPU")
+  }
+  ret true
+}
+
+# The view the composite binds: the table, or the placeholder
+func colorLutBoundView(lutGpu: view ColorLutGpu) ret TextureViewId {
+  if lutGpu.loaded {
+    ret lutGpu.textureView
+  }
+  ret lutGpu.placeholderView
+}
+
+# The strength the shader uses: 0 while no table is loaded
+func colorLutUsedStrength(lutGpu: view ColorLutGpu, strength: view Float) ret Float {
+  if not lutGpu.loaded {
+    ret 0.0
+  }
+  ret Math.clamp(val: strength, low: 0.0, high: 1.0)
+}
+
+func retireColorLutGpu(lutGpu: mod ColorLutGpu, resources: mod GpuResources) {
+  retireColorLutTable(lutGpu: lutGpu, resources: resources)
+  if isValidTexture(resources: resources, id: lutGpu.placeholder) {
+    retireTextureView(resources: resources, id: lutGpu.placeholderView)
+    retireTexture(resources: resources, id: lutGpu.placeholder)
+  }
+  lutGpu.placeholder = noTextureId()
+  lutGpu.placeholderView = noTextureViewId()
+  lutGpu.path = ""
+}

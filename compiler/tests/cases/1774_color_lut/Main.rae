@@ -1,0 +1,122 @@
+# A 3D color lookup table (lib/ColorLut): the .cube text read (sizes, domains, a title, comments, a
+# byte order mark) and refused when wrong (each with its line), the CPU lookup (an identity cube
+# returns its input; a known cube maps greys as its numbers say, between grid points too), and the
+# GPU strip's layout.
+import Vec3
+open ColorLut
+
+func say(label: view String, color: view Vec3) {
+  log(
+    "{label}: {Math.round(x: color.x * 1000.0) / 1000.0} {Math.round(x: color.y * 1000.0) / 1000.0} {Math.round(
+      x: color.z * 1000.0
+    ) / 1000.0}"
+  )
+}
+
+func refused(label: view String, text: view String) {
+  let read: ColorLutRead = parseColorLut(text: text)
+  log("{label}: ok {read.ok}, {read.error}")
+}
+
+# A size-2 cube that turns every color teal-ish: red to a quarter, green and blue kept
+func tealCube() ret String {
+  ret "# a test look\nTITLE \"Test teal\"\nLUT_3D_SIZE 2\n\n0 0 0\n0.25 0 0\n0 1 0\n0.25 1 0\n0 0 1\n0.25 0 1\n0 1 1\n0.25 1 1\n"
+}
+
+func main() {
+  log("identity:")
+  let identity: ColorLut = identityColorLut(size: 17)
+  say(
+    label: "  (0.2, 0.5, 0.9)"
+    color: colorLutApply(lut: identity, color: Vec3.create(x: 0.2, y: 0.5, z: 0.9))
+  )
+  say(
+    label: "  (0.0, 1.0, 0.33)"
+    color: colorLutApply(lut: identity, color: Vec3.create(x: 0.0, y: 1.0, z: 0.33))
+  )
+  say(
+    label: "  outside 0..1 clamps"
+    color: colorLutApply(lut: identity, color: Vec3.create(x: -0.5, y: 1.5, z: 0.5))
+  )
+
+  log("a known cube:")
+  let read: ColorLutRead = parseColorLut(text: tealCube())
+  log(
+    "  ok {read.ok}, title '{read.lut.title}', size {read.lut.size}, {read.lut.values.length / 3} colors"
+  )
+  say(
+    label: "  grey 0.5"
+    color: colorLutApply(lut: read.lut, color: Vec3.create(x: 0.5, y: 0.5, z: 0.5))
+  )
+  say(
+    label: "  white"
+    color: colorLutApply(lut: read.lut, color: Vec3.create(x: 1.0, y: 1.0, z: 1.0))
+  )
+  say(
+    label: "  (0.8, 0.2, 0.4)"
+    color: colorLutApply(lut: read.lut, color: Vec3.create(x: 0.8, y: 0.2, z: 0.4))
+  )
+
+  log("domains:")
+  let wide: ColorLutRead = parseColorLut(
+    text: "LUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 2 2 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n"
+  )
+  log("  ok {wide.ok}")
+  say(
+    label: "  0.5 in a 0..2 domain"
+    color: colorLutApply(lut: wide.lut, color: Vec3.create(x: 0.5, y: 0.5, z: 0.5))
+  )
+  let range: ColorLutRead = parseColorLut(
+    text: "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 4\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n"
+  )
+  say(
+    label: "  1.0 in a 0..4 input range"
+    color: colorLutApply(lut: range.lut, color: Vec3.create(x: 1.0, y: 1.0, z: 1.0))
+  )
+  let marked: ColorLutRead = parseColorLut(
+    text: "﻿LUT_3D_SIZE 2\r\n0 0 0\r\n1 0 0\r\n0 1 0\r\n1 1 0\r\n0 0 1\r\n1 0 1\r\n0 1 1\r\n1 1 1\r\n"
+  )
+  log("  a byte order mark and CRLF lines: ok {marked.ok}")
+  let numbers: ColorLutRead = parseColorLut(
+    text: "LUT_3D_SIZE 2\n0.0 0 0\n1.0E+0 0 0\n0 1e0 0\n1 1 0\n0 0 1\n+1 0 1\n0 1 1 # a comment after\n1 1 1\n"
+  )
+  log("  exponents, signs: ok {numbers.ok}, {numbers.error}")
+
+  log("refused:")
+  refused(label: "  size 1", text: "LUT_3D_SIZE 1\n0 0 0\n")
+  refused(label: "  size 66", text: "LUT_3D_SIZE 66\n")
+  refused(label: "  no size", text: "# nothing\n")
+  refused(label: "  colors before the size", text: "0 0 0\nLUT_3D_SIZE 2\n")
+  refused(label: "  too few colors", text: "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n")
+  refused(
+    label: "  too many colors"
+    text: "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n1 1 1\n"
+  )
+  refused(label: "  a word for a number", text: "LUT_3D_SIZE 2\n0 zero 0\n")
+  refused(label: "  two numbers", text: "LUT_3D_SIZE 2\n0 0\n")
+  refused(label: "  an unknown keyword", text: "LUT_3D_SIZE 2\nGAMMA 2.2\n")
+  refused(label: "  a 1D table", text: "LUT_1D_SIZE 16\n")
+  refused(label: "  a keyword after the colors", text: "LUT_3D_SIZE 2\n0 0 0\nTITLE \"late\"\n")
+  refused(
+    label: "  an empty domain"
+    text: "LUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 0 1\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n"
+  )
+  refused(label: "  the size twice", text: "LUT_3D_SIZE 2\nLUT_3D_SIZE 2\n")
+  let missing: ColorLutRead = readColorLut(path: "/nonexistent/look.cube")
+  log("  a missing file: ok {missing.ok}, {missing.error}")
+
+  log("the GPU strip:")
+  let strip: List(UInt8) = colorLutStripBytes(lut: read.lut)
+  log("  {colorLutStripWidth(lut: read.lut)} x {read.lut.size} pixels, {strip.length} bytes")
+  # row g=1, x=3: blue slice 1, red 1 -> (0.25, 1, 1)
+  let at: Int = (1 * 4 + 3) * 4
+  log(
+    "  (red 1, green 1, blue 1) at x 3, y 1: {strip.copyAtFallback(index: at, fallback: 0 as UInt8)} {strip.copyAtFallback(
+      index: at + 1
+      fallback: 0 as UInt8
+    )} {strip.copyAtFallback(index: at + 2, fallback: 0 as UInt8)} {strip.copyAtFallback(
+      index: at + 3
+      fallback: 0 as UInt8
+    )}"
+  )
+}

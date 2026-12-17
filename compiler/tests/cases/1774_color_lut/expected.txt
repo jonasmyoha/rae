@@ -1,0 +1,33 @@
+identity:
+  (0.2, 0.5, 0.9): 0.2 0.5 0.9
+  (0.0, 1.0, 0.33): 0 1 0.33
+  outside 0..1 clamps: 0 1 0.5
+a known cube:
+  ok true, title 'Test teal', size 2, 8 colors
+  grey 0.5: 0.125 0.5 0.5
+  white: 0.25 1 1
+  (0.8, 0.2, 0.4): 0.2 0.2 0.4
+domains:
+  ok true
+  0.5 in a 0..2 domain: 0.25 0.25 0.25
+  1.0 in a 0..4 input range: 0.25 0.25 0.25
+  a byte order mark and CRLF lines: ok true
+  exponents, signs: ok true, 
+refused:
+  size 1: ok false, line 1: LUT_3D_SIZE 1 is not from 2 to 65
+  size 66: ok false, line 1: LUT_3D_SIZE 66 is not from 2 to 65
+  no size: ok false, line 2: no LUT_3D_SIZE
+  colors before the size: ok false, line 1: colors before LUT_3D_SIZE
+  too few colors: ok false, line 4: 2 colors, LUT_3D_SIZE 2 needs 8
+  too many colors: ok false, line 10: more than 8 colors
+  a word for a number: ok false, line 2: a color needs three numbers
+  two numbers: ok false, line 2: a color needs three numbers
+  an unknown keyword: ok false, line 2: an unknown keyword GAMMA
+  a 1D table: ok false, line 1: a 1D table: only 3D tables are read
+  a keyword after the colors: ok false, line 3: a keyword after the colors
+  an empty domain: ok false, line 12: DOMAIN_MAX must be above DOMAIN_MIN
+  the size twice: ok false, line 2: LUT_3D_SIZE given twice
+  a missing file: ok false, /nonexistent/look.cube: no such file
+the GPU strip:
+  4 x 2 pixels, 32 bytes
+  (red 1, green 1, blue 1) at x 3, y 1: 64 255 255 255

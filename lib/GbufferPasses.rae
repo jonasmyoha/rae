@@ -10,6 +10,7 @@
 # the targets' or the cascades' generation. The pass is opened in Rae over the
 # bindings and submitted on the shared queue (gbSubmit) so graph order is
 # preserved; the draw is recorded from the IDs.
+import Math
 import String
 import Sys
 open Gpu2dCanvas
@@ -39,6 +40,7 @@ open GbufferPassesNative
 open GbufferFullscreen
 open GbufferAo
 open ShadowMaps
+open GbufferLut
 
 # Presentable target + resize generation (also declared in gbuffer_inspector;
 # these bind the same C symbols).
@@ -78,6 +80,13 @@ type CompositePassCache {
   # (deferred_composite.wgsl upscaled), or with RAE_UPSCALE=bilinear by the one
   # bilinear sample it replaced (for comparing); read once
   upscaleBilinear: Bool = false
+  # The color lookup table (ColorGrade's lutPath) and the generation of its view the binds hold
+  lut: ColorLutGpu = ColorLutGpu {}
+  lutKey: Int = -1
+  # RAE_LUT=<file.cube> (and RAE_LUT_STRENGTH, 1 by default) put a lookup table over every
+  # grade, to try a look in any app; read once
+  envLutPath: String = ""
+  envLutStrength: Float = 1.0
 }
 
 type LightPassCache {
@@ -148,6 +157,11 @@ type ColorGrade {
   shadowTintStrength: Float
   highlightTint: Vec3
   highlightTintStrength: Float
+  # A 3D color lookup table (a .cube file, lib/ColorLut), applied last to the displayed color and
+  # mixed in linear light by lutStrength (0 none, 1 all of it). "" is none; a file that cannot be
+  # read is logged once and the image stays as without it.
+  lutPath: String = ""
+  lutStrength: Float = 0.0
 }
 
 # Identity. What every caller that does not ask for a grade gets.
@@ -165,7 +179,7 @@ func neutralGrade() pub ret ColorGrade {
 }
 
 # The composite's own objects, created once: the fullscreen pipeline in the
-# presentable format, the 64-byte CompositeU uniform and the linear clamp
+# presentable format, the 112-byte CompositeU uniform and the linear clamp
 # sampler for the bilinear upscale (#530; the spatial one reads texels).
 func ensureCompositeObjects(cache: mod CompositePassCache, resources: mod GpuResources) {
   if cache.pipeMade {
@@ -173,6 +187,11 @@ func ensureCompositeObjects(cache: mod CompositePassCache, resources: mod GpuRes
   }
   cache.pipeMade = true
   cache.upscaleBilinear = Sys.getEnv(name: "RAE_UPSCALE").trim() is "bilinear"
+  cache.envLutPath = Sys.getEnv(name: "RAE_LUT").trim()
+  let envStrength: String = Sys.getEnv(name: "RAE_LUT_STRENGTH").trim()
+  if envStrength.length() > 0 {
+    cache.envLutStrength = envStrength.toFloat()
+  }
   # the upscale's arithmetic in `half` (f16 with shader-f16, else f32: render-perf-12)
   var compositeShader: Shader = shader(
     files: ["lib/precision_f32.wgsl", "lib/hdr_finite.wgsl", "lib/deferred_composite.wgsl"]
@@ -191,7 +210,7 @@ func ensureCompositeObjects(cache: mod CompositePassCache, resources: mod GpuRes
   }
   if let uniform: BufferId = createBuffer(
     resources: resources
-    size: 64
+    size: 112
     usage: WGPUBufferUsage_Uniform + WGPUBufferUsage_CopyDst
   ) {
     cache.uniform = uniform
@@ -248,6 +267,15 @@ func composite(
     ret
   }
   ensureCompositeObjects(cache: cache, resources: resources)
+  var lutPath: String = grade.lutPath
+  var lutStrength: Float = grade.lutStrength
+  if cache.envLutPath.length() > 0 {
+    lutPath = cache.envLutPath
+    lutStrength = cache.envLutStrength
+  }
+  if not ensureColorLutGpu(lutGpu: cache.lut, resources: resources, path: lutPath) {
+    ret
+  }
 
   # The source bind is per TAA slot (0/1) or the no-TAA lit slot (2), rebuilt
   # when the targets change (the source views were re-created then).
@@ -258,14 +286,15 @@ func composite(
     bloomKey = targets.bloomGen
   }
   let gen: Int = targets.gen
-  if not (gen is cache.bindGen) or not (bloomKey is cache.bloomKey) {
+  if not (gen is cache.bindGen) or not (bloomKey is cache.bloomKey) or not (cache.lut.generation is cache.lutKey) {
     cache.bindGen = gen
     cache.bloomKey = bloomKey
+    cache.lutKey = cache.lut.generation
     retireBindGroupIds(resources: resources, list: cache.binds)
   }
   let idx: Int = compositeSourceIndex(targets: targets)
   if not bindSlotUsable(resources: resources, binds: cache.binds, idx: idx) {
-    var entries: List(ResourceRef) = List.create(ResourceRef, cap: 4)
+    var entries: List(ResourceRef) = List.create(ResourceRef, cap: 5)
     entries.add(value: bufferRef(id: cache.uniform))
     entries.add(value: compositeSourceRef(targets: targets))
     entries.add(value: samplerRef(id: cache.sampler))
@@ -274,6 +303,7 @@ func composite(
     } else {
       entries.add(value: compositeSourceRef(targets: targets))
     }
+    entries.add(value: textureViewRef(id: colorLutBoundView(lutGpu: cache.lut)))
     if let bind: BindGroupId = createRenderBindGroup(
       resources: resources
       pipeline: cache.pipeline
@@ -283,7 +313,7 @@ func composite(
     }
   }
 
-  # Four vec4s, matching CompositeU in the shader. Order is load-bearing. The
+  # Seven vec4s, matching CompositeU in the shader. Order is load-bearing. The
   # writer is held on the cache (allocated once) so the hot path stays
   # zero-alloc (#573).
   var opFlag: Float = 0.0
@@ -324,6 +354,33 @@ func composite(
     y: grade.highlightTint.y
     z: grade.highlightTint.z
     w: upscaleFlag
+  )
+  # The lookup table: its strength (0 while none is loaded) and size, and its domain as a scale
+  # and an offset (the color's place in the table: color * scale + offset)
+  let lutGpu: view ColorLutGpu = cache.lut
+  pushVec4F(
+    writer: cache.args
+    x: colorLutUsedStrength(lutGpu: lutGpu, strength: lutStrength)
+    y: Math.max(a: lutGpu.size, b: 2) as Float
+    z: 0.0
+    w: 0.0
+  )
+  let spanR: Float = lutGpu.domainMax.x - lutGpu.domainMin.x
+  let spanG: Float = lutGpu.domainMax.y - lutGpu.domainMin.y
+  let spanB: Float = lutGpu.domainMax.z - lutGpu.domainMin.z
+  pushVec4F(
+    writer: cache.args
+    x: 1.0 / spanR
+    y: 1.0 / spanG
+    z: 1.0 / spanB
+    w: 0.0
+  )
+  pushVec4F(
+    writer: cache.args
+    x: 0.0 - lutGpu.domainMin.x / spanR
+    y: 0.0 - lutGpu.domainMin.y / spanG
+    z: 0.0 - lutGpu.domainMin.z / spanB
+    w: 0.0
   )
   let uploaded: Bool = uploadArgs(writer: cache.args, resources: resources, buffer: cache.uniform)
 
@@ -867,6 +924,8 @@ func postPassesShutdown(
 ) {
   retireBindGroupIds(resources: resources, list: composite.binds)
   retireRenderPipeline(resources: resources, id: composite.pipeline)
+  retireColorLutGpu(lutGpu: composite.lut, resources: resources)
+  composite.lutKey = -1
   retireBuffer(resources: resources, id: composite.uniform)
   retireSampler(resources: resources, id: composite.sampler)
   composite = createCompositePassCache()

@@ -1,0 +1,416 @@
+# A 3D color lookup table (LUT): the standard way a look is made. An artist grades a screenshot in
+# any photo or video tool and exports a .cube file; the renderer's composite pass then maps each
+# displayed color through it (GbufferPasses: ColorGrade's lutPath and lutStrength).
+#
+# The .cube text format: an optional TITLE "...", LUT_3D_SIZE n (2 to 65), an optional
+# DOMAIN_MIN r g b and DOMAIN_MAX r g b (or LUT_3D_INPUT_RANGE low high), then n*n*n lines of three
+# numbers, red changing fastest, then green, then blue. Lines starting with # are comments. Its
+# colors are display colors (sRGB in and sRGB out), as a graded screenshot is.
+#
+# Pure: parsing, a CPU lookup (the same as the shader's, for tests and tools) and the GPU layout.
+# The GPU holds the cube as one 2D strip, size*size wide and size high: blue slice b at x from
+# b*size, red along x inside it, green down y. The shader reads two bilinear samples, in the blue
+# slices round the color, and mixes them: the same trilinear lookup as a 3D texture.
+import Math
+import Sys
+import Vec3
+
+const colorLutLeastSize: Int = 2
+
+const colorLutMostSize: Int = 65
+
+type ColorLut {
+  size: Int = 0
+  domainMin: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  domainMax: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  # size*size*size colors, three numbers each, red fastest
+  values: List(Float) = {}
+  title: String = ""
+}
+
+# What reading a .cube gave: the table, or why there is none
+type ColorLutRead {
+  ok: Bool = false
+  error: String = ""
+  lut: ColorLut = ColorLut {}
+}
+
+# The cube that changes nothing: each grid point is its own color
+func identityColorLut(size: view Int) ret ColorLut {
+  var values: List(Float) = {}
+  let last: Float = (size - 1) as Float
+  loop var b: Int = 0, b < size, ++b {
+    loop var g: Int = 0, g < size, ++g {
+      loop var r: Int = 0, r < size, ++r {
+        values.add(value: r as Float / last)
+        values.add(value: g as Float / last)
+        values.add(value: b as Float / last)
+      }
+    }
+  }
+  ret ColorLut { size: size, values: own values, title: "identity" }
+}
+
+# ----- reading -------------------------------------------------------------------------------
+
+# The words of a line, split on spaces and tabs, up to a comment (a word starting with #)
+func colorLutWords(line: view String) ret List(String) {
+  var words: List(String) = {}
+  var start: Int = -1
+  let length: Int = line.length()
+  loop var i: Int = 0, i <= length, ++i {
+    var blank: Bool = true
+    if i < length {
+      let code: Int = line.byteAt(index: i)
+      blank = code is 32 or code is 9 or code is 13
+    }
+    if blank {
+      if start >= 0 {
+        words.add(value: line.sub(start: start, len: i - start))
+        start = -1
+      }
+    } else if start < 0 {
+      if line.byteAt(index: i) is 35 {
+        ret words
+      }
+      start = i
+    }
+  }
+  ret words
+}
+
+# Is `word` a plain decimal number: a sign, digits with at most one point, an exponent
+func colorLutIsNumber(word: view String) ret Bool {
+  let length: Int = word.length()
+  var i: Int = 0
+  if i < length and (word.byteAt(index: i) is 43 or word.byteAt(index: i) is 45) {
+    i = i + 1
+  }
+  var digits: Int = 0
+  var points: Int = 0
+  loop i < length {
+    let code: Int = word.byteAt(index: i)
+    if code >= 48 and code <= 57 {
+      digits = digits + 1
+    } else if code is 46 {
+      points = points + 1
+    } else {
+      break
+    }
+    i = i + 1
+  }
+  if digits is 0 or points > 1 {
+    ret false
+  }
+  if i < length and (word.byteAt(index: i) is 101 or word.byteAt(index: i) is 69) {
+    i = i + 1
+    if i < length and (word.byteAt(index: i) is 43 or word.byteAt(index: i) is 45) {
+      i = i + 1
+    }
+    var exponentDigits: Int = 0
+    loop i < length and word.byteAt(index: i) >= 48 and word.byteAt(index: i) <= 57 {
+      exponentDigits = exponentDigits + 1
+      i = i + 1
+    }
+    if exponentDigits is 0 or exponentDigits > 2 {
+      ret false
+    }
+  }
+  ret i is length
+}
+
+func colorLutFailed(line: view Int, reason: view String) ret ColorLutRead {
+  ret ColorLutRead { ok: false, error: "line {line}: {reason}" }
+}
+
+# Three numbers from words[from..from+2], or none when they are not numbers
+func colorLutTriple(words: view List(String), from: view Int) ret opt Vec3 {
+  if words.length < from + 3 {
+    ret none
+  }
+  loop var i: Int = from, i < from + 3, ++i {
+    if not colorLutIsNumber(word: words.copyAtFallback(index: i, fallback: "")) {
+      ret none
+    }
+  }
+  ret Vec3.create(
+    x: words.copyAtFallback(index: from, fallback: "0").toFloat()
+    y: words.copyAtFallback(index: from + 1, fallback: "0").toFloat()
+    z: words.copyAtFallback(index: from + 2, fallback: "0").toFloat()
+  )
+}
+
+# The .cube text read into a table, or the first thing wrong with it (its line, from 1)
+func parseColorLut(text: view String) ret ColorLutRead {
+  var lut: ColorLut = ColorLut {}
+  var expected: Int = 0
+  var haveDomain: Bool = false
+  var lineNumber: Int = 0
+  loop let rawLine: view String in text.split(sep: "\n") {
+    lineNumber = lineNumber + 1
+    var line: String = rawLine
+    # a byte order mark before the first line
+    if lineNumber is 1 and line.length() >= 3 and line.byteAt(index: 0) is 239 and line.byteAt(
+      index: 1
+    ) is 187 and line.byteAt(index: 2) is 191 {
+      line = line.sub(start: 3, len: line.length() - 3)
+    }
+    let words: List(String) = colorLutWords(line: line)
+    if words.length is 0 {
+      continue
+    }
+    let first: String = words.copyAtFallback(index: 0, fallback: "")
+    let lead: Int = first.byteAt(index: 0)
+    if lead >= 65 and lead <= 90 {
+      if lut.values.length > 0 {
+        ret colorLutFailed(line: lineNumber, reason: "a keyword after the colors")
+      }
+      if first is "TITLE" {
+        if let at: Int = line.indexOf(sub: "TITLE") {
+          lut.title = line.sub(start: at + 5, len: line.length() - at - 5).trim().replace(
+            old: "\""
+            new: ""
+          )
+        }
+      } else if first is "LUT_3D_SIZE" {
+        if expected > 0 {
+          ret colorLutFailed(line: lineNumber, reason: "LUT_3D_SIZE given twice")
+        }
+        let sizeWord: String = words.copyAtFallback(index: 1, fallback: "")
+        if words.length is not 2 or not colorLutIsNumber(word: sizeWord) or sizeWord.contains(
+          sub: "."
+        ) {
+          ret colorLutFailed(line: lineNumber, reason: "LUT_3D_SIZE needs one whole number")
+        }
+        let size: Int = sizeWord.toInt()
+        if size < colorLutLeastSize or size > colorLutMostSize {
+          ret colorLutFailed(line: lineNumber, reason: "LUT_3D_SIZE {size} is not from 2 to 65")
+        }
+        lut.size = size
+        expected = size * size * size
+      } else if first is "DOMAIN_MIN" or first is "DOMAIN_MAX" {
+        if words.length is not 4 {
+          ret colorLutFailed(line: lineNumber, reason: "{first} needs three numbers")
+        }
+        if let triple: Vec3 = colorLutTriple(words: words, from: 1) {
+          if first is "DOMAIN_MIN" {
+            lut.domainMin = triple
+          } else {
+            lut.domainMax = triple
+          }
+          haveDomain = true
+        } else {
+          ret colorLutFailed(line: lineNumber, reason: "{first} needs three numbers")
+        }
+      } else if first is "LUT_3D_INPUT_RANGE" {
+        let low: String = words.copyAtFallback(index: 1, fallback: "")
+        let high: String = words.copyAtFallback(index: 2, fallback: "")
+        if haveDomain or words.length is not 3 or not colorLutIsNumber(word: low) or not colorLutIsNumber(
+          word: high
+        ) {
+          ret colorLutFailed(
+            line: lineNumber
+            reason: "LUT_3D_INPUT_RANGE needs two numbers, and no DOMAIN lines"
+          )
+        }
+        lut.domainMin = Vec3.create(x: low.toFloat(), y: low.toFloat(), z: low.toFloat())
+        lut.domainMax = Vec3.create(x: high.toFloat(), y: high.toFloat(), z: high.toFloat())
+        haveDomain = true
+      } else if first is "LUT_1D_SIZE" {
+        ret colorLutFailed(line: lineNumber, reason: "a 1D table: only 3D tables are read")
+      } else {
+        ret colorLutFailed(line: lineNumber, reason: "an unknown keyword {first}")
+      }
+      continue
+    }
+    if expected is 0 {
+      ret colorLutFailed(line: lineNumber, reason: "colors before LUT_3D_SIZE")
+    }
+    if lut.values.length >= expected * 3 {
+      ret colorLutFailed(line: lineNumber, reason: "more than {expected} colors")
+    }
+    if words.length is not 3 {
+      ret colorLutFailed(line: lineNumber, reason: "a color needs three numbers")
+    }
+    if let color: Vec3 = colorLutTriple(words: words, from: 0) {
+      lut.values.add(value: color.x)
+      lut.values.add(value: color.y)
+      lut.values.add(value: color.z)
+    } else {
+      ret colorLutFailed(line: lineNumber, reason: "a color needs three numbers")
+    }
+  }
+  if expected is 0 {
+    ret colorLutFailed(line: lineNumber, reason: "no LUT_3D_SIZE")
+  }
+  if lut.values.length is not expected * 3 {
+    ret colorLutFailed(
+      line: lineNumber
+      reason: "{lut.values.length / 3} colors, LUT_3D_SIZE {lut.size} needs {expected}"
+    )
+  }
+  if lut.domainMax.x <= lut.domainMin.x or lut.domainMax.y <= lut.domainMin.y or lut.domainMax.z <= lut.domainMin.z {
+    ret colorLutFailed(line: lineNumber, reason: "DOMAIN_MAX must be above DOMAIN_MIN")
+  }
+  ret ColorLutRead { ok: true, lut: own lut }
+}
+
+# A .cube file read into a table: none on disk is an error too
+func readColorLut(path: view String) ret ColorLutRead {
+  if let text: String = Sys.readFile(path: path) {
+    var read: ColorLutRead = parseColorLut(text: text)
+    if not read.ok {
+      read.error = "{path}, {read.error}"
+    }
+    ret read
+  }
+  ret ColorLutRead { ok: false, error: "{path}: no such file" }
+}
+
+# ----- looking up ----------------------------------------------------------------------------
+func colorLutAt(
+  lut: view ColorLut
+  r: view Int
+  g: view Int
+  b: view Int
+) ret Vec3 {
+  let i: Int = (r + lut.size * (g + lut.size * b)) * 3
+  ret Vec3.create(
+    x: lut.values.copyAtFallback(index: i, fallback: 0.0)
+    y: lut.values.copyAtFallback(index: i + 1, fallback: 0.0)
+    z: lut.values.copyAtFallback(index: i + 2, fallback: 0.0)
+  )
+}
+
+func colorLutMix(a: view Vec3, b: view Vec3, t: view Float) ret Vec3 {
+  ret Vec3.create(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t)
+}
+
+# A display color through the table: its place in the domain, then the trilinear mix of the eight
+# grid points round it (the shader's lookup, on the CPU)
+func colorLutApply(lut: view ColorLut, color: view Vec3) ret Vec3 {
+  if lut.size < colorLutLeastSize {
+    ret color
+  }
+  let last: Float = (lut.size - 1) as Float
+  let u: Float = Math.clamp(
+    val: (color.x - lut.domainMin.x) / (lut.domainMax.x - lut.domainMin.x)
+    low: 0.0
+    high: 1.0
+  ) * last
+  let v: Float = Math.clamp(
+    val: (color.y - lut.domainMin.y) / (lut.domainMax.y - lut.domainMin.y)
+    low: 0.0
+    high: 1.0
+  ) * last
+  let w: Float = Math.clamp(
+    val: (color.z - lut.domainMin.z) / (lut.domainMax.z - lut.domainMin.z)
+    low: 0.0
+    high: 1.0
+  ) * last
+  let r0: Int = Math.min(a: Math.floor(x: u) as Int, b: lut.size - 2)
+  let g0: Int = Math.min(a: Math.floor(x: v) as Int, b: lut.size - 2)
+  let b0: Int = Math.min(a: Math.floor(x: w) as Int, b: lut.size - 2)
+  let fr: Float = u - r0 as Float
+  let fg: Float = v - g0 as Float
+  let fb: Float = w - b0 as Float
+  let low: Vec3 = colorLutMix(
+    a: colorLutMix(
+      a: colorLutAt(
+        lut: lut
+        r: r0
+        g: g0
+        b: b0
+      )
+      b: colorLutAt(
+        lut: lut
+        r: r0 + 1
+        g: g0
+        b: b0
+      )
+      t: fr
+    )
+    b: colorLutMix(
+      a: colorLutAt(
+        lut: lut
+        r: r0
+        g: g0 + 1
+        b: b0
+      )
+      b: colorLutAt(
+        lut: lut
+        r: r0 + 1
+        g: g0 + 1
+        b: b0
+      )
+      t: fr
+    )
+    t: fg
+  )
+  let high: Vec3 = colorLutMix(
+    a: colorLutMix(
+      a: colorLutAt(
+        lut: lut
+        r: r0
+        g: g0
+        b: b0 + 1
+      )
+      b: colorLutAt(
+        lut: lut
+        r: r0 + 1
+        g: g0
+        b: b0 + 1
+      )
+      t: fr
+    )
+    b: colorLutMix(
+      a: colorLutAt(
+        lut: lut
+        r: r0
+        g: g0 + 1
+        b: b0 + 1
+      )
+      b: colorLutAt(
+        lut: lut
+        r: r0 + 1
+        g: g0 + 1
+        b: b0 + 1
+      )
+      t: fr
+    )
+    t: fg
+  )
+  ret colorLutMix(a: low, b: high, t: fb)
+}
+
+# ----- the GPU's strip -----------------------------------------------------------------------
+func colorLutStripWidth(lut: view ColorLut) ret Int {
+  ret lut.size * lut.size
+}
+
+func colorLutByte(value: view Float) ret UInt8 {
+  ret Math.round(x: Math.clamp(val: value, low: 0.0, high: 1.0) * 255.0) as Int as UInt8
+}
+
+# The table as RGBA8 pixels of the strip, row by row (green down, blue slices across, red inside
+# a slice): colors outside 0..1 are clamped, as a display color is
+func colorLutStripBytes(lut: view ColorLut) ret List(UInt8) {
+  let size: Int = lut.size
+  let width: Int = size * size
+  var bytes: List(UInt8) = List.create(UInt8, cap: width * size * 4)
+  loop var g: Int = 0, g < size, ++g {
+    loop var x: Int = 0, x < width, ++x {
+      let color: Vec3 = colorLutAt(
+        lut: lut
+        r: x % size
+        g: g
+        b: x / size
+      )
+      bytes.add(value: colorLutByte(value: color.x))
+      bytes.add(value: colorLutByte(value: color.y))
+      bytes.add(value: colorLutByte(value: color.z))
+      bytes.add(value: 255 as UInt8)
+    }
+  }
+  ret bytes
+}
