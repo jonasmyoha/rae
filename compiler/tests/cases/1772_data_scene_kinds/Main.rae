@@ -1,0 +1,100 @@
+# Data documents beside scenes and themes (lib/DataScene raesceneKind, docs/ui-scene-format.md
+# section 68): one query tells a scene (nodes), a theme (no nodes) and a data document apart from
+# the header the loaders already parse. The data document here lies in its own folder beside the
+# scenes, and even carries top-level `palette` and `assets` blocks and payload keys like layout
+# ones:
+# - read with DataScene.loadDataScene, it is the program's data;
+# - loaded as a scene it does not parse, and says to read it with the data loader;
+# - a scene's `import` of it is a diagnostic: it is not registered, its `assets` add no texture and
+#   its `palette` no theme token (the theme beside it is imported as before);
+# - a SceneInstance mounting it is a diagnostic, and it is not registered as a scene;
+# - mounting it with loadScene mounts nothing and records why;
+# - parseTheme reads no tokens from it.
+import Json
+open DataScene
+open ecs/Entity
+open ui/Ecs
+open ui/UiSystems
+open ui/Scene
+open ui/SceneFile
+open ui/SceneImports
+open ui/SceneInstance
+open ui/SceneLoader
+open ui/ScenePolicy
+open ui/SceneRoots
+open ui/ThemeParse
+open ui/ThemeResolved
+
+const caseDir: String = "tests/cases/1772_data_scene_kinds/scenes/"
+
+func kindOf(path: view String) ret String {
+  ret raesceneKindLabel(kind: loadSceneFile(path: path).kind)
+}
+
+func main() {
+  log("Main: {kindOf(path: "{caseDir}Main.raescene")}")
+  log("Theme: {kindOf(path: "{caseDir}Theme.raescene")}")
+  log("data/Palette: {kindOf(path: "{caseDir}data/Palette.raescene")}")
+
+  # the program's own data, beside the scenes
+  let palette: DataScene = loadDataScene(path: "{caseDir}data/Palette.raescene")
+  log("loadDataScene: ok {palette.ok}, schema {palette.schema} v{palette.schemaVersion}")
+
+  # loaded as a scene
+  let asScene: Scene = loadSceneFile(path: "{caseDir}data/Palette.raescene")
+  log("as a scene: ok {asScene.ok}: {asScene.errorMsg}")
+
+  # a page that imports it and mounts it
+  var roots: SceneRoots = createSceneRoots(defaultRoot: caseDir)
+  let path: String = sceneRootsFile(roots: roots, sceneId: "Main")
+  let page: Scene = loadScenePackageFile(path: path, sceneId: "Main")
+  var registry: SceneRegistry = createSceneRegistry()
+  var diagnostics: List(SceneDiagnostic) = List.create(SceneDiagnostic, cap: 4)
+  let assets: SceneAssets = resolveSceneAssets(
+    entry: page
+    entryPath: path
+    roots: roots
+    registry: registry
+    diagnostics: diagnostics
+    sceneLabel: "Main"
+  )
+  registerSceneReferencesTransitive(
+    scene: page
+    roots: roots
+    registry: registry
+    diagnostics: diagnostics
+  )
+  loop let importedPath: view String in assets.importedPaths {
+    log(
+      "imported {importedPath.sub(
+        start: caseDir.length()
+        len: importedPath.length() - caseDir.length()
+      )}"
+    )
+  }
+  log(
+    "texture glow: [{sceneAssetTexturePath(assets: assets, key: "glow")}], card: [{sceneAssetTexturePath(
+      assets: assets
+      key: "card"
+    )}]"
+  )
+  loop let id: view String in registry.ids {
+    log("registered {id}")
+  }
+  loop let diagnostic: view SceneDiagnostic in diagnostics {
+    log("diagnostic: {diagnostic.message.replace(old: caseDir, new: "")}")
+  }
+
+  # the data document handed to parseTheme as if it were a theme
+  let theme: ResolvedTheme = parseTheme(scene: asScene)
+  log("tokens parseTheme read from the data document: {theme.palNames.length}")
+
+  # mounted directly
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  let rootEntityId: EntityId = loadScene(world: world, uiSystems: uiSystems, scene: asScene)
+  log("loadScene mounted: {rootEntityId.index >= 0}, recorded: {world.sceneDiagnostics.length}")
+  loop let diagnostic: view SceneDiagnostic in world.sceneDiagnostics {
+    log("world diagnostic: {diagnostic.message}")
+  }
+}

@@ -27,9 +27,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$WORK/assets/scenes"
+mkdir -p "$WORK/assets/scenes" "$WORK/assets/data/levels"
 printf '{ "title": "before" }\n' > "$WORK/assets/scenes/Menu.raescene"
+# a data document nested in its own folders (lib/DataScene): watched like a scene
+printf '{ "type": "Data", "version": 1, "schema": "palette", "schemaVersion": 1, "data": {} }\n' \
+  > "$WORK/assets/data/levels/Palette.raescene"
 cat > "$WORK/Main.rae" <<'RAE'
+import DataScene
 import Sys
 
 func main() {
@@ -38,6 +42,8 @@ func main() {
   } else {
     log("scene: missing")
   }
+  let palette: DataScene = DataScene.loadDataScene(path: "assets/data/levels/Palette.raescene")
+  log("data: {palette.schema} v{palette.schemaVersion} ok {palette.ok}")
 }
 RAE
 
@@ -72,6 +78,19 @@ else bad "scene edit is a watched change" "no 'change in' line in 30 s; log: $(t
 
 if wait_for 'scene: { "title": "after" }' 60; then ok "app re-runs with the new scene data"
 else bad "app re-runs with the new scene data" "new content never printed; log: $(tail -8 "$LOG" | tr '\n' '|')"; fi
+
+if wait_for 'data: palette v1 ok true' 30; then ok "a nested data document is read"
+else bad "a nested data document is read" "no data line; log: $(tail -5 "$LOG" | tr '\n' '|')"; fi
+
+sleep 1.2
+printf '{ "type": "Data", "version": 1, "schema": "palette", "schemaVersion": 2, "data": {} }\n' \
+  > "$WORK/assets/data/levels/Palette.raescene"
+
+if wait_for 'change in .*Palette.raescene' 30; then ok "a nested data document's edit is a watched change"
+else bad "a nested data document's edit is a watched change" "no 'change in' line in 30 s; log: $(tail -5 "$LOG" | tr '\n' '|')"; fi
+
+if wait_for 'data: palette v2 ok true' 60; then ok "app re-runs with the new data"
+else bad "app re-runs with the new data" "new data never printed; log: $(tail -8 "$LOG" | tr '\n' '|')"; fi
 
 echo "watch-scene-data: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

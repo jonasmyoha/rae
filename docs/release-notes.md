@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.302, 2026-12-17: data documents beside scenes, never taken for one
+
+- `DataScene.raesceneKind(doc:)` says from a parsed header whether a `.raescene` is a scene (with
+  `nodes`), a theme (without), a data document or unknown, and `parseScene` records it on the
+  `Scene` (`scene.kind`). A data document loaded as a scene (also by the 3D loader), imported,
+  mounted by a `SceneInstance` or a ListView row, or given to `parseTheme` / `loadUiAssets` is
+  refused with the reason and a pointer to `DataScene.loadDataScene`: it is not registered, its
+  `assets` add no texture or font and nothing in it is a theme token. `rae watch` restarts on a
+  nested data document's edit, the iOS and Android staging copy it, and
+  `tools/scale-ui-lengths.py` leaves it as it is. docs/ui-scene-format.md section 68, case 1772.
+
 ## 0.4.301, 2026-12-17: data .raescene files, read without a world
 
 - `lib/DataScene` reads a data-only `.raescene` (`"type": "Data"`, envelope `version` 1, the

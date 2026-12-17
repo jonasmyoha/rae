@@ -29,6 +29,7 @@
 # refs (still strings — `sceneLoader.rae` resolves them to entity ids
 # once the entities are allocated).
 import Json
+open DataScene
 
 # Authoritative metadata for one node from the .raescene file.
 #
@@ -48,6 +49,9 @@ type Scene {
   doc: JsonDoc
   ok: Bool
   errorMsg: String
+  # what the file is, from its header (DataScene.raesceneKind): a scene, a theme (no nodes), a data
+  # document or unknown; a reader of themes or imports checks it before reading the tokens
+  kind: RaesceneKind = RaesceneKind.unknown
 }
 
 # Build an empty scene shell; used both as the fallback on parse error
@@ -122,6 +126,12 @@ func parseScene(source: view String) ret Scene {
   let root: JsonValue = Json.root(doc: doc)
   if root.kind is not JsonKind.object {
     scene.errorMsg = "scene root is not an object"
+    ret scene
+  }
+  # A data document is not a scene: it is read with DataScene.loadDataScene, never mounted
+  scene.kind = DataScene.raesceneKind(doc: doc)
+  if scene.kind is RaesceneKind.data {
+    scene.errorMsg = DataScene.raesceneDataMismatch(name: "the document", doc: doc)
     ret scene
   }
 

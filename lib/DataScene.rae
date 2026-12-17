@@ -26,6 +26,83 @@ import Sys
 # The envelope version this module reads
 const dataEnvelopeVersion: Int = 1
 
+# What a .raescene is, from its header (raesceneKind): every reader of .raescene files asks this
+# one query, so a data document beside scenes is never mounted, imported as configuration, read as
+# a theme or scanned for textures
+enum RaesceneKind {
+  # "type": "Scene" with a `nodes` object: mounted (loadScene, SceneInstance, a ListView row)
+  scene
+  # "type": "Scene" with no `nodes`: configuration (a theme's tokens, an `assets` block) that a
+  # scene's `import` or loadUiAssets reads
+  theme
+  # "type": "Data": the application's data, read with loadDataScene
+  data
+  # anything else (no `type`, another one, not an object, not JSON)
+  unknown
+}
+
+# The kind of an already parsed .raescene document, from its `type` and whether it has `nodes`
+func raesceneKind(doc: view JsonDoc) ret RaesceneKind {
+  if not doc.ok {
+    ret RaesceneKind.unknown
+  }
+  let top: JsonValue = Json.root(doc: doc)
+  if top.kind is not JsonKind.object {
+    ret RaesceneKind.unknown
+  }
+  let typeValue: JsonValue = Json.jsonValueAt(
+    doc: doc
+    idx: Json.field(doc: doc, this: top, key: "type")
+  )
+  if typeValue.kind is not JsonKind.string {
+    ret RaesceneKind.unknown
+  }
+  if typeValue.asString is "Data" {
+    ret RaesceneKind.data
+  }
+  if typeValue.asString is not "Scene" {
+    ret RaesceneKind.unknown
+  }
+  if Json.field(doc: doc, this: top, key: "nodes") >= 0 {
+    ret RaesceneKind.scene
+  }
+  ret RaesceneKind.theme
+}
+
+# The kind for people ("a scene", "a theme", "a data document", "an unknown document")
+func raesceneKindLabel(kind: view RaesceneKind) ret String {
+  match kind {
+    case RaesceneKind.scene {
+      ret "a scene"
+    }
+    case RaesceneKind.theme {
+      ret "a theme"
+    }
+    case RaesceneKind.data {
+      ret "a data document"
+    }
+    case RaesceneKind.unknown {
+      ret "an unknown document"
+    }
+  }
+  ret "an unknown document"
+}
+
+# What a reader that wants a scene or a theme says of a data document `name`: the kind mismatch and
+# where to read it instead
+func raesceneDataMismatch(name: view String, doc: view JsonDoc) ret String {
+  var schema: String = ""
+  let top: JsonValue = Json.root(doc: doc)
+  let schemaValue: JsonValue = Json.jsonValueAt(
+    doc: doc
+    idx: Json.field(doc: doc, this: top, key: "schema")
+  )
+  if schemaValue.kind is JsonKind.string {
+    schema = " (schema \"{schemaValue.asString}\")"
+  }
+  ret "{name} is a data document{schema}, not a scene or a theme: read it with DataScene.loadDataScene"
+}
+
 type DataScene {
   # The envelope was read and checked; when false, `error` says why and the rest is empty
   ok: Bool = false

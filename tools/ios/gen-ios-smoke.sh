@@ -42,6 +42,10 @@ func main() {
 }
 EOF
 printf 'kept\n' > "$project/assets/scenes/Kept.raescene"
+# a data document nested in folders of its own beside the scenes (lib/DataScene): staged like any asset
+mkdir -p "$project/assets/data/levels"
+printf '{ "type": "Data", "version": 1, "schema": "levels", "schemaVersion": 1, "data": {} }\n' \
+  > "$project/assets/data/levels/Levels.raescene"
 # a folder the app reads at run time outside assets/ (game proto4's dist/assets/layout), and one
 # it does not name
 mkdir -p "$project/dist/assets/layout" "$project/dist/other"
@@ -99,6 +103,8 @@ apk="$project.apk"
 sh "$root/tools/stage-app-assets.sh" "$project" "$gen/app.c" "$apk/assets"
 check "the Android APK's assets have it at its own path too" \
   '[ -f "$apk/assets/dist/assets/layout/Level.raescene" ] && [ ! -e "$apk/assets/dist/other" ]'
+check "a nested data document is staged in the bundle and the APK" \
+  '[ -f "$gen/bundle/assets/data/levels/Levels.raescene" ] && [ -f "$apk/assets/assets/data/levels/Levels.raescene" ]'
 rm -rf "$apk"
 check "a package's declared assets are staged at packages/<name>/" \
   '[ -f "$gen/bundle/packages/tiny/assets/deep/hello.txt" ]'
@@ -118,8 +124,9 @@ check "the deleted asset is not staged" '[ ! -e "$gen/bundle/assets/scenes/Delet
 check "the kept asset is still staged" '[ -f "$gen/bundle/assets/scenes/Kept.raescene" ]'
 check "the project no longer lists the deleted asset" '! grep -q "Deleted.raescene" "$gen/CMakeLists.txt"'
 check "the earlier build's .app is removed" '[ ! -e "$app" ]'
+# (Kept.raescene and the nested data document)
 check "the staging holds no other project file" \
-  '[ "$(find "$gen/bundle/assets" -type f | wc -l | tr -d " ")" = "1" ]'
+  '[ "$(find "$gen/bundle/assets" -type f | wc -l | tr -d " ")" = "2" ]'
 check "no local network key unless asked" '! grep -q "NSLocalNetworkUsageDescription" "$gen/CMakeLists.txt"'
 check "no Bonjour key unless asked" '! grep -q "NSBonjourServices" "$gen/CMakeLists.txt"'
 check "no location key unless asked" '! grep -q "NSLocationWhenInUseUsageDescription" "$gen/CMakeLists.txt"'

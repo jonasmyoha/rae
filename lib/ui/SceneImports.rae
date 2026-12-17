@@ -47,6 +47,7 @@ open ui/ScenePolicy
 open ui/SceneRoots
 open ui/ThemeParse
 open ui/ThemeResolved
+open DataScene
 
 # The deepest import chain followed before giving up with a diagnostic.
 const sceneImportMaxDepth: Int = 8
@@ -357,6 +358,19 @@ func followSceneImports(
             kind: SceneDiagnosticKind.parseError
             name: importId
             message: "import {path}: {loaded.errorMsg}"
+          )
+          continue
+        }
+        # a data document is the application's, not configuration: not registered, its `assets`
+        # not read, nothing in it taken for theme tokens
+        if loaded.kind is RaesceneKind.data {
+          reportSceneDiagnostic(
+            diagnostics: diagnostics
+            sceneId: sceneLabel
+            nodeId: ""
+            kind: SceneDiagnosticKind.parseError
+            name: importId
+            message: "import \"{importId}\": {raesceneDataMismatch(name: path, doc: loaded.doc)}"
           )
           continue
         }

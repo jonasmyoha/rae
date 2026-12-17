@@ -2316,3 +2316,35 @@ The interface:
   same `DataScene`.
 
 Case 1771 reads a palette this way and gives each error.
+
+### Data beside scenes: which kind a file is
+
+A data document can sit beside a program's scenes, in their folders, and is still only data.
+`DataScene.raesceneKind(doc:)` says what a parsed `.raescene` is from its header, and every reader of
+`.raescene` files asks it (a `Scene` carries it as `scene.kind`, set by `parseScene` from the same
+parse):
+
+| kind | header | read by |
+|---|---|---|
+| `scene` | `"type": "Scene"` with `nodes` | `loadScene`, `SceneInstance`, a ListView row |
+| `theme` | `"type": "Scene"` without `nodes` | a scene's `import`, `loadUiAssets`, `parseTheme` |
+| `data` | `"type": "Data"` | `DataScene.loadDataScene` / `parseDataScene` |
+| `unknown` | anything else | nothing |
+
+What happens to a data document handed to the others:
+
+- **Loaded as a scene** (`loadSceneFile`, `parseScene`, the 3D loader): `ok` is false and the
+  error says it is a data document, with its schema, and to read it with
+  `DataScene.loadDataScene`. `loadScene` mounts nothing and records that as a diagnostic.
+- **Imported** (`"import": ["data/Palette"]`): a diagnostic with the same advice. It is not
+  registered, its `assets` block adds no texture or font, and nothing in it is a theme token, even
+  when its top level or its payload has `palette`, `assets` or layout-like keys.
+- **Mounted** by a `SceneInstance` or a ListView row (`"sceneId": "data/Palette"`): the same
+  diagnostic, and it is not registered as a scene.
+- **As a theme** (`parseTheme`, `loadUiAssets`): no tokens are read from it; `loadUiAssets` logs why.
+
+A scene's identity (its package-relative path), its component diagnostics, theme imports and the
+3D loader are unchanged for scenes and themes. `rae watch` restarts on a data document's edit like a
+scene's, nested folders included, and the iOS and Android staging copy one in an app's assets like
+any file (compiler/tools/test-watch-scene-data.sh, tools/ios/gen-ios-smoke.sh). `tools/scale-ui-lengths.py`
+leaves a data document as it is. Case 1772 holds the rules.

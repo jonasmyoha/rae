@@ -63,6 +63,7 @@ open ui/fitSystem/FitSystem
 open ui/DesignUnits
 open ui/UiZoom
 open app3d/UiFonts
+open DataScene
 
 # ----- window extent --------------------------------------------------
 # The window's size in design units: its framebuffer pixels over the display's
@@ -213,6 +214,9 @@ func loadUiAssets(
     iconFontName: iconFontName
   )
   let themeScene: Scene = loadSceneFile(path: "{dir}{themeFile}")
+  if themeScene.kind is RaesceneKind.data {
+    log("[ui] {raesceneDataMismatch(name: "{dir}{themeFile}", doc: themeScene.doc)}; no theme read")
+  }
   let theme: ResolvedTheme = parseTheme(scene: themeScene)
   # the theme's own `assets.fonts`: the text fonts besides `text` (app3d/UiFonts)
   var assets: SceneAssets = createSceneAssets()

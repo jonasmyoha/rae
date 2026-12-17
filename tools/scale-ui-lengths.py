@@ -8,7 +8,8 @@ a stroke, a row height, a text size, a theme's space / radius / padding tokens, 
 offset and softness) is multiplied, and nothing else (counts, ratios, angles, colors, times,
 opacities, 3D values). A frame's `when` is in points already and is kept, and so are a sprite's
 `nineSlice` insets (pixels of the source image) and a SafeArea's `apply` flags. A scene's own
-`unitScale` key is removed: every scene is in points.
+`unitScale` key is removed: every scene is in points. A data document ("type": "Data", read with
+lib/DataScene) is left untouched, however much its payload's keys look like layout ones.
 
 A number the tool does not know is reported, not changed, so a component added later is never
 scaled or skipped silently: add it to LENGTHS (scaled) or KEPT (not a length).
@@ -273,6 +274,11 @@ def main():
     for path in files:
         text = open(path).read()
         scene = json.loads(text)
+        # a data document (lib/DataScene, "type": "Data") is the application's: its payload is not
+        # UI, however much its keys look like layout ones, so it is left as it is
+        if isinstance(scene, dict) and scene.get("type") == "Data":
+            print(f"{path}: a data document, left as it is")
+            continue
         scaler = Scaler(factor, path)
         scaler.scene(scene)
         for line in scaler.unknown:

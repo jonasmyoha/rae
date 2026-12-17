@@ -7,6 +7,7 @@ import Json
 import Easing
 import ui/Scene
 open ui/ThemeResolved
+open DataScene
 
 # Load a ResolvedTheme from the theme sections of a parsed Scene's
 # JsonDoc. A scene without theme sections yields an empty theme with
@@ -25,6 +26,10 @@ func parseTheme(scene: view Scene) pub ret ResolvedTheme {
 # declarations retain their direct parent until the complete merged table
 # is passed to resolveThemeTextExtends.
 func parseThemeInto(out: mod ResolvedTheme, scene: view Scene) {
+  # a data document holds no tokens, whatever its payload's keys look like
+  if scene.kind is RaesceneKind.data {
+    ret
+  }
   # Gate on the JSON parsing, NOT full-scene validation: a dedicated
   # Theme.raescene has no `nodes`/`root`, so parseScene leaves
   # scene.ok=false while still populating scene.doc. The theme sections
