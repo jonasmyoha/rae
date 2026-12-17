@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.306, 2026-12-17: color lookup tables (looks from .cube files)
+
+- `ColorGrade` gains `lutPath` and `lutStrength`: the composite pass maps every displayed color
+  through a 3D `.cube` table after the tone curve and the grade, before the UI, mixed in linear
+  light. No table or strength 0 is the image as before. `RAE_LUT=<file>` and `RAE_LUT_STRENGTH`
+  try a look in any app. lib/ColorLut reads the file (and says what is wrong, on which line) and
+  does the same lookup on the CPU; the GPU holds the table as a 2D strip, so it works on every
+  target. docs/color-lut.md; case 1774.
+
 ## 0.4.305, 2026-12-17: the shell's animations and ambient effects follow RAE_FIXED_DT
 
 - `animationRunAt(world:, uiSystems:, nowSeconds:)` and `ambientEffectsRunAt(...)` step on a clock
