@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.307, 2026-12-17: looks made from settings, and example 158
+
+- lib/ColorLook makes a look from a few settings kept in git as text (a grey ramp, a gain per
+  channel, protection of vivid colors, a yellow shift); `tools/colorLook` bakes a `.look` into a
+  `.cube` (ColorLut gains `colorLutText`, a .cube writer). Example 158 shows the forest walker
+  through a teal sci-fi look and a warm dusk: L toggles, J and K step through a folder, `RAE_LUT`
+  shows any `.cube` file or folder. Case 1775.
+
 ## 0.4.306, 2026-12-17: color lookup tables (looks from .cube files)
 
 - `ColorGrade` gains `lutPath` and `lutStrength`: the composite pass maps every displayed color
