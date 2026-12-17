@@ -4,17 +4,22 @@
 # field has the focus. runWalkerGame (WalkerAppRun) calls it after the game's update, so the frame's
 # presses are in `world.uiActions`, and before the render; an app with its own frame loop calls it
 # there too, on paused frames and an idle menu's as well. True when something on screen changed: the
-# app then asks for a frame (an idle menu draws only when something happens).
+# app then asks for a frame (an idle menu draws only when something happens). `ui` is the frame's
+# UiInput, after updateUiInput: a press anywhere (`ui.pointer.pressed`, on the UI or the world)
+# takes
+# the focus off a field it did not land on. It is read there, not from the device (the world-input
+# gate: lib/app3d reads the input the UI layer took).
 import Gpu2d
 open ui/Ecs
 open ui/UiSystems
+open ui/InputSystem
 open ui/textFieldSystem/TextFieldSystem
 
-func uiTextFieldsStep(world: mod UiWorld, uiSystems: mod UiSystems) ret Bool {
+func uiTextFieldsStep(world: mod UiWorld, uiSystems: mod UiSystems, ui: view UiInput) ret Bool {
   ret uiTextFieldsStepWith(
     world: world
     uiSystems: uiSystems
-    input: readTextInputFrame(tapped: Gpu2d.pointerPressed())
+    input: readTextInputFrame(tapped: ui.pointer.pressed)
     now: Gpu2d.nowSeconds()
   )
 }

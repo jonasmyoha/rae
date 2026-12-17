@@ -105,7 +105,11 @@ func runWalkerGame(G: type, game: mod G, settings: view WalkerAppSettings) ret I
     walkerRunUpdate(app: app)
     walkerGameUpdate(game: game, app: app)
     # the scenes' text fields: focus, typing, a phone's keyboard (app3d/UiTextFields)
-    if uiTextFieldsStep(world: app.inputSystem.world, uiSystems: app.inputSystem.uiSystems) {
+    if uiTextFieldsStep(
+      world: app.inputSystem.world
+      uiSystems: app.inputSystem.uiSystems
+      ui: app.inputSystem.ui
+    ) {
       app.frame.needsRender = true
     }
     if walkerRunRender(app: app) {

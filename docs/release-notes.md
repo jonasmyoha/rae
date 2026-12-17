@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.303, 2026-12-17: the shell's text fields read the UI's press
+
+- `uiTextFieldsStep(world:, uiSystems:, ui:)` takes the frame's `UiInput` and reads a press anywhere
+  from `ui.pointer.pressed`, instead of reading the device (`Gpu2d.pointerPressed`), which the
+  world-input gate refuses in lib/app3d. `runWalkerGame` passes its own; an app with its own frame
+  loop passes the UiInput it gave `updateUiInput`.
+
 ## 0.4.302, 2026-12-17: data documents beside scenes, never taken for one
 
 - `DataScene.raesceneKind(doc:)` says from a parsed header whether a `.raescene` is a scene (with
