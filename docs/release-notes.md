@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.301, 2026-12-17: data .raescene files, read without a world
+
+- `lib/DataScene` reads a data-only `.raescene` (`"type": "Data"`, envelope `version` 1, the
+  application's `schema` and `schemaVersion`, a `data` object) from a file (`loadDataScene(path:)`,
+  a `lib/...` path through `Sys.readAsset`) or from text (`parseDataScene(source:, text:)`), with no
+  world, UI, renderer or window. It checks the envelope and leaves the schema to the application:
+  the result owns its parsed document, gives the payload (`dataPayload`) and its source, and says
+  what is wrong with the source and the field (a missing file, bad syntax with its line and
+  column, a missing or mistyped field, another `type`, an unsupported envelope version).
+  docs/ui-scene-format.md section 68, case 1771.
+
 ## 0.4.300, 2026-12-16: text fields work in every app on the 3D app shell
 
 - Only the file browser and example 106 ran the text field system, so in an app on the walker

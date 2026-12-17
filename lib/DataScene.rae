@@ -1,0 +1,211 @@
+# DataScene — a data-only .raescene read without a world (docs/ui-scene-format.md "Data
+# documents"). The file is ordinary JSON with an envelope:
+#
+#   { "type": "Data", "version": 1, "schema": "palette", "schemaVersion": 1,
+#     "data": { "colors": ["red", "blue"] } }
+#
+# `version` is the envelope's (this module reads 1); `schema` and `schemaVersion` are the
+# application's own name and version for what `data` holds, independent of the envelope's. This
+# module checks the envelope only: what the schema means and whether the payload is right is the
+# application's decoder's to say. It needs no node, root, entity, UI, renderer or window.
+#
+#   let palette: DataScene = DataScene.loadDataScene(path: "assets/palette.raescene")
+#   if not palette.ok {
+#     log(palette.error)                     # "assets/palette.raescene: field `schemaVersion` ..."
+#   }
+#   let colors: JsonValue = Json.jsonValueAt(
+#     doc: palette.json
+#     idx: Json.field(doc: palette.json, this: DataScene.dataPayload(scene: palette), key: "colors")
+#   )
+#
+# A DataScene owns everything it holds (the parsed document, the source's name, the error): no
+# view into the text it was parsed from or into anything else, so it may outlive both.
+import Json
+import Sys
+
+# The envelope version this module reads
+const dataEnvelopeVersion: Int = 1
+
+type DataScene {
+  # The envelope was read and checked; when false, `error` says why and the rest is empty
+  ok: Bool = false
+  # Where it came from: the asset path loadDataScene read, or the name parseDataScene was given
+  source: String = ""
+  # The application's schema: its name and its own version (positive)
+  schema: String = ""
+  schemaVersion: Int = 0
+  # The whole parsed document (Json.root(doc: json) is the envelope), owned
+  json: JsonDoc = Json.parseJson(source: "\{\}")
+  # The payload, the envelope's `data` object: its index in `json` (-1 when not ok); dataPayload
+  # resolves it
+  payloadIndex: Int = -1
+  # Why it was not read: "<source>: <what>", with the field it names in `errorField` ("" for a file
+  # or syntax error)
+  error: String = ""
+  errorField: String = ""
+}
+
+# Read the data document at `path` and check its envelope. The path is tried as given (relative to
+# the working directory, or an app's packaged assets); a "lib/..." path is then read through
+# Sys.readAsset, which also looks in the toolchain's stdlib. A file found nowhere is the error
+# "cannot read the file", with no stdlib message for a path that is not the stdlib's.
+func loadDataScene(path: view String) ret DataScene {
+  var text: String = ""
+  if let found: String = Sys.readFile(path: path) {
+    text = own found
+  } else if path.startsWith(prefix: "lib/") {
+    text = Sys.readAsset(path: path)
+  }
+  if text.length() is 0 {
+    ret dataFailed(source: path, field: "", what: "cannot read the file (it is missing or empty)")
+  }
+  ret parseDataScene(source: path, text: text)
+}
+
+# Parse `text` as a data document and check its envelope; `source` names it in errors (a path, or
+# any name the caller gives text it made)
+func parseDataScene(source: view String, text: view String) ret DataScene {
+  let doc: JsonDoc = Json.parseJson(source: text)
+  if not doc.ok {
+    ret dataFailed(
+      source: source
+      field: ""
+      what: "bad JSON syntax at line {lineOf(text: text, at: doc.errorPos)}, column {columnOf(
+        text: text
+        at: doc.errorPos
+      )}"
+    )
+  }
+  let top: JsonValue = Json.root(doc: doc)
+  if top.kind is not JsonKind.object {
+    ret dataFailed(source: source, field: "", what: "the document is not a JSON object")
+  }
+  # type: "Data"
+  let typeIndex: Int = Json.field(doc: doc, this: top, key: "type")
+  if typeIndex < 0 {
+    ret dataFailed(source: source, field: "type", what: "field `type` is missing (want \"Data\")")
+  }
+  let typeValue: JsonValue = Json.jsonValueAt(doc: doc, idx: typeIndex)
+  if typeValue.kind is not JsonKind.string {
+    ret dataFailed(
+      source: source
+      field: "type"
+      what: "field `type` is not a string (want \"Data\")"
+    )
+  }
+  if typeValue.asString is not "Data" {
+    ret dataFailed(
+      source: source
+      field: "type"
+      what: "it is a \"{typeValue.asString}\" document, not a \"Data\" one (field `type`)"
+    )
+  }
+  # version: the envelope's, 1
+  let version: Int = positiveInt(doc: doc, top: top, key: "version")
+  if version is -1 {
+    ret dataFailed(source: source, field: "version", what: "field `version` is missing (want 1)")
+  }
+  if version is 0 {
+    ret dataFailed(
+      source: source
+      field: "version"
+      what: "field `version` is not a positive whole number (want 1)"
+    )
+  }
+  if version is not dataEnvelopeVersion {
+    ret dataFailed(
+      source: source
+      field: "version"
+      what: "envelope version {version} is not supported (this Rae reads version {dataEnvelopeVersion})"
+    )
+  }
+  # schema: the application's name, not empty
+  let schemaIndex: Int = Json.field(doc: doc, this: top, key: "schema")
+  if schemaIndex < 0 {
+    ret dataFailed(source: source, field: "schema", what: "field `schema` is missing")
+  }
+  let schemaValue: JsonValue = Json.jsonValueAt(doc: doc, idx: schemaIndex)
+  if schemaValue.kind is not JsonKind.string {
+    ret dataFailed(source: source, field: "schema", what: "field `schema` is not a string")
+  }
+  if schemaValue.asString.length() is 0 {
+    ret dataFailed(source: source, field: "schema", what: "field `schema` is empty")
+  }
+  # schemaVersion: the application's version, positive
+  let schemaVersion: Int = positiveInt(doc: doc, top: top, key: "schemaVersion")
+  if schemaVersion is -1 {
+    ret dataFailed(source: source, field: "schemaVersion", what: "field `schemaVersion` is missing")
+  }
+  if schemaVersion is 0 {
+    ret dataFailed(
+      source: source
+      field: "schemaVersion"
+      what: "field `schemaVersion` is not a positive whole number"
+    )
+  }
+  # data: the payload, an object
+  let payloadIndex: Int = Json.field(doc: doc, this: top, key: "data")
+  if payloadIndex < 0 {
+    ret dataFailed(source: source, field: "data", what: "field `data` is missing")
+  }
+  if Json.jsonValueAt(doc: doc, idx: payloadIndex).kind is not JsonKind.object {
+    ret dataFailed(source: source, field: "data", what: "field `data` is not an object")
+  }
+  ret DataScene {
+    ok: true
+    source: source
+    schema: Json.jsonString(this: schemaValue, fallback: "")
+    schemaVersion: schemaVersion
+    json: doc
+    payloadIndex: payloadIndex
+  }
+}
+
+# The payload, the envelope's `data` object (an empty value of kind null when the document was not
+# read); its fields are read with Json.field and Json.jsonValueAt against `scene.json`
+func dataPayload(scene: view DataScene) ret JsonValue {
+  ret Json.jsonValueAt(doc: scene.json, idx: scene.payloadIndex)
+}
+
+# A failed read: the source, the field and what is wrong, in `error` as "<source>: <what>"
+func dataFailed(source: view String, field: view String, what: view String) ret DataScene {
+  ret DataScene { source: source, error: "{source}: {what}", errorField: field }
+}
+
+# The top-level field `key` as a positive whole number: -1 when it is missing, 0 when it is not a
+# positive whole number
+func positiveInt(doc: view JsonDoc, top: view JsonValue, key: view String) ret Int {
+  let index: Int = Json.field(doc: doc, this: top, key: key)
+  if index < 0 {
+    ret -1
+  }
+  let value: JsonValue = Json.jsonValueAt(doc: doc, idx: index)
+  if value.kind is not JsonKind.number or not value.isInteger or value.asInt < 1 {
+    ret 0
+  }
+  ret value.asInt
+}
+
+# The line (from 1) of byte `at` in `text`
+func lineOf(text: view String, at: view Int) ret Int {
+  var line: Int = 1
+  loop var i: Int = 0, i < at and i < text.length(), ++i {
+    if text.byteAt(index: i) is 10 {
+      line = line + 1
+    }
+  }
+  ret line
+}
+
+# The column (from 1, in bytes) of byte `at` in `text`
+func columnOf(text: view String, at: view Int) ret Int {
+  var column: Int = 1
+  loop var i: Int = 0, i < at and i < text.length(), ++i {
+    if text.byteAt(index: i) is 10 {
+      column = 1
+    } else {
+      column = column + 1
+    }
+  }
+  ret column
+}

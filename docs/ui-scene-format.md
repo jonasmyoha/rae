@@ -2249,3 +2249,70 @@ A program that packs its images with tools/pack-atlas.py takes the page key and 
 `lib/Atlas` (`atlasPageKey`, `atlasCell`) rather than writing the numbers in the scene. Cells of one
 page drawn one after another are one draw call (docs/gpu2d-quality.md "Many images"). Nine-slice and
 tiling take precedence over a source rect. checks/gpu2dAtlas.
+
+## 68. Data documents: a `.raescene` of data, read without a world
+
+A `.raescene` can hold an application's own data (a palette, a level list, tuning numbers) rather
+than nodes. `lib/DataScene` reads it with no node, root, entity, UI, renderer or window: a tool, a
+server or a test can use it as well as a game. The file is the scene format's JSON with this
+envelope:
+
+```json
+{
+  "type": "Data",
+  "version": 1,
+  "schema": "palette",
+  "schemaVersion": 1,
+  "data": { "colors": ["red", "blue"] }
+}
+```
+
+| field | what it must be |
+|---|---|
+| `type` | `"Data"` (a `"Scene"` document is a scene; the scene loader refuses a `"Data"` one) |
+| `version` | the envelope's version, a positive whole number; this Rae reads `1` |
+| `schema` | the application's name for what `data` holds, a string that is not empty |
+| `schemaVersion` | the application's version of that schema, a positive whole number |
+| `data` | the payload, a JSON object |
+
+`version` and `schemaVersion` are independent: the envelope's changes only with Rae, the schema's
+with the application, which may read several of its own versions. Other top-level fields are
+ignored. `lib/DataScene` checks only the envelope: what the schema means, and whether the payload
+holds what it should, is the application's decoder's to say.
+
+```rae
+import DataScene
+import Json
+
+let palette: DataScene = DataScene.loadDataScene(path: "assets/palette.raescene")
+if not palette.ok {
+  log(palette.error)  # "assets/palette.raescene: field `schemaVersion` is missing"
+} else if palette.schema is "palette" and palette.schemaVersion is 1 {
+  let colors: JsonValue = Json.jsonValueAt(
+    doc: palette.json
+    idx: Json.field(doc: palette.json, this: DataScene.dataPayload(scene: palette), key: "colors")
+  )
+  log("{Json.arrayLen(this: colors)} colors")
+}
+```
+
+The interface:
+
+- `loadDataScene(path:)` reads the file at the path as given (relative to the working directory, or
+  an app's packaged assets), and a `lib/...` path through `Sys.readAsset` in the toolchain's
+  stdlib; `parseDataScene(source:, text:)` reads text the program has, `source` naming it in errors.
+- The result, a `DataScene`, has `ok`; `source` (the path or the given name); `schema` and
+  `schemaVersion`; `json`, the whole parsed document (`Json.root(doc: json)` is the envelope); and
+  `dataPayload(scene:)`, the `data` object, whose fields are read with `Json.field` and
+  `Json.jsonValueAt` against `json`.
+- When `ok` is false, `error` says why as `<source>: <what>`, and `errorField` names the field
+  (`type`, `version`, `schema`, `schemaVersion`, `data`; empty for a file that cannot be read, bad
+  JSON syntax, which is given as a line and a column, or a document that is not an object). A
+  missing field, one of the wrong kind of value, a document of another `type` and an envelope
+  version this Rae does not read are each said apart.
+- Ownership: a `DataScene` owns all it holds (the parsed document, its strings, the error), with no
+  view into the text it came from or into anything else, so it can be returned, stored and kept
+  after the text is gone. A `JsonValue` read from it is an index into `json`: read it against the
+  same `DataScene`.
+
+Case 1771 reads a palette this way and gives each error.

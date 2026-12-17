@@ -1,0 +1,113 @@
+# A data-only .raescene read without a world (lib/DataScene, docs/ui-scene-format.md "Data
+# documents"): a palette file loaded through Sys.readAsset and decoded by the program from its
+# payload; a file that is not there; and source strings for each envelope error the module reports,
+# with the source and the field it names: bad syntax, not an object, a missing, mistyped or other
+# `type`, a missing, mistyped or unsupported `version`, a missing, mistyped or empty `schema`, a
+# missing or not positive `schemaVersion`, a missing or not object `data`. The schema's meaning is
+# the program's: an unknown schema and an empty payload are read without complaint. Nothing here
+# needs a node, a root, an entity, UI, a renderer or a window.
+import DataScene
+import Json
+
+func report(scene: view DataScene) {
+  if scene.ok {
+    log("ok: {scene.source}, schema {scene.schema} version {scene.schemaVersion}")
+  } else {
+    log("error ({scene.errorField}): {scene.error}")
+  }
+}
+
+func check(name: view String, text: view String) {
+  report(scene: DataScene.parseDataScene(source: name, text: text))
+}
+
+# A palette's colors from its payload: the program's own decoder (its schema, its version)
+func paletteColors(scene: view DataScene) ret List(String) {
+  var colors: List(String) = {}
+  let payload: JsonValue = DataScene.dataPayload(scene: scene)
+  let list: JsonValue = Json.jsonValueAt(
+    doc: scene.json
+    idx: Json.field(doc: scene.json, this: payload, key: "colors")
+  )
+  loop var i: Int = 0, i < Json.arrayLen(this: list), ++i {
+    colors.add(
+      value: Json.jsonString(this: Json.arrayAt(doc: scene.json, this: list, idx: i), fallback: "")
+    )
+  }
+  ret colors
+}
+
+# Read in a function of its own and handed back: the result owns its document, so it outlives the
+# text it came from
+func loadPalette() ret DataScene {
+  ret DataScene.loadDataScene(path: "tests/cases/1771_data_scene/palette.raescene")
+}
+
+func main() {
+  let palette: DataScene = loadPalette()
+  report(scene: palette)
+  let colors: List(String) = paletteColors(scene: palette)
+  log(
+    "colors: {colors.length}, the first {colors.copyAtFallback(index: 0, fallback: "")}, the last {colors.copyAtFallback(
+      index: 1
+      fallback: ""
+    )}"
+  )
+  let accent: JsonValue = Json.jsonValueAt(
+    doc: palette.json
+    idx: Json.field(doc: palette.json, this: DataScene.dataPayload(scene: palette), key: "accent")
+  )
+  let weight: Int = Json.jsonInt(
+    this: Json.jsonValueAt(
+      doc: palette.json
+      idx: Json.field(doc: palette.json, this: accent, key: "weight")
+    )
+    fallback: 0
+  )
+  log("accent weight: {weight}")
+  report(scene: DataScene.loadDataScene(path: "tests/cases/1771_data_scene/noSuchFile.raescene"))
+  check(
+    name: "unknown schema"
+    text: r#"{"type":"Data","version":1,"schema":"levels","schemaVersion":7,"data":{}}"#
+  )
+  check(name: "syntax", text: "\{\"type\": \"Data\",\n  \"version\": 1,,\n\}")
+  check(name: "array", text: "[1, 2]")
+  check(name: "no type", text: r#"{"version":1,"schema":"p","schemaVersion":1,"data":{}}"#)
+  check(
+    name: "type number"
+    text: r#"{"type":5,"version":1,"schema":"p","schemaVersion":1,"data":{}}"#
+  )
+  check(name: "a scene", text: r#"{"type":"Scene","version":2,"root":"Screen","nodes":{}}"#)
+  check(name: "no version", text: r#"{"type":"Data","schema":"p","schemaVersion":1,"data":{}}"#)
+  check(
+    name: "version text"
+    text: r#"{"type":"Data","version":"1","schema":"p","schemaVersion":1,"data":{}}"#
+  )
+  check(
+    name: "version 2"
+    text: r#"{"type":"Data","version":2,"schema":"p","schemaVersion":1,"data":{}}"#
+  )
+  check(name: "no schema", text: r#"{"type":"Data","version":1,"schemaVersion":1,"data":{}}"#)
+  check(
+    name: "schema number"
+    text: r#"{"type":"Data","version":1,"schema":3,"schemaVersion":1,"data":{}}"#
+  )
+  check(
+    name: "schema empty"
+    text: r#"{"type":"Data","version":1,"schema":"","schemaVersion":1,"data":{}}"#
+  )
+  check(name: "no schemaVersion", text: r#"{"type":"Data","version":1,"schema":"p","data":{}}"#)
+  check(
+    name: "schemaVersion 0"
+    text: r#"{"type":"Data","version":1,"schema":"p","schemaVersion":0,"data":{}}"#
+  )
+  check(
+    name: "schemaVersion 1.5"
+    text: r#"{"type":"Data","version":1,"schema":"p","schemaVersion":1.5,"data":{}}"#
+  )
+  check(name: "no data", text: r#"{"type":"Data","version":1,"schema":"p","schemaVersion":1}"#)
+  check(
+    name: "data array"
+    text: r#"{"type":"Data","version":1,"schema":"p","schemaVersion":1,"data":[1]}"#
+  )
+}
