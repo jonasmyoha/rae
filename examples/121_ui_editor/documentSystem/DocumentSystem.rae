@@ -40,6 +40,7 @@ open ecs/Query
 open ui/UiSystems
 open ui/Frames
 open Device
+open DataScene
 
 # The design size of a scene that gives none: the reference phone, in points
 const defaultDesignW: Float = 393.0
@@ -85,6 +86,12 @@ type SceneDocument {
   # the theme), rebuilt per load — what the watcher polls.
   watchedPaths: List(String)
   reloads: Int
+  # The file is a data document (lib/DataScene, "type": "Data"): read only. Nothing of it is
+  # mounted or written; its schema and version are shown, and its source in the Files panel's
+  # preview (docs/ui-editor-design.md "Data documents")
+  dataOnly: Bool = false
+  dataSchema: String = ""
+  dataSchemaVersion: Int = 0
   # The frame shown (the frame picker, FramePickerSystem.rae): one of the
   # scene's `frames` by name, forced over the base nodes; "" = the base
   # nodes alone, what the file's `nodes` say (Base).
@@ -558,6 +565,24 @@ func documentPrepareSystem(document: mod SceneDocument, world: mod UiWorld) ret 
     ret false
   }
   let scene: Scene = loadSceneFile(path: document.path)
+  # A data document is the application's, not a scene: nothing is mounted for it (the caller takes
+  # down a page still mounted from another file) and nothing saves over it
+  document.dataOnly = scene.kind is RaesceneKind.data
+  if document.dataOnly {
+    let data: DataScene = DataScene.loadDataScene(path: document.path)
+    document.dataSchema = "{data.schema}"
+    document.dataSchemaVersion = data.schemaVersion
+    if data.ok {
+      document.status = "data document (schema {data.schema} v{data.schemaVersion}), read only: its source is in the Files panel's preview; the editor edits scenes"
+    } else {
+      document.status = "data document, read only: {data.error}"
+    }
+    clearSceneDiagnostics(diagnostics: world.sceneDiagnostics)
+    document.watchedPaths.clear()
+    document.watchedPaths.add(value: "{document.path}")
+    log("[ui-editor] {document.path}: {document.status}")
+    ret false
+  }
   if scene.ok is false {
     document.status = "parse error: {scene.errorMsg}"
     clearSceneDiagnostics(diagnostics: world.sceneDiagnostics)
@@ -599,6 +624,22 @@ func documentPrepareSystem(document: mod SceneDocument, world: mod UiWorld) ret 
     registry: document.registry
   )
   ret true
+}
+
+# A data document was opened: a page still mounted from the file before it is taken down, so
+# nothing on screen stands for the data document and no save can write another file's page over it
+func documentTakeDownPage(
+  document: mod SceneDocument
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+) {
+  if document.loaded {
+    unmountPage(world: world, uiSystems: uiSystems, pageId: "document")
+  }
+  document.loaded = false
+  document.pageRoot = noEntity()
+  document.nodeCount = 0
+  document.frameName = ""
 }
 
 # Step 2: register + mount the prepared scene under the `document` layer; on a

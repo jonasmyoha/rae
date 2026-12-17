@@ -322,6 +322,11 @@ func writeFrameEdits(
   frameName: view String
   edits: view SceneEdits
 ) ret String {
+  # a scene's frames only: a data document or a file that is not a scene is not written
+  # (ui/SceneWriter sceneWriteRefusal)
+  if sceneWriteRefusal(scene: scene).length() > 0 {
+    ret ""
+  }
   let doc: view JsonDoc = scene.doc
   let root: JsonValue = Json.root(doc: doc)
   let framesIdx: Int = Json.field(doc: doc, this: root, key: "frames")

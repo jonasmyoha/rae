@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.304, 2026-12-17: the UI editor opens data documents read only, and the writer writes scenes only
+
+- `lib/ui/SceneWriter` `sceneWriteRefusal(scene:)` says why a document is not written (a data
+  document, a theme, a file that did not parse); `writeSceneText`, `writeSceneTextWith` and
+  FrameWriter's `writeFrameEdits` answer "" for it, and a caller leaves the file as it is. An
+  ordinary scene keeps its own top-level sections and pending app components (case 1773).
+- Example 121 opens a data document read only: nothing is mounted (a page still mounted from the
+  previous file is taken down), the status gives its schema and version, the Files panel opens on it
+  with its source in the preview, and a save is refused with the file unchanged
+  (docs/ui-editor-design.md "Data documents").
+
 ## 0.4.303, 2026-12-17: the shell's text fields read the UI's press
 
 - `uiTextFieldsStep(world:, uiSystems:, ui:)` takes the frame's `UiInput` and reads a press anywhere

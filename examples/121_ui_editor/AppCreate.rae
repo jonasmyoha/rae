@@ -420,8 +420,9 @@ func createApp() ret App {
       open: true
     )
   }
-  # RAE_UI_EDITOR_FILES=1: the Files panel open at boot (FilesPanelSystem)
-  if getEnv(name: "RAE_UI_EDITOR_FILES") is "1" {
+  # RAE_UI_EDITOR_FILES=1: the Files panel open at boot (FilesPanelSystem), as it is for a data
+  # document (its source is the panel's preview)
+  if getEnv(name: "RAE_UI_EDITOR_FILES") is "1" or document.dataOnly {
     setEditorPanelOpen(
       chromeSystem: chromeSystem
       world: world

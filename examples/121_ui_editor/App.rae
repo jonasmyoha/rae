@@ -53,6 +53,17 @@ func reloadDocument(app: mod App) {
     keepSelected = nodeIdOf(world: app.world, entityId: app.inspectorSystem.selected)
   }
   let mounted: Bool = documentPrepareSystem(document: app.document, world: app.world)
+  # a data document: read only, its source in the Files panel's preview (the row selected there)
+  if app.document.dataOnly {
+    documentTakeDownPage(document: app.document, world: app.world, uiSystems: app.uiSystems)
+    sweepEditorEntitiesOf(app: app)
+    setEditorPanelOpen(
+      chromeSystem: app.chromeSystem
+      world: app.world
+      kind: EditorPanelKind.files
+      open: true
+    )
+  }
   if mounted {
     applyDocumentTheme(gpuUi: app.gpuUi, document: app.document, quiet: true)
     reportThemeTokenDiagnostics(
@@ -171,6 +182,8 @@ func reloadDocument(app: mod App) {
     log(
       "[ui-editor] reloaded {app.document.path} (+{app.document.nodeCount} -{previousNodes} nodes, {diagnostics} diagnostics{kept})"
     )
+  } else if app.document.dataOnly {
+    log("[ui-editor] opened {app.document.path}: nothing mounted, {app.document.status}")
   } else {
     log("[ui-editor] reload of {app.document.path} kept the last good page: {app.document.status}")
   }
@@ -625,7 +638,8 @@ func runApp(app: mod App) ret Int {
     if renderedOnce and runUndoScript(app: app, script: undoScript) {
       changed = true
     }
-    if testSavePath.length() > 0 and renderedOnce {
+    # (after a test open through the Files panel, when one is asked: RAE_UI_EDITOR_TEST_FILES_OPEN)
+    if testSavePath.length() > 0 and renderedOnce and app.filesPanel.testOpen.length() is 0 {
       saveDocumentTo(app: app, path: testSavePath)
       testSavePath = ""
       changed = true

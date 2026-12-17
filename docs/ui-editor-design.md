@@ -1114,3 +1114,33 @@ does (the test pointer cannot press, so the drag itself is not scripted); `RAE_U
 `RAE_UI_EDITOR_TEST_REDO=<n>` press Cmd+Z and then Shift+Cmd+Z, one a frame. The gate drops `frame1.png` on
 MainMenu's Logo, undoes and redoes it, and undoes a Rect edit.
 
+
+## Data documents: which files the editor edits
+
+The editor edits **scenes**: a `.raescene` with `"type": "Scene"` and `nodes`, the kind
+`DataScene.raesceneKind` calls `scene` (docs/ui-scene-format.md section 68). It mounts one, and a save
+writes it back. A **data document** (`"type": "Data"`, an application's own data, read with
+`lib/DataScene`) is read only, whatever its payload holds:
+
+| file | the editor |
+|---|---|
+| a scene (`"type": "Scene"`, `nodes`) | mounts and edits it; Cmd/Ctrl+S writes it (headers, custom top-level sections and pending app components kept as they were) |
+| a theme or a file of imports (`"type": "Scene"`, no `nodes`) | reads it through a scene's `import`; it is not opened as a page |
+| a data document (`"type": "Data"`) | read only: nothing is mounted and nothing is written |
+| a file that does not parse | the error in the status; the last good page stays, as before |
+
+Opening a data document (as the boot argument, from the picker or the Files panel, or when a watched file
+turns into one) mounts nothing. A page still mounted from the file before is taken down, so nothing on
+screen stands for the data document and no save can write another file's page over it. The status says what
+it is, `data document (schema palette v2), read only`. The Files panel opens with the file selected, and its
+preview column shows the file's first lines: the read-only source view. The editor builds no nodes from the
+payload, and has no data editor; the application's own tools edit its data.
+
+Nothing writes it: Cmd/Ctrl+S, and the test hook `RAE_UI_EDITOR_TEST_SAVE`, say `not saved: … is a data
+document, read only`, and the file is left byte for byte as it was. Under them, `lib/ui/SceneWriter`
+refuses anything that is not a parsed scene: `sceneWriteRefusal(scene:)` says why (a data document, a theme,
+a file that did not parse), and `writeSceneText` / `writeSceneTextWith` / FrameWriter's `writeFrameEdits`
+answer "" for it, which a caller takes as "leave the file as it is". There is no autosave or export to
+guard. Hooks: with `RAE_UI_EDITOR_TEST_FILES_OPEN`, `RAE_UI_EDITOR_TEST_SAVE` saves after that open. The
+example gate opens `assets/samples/data/Palette.raescene` at boot and through the Files panel over
+MainMenu, and checks that nothing is mounted or written. Case 1773 covers the writer.

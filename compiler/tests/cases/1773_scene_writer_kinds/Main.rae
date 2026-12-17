@@ -1,0 +1,85 @@
+# The scene writer (ui/SceneWriter) writes scenes only, and keeps what it does not know on one:
+# - a data document (lib/DataScene) and a theme are refused (sceneWriteRefusal says why;
+#   writeSceneText answers "" and the caller leaves the file as it is);
+# - an ordinary scene keeps its own top-level sections (`gameMeta` before the nodes, `levels`
+#   after them) and a node's pending application component (`LootTable`, unknown to the UI, kept
+#   under the report policy) verbatim, and the written text parses as the same kind of document.
+import Json
+import String
+open DataScene
+open ecs/Entity
+open ui/Ecs
+open ui/UiSystems
+open ui/Scene
+open ui/SceneLoader
+open ui/ScenePolicy
+open ui/SceneWriter
+
+func refusal(name: view String, text: view String) {
+  var scene: Scene = parseScene(source: text)
+  scene.sceneId = "{name}"
+  log("{name}: [{sceneWriteRefusal(scene: scene)}]")
+}
+
+func main() {
+  refusal(
+    name: "palette"
+    text: r#"{"type":"Data","version":1,"schema":"palette","schemaVersion":1,"data":{"nodes":{}}}"#
+  )
+  refusal(name: "theme", text: r#"{"type":"Scene","version":3,"palette":{"ink":"black"}}"#)
+  refusal(name: "broken", text: r#"{"type":"Scene","version":2,"#)
+
+  let source: String = r#"{
+  "type": "Scene",
+  "version": 2,
+  "gameMeta": { "difficulty": 3, "tags": ["night", "boss"] },
+  "root": "Root",
+  "nodes": {
+    "Root": { "Rect": { "x": 0, "y": 0, "w": 300, "h": 200 }, "Children": ["Chest"] },
+    "Chest": { "Rect": { "x": 10, "y": 10, "w": 40, "h": 40 }, "LootTable": { "items": ["gold", "key"], "rolls": 2 } }
+  },
+  "levels": [ { "id": 1 }, { "id": 2 } ]
+}"#
+  var scene: Scene = parseScene(source: source)
+  scene.sceneId = "chest"
+  log("chest: [{sceneWriteRefusal(scene: scene)}]")
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  world.scenePolicy.unknownComponents = UnknownComponentPolicy.report
+  let rootEntityId: EntityId = loadScene(world: world, uiSystems: uiSystems, scene: scene)
+  let fresh: UiWorld = freshDecodeOf(world: world, uiSystems: uiSystems, scene: scene)
+  let written: String = writeSceneText(
+    world: world
+    uiSystems: uiSystems
+    fresh: fresh
+    scene: scene
+    pageRoot: rootEntityId
+    pageId: ""
+  )
+  log("written: {written.length() > 0}")
+  log(
+    "gameMeta kept: {written.contains(sub: "\"gameMeta\"") and written.contains(sub: "\"boss\"")}"
+  )
+  log("levels kept after the nodes: {written.contains(sub: "\"levels\"")}")
+  log(
+    "LootTable kept: {written.contains(sub: "\"LootTable\"") and written.contains(
+      sub: "\"rolls\": 2"
+    )}"
+  )
+  let again: Scene = parseScene(source: written)
+  log("the written text: {raesceneKindLabel(kind: again.kind)}, ok {again.ok}")
+
+  # a data document is not written, whatever is mounted
+  let data: Scene = parseScene(
+    source: r#"{"type":"Data","version":1,"schema":"palette","schemaVersion":1,"data":{}}"#
+  )
+  let refused: String = writeSceneText(
+    world: world
+    uiSystems: uiSystems
+    fresh: fresh
+    scene: data
+    pageRoot: rootEntityId
+    pageId: ""
+  )
+  log("writing a data document: [{refused}]")
+}

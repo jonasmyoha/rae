@@ -2348,3 +2348,7 @@ A scene's identity (its package-relative path), its component diagnostics, theme
 scene's, nested folders included, and the iOS and Android staging copy one in an app's assets like
 any file (compiler/tools/test-watch-scene-data.sh, tools/ios/gen-ios-smoke.sh). `tools/scale-ui-lengths.py`
 leaves a data document as it is. Case 1772 holds the rules.
+
+The UI editor (example 121) opens a data document read only: nothing mounted, nothing written, its
+source in the Files panel's preview; `lib/ui/SceneWriter` refuses to write anything that is not a scene
+(docs/ui-editor-design.md "Data documents").

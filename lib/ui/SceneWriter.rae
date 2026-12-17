@@ -43,6 +43,7 @@ open ecs/ComponentTable
 open ecs/Registry
 import Json
 import String
+open DataScene
 
 # ---------------------------------------------------------------------------
 # Pretty printing — the canonical layout.
@@ -475,6 +476,27 @@ func listHas(items: view List(String), name: view String) ret Bool {
   ret false
 }
 
+# Why the writer will not write `scene` ("" when it will): it writes scenes only, a parsed file with
+# nodes. A data document (lib/DataScene), a theme or a file that did not parse as a scene is
+# refused: writeSceneText and writeSceneTextWith answer "" for it, and a caller that gets "" leaves
+# the file as it is.
+func sceneWriteRefusal(scene: view Scene) ret String {
+  var name: String = "{scene.sceneId}"
+  if name.length() is 0 {
+    name = "the document"
+  }
+  if scene.kind is RaesceneKind.data {
+    ret "{name} is a data document (read it with DataScene.loadDataScene): the scene writer writes scenes only"
+  }
+  if scene.ok is false {
+    ret "{name} did not parse as a scene ({scene.errorMsg})"
+  }
+  if scene.kind is not RaesceneKind.scene {
+    ret "{name} is {raesceneKindLabel(kind: scene.kind)}, not a scene"
+  }
+  ret ""
+}
+
 # The page under `pageRoot` as `.raescene` text. `scene` is the parsed source
 # the page was mounted from (headers and the authors' text come from it);
 # `fresh` is a world the same scene was freshly loaded into with the same
@@ -508,6 +530,10 @@ func writeSceneTextWith(
   pageId: view String
   edits: view SceneEdits
 ) ret String {
+  # a data document, a theme or a file that did not parse is not written (sceneWriteRefusal)
+  if sceneWriteRefusal(scene: scene).length() > 0 {
+    ret ""
+  }
   let doc: view JsonDoc = scene.doc
   let root: JsonValue = Json.root(doc: doc)
   var text: String = "\{\n"

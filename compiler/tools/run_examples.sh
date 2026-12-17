@@ -1126,6 +1126,40 @@ sys.exit(0 if json.load(open(sys.argv[1]))['motion']['quick']['damping']==0.8 el
             echo "  files panel with unsaved edits failed:"
             grep '\[ui-editor\]' "$TMP_OUT/render-files-unsaved.log" 2>/dev/null | sed 's/^/    /'
           fi
+          # A data document (lib/DataScene, docs/ui-editor-design.md "Data documents"): opened at boot
+          # it mounts nothing, says its schema, and a save is refused with the file byte for byte as
+          # it was; opened through the Files panel over a scene, the scene's page is taken down and a
+          # save writes nothing.
+          DATA_DIR="$TMP_OUT/ui-editor-data"
+          mkdir -p "$DATA_DIR"
+          cp ../examples/121_ui_editor/assets/samples/data/Palette.raescene "$DATA_DIR/Palette.raescene"
+          if (cd .. && RAE_UI_EDITOR_SCENE="$DATA_DIR/Palette.raescene" \
+             RAE_UI_HEADLESS=1 RAE_HEADLESS_FRAMES=30 RAE_UI_EDITOR_TEST_SAVE="$DATA_DIR/Palette.raescene" \
+             perl -e 'alarm shift; exec @ARGV' 30 "$TMP_OUT/app") > "$TMP_OUT/render-data.log" 2>&1 \
+             && grep -qF 'data document (schema palette v2), read only' "$TMP_OUT/render-data.log" \
+             && grep -qF 'not saved: ' "$TMP_OUT/render-data.log" \
+             && cmp -s "$DATA_DIR/Palette.raescene" ../examples/121_ui_editor/assets/samples/data/Palette.raescene; then
+            :
+          else
+            UI_EDITOR_OK=0
+            echo "  data document at boot failed:"
+            grep '\[ui-editor\]' "$TMP_OUT/render-data.log" 2>/dev/null | sed 's/^/    /'
+          fi
+          if (cd .. && RAE_UI_EDITOR_SCENE="examples/121_ui_editor/assets/samples/MainMenu.raescene" \
+             RAE_UI_EDITOR_ROOT="examples/121_ui_editor/assets/samples" RAE_UI_EDITOR_FILES=1 \
+             RAE_UI_EDITOR_TEST_FILES_OPEN="data/Palette.raescene" \
+             RAE_UI_EDITOR_TEST_SAVE="$DATA_DIR/Saved.raescene" \
+             RAE_UI_HEADLESS=1 RAE_HEADLESS_FRAMES=60 RAE_FIXED_DT=0.05 \
+             perl -e 'alarm shift; exec @ARGV' 30 "$TMP_OUT/app") > "$TMP_OUT/render-data-open.log" 2>&1 \
+             && grep -qE '\[ui-editor\] opened .*data/Palette.raescene: nothing mounted' "$TMP_OUT/render-data-open.log" \
+             && grep -qF 'not saved: ' "$TMP_OUT/render-data-open.log" \
+             && [ ! -e "$DATA_DIR/Saved.raescene" ]; then
+            :
+          else
+            UI_EDITOR_OK=0
+            echo "  data document through the Files panel failed:"
+            grep '\[ui-editor\]' "$TMP_OUT/render-data-open.log" 2>/dev/null | sed 's/^/    /'
+          fi
           # Undo and redo (examples/121_ui_editor/UndoSystem.rae): a picture dropped on the Logo
           # Sprite (RAE_UI_EDITOR_TEST_DROP, the function the Files panel's drag calls) sets its
           # textureKey to the picture's key, Cmd+Z gives the old one back and Shift+Cmd+Z the new

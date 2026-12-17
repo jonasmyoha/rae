@@ -61,8 +61,21 @@ func documentSaveText(app: view App) ret String {
 
 # Write the document to `path`; the node count written, -1 on failure.
 func saveDocumentTo(app: mod App, path: view String) ret Int {
+  # a data document is read only: nothing is written over it
+  if app.document.dataOnly {
+    log("[ui-editor] not saved: {app.document.path} is a data document, read only")
+    app.chromeSystem.statusLine = "not saved: {app.document.fileName} is a data document (schema {app.document.dataSchema} v{app.document.dataSchemaVersion}), read only"
+    ret -1
+  }
   if app.document.loaded is false or isNone(this: app.document.pageRoot) {
     log("[ui-editor] nothing to save")
+    ret -1
+  }
+  # the writer writes scenes only (ui/SceneWriter sceneWriteRefusal): the file is left as it is
+  let refusal: String = sceneWriteRefusal(scene: app.document.scene)
+  if refusal.length() > 0 {
+    log("[ui-editor] not saved: {refusal}")
+    app.chromeSystem.statusLine = "not saved: {refusal}"
     ret -1
   }
   let text: String = documentSaveText(app: app)
