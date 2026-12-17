@@ -1,0 +1,33 @@
+# A look's .look settings baked into a .cube color lookup table (lib/ColorLook, docs/color-lut.md).
+#
+#   ./rae run tools/colorLook/Main.rae -- look.look look.cube
+#
+# Each .cube is made from its .look, so change the .look and run this again; both are kept in git.
+import Sys
+open ColorLut
+open ColorLook
+
+func main() ret Int {
+  if Sys.argCount() is not 2 {
+    log("usage: colorLook <in.look> <out.cube>")
+    ret 2
+  }
+  let source: String = Sys.argAt(index: 0)
+  let target: String = Sys.argAt(index: 1)
+  if let text: String = Sys.readFile(path: source) {
+    let read: ColorLookRead = parseColorLook(text: text)
+    if not read.ok {
+      log("{source}, {read.error}")
+      ret 1
+    }
+    let lut: ColorLut = colorLookLut(look: read.look)
+    if not Sys.writeFile(path: target, content: colorLutText(lut: lut)) {
+      log("could not write {target}")
+      ret 1
+    }
+    log("{target}: '{read.look.name}', {lut.size} per side, from {source}")
+    ret 0
+  }
+  log("{source}: no such file")
+  ret 1
+}

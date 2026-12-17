@@ -41,3 +41,10 @@ texture every target has (Compiled and WASM). The composite writes gamma-2.2 col
 turns the color into exact sRGB for the lookup, turns the table's answer back into linear light,
 mixes there by the strength, and encodes again. `colorLutApply` does the same lookup on the CPU,
 for tests and tools. Case 1774 checks the reader and the lookup.
+
+## Making a look from settings
+
+A look can also be made from a few numbers instead of in a photo tool: a `.look` text (a grey
+ramp, a gain per channel, protection of vivid colors, a yellow shift) baked into a `.cube` by
+`tools/colorLook` (lib/ColorLook). Both stay in git, and the look is changed by editing a line.
+Example 158 shows two such looks, its README the settings. Case 1775 checks the tool.

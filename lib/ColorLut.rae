@@ -414,3 +414,55 @@ func colorLutStripBytes(lut: view ColorLut) ret List(UInt8) {
   }
   ret bytes
 }
+
+# ----- writing -------------------------------------------------------------------------------
+
+# A number as a .cube writes it: six decimals, no exponent
+func colorLutNumber(value: view Float) ret String {
+  let scaled: Int = Math.round(x: Math.clamp(val: value, low: -1000.0, high: 1000.0) * 1000000.0) as Int
+  var sign: String = ""
+  var magnitude: Int = scaled
+  if scaled < 0 {
+    sign = "-"
+    magnitude = 0 - scaled
+  }
+  let whole: Int = magnitude / 1000000
+  var fraction: String = "{magnitude % 1000000}"
+  loop fraction.length() < 6 {
+    fraction = "0{fraction}"
+  }
+  ret "{sign}{whole}.{fraction}"
+}
+
+# The table as .cube text (sRGB in and out, the 0..1 domain unless it has its own)
+func colorLutText(lut: view ColorLut) ret String {
+  var lines: List(String) = {}
+  if lut.title.length() > 0 {
+    lines.add(value: "TITLE \"{lut.title}\"")
+  }
+  lines.add(value: "# sRGB in and out")
+  lines.add(value: "LUT_3D_SIZE {lut.size}")
+  let plain: Bool = lut.domainMin.x is 0.0 and lut.domainMin.y is 0.0 and lut.domainMin.z is 0.0 and lut.domainMax.x is 1.0 and lut.domainMax.y is 1.0 and lut.domainMax.z is 1.0
+  if not plain {
+    lines.add(
+      value: "DOMAIN_MIN {colorLutNumber(value: lut.domainMin.x)} {colorLutNumber(
+        value: lut.domainMin.y
+      )} {colorLutNumber(value: lut.domainMin.z)}"
+    )
+    lines.add(
+      value: "DOMAIN_MAX {colorLutNumber(value: lut.domainMax.x)} {colorLutNumber(
+        value: lut.domainMax.y
+      )} {colorLutNumber(value: lut.domainMax.z)}"
+    )
+  }
+  let count: Int = lut.values.length / 3
+  loop var i: Int = 0, i < count, ++i {
+    let r: Float = lut.values.copyAtFallback(index: i * 3, fallback: 0.0)
+    let g: Float = lut.values.copyAtFallback(index: i * 3 + 1, fallback: 0.0)
+    let b: Float = lut.values.copyAtFallback(index: i * 3 + 2, fallback: 0.0)
+    lines.add(
+      value: "{colorLutNumber(value: r)} {colorLutNumber(value: g)} {colorLutNumber(value: b)}"
+    )
+  }
+  ret "{lines.join(sep: "\n")}\n"
+}

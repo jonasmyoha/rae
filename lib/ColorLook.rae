@@ -1,0 +1,215 @@
+# A look made from a few numbers instead of painted in a photo tool, so it is kept in git as text
+# and changed by editing a line. It is baked into a color lookup table (ColorLut), which the
+# renderer applies (docs/color-lut.md); tools/colorLook writes the .cube from a .look file.
+#
+# A look, on display colors (sRGB, 0..1):
+# - a grey ramp: what each grey becomes (a few steps from black to white, joined by straight
+#   lines). It sets the tint and contrast of shadows, midtones and highlights at once: greys a
+#   little blue in the dark and warm in the light, say.
+# - a color gain per channel: how far each channel of a color stays from its grey (1 as it was,
+#   below 1 duller, above 1 stronger).
+# - protection of vivid colors: the more saturated a color, the more of its original is kept, so
+#   lamps, paint and signs keep their color under a strong tint (0 none, 1 a fully saturated color
+#   kept whole).
+# - a yellow shift: yellows moved toward orange (0 none).
+#
+# The .look text, one setting a line, # for comments:
+#   name Teal
+#   size 33                 the table's grid (2 to 65)
+#   grey 0 0.01 0.02 0.03   a ramp step: the grey in (0..255) and what it becomes (r g b, 0..1)
+#   gain 1.1 0.85 0.95
+#   protect 0.85
+#   yellow 0.3
+import Math
+import Vec3
+open ColorLut
+
+type ColorLookStep {
+  grey: Float
+  color: Vec3
+}
+
+type ColorLook {
+  name: String = ""
+  size: Int = 33
+  # sorted by grey (0..1); none: each grey stays itself
+  ramp: List(ColorLookStep) = {}
+  gain: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  protect: Float = 0.0
+  yellow: Float = 0.0
+}
+
+type ColorLookRead {
+  ok: Bool = false
+  error: String = ""
+  look: ColorLook = ColorLook {}
+}
+
+# How bright a display color looks (Rec. 709 weights)
+func colorLookLuma(color: view Vec3) ret Float {
+  ret color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722
+}
+
+func colorLookSmoothstep(low: view Float, high: view Float, value: view Float) ret Float {
+  let t: Float = Math.clamp(val: (value - low) / (high - low), low: 0.0, high: 1.0)
+  ret t * t * (3.0 - 2.0 * t)
+}
+
+# What grey `luma` becomes on the ramp (itself without one)
+func colorLookRampAt(look: view ColorLook, luma: view Float) ret Vec3 {
+  let count: Int = look.ramp.length
+  if count is 0 {
+    ret Vec3.create(x: luma, y: luma, z: luma)
+  }
+  let first: ColorLookStep = look.ramp.copyAtFallback(
+    index: 0
+    fallback: ColorLookStep { grey: 0.0, color: Vec3.create(x: 0.0, y: 0.0, z: 0.0) }
+  )
+  if luma <= first.grey or count is 1 {
+    ret first.color
+  }
+  loop var i: Int = 1, i < count, ++i {
+    let low: ColorLookStep = look.ramp.copyAtFallback(index: i - 1, fallback: first)
+    let high: ColorLookStep = look.ramp.copyAtFallback(index: i, fallback: first)
+    if luma <= high.grey {
+      var t: Float = 1.0
+      if high.grey > low.grey {
+        t = (luma - low.grey) / (high.grey - low.grey)
+      }
+      ret colorLutMix(a: low.color, b: high.color, t: t)
+    }
+  }
+  ret look.ramp.copyAtFallback(index: count - 1, fallback: first).color
+}
+
+# A display color through the look
+func colorLookApply(look: view ColorLook, color: view Vec3) ret Vec3 {
+  let luma: Float = colorLookLuma(color: color)
+  let grey: Vec3 = colorLookRampAt(look: look, luma: luma)
+  var result: Vec3 = Vec3.create(
+    x: grey.x + (color.x - luma) * look.gain.x
+    y: grey.y + (color.y - luma) * look.gain.y
+    z: grey.z + (color.z - luma) * look.gain.z
+  )
+  # vivid colors keep more of themselves
+  let spread: Float = Math.max(a: color.x, b: Math.max(a: color.y, b: color.z)) - Math.min(
+    a: color.x
+    b: Math.min(a: color.y, b: color.z)
+  )
+  let kept: Float = look.protect * colorLookSmoothstep(low: 0.06, high: 0.5, value: spread)
+  result = colorLutMix(a: result, b: color, t: kept)
+  # yellows toward orange
+  let yellowness: Float = Math.max(a: 0.0, b: Math.min(a: color.x, b: color.y) - color.z) * look.yellow
+  ret Vec3.create(
+    x: Math.clamp(val: result.x + yellowness * 0.5, low: 0.0, high: 1.0)
+    y: Math.clamp(val: result.y - yellowness * 0.7, low: 0.0, high: 1.0)
+    z: Math.clamp(val: result.z - yellowness * 0.2, low: 0.0, high: 1.0)
+  )
+}
+
+# The look baked into a table of its size
+func colorLookLut(look: view ColorLook) ret ColorLut {
+  let size: Int = Math.clamp(val: look.size, low: colorLutLeastSize, high: colorLutMostSize)
+  var values: List(Float) = List.create(Float, cap: size * size * size * 3)
+  let last: Float = (size - 1) as Float
+  loop var b: Int = 0, b < size, ++b {
+    loop var g: Int = 0, g < size, ++g {
+      loop var r: Int = 0, r < size, ++r {
+        let color: Vec3 = colorLookApply(
+          look: look
+          color: Vec3.create(x: r as Float / last, y: g as Float / last, z: b as Float / last)
+        )
+        values.add(value: color.x)
+        values.add(value: color.y)
+        values.add(value: color.z)
+      }
+    }
+  }
+  ret ColorLut { size: size, values: own values, title: "{look.name}" }
+}
+
+# ----- the .look text --------------------------------------------------------------------------
+func colorLookFailed(line: view Int, reason: view String) ret ColorLookRead {
+  ret ColorLookRead { ok: false, error: "line {line}: {reason}" }
+}
+
+# The numbers words[from..], all of them, or none when one is not a number
+func colorLookNumbers(words: view List(String), from: view Int) ret opt List(Float) {
+  var numbers: List(Float) = {}
+  loop var i: Int = from, i < words.length, ++i {
+    let word: String = words.copyAtFallback(index: i, fallback: "")
+    if not colorLutIsNumber(word: word) {
+      ret none
+    }
+    numbers.add(value: word.toFloat())
+  }
+  ret numbers
+}
+
+func parseColorLook(text: view String) ret ColorLookRead {
+  var look: ColorLook = ColorLook {}
+  var lineNumber: Int = 0
+  loop let line: view String in text.split(sep: "\n") {
+    lineNumber = lineNumber + 1
+    let words: List(String) = colorLutWords(line: line)
+    if words.length is 0 {
+      continue
+    }
+    let key: String = words.copyAtFallback(index: 0, fallback: "")
+    if key is "name" {
+      var parts: List(String) = {}
+      loop var i: Int = 1, i < words.length, ++i {
+        parts.add(value: words.copyAtFallback(index: i, fallback: ""))
+      }
+      look.name = parts.join(sep: " ")
+      continue
+    }
+    if let numbers: List(Float) = colorLookNumbers(words: words, from: 1) {
+      let first: Float = numbers.copyAtFallback(index: 0, fallback: 0.0)
+      if key is "size" and numbers.length is 1 {
+        let size: Int = first as Int
+        if size < colorLutLeastSize or size > colorLutMostSize {
+          ret colorLookFailed(line: lineNumber, reason: "size {size} is not from 2 to 65")
+        }
+        look.size = size
+      } else if key is "grey" and numbers.length is 4 {
+        if first < 0.0 or first > 255.0 {
+          ret colorLookFailed(line: lineNumber, reason: "a grey step is from 0 to 255")
+        }
+        let step: ColorLookStep = {
+          grey: first / 255.0
+          color: Vec3.create(
+            x: numbers.copyAtFallback(index: 1, fallback: 0.0)
+            y: numbers.copyAtFallback(index: 2, fallback: 0.0)
+            z: numbers.copyAtFallback(index: 3, fallback: 0.0)
+          )
+        }
+        if look.ramp.length > 0 and look.ramp.copyAtFallback(
+          index: look.ramp.length - 1
+          fallback: step
+        ).grey >= step.grey {
+          ret colorLookFailed(line: lineNumber, reason: "grey steps go from dark to light")
+        }
+        look.ramp.add(value: step)
+      } else if key is "gain" and numbers.length is 3 {
+        look.gain = Vec3.create(
+          x: first
+          y: numbers.copyAtFallback(index: 1, fallback: 1.0)
+          z: numbers.copyAtFallback(index: 2, fallback: 1.0)
+        )
+      } else if key is "protect" and numbers.length is 1 {
+        look.protect = Math.clamp(val: first, low: 0.0, high: 1.0)
+      } else if key is "yellow" and numbers.length is 1 {
+        look.yellow = first
+      } else {
+        ret colorLookFailed(
+          line: lineNumber
+          reason: "{key} is not a setting, or has the wrong count of numbers"
+        )
+      }
+    } else {
+      ret colorLookFailed(line: lineNumber, reason: "{key} needs numbers")
+    }
+  }
+  ret ColorLookRead { ok: true, look: own look }
+}

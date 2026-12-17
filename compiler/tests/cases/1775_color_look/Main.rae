@@ -1,0 +1,100 @@
+# A look made from settings (lib/ColorLook): a neutral look bakes the identity cube; protection of
+# vivid colors keeps a pure red under a strong tint, and without it the red is tinted; the ramp sets
+# greys as written; the .look text is read and refused when wrong; and the written .cube reads back
+# the same.
+import Math
+import Vec3
+open ColorLut
+open ColorLook
+
+func rounded(value: view Float) ret Float {
+  ret Math.round(x: value * 1000.0) / 1000.0
+}
+
+func say(label: view String, color: view Vec3) {
+  log("{label}: {rounded(value: color.x)} {rounded(value: color.y)} {rounded(value: color.z)}")
+}
+
+# The largest difference between two tables of one size
+func largestDifference(a: view ColorLut, b: view ColorLut) ret Float {
+  var most: Float = 0.0
+  loop var i: Int = 0, i < a.values.length, ++i {
+    let difference: Float = Math.abs(
+      value: a.values.copyAtFallback(index: i, fallback: 0.0) - b.values.copyAtFallback(
+        index: i
+        fallback: 0.0
+      )
+    )
+    most = Math.max(a: most, b: difference)
+  }
+  ret most
+}
+
+func tealText(protect: view String) ret String {
+  ret "# a teal test look\nname Test teal\nsize 9\ngrey 0 0 0.02 0.03\ngrey 128 0.25 0.45 0.5\ngrey 255 1 1 0.97\ngain 1.1 0.85 0.95\nprotect {protect}\nyellow 0.3\n"
+}
+
+func main() {
+  log("a neutral look:")
+  let neutral: ColorLut = colorLookLut(look: ColorLook { size: 17 })
+  log("  identity within {largestDifference(a: neutral, b: identityColorLut(size: 17)) < 0.00001}")
+  let ramped: ColorLookRead = parseColorLook(text: "size 17\ngrey 0 0 0 0\ngrey 255 1 1 1\n")
+  log(
+    "  a straight ramp 0 to 1 is identity too: {largestDifference(
+      a: colorLookLut(look: ramped.look)
+      b: identityColorLut(size: 17)
+    ) < 0.00001}"
+  )
+
+  log("protection:")
+  let kept: ColorLookRead = parseColorLook(text: tealText(protect: "1"))
+  log("  read ok {kept.ok}, '{kept.look.name}', {kept.look.ramp.length} grey steps")
+  say(
+    label: "  pure red, protect 1"
+    color: colorLookApply(look: kept.look, color: Vec3.create(x: 1.0, y: 0.0, z: 0.0))
+  )
+  let open: ColorLookRead = parseColorLook(text: tealText(protect: "0"))
+  say(
+    label: "  pure red, protect 0"
+    color: colorLookApply(look: open.look, color: Vec3.create(x: 1.0, y: 0.0, z: 0.0))
+  )
+  say(
+    label: "  grey 128, protect 1 (greys are not vivid)"
+    color: colorLookApply(
+      look: kept.look
+      color: Vec3.create(x: 128.0 / 255.0, y: 128.0 / 255.0, z: 128.0 / 255.0)
+    )
+  )
+  say(
+    label: "  black"
+    color: colorLookApply(look: kept.look, color: Vec3.create(x: 0.0, y: 0.0, z: 0.0))
+  )
+  say(
+    label: "  yellow (0.9, 0.8, 0.1), protect 0"
+    color: colorLookApply(look: open.look, color: Vec3.create(x: 0.9, y: 0.8, z: 0.1))
+  )
+
+  log("refused:")
+  let refusedTexts: List(String) = {
+    "size 1\n"
+    "grey 128 0.5 0.5 0.5\ngrey 64 0.2 0.2 0.2\n"
+    "grey 300 1 1 1\n"
+    "gain 1 1\n"
+    "protect much\n"
+    "contrast 2\n"
+  }
+  loop let text: view String in refusedTexts {
+    let read: ColorLookRead = parseColorLook(text: text)
+    log("  ok {read.ok}, {read.error}")
+  }
+
+  log("written and read back:")
+  let lut: ColorLut = colorLookLut(look: kept.look)
+  let back: ColorLutRead = parseColorLut(text: colorLutText(lut: lut))
+  log(
+    "  ok {back.ok}, title '{back.lut.title}', size {back.lut.size}, within 0.000001: {largestDifference(
+      a: lut
+      b: back.lut
+    ) <= 0.000001}"
+  )
+}

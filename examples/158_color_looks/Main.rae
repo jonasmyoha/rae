@@ -1,0 +1,126 @@
+# Looks from color lookup tables (docs/color-lut.md): the forest walker seen through a look, a
+# .cube table the renderer maps every displayed color through. The looks in looks/ are made from
+# their .look settings by tools/colorLook (lib/ColorLook): a teal sci-fi look and a warm dusk.
+#
+#   L       the look on and off
+#   J / K   the previous and the next look in the folder
+#
+# RAE_LUT=<file.cube> shows that table, RAE_LUT=<folder> steps through its .cube files (export
+# looks from any photo or video tool into a folder to compare them); RAE_LUT_STRENGTH (0 to 1, 1
+# by default) mixes it in. Without RAE_LUT it shows the looks in looks/. The log names each look.
+import Keys
+import Sdl3
+import Sys
+import Files
+open app3d/WalkerAppRun
+open app3d/WalkerAppSetup
+
+type LookGame {
+  # the .cube files to step through, in name order
+  looks: List(String)
+  index: Int
+  on: Bool
+  strength: Float
+}
+
+# The .cube files of `folder`, in name order
+func cubeFilesIn(folder: view String) ret List(String) {
+  var paths: List(String) = {}
+  loop let file: view Files.File in Files.listDirByExt(folder: folder, ext: "cube") {
+    let path: String = Files.path(this: file)
+    var at: Int = paths.length
+    loop at > 0 and paths.copyAtFallback(index: at - 1, fallback: "").compare(other: path) > 0 {
+      at = at - 1
+    }
+    paths.insert(index: at, value: path)
+  }
+  ret paths
+}
+
+# The looks this run shows: RAE_LUT's file or folder, else the example's own
+func looksToShow() ret List(String) {
+  let asked: String = Sys.getEnv(name: "RAE_LUT").trim()
+  if asked.endsWith(suffix: ".cube") {
+    var one: List(String) = {}
+    one.add(value: asked)
+    ret one
+  }
+  if asked.length() > 0 {
+    ret cubeFilesIn(folder: asked)
+  }
+  var mine: List(String) = cubeFilesIn(folder: "looks")
+  if mine.length is 0 {
+    mine = cubeFilesIn(folder: "examples/158_color_looks/looks")
+  }
+  ret mine
+}
+
+# The look shown, or none, on the renderer's grade
+func showLook(game: view LookGame, app: mod WalkerApp) {
+  let path: String = game.looks.copyAtFallback(index: game.index, fallback: "")
+  if game.on {
+    app.renderSystem.renderer.grade.lutPath = path
+  } else {
+    app.renderSystem.renderer.grade.lutPath = ""
+  }
+  app.renderSystem.renderer.grade.lutStrength = game.strength
+  app.frame.needsRender = true
+  log(
+    "[looks] {path}: on {game.on}, strength {game.strength} (look {game.index + 1} of {game.looks.length}; L toggles, J and K step)"
+  )
+}
+
+func walkerGameStart(game: mod LookGame, app: mod WalkerApp) {
+  game.looks = looksToShow()
+  let strength: String = Sys.getEnv(name: "RAE_LUT_STRENGTH").trim()
+  if strength.length() > 0 {
+    game.strength = strength.toFloat()
+  }
+  # the example steps through the looks itself: the renderer's own RAE_LUT would hold one
+  let unusedCleared: Bool = Sys.setEnv(name: "RAE_LUT", value: "")
+  if game.looks.length is 0 {
+    log("[looks] no .cube files to show")
+    ret
+  }
+  showLook(game: game, app: app)
+}
+
+func walkerGameUpdate(game: mod LookGame, app: mod WalkerApp) {
+  if game.looks.length is 0 {
+    ret
+  }
+  var changed: Bool = false
+  if Sdl3.isKeyPressed(key: Keys.keyL) {
+    game.on = not game.on
+    changed = true
+  }
+  if Sdl3.isKeyPressed(key: Keys.keyK) {
+    game.index = (game.index + 1) % game.looks.length
+    changed = true
+  }
+  if Sdl3.isKeyPressed(key: Keys.keyJ) {
+    game.index = (game.index + game.looks.length - 1) % game.looks.length
+    changed = true
+  }
+  if changed {
+    showLook(game: game, app: app)
+  }
+}
+
+func walkerGamePaint(game: mod LookGame, app: mod WalkerApp) {
+}
+
+func walkerGameEnd(game: mod LookGame, app: mod WalkerApp) {
+}
+
+func main() ret Int {
+  let settings: WalkerAppSettings = {
+    title: "158: color looks"
+    appId: "158_color_looks"
+    assets: walkerAssets
+    forward: false
+    land: WalkerLand.forest
+  }
+  var game: LookGame = { looks: {}, index: 0, on: true, strength: 1.0 }
+  ret runWalkerGame(LookGame, game: game, settings: settings)
+}

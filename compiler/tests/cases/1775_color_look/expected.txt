@@ -1,0 +1,19 @@
+a neutral look:
+  identity within true
+  a straight ramp 0 to 1 is identity too: true
+protection:
+  read ok true, 'Test teal', 3 grey steps
+  pure red, protect 1: 1 0 0
+  pure red, protect 0: 0.972 0.021 0.027
+  grey 128, protect 1 (greys are not vivid): 0.25 0.45 0.5
+  black: 0 0.02 0.03
+  yellow (0.9, 0.8, 0.1), protect 0: 0.902 0.625 0.074
+refused:
+  ok false, line 1: size 1 is not from 2 to 65
+  ok false, line 2: grey steps go from dark to light
+  ok false, line 1: a grey step is from 0 to 255
+  ok false, line 1: gain is not a setting, or has the wrong count of numbers
+  ok false, line 1: protect needs numbers
+  ok false, line 1: contrast is not a setting, or has the wrong count of numbers
+written and read back:
+  ok true, title 'Test teal', size 9, within 0.000001: true
