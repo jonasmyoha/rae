@@ -4,6 +4,21 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.308, 2026-12-22: surface details and anisotropic material pictures
+
+- A static material's picture can carry a surface detail (`SurfaceImages SurfaceDetail`,
+  `RendererImages rendererAddSurfaceDetail`, `Material3d surfaceDetail`): a tiling color layer and
+  a normal-and-roughness layer repeated over the picture, for the fine grain a large picture cannot
+  hold (a road's scanned aggregate under its painted wear). The detail's color multiplies the
+  picture's at twice its value, its normal map (red along u, green along v) bends the normal in a
+  frame from the screen's derivatives (no mesh tangents), and its blue scales the roughness; each
+  with a strength. Up to 8 a renderer, in a table at the end of the static pass's frame uniform; a
+  material names one in its image code (50000 a step), so the draw record is unchanged. The
+  G-buffer and forward static passes show it. Case 1776.
+- `rendererSetSurfaceAnisotropy`: the material pictures' sampler takes up to that many taps along
+  a footprint seen at a grazing angle (default 1, as before), so a road's detail stays sharp toward
+  the horizon. `createSamplerMipped` gains `anisotropy`.
+
 ## 0.4.307, 2026-12-17: looks made from settings, and example 158
 
 - lib/ColorLook makes a look from a few settings kept in git as text (a grey ramp, a gain per
