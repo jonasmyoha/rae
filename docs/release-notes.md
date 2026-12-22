@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.310, 2026-12-22: a surface detail's mask and alternate
+
+- `SurfaceDetail` gains `maskLayer` and `alternate`: a mask picture at the material picture's own
+  scale whose red scales the roughness (0.5 as it is: a road's polished wheel paths, for the sun's
+  sheen on them) and whose green blends from the detail to its alternate (another detail: a
+  repair's asphalt over a concrete deck). A detail is 12 floats in the frame uniform now. Case 1776.
+
 ## 0.4.309, 2026-12-22: crown cards shaded leaf by leaf
 
 - Crown cards (TreeKind treeCardsCrown) now shade as the full cards do. Each is round (its leaf
