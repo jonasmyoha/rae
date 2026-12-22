@@ -4,6 +4,12 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.311, 2026-12-22: props that lean with their ground
+
+- `PropPlacement` gains `up` (straight up by default): a prop on a slope, a rock or a stone, leans
+  with its ground, its yaw turned about that up (`app3d/PropField propLeaningModel`). Far sprites
+  stay upright.
+
 ## 0.4.310, 2026-12-22: a surface detail's mask and alternate
 
 - `SurfaceDetail` gains `maskLayer` and `alternate`: a mask picture at the material picture's own
