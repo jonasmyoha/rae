@@ -14,10 +14,11 @@ struct Frame {
   // the air's drift (m) now (xy) and last frame (zw): the gust field's
   // (lib/wind.wgsl windGustAt)
   windDrift: vec4<f32>,
-  // the surface details (RendererImages rendererAddSurfaceDetail), two each: their
-  // color and normal layers and repeats over the picture (u, v); how strongly their
-  // color, normal and roughness show
-  surfaceDetails: array<vec4<f32>, 16>,
+  // the surface details (RendererImages rendererAddSurfaceDetail), three each:
+  // their color and normal layers and repeats over the picture (u, v); how
+  // strongly their color, normal and roughness show; their mask layer + 1 and
+  // alternate detail + 1 (0 none)
+  surfaceDetails: array<vec4<f32>, 24>,
 };
 struct DrawU {
   model: mat4x4<f32>,
@@ -54,12 +55,13 @@ const leafCardRoundness: f32 = 0.85;
 // (roughnessCut: how much less rough than the material the surface is here, a
 // surface detail's; 0 as the material, negative rougher)
 struct BrickOut { albedo: vec3<f32>, nrm: vec3<f32>, roughnessCut: f32 };
-// A surface detail over a picture at `uv` (its 0..1 coordinates): its color,
-// normal and roughness factor laid onto `o` (the normal map's red along u and
-// green along v, in a frame from the screen's derivatives: no mesh tangents)
-fn surfaceDetailOnto(o: BrickOut, detail: i32, uv: vec2<f32>, wpos: vec3<f32>) -> BrickOut {
-  let a = F.surfaceDetails[detail * 2];
-  let b = F.surfaceDetails[detail * 2 + 1];
+// One surface detail's look at `uv` (its picture's 0..1 coordinates): how it
+// scales the albedo, how it bends the normal along u and v, and its roughness
+// factor, each by its strength
+struct DetailLook { colorScale: vec3<f32>, bend: vec2<f32>, rough: f32 };
+fn surfaceDetailLook(detail: i32, uv: vec2<f32>) -> DetailLook {
+  let a = F.surfaceDetails[detail * 3];
+  let b = F.surfaceDetails[detail * 3 + 1];
   let last = i32(textureNumLayers(surfaceImages)) - 1;
   let duv = uv * a.zw;
   let gx = dpdx(duv);
@@ -68,9 +70,47 @@ fn surfaceDetailOnto(o: BrickOut, detail: i32, uv: vec2<f32>, wpos: vec3<f32>) -
     clamp(i32(round(a.x)), 0, last), gx, gy);
   let normalTexel = textureSampleGrad(surfaceImages, surfaceSampler, duv,
     clamp(i32(round(a.y)), 0, last), gx, gy);
+  var look: DetailLook;
+  look.colorScale = mix(vec3<f32>(1.0), color.rgb * 2.0, b.x);
+  look.bend = (normalTexel.xy * 2.0 - vec2<f32>(1.0)) * b.y;
+  look.rough = mix(1.0, normalTexel.z * 2.0, b.z);
+  return look;
+}
+// A surface detail over a picture at `uv` (its 0..1 coordinates): its color,
+// normal and roughness factor laid onto `o` (the normal map's red along u and
+// green along v, in a frame from the screen's derivatives: no mesh tangents).
+// With a mask picture (at the picture's own scale): its red scales the
+// roughness (0.5 as it is: a road's polished wheel paths), its green blends to
+// the detail's alternate (a repair's asphalt over a concrete deck).
+fn surfaceDetailOnto(o: BrickOut, detail: i32, uv: vec2<f32>, wpos: vec3<f32>) -> BrickOut {
+  let a = F.surfaceDetails[detail * 3];
+  let c = F.surfaceDetails[detail * 3 + 2];
+  let last = i32(textureNumLayers(surfaceImages)) - 1;
+  // the mask: (its layer + 1, the alternate + 1; 0 none)
+  var mask = vec4<f32>(0.5, 0.0, 0.0, 1.0);
+  if (c.x > 0.5) {
+    mask = textureSampleGrad(surfaceImages, surfaceSampler, uv,
+      clamp(i32(round(c.x)) - 1, 0, last), dpdx(uv), dpdy(uv));
+  }
+  let alternate = i32(round(c.y)) - 1;
+  var share = 0.0;
+  if (alternate >= 0 && alternate < 8) {
+    share = clamp(mask.g, 0.0, 1.0);
+  }
+  var look = surfaceDetailLook(detail, uv);
+  if (share > 0.001) {
+    let other = surfaceDetailLook(alternate, uv);
+    look.colorScale = mix(look.colorScale, other.colorScale, share);
+    look.bend = mix(look.bend, other.bend, share);
+    look.rough = mix(look.rough, other.rough, share);
+  }
   var r = o;
-  r.albedo = o.albedo * mix(vec3<f32>(1.0), color.rgb * 2.0, b.x);
-  // the frame: the surface's directions along u and v
+  r.albedo = o.albedo * look.colorScale;
+  // the frame: the surface's directions along u and v (the detail's own
+  // repeats scale both alike, so the main detail's coordinates serve)
+  let duv = uv * a.zw;
+  let gx = dpdx(duv);
+  let gy = dpdy(duv);
   let n = o.nrm;
   let px = dpdx(wpos);
   let py = dpdy(wpos);
@@ -81,11 +121,10 @@ fn surfaceDetailOnto(o: BrickOut, detail: i32, uv: vec2<f32>, wpos: vec3<f32>) -
   let size = max(dot(alongU, alongU), dot(alongV, alongV));
   if (size > 1e-20) {
     let scale = inverseSqrt(size);
-    let bend = (normalTexel.xy * 2.0 - vec2<f32>(1.0)) * b.y;
-    let up = sqrt(max(1.0 - dot(bend, bend), 0.0));
-    r.nrm = normalize(alongU * scale * bend.x + alongV * scale * bend.y + n * up);
+    let up = sqrt(max(1.0 - dot(look.bend, look.bend), 0.0));
+    r.nrm = normalize(alongU * scale * look.bend.x + alongV * scale * look.bend.y + n * up);
   }
-  r.roughnessCut = 1.0 - mix(1.0, normalTexel.z * 2.0, b.z);
+  r.roughnessCut = 1.0 - look.rough * mask.r * 2.0;
   return r;
 }
 fn gbBrick(wpos: vec3<f32>, n: vec3<f32>, base: vec3<f32>) -> BrickOut {

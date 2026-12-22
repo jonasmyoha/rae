@@ -61,14 +61,21 @@ type SurfaceDetail {
   colorStrength: Float = 1.0
   normalStrength: Float = 1.0
   roughnessStrength: Float = 1.0
+  # A mask picture at the material picture's own scale (-1 none): its red scales the roughness
+  # (0.5 leaves it as it is: a road's polished wheel paths darker in red), its green blends from
+  # this detail to `alternate` (another detail's index, -1 none: a repair's asphalt over a
+  # concrete deck)
+  maskLayer: Int = -1
+  alternate: Int = -1
 }
 
 # How many surface details an array holds, and each one's floats in the frame uniform (its
 # color layer, normal layer and repeats across and down the picture; how strongly its color,
-# normal and roughness show; one unused: gbuffer_static_surface.wgsl)
+# normal and roughness show, one unused; its mask layer and alternate, each + 1, two unused:
+# gbuffer_static_surface.wgsl)
 const surfaceDetailMax: Int = 8
 
-const surfaceDetailEach: Int = 8
+const surfaceDetailEach: Int = 12
 
 # Add a surface detail; its index, or -1 when the array holds surfaceDetailMax already
 func addSurfaceDetail(images: mod SurfaceImages, detail: view SurfaceDetail) ret Int {
@@ -84,6 +91,11 @@ func addSurfaceDetail(images: mod SurfaceImages, detail: view SurfaceDetail) ret
   images.details.add(value: detail.colorStrength)
   images.details.add(value: detail.normalStrength)
   images.details.add(value: detail.roughnessStrength)
+  images.details.add(value: 0.0)
+  # (the mask's layer and the alternate each + 1: 0 none)
+  images.details.add(value: (detail.maskLayer + 1).toFloat())
+  images.details.add(value: (detail.alternate + 1).toFloat())
+  images.details.add(value: 0.0)
   images.details.add(value: 0.0)
   ret index
 }

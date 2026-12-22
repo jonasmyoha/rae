@@ -32,17 +32,26 @@ func main() ret Int {
       colorStrength: 0.5
       normalStrength: 0.75
       roughnessStrength: 0.25
+      maskLayer: 7
+      alternate: 0
     }
   )
   log("indices {first} and {second}, {images.details.length} floats")
   log(
-    "the second: layers {images.details.copyAtDefault(index: 8)} and {images.details.copyAtDefault(
-      index: 9
-    )}, repeats {images.details.copyAtDefault(index: 10)} by {images.details.copyAtDefault(
-      index: 11
-    )}, strengths {images.details.copyAtDefault(index: 12)}, {images.details.copyAtDefault(
+    "the second: layers {images.details.copyAtDefault(index: 12)} and {images.details.copyAtDefault(
       index: 13
-    )}, {images.details.copyAtDefault(index: 14)}"
+    )}, repeats {images.details.copyAtDefault(index: 14)} by {images.details.copyAtDefault(
+      index: 15
+    )}, strengths {images.details.copyAtDefault(index: 16)}, {images.details.copyAtDefault(
+      index: 17
+    )}, {images.details.copyAtDefault(index: 18)}"
+  )
+  log(
+    "the second's mask layer + 1 {images.details.copyAtDefault(index: 20)}, alternate + 1 {images.details.copyAtDefault(
+      index: 21
+    )}; the first has none: {images.details.copyAtDefault(index: 8)}, {images.details.copyAtDefault(
+      index: 9
+    )}"
   )
   loop var k: Int = 2, k < surfaceDetailMax, ++k {
     let unusedIndex: Int = addSurfaceDetail(
