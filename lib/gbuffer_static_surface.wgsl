@@ -42,7 +42,15 @@ struct VsOut {
   // the surface's metallic; 0 on a leaf card, whose record carries its
   // tree's leaf loss there instead (GbufferRecord setInstanceLeafLoss)
   @location(6) @interpolate(flat) metallic: f32,
+  // a round leaf card's place on it (a crown card: TreeLevels addLeafCard,
+  // its card.w 2): the camera's right and up times -1..1 from its middle to
+  // its edges, so its pixels are lit as a ball's (staticSurface); zero on
+  // every other surface
+  @location(7) cardBend: vec3<f32>,
 };
+// How far a round leaf card's normal turns toward its edge (1: a whole ball,
+// the card's edge lit as a ball's rim)
+const leafCardRoundness: f32 = 0.85;
 // (roughnessCut: how much less rough than the material the surface is here, a
 // surface detail's; 0 as the material, negative rougher)
 struct BrickOut { albedo: vec3<f32>, nrm: vec3<f32>, roughnessCut: f32 };
@@ -187,6 +195,13 @@ fn staticVertex(ii: u32, p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, pivot: vec4<
     pivotWorld, d.model[3].xyz, flexibility, F.wind, gust);
   var previous = windLeaf((d.prevModel * vec4<f32>(rest, 1.0)).xyz, normal,
     (d.prevModel * vec4<f32>(pivot.xyz, 1.0)).xyz, d.prevModel[3].xyz, flexibility, F.previousWind, gust);
+  o.cardBend = vec3<f32>(0.0);
+  if (card.w > 1.5) {
+    let corner = p - card.xyz;
+    let side = max(max(abs(corner.x), abs(corner.z)), 1e-6);
+    o.cardBend = leafCameraRight(F.viewProj) * (corner.x / side)
+      + leafCameraUp(F.viewProj) * (corner.z / side);
+  }
   if (card.w > 0.0) {
     current.position += leafCardOffset(p, card.xyz, vec2<f32>(length(d.model[0].xyz), length(d.model[2].xyz)),
       leafCameraRight(F.viewProj), leafCameraUp(F.viewProj));
@@ -225,7 +240,18 @@ fn vsFoliage(@builtin(instance_index) ii: u32,
 }
 // The pattern-modified albedo and normal of a static draw at this fragment
 fn staticSurface(in: VsOut, d: DrawU) -> BrickOut {
-  let n = normalize(in.nrm);
+  var n = normalize(in.nrm);
+  // A round leaf card (a crown card, standing for a cluster of leaf masses):
+  // its normal bent over a ball, the card's own at its middle and turned out
+  // toward its edge, so its leaves are lit and shadowed in a round gradation
+  // as the full cards' masses are (each card of those takes its mass's
+  // ellipsoid normal)
+  let bendSize = dot(in.cardBend, in.cardBend);
+  if (bendSize > 0.0) {
+    let out = in.cardBend * leafCardRoundness;
+    let facing = sqrt(max(1.0 - min(dot(out, out), 1.0), 0.0));
+    n = normalize(n * facing + out);
+  }
   var o: BrickOut;
   o.albedo = d.albedoMetallic.rgb;
   o.nrm = n;

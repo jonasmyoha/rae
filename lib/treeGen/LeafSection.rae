@@ -9,7 +9,12 @@
 # card is painted back to front with the kind's leaf stamp (LeafImage layer
 # 0, as the crown's cards show), mirrored as TreeLevels mirrors it, in its own
 # green and occlusion relative to the kind's average green: a crown card's
-# material color is that average, which the picture multiplies.
+# material color is that average, which the picture multiplies. Each card is
+# also lit by its own normal (its mass's ellipsoid normal, as the full cards
+# are lit leaf by leaf) from a light above and in front (sectionLight), its
+# mean over the mass 1: a crown card's leaves keep their own tones, the lit
+# ones light and the shadowed ones dark in a round gradation over the mass,
+# where one normal for the whole card made them one tone.
 # Written new.
 import Math
 open Vec3
@@ -104,6 +109,12 @@ func leafSectionPixels(treeKind: view TreeKind) ret List(Float) {
     order.add(value: card)
   }
   sortCardsFarFirst(order: order, cards: cards)
+  # the cards' light, its mean 1
+  var lightSum: Float = 0.0
+  loop var card: Int = 0, card < cards.count, ++card {
+    lightSum = lightSum + sectionCardLight(cards: cards, card: card)
+  }
+  let lightMean: Float = Math.max(a: lightSum / Math.max(a: cards.count, b: 1).toFloat(), b: 0.001)
   # twice: first every card pulled halfway to the mass's middle, behind, then
   # in its place: the cards make the mass's skin, so seen straight on its
   # middle had few and the section was a ring
@@ -121,6 +132,7 @@ func leafSectionPixels(treeKind: view TreeKind) ret List(Float) {
       middle: Vec3.create(x: middleX, y: 0.0, z: middleZ)
       perMeter: perMeter
       pull: pull
+      lightMean: lightMean
     )
   }
   fillSectionGaps(pixels: pixels)
@@ -130,9 +142,31 @@ func leafSectionPixels(treeKind: view TreeKind) ret List(Float) {
 # How far toward the mass's middle the filling copies of its cards go
 const sectionMiddlePull: Float = 0.5
 
+# The light the section's leaves are lit by: from above and a little in front
+# (the picture is seen from -y), and how much of a leaf's tone it makes (the
+# rest is the sky's even light)
+const sectionLightX: Float = 0.25
+
+const sectionLightY: Float = -0.45
+
+const sectionLightZ: Float = 0.86
+
+const sectionLightShare: Float = 0.8
+
+# Card `card`'s light from its own normal (sectionLight): the sky's even share
+# and the light's by how much the card faces it
+func sectionCardLight(cards: view LeafCards, card: view Int) ret Float {
+  let base: Int = card * leafCardFloats
+  let facing: Float = cards.floats.copyAtDefault(index: base + 4) * sectionLightX + cards.floats.copyAtDefault(
+    index: base + 5
+  ) * sectionLightY + cards.floats.copyAtDefault(index: base + 6) * sectionLightZ
+  ret 1.0 - sectionLightShare + sectionLightShare * Math.max(a: facing, b: 0.0)
+}
+
 # Every card of `cards` in `order`, painted into `pixels` (the section
 # picture) with the kind's stamp, its place `pull` of the way from the mass's
-# `middle` (x and z), `perMeter` pixels a meter
+# `middle` (x and z), `perMeter` pixels a meter, each in its own light over
+# `lightMean` (sectionCardLight)
 func paintSectionCards(
   pixels: mod List(Float)
   cards: view LeafCards
@@ -142,6 +176,8 @@ func paintSectionCards(
   middle: view Vec3
   perMeter: view Float
   pull: view Float
+  # (the cards' mean light: sectionCardLight over the mass)
+  lightMean: view Float = 1.0
 ) {
   let size: Int = leafImageSize
   let middleX: Float = middle.x
@@ -149,7 +185,10 @@ func paintSectionCards(
   loop let card: view Int in order {
     let base: Int = card * leafCardFloats
     let cardSize: Float = cards.floats.copyAtDefault(index: base + 3)
-    let occlusion: Float = cards.floats.copyAtDefault(index: base + 7)
+    let occlusion: Float = cards.floats.copyAtDefault(index: base + 7) * sectionCardLight(
+      cards: cards
+      card: card
+    ) / lightMean
     let tint: Vec3 = Vec3.create(
       x: cards.floats.copyAtDefault(index: base + 8) * occlusion / Math.max(a: average.x, b: 0.001)
       y: cards.floats.copyAtDefault(index: base + 9) * occlusion / Math.max(a: average.y, b: 0.001)

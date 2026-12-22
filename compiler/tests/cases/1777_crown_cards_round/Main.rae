@@ -1,0 +1,102 @@
+# Crown cards (TreeKind treeCardsCrown) are lit as balls and darker lower in the crown, as the full
+# cards' leaf masses are: each crown card is round (its leaf card value 2, which the static
+# surface shader bends its normal over: gbuffer_static_surface.wgsl cardBend) where a full card is
+# 1, its occlusion rises from the crown's foot to its top about 1 on average (LeafCards
+# crownOcclusion), and the section picture lights each leaf by its own normal (LeafSection
+# sectionCardLight). No GPU: the meshes' card values and the cards' numbers.
+import Math
+import Vec3
+open Mesh3d
+open stylizedTrees/StylizedTrees
+open stylizedTrees/StylizedKinds
+open stylizedTrees/ReferenceTrees
+open treeGen/TreeKind
+open treeGen/TreeParams
+open treeGen/Skeleton
+open treeGen/LeafCards
+open treeGen/LeafSection
+
+# The card values of a tree's near leaf meshes: how many cards carry 1 and how many 2
+func cardKinds(cards: view TreeCards) ret List(Int) {
+  let treeKind: TreeKind = stylizedTreeKind(species: 0)
+  let parts: List(MeshData) = referenceLevelParts(
+    treeKind: treeKind
+    variety: stylizedKindVariety(species: 0)
+    keepEvery: 1
+    grow: 1.0
+    cards: cards
+  )
+  var plain: Int = 0
+  var round: Int = 0
+  loop let mesh: view MeshData in parts {
+    loop var vertex: Int = 0, vertex < mesh.vertCount, vertex += 4 {
+      let kind: Float = mesh.leafCards.copyAtDefault(index: vertex * 4 + 3)
+      if kind > 1.5 {
+        round = round + 1
+      } else if kind > 0.5 {
+        plain = plain + 1
+      }
+    }
+  }
+  ret List(Int) { plain, round }
+}
+
+func main() ret Int {
+  let full: List(Int) = cardKinds(cards: treeCardsFull())
+  let crown: List(Int) = cardKinds(cards: treeCardsCrownOf(near: 100))
+  log(
+    "full cards all plain: {full.copyAtDefault(index: 0) > 500 and full.copyAtDefault(index: 1) is 0}; crown cards all round: {crown.copyAtDefault(
+      index: 0
+    ) is 0 and crown.copyAtDefault(index: 1) > 10}"
+  )
+  # The crown cards' occlusion: lower darker, about 1 on average
+  let treeKind: TreeKind = stylizedTreeKind(species: 0)
+  let skeleton: TreeSkeleton = growSkeleton(params: kindParams(treeKind: treeKind, variety: 0))
+  let cards: LeafCards = leafCrownCards(
+    skeleton: skeleton
+    treeKind: treeKind
+    seed: 7
+    count: 100
+  )
+  var lowZ: Float = 1000000.0
+  var highZ: Float = -1000000.0
+  var lowOcclusion: Float = 0.0
+  var highOcclusion: Float = 0.0
+  var sum: Float = 0.0
+  loop var card: Int = 0, card < cards.count, ++card {
+    let z: Float = cards.floats.copyAtDefault(index: card * leafCardFloats + 2)
+    let occlusion: Float = cards.floats.copyAtDefault(index: card * leafCardFloats + 7)
+    sum = sum + occlusion
+    if z < lowZ {
+      lowZ = z
+      lowOcclusion = occlusion
+    }
+    if z > highZ {
+      highZ = z
+      highOcclusion = occlusion
+    }
+  }
+  let mean: Float = sum / Math.max(a: cards.count, b: 1).toFloat()
+  log(
+    "crown cards round: {cards.round}; the lowest darker than the highest: {lowOcclusion < highOcclusion}; mean near 1: {Math.abs(
+      value: mean - 1.0
+    ) < 0.12}"
+  )
+  # The section's light: a leaf facing up lit, one facing down in the sky's light only
+  var facing: LeafCards = { floats: List.create(Float, cap: 0), count: 2 }
+  loop var card: Int = 0, card < 2, ++card {
+    loop var k: Int = 0, k < leafCardFloats, ++k {
+      facing.floats.add(value: 0.0)
+    }
+  }
+  facing.floats.set(index: 6, value: 1.0)
+  facing.floats.set(index: leafCardFloats + 6, value: -1.0)
+  let up: Float = sectionCardLight(cards: facing, card: 0)
+  let down: Float = sectionCardLight(cards: facing, card: 1)
+  log(
+    "a leaf facing up lit more than one facing down: {up > down + 0.5}; facing down the sky's share: {Math.abs(
+      value: down - (1.0 - sectionLightShare)
+    ) < 0.001}"
+  )
+  ret 0
+}

@@ -229,7 +229,13 @@ func addLeafCard(
   normal: view Vec3
   mirrored: view Bool
   pivot: view Vec3
+  # (a crown card, lit as a ball over its face: LeafCards round)
+  round: view Bool = false
 ) {
+  var cardKind: Float = 1.0
+  if round {
+    cardKind = 2.0
+  }
   let base: Int = mesh.vertCount
   loop var row: Int = 0, row < 2, ++row {
     loop var column: Int = 0, column < 2, ++column {
@@ -259,7 +265,8 @@ func addLeafCard(
       mesh.leafCards.add(value: center.x)
       mesh.leafCards.add(value: center.y)
       mesh.leafCards.add(value: center.z)
-      mesh.leafCards.add(value: 1.0)
+      # (1 a card, 2 a round one: gbuffer_static_surface.wgsl cardBend)
+      mesh.leafCards.add(value: cardKind)
       mesh.vertCount = mesh.vertCount + 1
     }
   }
@@ -330,6 +337,7 @@ func leafCardLevel(cards: view LeafCards, keepEvery: view Int, grow: view Float)
         normal: normal
         mirrored: cards.floats.copyAtDefault(index: base + 11) > 3.14159
         pivot: cardAnchor(cards: cards, card: card, center: cardCenter(cards: cards, card: card))
+        round: cards.round
       )
     }
   }

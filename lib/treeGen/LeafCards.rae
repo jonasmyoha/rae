@@ -30,6 +30,10 @@ type LeafCards {
   floats: List(Float)
   count: Int
   anchors: List(Float) = List.create(Float, cap: 0)
+  # crown cards (leafCrownCards): each stands for a cluster of leaf masses and
+  # is lit as a ball over its face (TreeLevels addLeafCard, the static
+  # surface shader's round cards), as each mass of the full cards is
+  round: Bool = false
 }
 
 # Where `clump` hangs: the point of its branch (its parent limb) nearest its
@@ -274,7 +278,8 @@ func leafCrownCards(
     let normal: Vec3 = Vec3.vnorm(
       a: Vec3.vadd(a: Vec3.vnorm(a: outward), b: Vec3.create(x: 0.0, y: 0.0, z: 0.6))
     )
-    # the kind's average green and no occlusion (crownGreen)
+    # the kind's average green (crownGreen), darker lower in the crown
+    # (crownOcclusion)
     let green: Vec3 = crownGreen(treeKind: treeKind)
     pushVec4(
       floats: floats
@@ -288,7 +293,7 @@ func leafCrownCards(
       a: normal.x
       b: normal.y
       c: normal.z
-      d: 1.0
+      d: crownOcclusion(skeleton: skeleton, height: center.z)
     )
     pushVec4(
       floats: floats
@@ -309,7 +314,25 @@ func leafCrownCards(
     anchors.add(value: center.z - 0.5 * reach)
     made = made + 1
   }
-  ret LeafCards { floats: own floats, count: made, anchors: own anchors }
+  ret LeafCards { floats: own floats, count: made, anchors: own anchors, round: true }
+}
+
+# A crown card's occlusion at `height`: darker lower in the crown, as the full
+# cards are (leafCards: 0.8 at its foot to 1 at its top), about 1 on average,
+# since the section picture already carries the masses' own depth
+func crownOcclusion(skeleton: view TreeSkeleton, height: view Float) ret Float {
+  var lowest: Float = 1000000.0
+  var highest: Float = -1000000.0
+  loop let clump: view TracedClump in skeleton.clumps {
+    lowest = Math.min(a: lowest, b: clump.center.z - clump.radii.z)
+    highest = Math.max(a: highest, b: clump.center.z + clump.radii.z)
+  }
+  let share: Float = Math.clamp(
+    val: (height - lowest) / Math.max(a: highest - lowest, b: 0.01)
+    low: 0.0
+    high: 1.0
+  )
+  ret (0.8 + 0.2 * share) / 0.9
 }
 
 # The kind's average green, the crown cards' color: the section picture
@@ -394,7 +417,7 @@ func leafCrownSplitCards(
         a: normal.x
         b: normal.y
         c: normal.z
-        d: 1.0
+        d: crownOcclusion(skeleton: skeleton, height: center.z)
       )
       pushVec4(
         floats: floats
@@ -416,7 +439,7 @@ func leafCrownSplitCards(
       made = made + 1
     }
   }
-  ret LeafCards { floats: own floats, count: made, anchors: own anchors }
+  ret LeafCards { floats: own floats, count: made, anchors: own anchors, round: true }
 }
 
 # Which of `count` local clusters each leaf mass of `skeleton` is in (a list,
