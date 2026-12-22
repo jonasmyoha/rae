@@ -45,7 +45,9 @@
 # drawPropFieldSprites in the G-buffer pass, and when a sprite level casts
 # shadows, drawPropFieldSpriteShadows casts them facing the sun.
 import Math
+import Quat
 import Vec3
+open ecs/Transform
 open Scene3d
 open app3d/PropSeason
 open Math3d
@@ -99,12 +101,15 @@ type PropKind {
 }
 
 # One prop: its kind (addPropKind's index), its foot, its turn about +Z
-# (radians) and its uniform scale
+# (radians) and its uniform scale; and the way its own up points (straight
+# up by default; a rock on a slope leans with its ground, its yaw turned
+# about that up)
 type PropPlacement {
   kind: Int
   position: Vec3
   yaw: Float
   scale: Float
+  up: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
 }
 
 # A group's placements sorted into the cells of its window of the field's
@@ -375,10 +380,36 @@ func propRadius(kind: view PropKind, placement: view PropPlacement) ret Float {
 }
 
 func propModel(placement: view PropPlacement, yaw: view Float) ret Mat4 {
+  if placement.up.z < 0.99999 {
+    ret propLeaningModel(placement: placement, yaw: yaw)
+  }
   ret modelMatrixOf(
     t: Transform3d {
       position: placement.position
       rotation: Vec3.create(x: 0.0, y: 0.0, z: yaw)
+      scale: Vec3.create(x: placement.scale, y: placement.scale, z: placement.scale)
+    }
+  )
+}
+
+# A leaning prop's model matrix: turned `yaw` about its own up, that up
+# turned from straight up to `placement.up`
+func propLeaningModel(placement: view PropPlacement, yaw: view Float) ret Mat4 {
+  let up: Vec3 = Vec3.vnorm(a: placement.up)
+  let straight: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 1.0)
+  let axis: Vec3 = Vec3.vcross(a: straight, b: up)
+  let sine: Float = Vec3.vlen(a: axis)
+  var lean: Quat = Quat.identity()
+  if sine > 0.00001 {
+    lean = Quat.fromAxisAngle(
+      axis: Vec3.vscale(a: axis, s: 1.0 / sine)
+      angle: Math.atan2(y: sine, x: up.z)
+    )
+  }
+  ret transform3dToMatrix(
+    t: Transform3D {
+      position: placement.position
+      rotation: Quat.qmul(a: lean, b: Quat.fromAxisAngle(axis: straight, angle: yaw))
       scale: Vec3.create(x: placement.scale, y: placement.scale, z: placement.scale)
     }
   )
