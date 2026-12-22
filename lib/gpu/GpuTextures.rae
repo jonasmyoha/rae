@@ -7,6 +7,7 @@
 # target and a sampled source in different passes). Also the raw texture
 # handle a copy between two manager textures needs (the still-raw
 # copyTextureToTexture encode), guarded like every other handle accessor.
+import Math
 open webgpu/Webgpu
 open webgpu/Context
 open webgpu/WebgpuEnums
@@ -153,7 +154,13 @@ func createTextureViewMips(
 # every axis — for a mip-chained texture whose far samples must average, not
 # point-sample (the water cascades). `createSamplerWith` stays nearest-mip for
 # the single-level textures everything else reads.
-func createSamplerMipped(resources: mod GpuResources, addressMode: view Int32) ret opt SamplerId {
+# A mipped, trilinear sampler; `anisotropy` above 1 filters a surface seen at a grazing angle
+# along its footprint, up to that many taps (WebGPU clamps it to 16)
+func createSamplerMipped(
+  resources: mod GpuResources
+  addressMode: view Int32
+  anisotropy: view Int = 1
+) ret opt SamplerId {
   if let slot: Int = findFreeSlot(
     table: resources.samplers
     capacity: resources.capacity
@@ -170,7 +177,7 @@ func createSamplerMipped(resources: mod GpuResources, addressMode: view Int32) r
         lodMinClamp: 0.0
         lodMaxClamp: 32.0
         compare: WGPUCompareFunction_Undefined
-        maxAnisotropy: 1
+        maxAnisotropy: Math.clamp(val: anisotropy, low: 1, high: 16) as UInt16
       }
       let handle: Ptr = wgpuDeviceCreateSampler(device: webgpuDevice(), descriptor: descriptor)
       if handle is webgpuNull() {

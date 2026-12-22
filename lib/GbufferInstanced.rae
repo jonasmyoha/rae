@@ -112,12 +112,14 @@ func instanceEmissive(material: view Material3d) ret Float {
 # motion vectors; pass the same matrix as `model` for a static instance. Silently
 # drops instances past `capacity` (a fixed-size field must not overrun its buffer).
 # A material's image code for the static shader (its params.w): Scene3d surfaceImageCode
-# (its layer, whether it paints grass, its tile; surface_image_code.wgsl decodes it)
+# (its layer, whether it paints grass, its tile, its surface detail; surface_image_code.wgsl
+# decodes it)
 func materialImageCode(material: view Material3d) ret Int {
   ret surfaceImageCode(
     layer: material.colorTextureLayer
     tile: material.colorTextureTile
     paintsGrass: material.paintsGrass
+    detail: material.surfaceDetail
   )
 }
 

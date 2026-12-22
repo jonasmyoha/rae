@@ -45,6 +45,49 @@ const surfaceMadePrefix: String = "made:"
 # let go. A layer of tiles is named `made:tiles:<side>:<n>` in `paths`.
 const surfaceTilePrefix: String = "made:tiles:"
 
+# A surface detail: a tiling picture repeated over a material's own picture, for the fine grain a
+# large picture cannot hold (a road's aggregate and cracks under its painted wear). `colorLayer`'s
+# colors multiply the picture's at twice their value (0.5 leaves it as it is: a photo scaled so
+# its mean is 0.5); `normalLayer` is a normal map in the picture's coordinates (red along u, green
+# along v, both 0.5 flat, stored as linear values: rendererAddSurfaceImagePixels) with a roughness
+# factor in blue (0.5 leaves the material's roughness as it is). Both repeat `repeatU` times across
+# the picture and `repeatV` times down it. The strengths blend each in from nothing (0) to whole
+# (1).
+type SurfaceDetail {
+  colorLayer: Int
+  normalLayer: Int
+  repeatU: Float
+  repeatV: Float
+  colorStrength: Float = 1.0
+  normalStrength: Float = 1.0
+  roughnessStrength: Float = 1.0
+}
+
+# How many surface details an array holds, and each one's floats in the frame uniform (its
+# color layer, normal layer and repeats across and down the picture; how strongly its color,
+# normal and roughness show; one unused: gbuffer_static_surface.wgsl)
+const surfaceDetailMax: Int = 8
+
+const surfaceDetailEach: Int = 8
+
+# Add a surface detail; its index, or -1 when the array holds surfaceDetailMax already
+func addSurfaceDetail(images: mod SurfaceImages, detail: view SurfaceDetail) ret Int {
+  let index: Int = images.details.length / surfaceDetailEach
+  if index >= surfaceDetailMax {
+    log("a renderer holds {surfaceDetailMax} surface details at most")
+    ret -1
+  }
+  images.details.add(value: detail.colorLayer.toFloat())
+  images.details.add(value: detail.normalLayer.toFloat())
+  images.details.add(value: detail.repeatU)
+  images.details.add(value: detail.repeatV)
+  images.details.add(value: detail.colorStrength)
+  images.details.add(value: detail.normalStrength)
+  images.details.add(value: detail.roughnessStrength)
+  images.details.add(value: 0.0)
+  ret index
+}
+
 # A small picture's place: its layer and its tile (-1: none)
 type SurfaceImageTile {
   layer: Int = -1
@@ -103,6 +146,12 @@ type SurfaceImages {
   # here, and the layers of an array of pixels (setSurfaceImagePixels) are kept as bytes
   keptTiles: List(SurfacePendingTile) = List.create(SurfacePendingTile, cap: 0)
   keptLayers: List(List(UInt8)) = List.create(List(UInt8), cap: 0)
+  # How many taps the sampler takes along a footprint seen at a grazing angle (1: trilinear
+  # only; RendererImages rendererSetSurfaceAnisotropy)
+  anisotropy: Int = 1
+  # The surface details (RendererImages rendererAddSurfaceDetail), surfaceDetailEach floats
+  # each, for the frame uniform
+  details: List(Float) = List.create(Float, cap: 0)
 }
 
 # How many tiles of side `side` go along a side of a `layerSide` layer: 2 or 4; 0 for any other
@@ -568,6 +617,7 @@ func uploadSurfaceImages(
   if let sampler: SamplerId = createSamplerMipped(
     resources: resources
     addressMode: WGPUAddressMode_Repeat
+    anisotropy: images.anisotropy
   ) {
     candidate.sampler = sampler
   }

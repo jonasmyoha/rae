@@ -1,0 +1,101 @@
+# A surface detail (SurfaceImages addSurfaceDetail) is a tiling picture repeated over a material's
+# own picture: its color and normal layers, repeats and strengths go to the frame uniform's table,
+# and a material names it by index (Material3d surfaceDetail), carried in its image code beside
+# the layer, grass flag and tile (Scene3d surfaceImageCode). No GPU: the table and the codes,
+# decoded here as surface_image_code.wgsl decodes them.
+import Vec3
+open Scene3d
+open SurfaceImages
+
+# The shader's reading of a code: its detail (-1 none), then the layer, grass flag and tile
+func decodedDetail(code: view Int) ret Int {
+  ret (0 - code - 1) / 50000 - 1
+}
+
+func decodedRest(code: view Int) ret Int {
+  ret (0 - code - 1) % 50000
+}
+
+func main() ret Int {
+  var images: SurfaceImages = {}
+  let first: Int = addSurfaceDetail(
+    images: images
+    detail: SurfaceDetail { colorLayer: 3, normalLayer: 4, repeatU: 6.0, repeatV: 14.0 }
+  )
+  let second: Int = addSurfaceDetail(
+    images: images
+    detail: SurfaceDetail {
+      colorLayer: 5
+      normalLayer: 6
+      repeatU: 2.0
+      repeatV: 8.0
+      colorStrength: 0.5
+      normalStrength: 0.75
+      roughnessStrength: 0.25
+    }
+  )
+  log("indices {first} and {second}, {images.details.length} floats")
+  log(
+    "the second: layers {images.details.copyAtDefault(index: 8)} and {images.details.copyAtDefault(
+      index: 9
+    )}, repeats {images.details.copyAtDefault(index: 10)} by {images.details.copyAtDefault(
+      index: 11
+    )}, strengths {images.details.copyAtDefault(index: 12)}, {images.details.copyAtDefault(
+      index: 13
+    )}, {images.details.copyAtDefault(index: 14)}"
+  )
+  loop var k: Int = 2, k < surfaceDetailMax, ++k {
+    let unusedIndex: Int = addSurfaceDetail(
+      images: images
+      detail: SurfaceDetail { colorLayer: 0, normalLayer: 0, repeatU: 1.0, repeatV: 1.0 }
+    )
+  }
+  let over: Int = addSurfaceDetail(
+    images: images
+    detail: SurfaceDetail { colorLayer: 0, normalLayer: 0, repeatU: 1.0, repeatV: 1.0 }
+  )
+  log("one over the most refused: {over}, {images.details.length} floats")
+  # Every detail, layer, tile and grass flag read back from its code, and no detail as before
+  var apart: Bool = true
+  loop var detail: Int = -1, detail < surfaceDetailMax, ++detail {
+    loop var layer: Int = 0, layer < 256, layer += 5 {
+      loop var tile: Int = 0, tile <= 20, ++tile {
+        loop var grass: Int = 0, grass < 2, ++grass {
+          let code: Int = surfaceImageCode(
+            layer: layer
+            tile: tile
+            paintsGrass: grass is 1
+            detail: detail
+          )
+          let plain: Int = surfaceImageCode(layer: layer, tile: tile, paintsGrass: grass is 1)
+          if decodedDetail(code: code) is not detail or decodedRest(code: code) is not decodedRest(
+            code: plain
+          ) {
+            apart = false
+          }
+          # (exact as a float: the shader reads it from one)
+          if code.toFloat().toInt() is not code {
+            apart = false
+          }
+        }
+      }
+    }
+  }
+  log("every detail read back from its code, the rest as without one: {apart}")
+  let material: Material3d = {
+    colorTextureLayer: 2
+    surfaceDetail: 1
+    baseColor: Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+    metallic: 0.0
+    roughness: 0.8
+    emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    toon: false
+  }
+  log("a material with layer 2 and detail 1: code {surfaceImageCode(
+    layer: material.colorTextureLayer
+    tile: material.colorTextureTile
+    paintsGrass: material.paintsGrass
+    detail: material.surfaceDetail
+  )}")
+  ret 0
+}

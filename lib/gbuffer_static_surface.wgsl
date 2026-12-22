@@ -14,6 +14,10 @@ struct Frame {
   // the air's drift (m) now (xy) and last frame (zw): the gust field's
   // (lib/wind.wgsl windGustAt)
   windDrift: vec4<f32>,
+  // the surface details (RendererImages rendererAddSurfaceDetail), two each: their
+  // color and normal layers and repeats over the picture (u, v); how strongly their
+  // color, normal and roughness show
+  surfaceDetails: array<vec4<f32>, 16>,
 };
 struct DrawU {
   model: mat4x4<f32>,
@@ -39,7 +43,43 @@ struct VsOut {
   // tree's leaf loss there instead (GbufferRecord setInstanceLeafLoss)
   @location(6) @interpolate(flat) metallic: f32,
 };
-struct BrickOut { albedo: vec3<f32>, nrm: vec3<f32> };
+// (roughnessCut: how much less rough than the material the surface is here, a
+// surface detail's; 0 as the material, negative rougher)
+struct BrickOut { albedo: vec3<f32>, nrm: vec3<f32>, roughnessCut: f32 };
+// A surface detail over a picture at `uv` (its 0..1 coordinates): its color,
+// normal and roughness factor laid onto `o` (the normal map's red along u and
+// green along v, in a frame from the screen's derivatives: no mesh tangents)
+fn surfaceDetailOnto(o: BrickOut, detail: i32, uv: vec2<f32>, wpos: vec3<f32>) -> BrickOut {
+  let a = F.surfaceDetails[detail * 2];
+  let b = F.surfaceDetails[detail * 2 + 1];
+  let last = i32(textureNumLayers(surfaceImages)) - 1;
+  let duv = uv * a.zw;
+  let gx = dpdx(duv);
+  let gy = dpdy(duv);
+  let color = textureSampleGrad(surfaceImages, surfaceSampler, duv,
+    clamp(i32(round(a.x)), 0, last), gx, gy);
+  let normalTexel = textureSampleGrad(surfaceImages, surfaceSampler, duv,
+    clamp(i32(round(a.y)), 0, last), gx, gy);
+  var r = o;
+  r.albedo = o.albedo * mix(vec3<f32>(1.0), color.rgb * 2.0, b.x);
+  // the frame: the surface's directions along u and v
+  let n = o.nrm;
+  let px = dpdx(wpos);
+  let py = dpdy(wpos);
+  let pyPerp = cross(py, n);
+  let pxPerp = cross(n, px);
+  let alongU = pyPerp * gx.x + pxPerp * gy.x;
+  let alongV = pyPerp * gx.y + pxPerp * gy.y;
+  let size = max(dot(alongU, alongU), dot(alongV, alongV));
+  if (size > 1e-20) {
+    let scale = inverseSqrt(size);
+    let bend = (normalTexel.xy * 2.0 - vec2<f32>(1.0)) * b.y;
+    let up = sqrt(max(1.0 - dot(bend, bend), 0.0));
+    r.nrm = normalize(alongU * scale * bend.x + alongV * scale * bend.y + n * up);
+  }
+  r.roughnessCut = 1.0 - mix(1.0, normalTexel.z * 2.0, b.z);
+  return r;
+}
 fn gbBrick(wpos: vec3<f32>, n: vec3<f32>, base: vec3<f32>) -> BrickOut {
   let an = abs(n);
   if (n.z > 0.6) { var top: BrickOut; top.albedo = base * 0.9; top.nrm = n; return top; }
@@ -203,6 +243,9 @@ fn staticSurface(in: VsOut, d: DrawU) -> BrickOut {
     // and rock do not); elsewhere it tints the whole picture
     let tint = o.albedo;
     o.albedo *= texel.rgb;
+    if (image.detail >= 0 && image.detail < 8) {
+      o = surfaceDetailOnto(o, image.detail, in.uv, in.wpos);
+    }
     // On a material that paints grass (a ground's), a texel of alpha about 0.75
     // is ground painted as grass: its color is the grass's base color, painted
     // here with the painted grass's own field and palette at this point

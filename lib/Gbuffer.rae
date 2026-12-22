@@ -114,7 +114,7 @@ type GbufferCache {
   panelCheckFrames: Int = 0
   frameUniform: BufferId
   draws: BufferId
-  frameFloats: List(Float)  # 44 floats: matrices, jitter, current and previous wind
+  frameFloats: List(Float)  # gbufferFrameFloats: matrices, jitter, wind, weather, details
   # The wind (lib/Wind: setGbufferWind) the swaying props bend in: direction
   # times strength, gustiness, time; and the previous vector for motion
   # vectors (previous time also remains in jitter.z)
@@ -516,6 +516,12 @@ func uploadFrameUniform(
   cache.frameFloats.add(value: cache.windDriftY)
   cache.frameFloats.add(value: cache.windPreviousDriftX)
   cache.frameFloats.add(value: cache.windPreviousDriftY)
+  # the surface details' table (RendererImages rendererAddSurfaceDetail), the rest zero
+  loop var k: Int = 0, k < surfaceDetailMax * surfaceDetailEach, ++k {
+    cache.frameFloats.add(
+      value: cache.surfaceImages.details.copyAtFallback(index: k, fallback: 0.0)
+    )
+  }
   # Remember for NEXT frame, after this frame's copy is handed over.
   cache.prevViewProj = viewProj
   unsafe {

@@ -83,6 +83,9 @@ type Material3d {
   # (SurfaceImages rendererQueueSurfaceImageTile): 0 the whole layer, 1 to 4 a quarter, 5 to
   # 20 a sixteenth. The mesh's 0..1 coordinates are mapped into it.
   colorTextureTile: Int = 0
+  # A detail repeated over its picture (RendererImages rendererAddSurfaceDetail: a tiling color,
+  # normal and roughness, as a road's grain over its painted wear): its index, -1 none
+  surfaceDetail: Int = -1
   # Its image's texels of alpha about 0.75 are painted as grass, with the painted grass's own
   # field and palette (a ground's: gbuffer_static_surface.wgsl). Off, alpha only cuts out.
   paintsGrass: Bool = false
@@ -108,15 +111,25 @@ type Material3d {
 }
 
 # A material's image code for the shaders (surface_image_code.wgsl takes it apart):
-# -(layer + 1), 1000 lower when it paints grass and 2000 lower per tile step; 0 for
-# no image. Every layer index is under 256, so the three never meet.
-func surfaceImageCode(layer: view Int, tile: view Int, paintsGrass: view Bool) ret Int {
+# -(layer + 1), 1000 lower when it paints grass, 2000 lower per tile step and 50000 lower per
+# surface detail step (its detail's index + 1, under SurfaceImages surfaceDetailMax); 0 for no
+# image. Every layer index is under 256 and every tile under 21, so the four never meet, and the
+# code stays an exact float.
+func surfaceImageCode(
+  layer: view Int
+  tile: view Int
+  paintsGrass: view Bool
+  detail: view Int = -1
+) ret Int {
   if layer < 0 {
     ret 0
   }
   var code: Int = 0 - (layer + 1) - 2000 * tile
   if paintsGrass {
     code = code - 1000
+  }
+  if detail >= 0 {
+    code = code - 50000 * (detail + 1)
   }
   ret code
 }

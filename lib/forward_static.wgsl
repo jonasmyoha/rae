@@ -29,7 +29,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
   surface.N = material.nrm;
   surface.albedo = material.albedo;
   surface.metallic = in.metallic;
-  surface.rough = abs(d.params.x);
+  surface.rough = min(abs(d.params.x) * (1.0 - material.roughnessCut), 1.0);
   surface.mode = d.params.z;
   surface.ao = d.params.y;
   surface.emissive = 0.0;

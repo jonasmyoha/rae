@@ -6,6 +6,8 @@ import String
 open RendererDeferred
 open SurfaceImages
 open gpu/GpuResources
+open gpu/GpuTextures
+open webgpu/WebgpuEnums
 
 func rendererLoadSurfaceImage(renderer: mod DeferredRenderer, path: view String) ret Int {
   ensureRendererResources(renderer: renderer)
@@ -146,5 +148,37 @@ func prepareShadowImages(renderer: mod DeferredRenderer) {
       imageView: images.textureView
       imageSampler: images.sampler
     )
+  }
+}
+
+# Add a surface detail (SurfaceImages SurfaceDetail); its index for Material3d surfaceDetail, or
+# -1 when the renderer holds surfaceDetailMax already. Only the static surfaces' picture path
+# shows it (gbuffer_static_surface.wgsl), in the G-buffer and forward passes.
+func rendererAddSurfaceDetail(renderer: mod DeferredRenderer, detail: view SurfaceDetail) ret Int {
+  ret addSurfaceDetail(images: renderer.passes.gbuffer.surfaceImages, detail: detail)
+}
+
+# How many taps the material pictures' sampler takes along a footprint seen at a grazing angle
+# (a road far ahead): 1 trilinear only, as by default; 4 or 8 keep a surface's detail sharp
+# toward the horizon, at some cost on a phone's GPU. The sampler is made again at once.
+func rendererSetSurfaceAnisotropy(renderer: mod DeferredRenderer, anisotropy: view Int) {
+  let images: mod SurfaceImages = renderer.passes.gbuffer.surfaceImages
+  if images.anisotropy is anisotropy {
+    ret
+  }
+  images.anisotropy = anisotropy
+  if let resources: mod GpuResources = renderer.gpuResources {
+    if isValidSampler(resources: resources, id: images.sampler) {
+      if let sampler: SamplerId = createSamplerMipped(
+        resources: resources
+        addressMode: WGPUAddressMode_Repeat
+        anisotropy: anisotropy
+      ) {
+        retireSampler(resources: resources, id: images.sampler)
+        images.sampler = sampler
+        # (a new generation: the bind groups that hold the sampler are made again)
+        images.generation = images.generation + 1
+      }
+    }
   }
 }
