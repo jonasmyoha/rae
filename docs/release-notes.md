@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.309, 2026-12-22: crown cards shaded leaf by leaf
+
+- Crown cards (TreeKind treeCardsCrown) now shade as the full cards do. Each is round (its leaf
+  card value 2, `LeafCards round`): the static surface shader bends its normal over a ball across
+  its face (`cardBend`, `leafCardRoundness`), so a cluster is lit on one side and shadowed on the
+  other in a round gradation, where one normal made it one flat tone. The section picture lights
+  each leaf by its own mass's normal from above and in front (`LeafSection sectionCardLight`, its
+  mean 1), so the leaves keep their own tones, and the crown cards are darker lower in the crown
+  (`LeafCards crownOcclusion`), as the full cards are. Case 1777.
+
 ## 0.4.308, 2026-12-22: surface details and anisotropic material pictures
 
 - A static material's picture can carry a surface detail (`SurfaceImages SurfaceDetail`,
