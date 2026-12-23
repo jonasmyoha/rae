@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.321, 2026-12-23: the impostor bake reads the large pictures
+
+- The impostor bake (`lib/impostor_bake.wgsl`, `ImpostorBake.rae`) binds the large material
+  pictures at `surfaceLargeBinding` as the static passes do (`SurfaceImages
+  surfaceImageLargeEntries`) and reads a part's layer from `surfaceLargeLayerBase` from them
+  (`bakePictureGrad`); before, such a layer read the small array's last layer. API:
+  `bakeTexturedImpostorAtlas`, `rebakeImpostorAtlas`, `recordImpostorBake` and
+  `recordImpostorViews` take `largeImages` (a renderer's `GbufferCache surfaceImagesLarge`; an
+  empty one is a single white texel). Case 1785 (a box baked from a large blue picture and one
+  from a small red one, read back).
+
 ## 0.4.320, 2026-12-23: normal pictures projected along an object's axes; the frame's sign fixed
 
 - `Material3d normalTextureProjected`: a material's normal picture projected along its object's
