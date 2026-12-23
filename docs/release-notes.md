@@ -4,6 +4,30 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.318, 2026-12-23: a material's own normal-and-roughness picture
+
+- `Material3d normalTextureLayer`: a static material's own normal-and-roughness picture beside its
+  color one, in the same arrays (small, or large from `surfaceLargeLayerBase`), packed as a surface
+  detail's normal map: red and green bend the normal along the picture's u and v (0.5 flat), blue
+  scales the roughness (0.5 as the material's). Over the color picture's coordinates and tile, or
+  the mesh's own on a plain material with no color picture. No mesh tangents: the frame comes from
+  the coordinates' and the position's screen derivatives (`gbuffer_static_surface.wgsl
+  surfaceBendAlong`, now shared with the surface details). The static G-buffer and forward passes
+  read it (`staticSurface`); the shadow pass does not need it.
+- The draw record has no free float and the image code no exact-float room for a whole layer, so
+  the layer rides on the shading mode's float [38]: the mode (0..1) plus 2 x (the layer + 1)
+  (`GbufferRecord setInstanceNormalPicture`; the static shaders take them apart with
+  `staticShadingMode` and `staticNormalLayer`). `addInstance` and `drawInstance` set it from the
+  material.
+- `SurfaceNormalPictures surfaceNormalPixels`: such a picture made from a height field and
+  roughness factors (wrapping round, so it repeats without a seam). `rendererQueueSurfaceDataImage`
+  queues a PNG whose values are data, not colors (a normal map: kept as they are, where a color
+  picture's are decoded from sRGB), small or large. A surface detail's roughness factor now scales
+  what the surface had (a material's normal picture under a detail), as the material's own does.
+- Case 1784 (a plane's light turned by a bent normal picture, kept by a flat one, alike from a large
+  picture on a plain material); example 159_normal_pictures (three panels under a circling sun:
+  plain, wooden boards, a riveted metal plate).
+
 ## 0.4.317, 2026-12-23: large material pictures (2048)
 
 - A second material picture array for the large pictures (`SurfaceImages` now has a `side`; the
