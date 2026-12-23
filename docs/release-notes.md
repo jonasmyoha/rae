@@ -4,6 +4,28 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.315, 2026-12-23: the sky cube, reflections with the clouds
+
+- The lighting's reflections come from a sky cube with its levels filtered for roughness
+  (`lib/SkyCube.rae`): 64 x 64 a face, five levels for roughness 0 to 1, drawn again every frame
+  by one compute pass of five dispatches after the clouds (`lib/sky_cube.wgsl`: the sky model and
+  the night sky without the sun's and moons' discs, the baked clouds' map where the frame has it,
+  else the 2D cloud layer with the same cover and wind, the ground's light below the horizon;
+  `lib/sky_cube_filter.wgsl`: each level the one above blurred by the spread its roughness adds).
+  `shadeSurface` reads level roughness x 4 where 0.4.314 evaluated the sky model per pixel and
+  blurred toward the harmonics; the diffuse light stays the spherical harmonics. Every shader that
+  includes `deferred_shade.wgsl` gains two bindings, `envCube` and `envSamp` (the lighting pass 13
+  and 14, `forward_entry.wgsl` 19 and 20, `forward_static.wgsl` and `forward_sdf.wgsl` 11 and 12).
+  The baked clouds' lookup moved to `lib/cloud_baked_read.wgsl`, shared by the lighting and the cube.
+  `RAE_IBL=0` turns the cube off with the rest of the image-based light. Cases 1781 (a mirror
+  sphere: its upper half sees the sky, its lower half the ground; the cube's submissions retired)
+  and 1780.
+- Cost in a game's 74-bot match against 0.4.314: none measurable on an M-series Mac (GPU busy
+  16.0 and 16.2 ms a frame against 16.0 and 16.5) or an iPhone 15 Pro (19.1 and 19.1 against
+  19.2 to 19.8; a texture read where it was the sky model). A first build kept every frame's
+  submission: a submission's slot is held till it is retired, so after about 4,000 frames every
+  submission failed and the frame went black; the cube now retires its own (case 1781 checks it).
+
 ## 0.4.314, 2026-12-23: the sky's image-based light, the rim light off by default
 
 - The deferred and forward lighting take their ambient from the sky itself: its radiance over 256
