@@ -50,6 +50,46 @@ func rendererQueueSurfaceImage(renderer: mod DeferredRenderer, path: view String
   ret images.paths.length - 1
 }
 
+# Queue a PNG whose values are data, not colors (a 512 x 512 normal-and-roughness picture:
+# Material3d normalTextureLayer; with `large` one of surfaceLargeSide, its layer from
+# surfaceLargeLayerBase) for the next rendererFlushSurfaceImages: its values are kept as they are,
+# where a color picture's are decoded from sRGB. Its layer, or -1.
+func rendererQueueSurfaceDataImage(
+  renderer: mod DeferredRenderer
+  path: view String
+  large: view Bool = false
+) ret Int {
+  ensureRendererResources(renderer: renderer)
+  let named: String = "{surfaceDataPrefix}{Sys.stdlibPath(path: path)}"
+  if large {
+    let layer: Int = queueSurfacePath(
+      images: renderer.passes.gbuffer.surfaceImagesLarge
+      path: named
+    )
+    if layer < 0 {
+      ret -1
+    }
+    ret surfaceLargeLayerBase + layer
+  }
+  ret queueSurfacePath(images: renderer.passes.gbuffer.surfaceImages, path: named)
+}
+
+# `path` queued in `images` (once): its index in the array, or -1 when it is full
+func queueSurfacePath(images: mod SurfaceImages, path: view String) ret Int {
+  loop var layer: Int = 0, layer < images.paths.length, ++layer {
+    if images.paths.copyAtDefault(index: layer) is path {
+      ret layer
+    }
+  }
+  if images.paths.length >= surfaceImageMaxLayers {
+    log("the material images are full: {path}")
+    ret -1
+  }
+  images.paths.add(value: path)
+  images.stale = true
+  ret images.paths.length - 1
+}
+
 # Queue a picture made in memory (as rendererAddSurfaceImagePixels takes
 # it) for the next rendererFlushSurfaceImages; its layer, or -1
 func rendererQueueSurfaceImagePixels(

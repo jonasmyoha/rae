@@ -34,10 +34,10 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
   surface.albedo = material.albedo;
   surface.metallic = in.metallic;
   surface.rough = min(abs(d.params.x) * (1.0 - material.roughnessCut), 1.0);
-  surface.mode = d.params.z;
+  surface.mode = staticShadingMode(d);
   surface.ao = d.params.y;
   surface.emissive = 0.0;
-  if (d.params.z > 0.16 && d.params.z < 0.5) {
+  if (surface.mode > 0.16 && surface.mode < 0.5) {
     surface.emissive = exp(d.params.y * 6.91) - 1.0;
     surface.ao = 1.0;
   }

@@ -1,0 +1,362 @@
+# A material's own normal-and-roughness picture (Material3d normalTextureLayer) on the GPU: a
+# deferred renderer draws one lit plane, headless, four times. Without a normal picture; with one
+# whose red bends the normal along -u (0.2, 0.5) over a white color picture; with a flat one
+# (0.5, 0.5, 0.5); and with the bent one as a large picture (from surfaceLargeLayerBase) on a plain
+# material with no color picture. The bent normal turns the plane's light from the flat one's, the
+# flat picture leaves it as it was, and the large one on the plain material turns it as the small
+# one did over the picture.
+import Gpu2d
+import Math
+import Sys
+import Vec3
+open Gbuffer
+open Mesh3d
+open RendererDeferred
+open RendererImages
+open RendererPasses
+open GbufferTargets
+open SurfaceImages
+open Scene3d
+open Sky
+open webgpu/WebgpuEnums
+open webgpu/ReadRequest
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuRenderTransfer
+
+const width: Int = 320
+
+const height: Int = 200
+
+const frames: Int = 3
+
+# A picture of one color, `side` x `side` linear RGBA
+func solidPicture(
+  side: view Int
+  r: view Float
+  g: view Float
+  b: view Float
+) ret List(Float) {
+  var pixels: List(Float) = List.create(Float, cap: side * side * 4)
+  loop var i: Int = 0, i < side * side, ++i {
+    pixels.add(value: r)
+    pixels.add(value: g)
+    pixels.add(value: b)
+    pixels.add(value: 1.0)
+  }
+  ret pixels
+}
+
+# The plane, its material with these pictures (-1 none)
+func buildScene(plane: view MeshHandle, colorLayer: view Int, normalLayer: view Int) ret World3d {
+  var world: World3d = create()
+  let planeEntityId: EntityId = world3dAddMeshInstance(
+    world: world
+    mesh: plane
+    material: Material3d {
+      baseColor: Vec3.create(x: 0.8, y: 0.8, z: 0.8)
+      metallic: 0.0
+      roughness: 0.9
+      emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+      toon: false
+      colorTextureLayer: colorLayer
+      normalTextureLayer: normalLayer
+    }
+    position: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    rotation: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    scale: Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  )
+  ret world
+}
+
+func smallFloat(bits: view Int, mantissaBits: view Int) ret Float {
+  let mantissa: Int = bits bitand ((1 shl mantissaBits) - 1)
+  let exponent: Int = (bits shr mantissaBits) bitand 31
+  let fraction: Float = mantissa.toFloat() / (1 shl mantissaBits).toFloat()
+  if exponent is 0 {
+    ret fraction * Math.pow(base: 2.0, exp: -14.0)
+  }
+  ret (1.0 + fraction) * Math.pow(base: 2.0, exp: (exponent - 15).toFloat())
+}
+
+func halfFloat(bits: view Int) ret Float {
+  let value: Float = smallFloat(bits: bits bitand 32767, mantissaBits: 10)
+  if (bits shr 15) bitand 1 is 1 {
+    ret -value
+  }
+  ret value
+}
+
+# One pixel of the read-back lit image as red, green, blue
+func pixelColor(
+  bytes: view List(UInt8)
+  bytesPerRow: view Int
+  texel: view Int
+  x: view Int
+  y: view Int
+) ret List(Float) {
+  let base: Int = y * bytesPerRow + x * texel
+  if texel is 4 {
+    var word: Int = 0
+    loop var b: Int = 3, b >= 0, --b {
+      word = word * 256 + (bytes.copyAtDefault(index: base + b) as Int)
+    }
+    ret List(Float) {
+      smallFloat(bits: word bitand 2047, mantissaBits: 6)
+      smallFloat(bits: (word shr 11) bitand 2047, mantissaBits: 6)
+      smallFloat(bits: (word shr 22) bitand 1023, mantissaBits: 5)
+    }
+  }
+  var out: List(Float) = {}
+  loop var c: Int = 0, c < 3, ++c {
+    out.add(
+      value: halfFloat(
+        bits: (bytes.copyAtDefault(index: base + c * 2) as Int) + (bytes.copyAtDefault(
+          index: base + c * 2 + 1
+        ) as Int) * 256
+      )
+    )
+  }
+  ret out
+}
+
+# The lit image's pixels down the middle column (red, green, blue each); empty when it could not be
+# read
+func readColumn(renderer: mod DeferredRenderer) ret List(Float) {
+  var samples: List(Float) = {}
+  var texel: Int = 8
+  if (renderer.passes.targets.litFormat is WGPUTextureFormat_RG11B10Ufloat) {
+    texel = 4
+  }
+  let litWidth: Int = renderer.passes.gbuffer.targetWidth
+  let litHeight: Int = renderer.passes.gbuffer.targetHeight
+  let bytesPerRow: Int = ((litWidth * texel + 255) / 256) * 256
+  if let resources: mod GpuResources = renderer.gpuResources {
+    if let buffer: BufferId = createBuffer(
+      resources: resources
+      size: bytesPerRow * litHeight
+      usage: WGPUBufferUsage_CopyDst + WGPUBufferUsage_MapRead
+    ) {
+      if var recording: Recording = beginRecording(resources: resources) {
+        if recordCopyTextureToBuffer(
+          recording: recording
+          resources: resources
+          texture: renderer.passes.targets.lit
+          buffer: buffer
+          bytesPerRow: bytesPerRow
+        ) {
+          if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+            var status: Int = 0
+            loop var spins: Int = 0, status is 0 and spins < 10000000, ++spins {
+              status = pollSubmission(resources: resources, id: submission)
+            }
+            let retired: Bool = retireSubmission(resources: resources, id: submission)
+            if let request: ReadRequest = readBuffer(
+              resources: resources
+              id: buffer
+              offset: 0
+              size: bytesPerRow * litHeight
+            ) {
+              var readStatus: Int = 0
+              loop var spins: Int = 0, readStatus is 0 and spins < 10000000, ++spins {
+                readStatus = poll(this: request)
+              }
+              var bytes: List(UInt8) = List.create(UInt8, cap: bytesPerRow * litHeight)
+              loop var i: Int = 0, i < bytesPerRow * litHeight, ++i {
+                bytes.add(value: 0)
+              }
+              if readStatus is 1 and copyToBytes(this: request, destination: bytes) {
+                loop var y: Int = 0, y < litHeight, ++y {
+                  let rgb: List(Float) = pixelColor(
+                    bytes: bytes
+                    bytesPerRow: bytesPerRow
+                    texel: texel
+                    x: litWidth / 2
+                    y: y
+                  )
+                  loop let value: Float in rgb {
+                    samples.add(value: value)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      let bufferRetired: Bool = retireBuffer(resources: resources, id: buffer)
+    }
+  }
+  ret samples
+}
+
+# `count` frames of the renderer's graph, without presenting
+func renderFrames(
+  renderer: mod DeferredRenderer
+  world: view World3d
+  camera: view Camera3d
+  light: view Light3d
+  count: view Int
+) {
+  loop var frame: Int = 0, frame < count, ++frame {
+    loop var i: Int = 0, i < deferredOrderLength(renderer: renderer), ++i {
+      let tag: Int = deferredTagAt(renderer: renderer, i: i)
+      if tag is not RenderTag.present {
+        renderDeferredPassWorld(
+          renderer: renderer
+          tag: tag
+          world: world
+          camera: camera
+          light: light
+          aspect: width.toFloat() / height.toFloat()
+        )
+      }
+    }
+  }
+}
+
+# The plane's light: red, green and blue summed down the middle column's lowest fifth
+func planeLight(column: view List(Float)) ret Float {
+  let rows: Int = column.length / 3
+  var sum: Float = 0.0
+  loop var y: Int = rows - rows / 5, y < rows, ++y {
+    loop var c: Int = 0, c < 3, ++c {
+      sum = sum + column.copyAtDefault(index: y * 3 + c)
+    }
+  }
+  ret sum
+}
+
+# The plane drawn with these pictures, its light
+func planeLightWith(
+  renderer: mod DeferredRenderer
+  plane: view MeshHandle
+  colorLayer: view Int
+  normalLayer: view Int
+  camera: view Camera3d
+  light: view Light3d
+) ret Float {
+  let world: World3d = buildScene(plane: plane, colorLayer: colorLayer, normalLayer: normalLayer)
+  renderFrames(
+    renderer: renderer
+    world: world
+    camera: camera
+    light: light
+    count: frames
+  )
+  ret planeLight(column: readColumn(renderer: renderer))
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: width, height: height, title: "material normal pictures")
+  var renderer: DeferredRenderer = createDeferredRenderer()
+  let status: Int = compileDeferred(renderer: renderer)
+  let white: Int = rendererQueueSurfaceImagePixels(
+    renderer: renderer
+    name: "white"
+    pixels: solidPicture(
+      side: 512
+      r: 1.0
+      g: 1.0
+      b: 1.0
+    )
+  )
+  let bent: Int = rendererQueueSurfaceImagePixels(
+    renderer: renderer
+    name: "bent"
+    pixels: solidPicture(
+      side: 512
+      r: 0.2
+      g: 0.5
+      b: 0.5
+    )
+  )
+  let flat: Int = rendererQueueSurfaceImagePixels(
+    renderer: renderer
+    name: "flat"
+    pixels: solidPicture(
+      side: 512
+      r: 0.5
+      g: 0.5
+      b: 0.5
+    )
+  )
+  let bentLarge: Int = rendererQueueSurfaceImagePixelsLarge(
+    renderer: renderer
+    name: "bent large"
+    pixels: solidPicture(
+      side: surfaceLargeSide
+      r: 0.2
+      g: 0.5
+      b: 0.5
+    )
+  )
+  rendererFlushSurfaceImages(renderer: renderer)
+  log(
+    "the pictures queued: {white >= 0 and bent >= 0 and flat >= 0 and bentLarge >= surfaceLargeLayerBase}"
+  )
+  let planeData: MeshData = makePlane(size: 40.0)
+  let plane: MeshHandle = uploadMesh(
+    renderer: renderer
+    verts: planeData.verts
+    vertCount: planeData.vertCount
+    indices: planeData.indices
+  )
+  var light: Light3d = defaultLight3d()
+  light.sunDir = Vec3.create(x: 0.3, y: 0.5, z: -0.8)
+  var camera: Camera3d = defaultCamera3d()
+  camera.position = Vec3.create(x: 0.0, y: -6.0, z: 4.0)
+  camera.target = Vec3.create(x: 0.0, y: 6.0, z: 1.0)
+  let plainLight: Float = planeLightWith(
+    renderer: renderer
+    plane: plane
+    colorLayer: -1
+    normalLayer: -1
+    camera: camera
+    light: light
+  )
+  let bentLight: Float = planeLightWith(
+    renderer: renderer
+    plane: plane
+    colorLayer: white
+    normalLayer: bent
+    camera: camera
+    light: light
+  )
+  let flatLight: Float = planeLightWith(
+    renderer: renderer
+    plane: plane
+    colorLayer: white
+    normalLayer: flat
+    camera: camera
+    light: light
+  )
+  let largeLight: Float = planeLightWith(
+    renderer: renderer
+    plane: plane
+    colorLayer: -1
+    normalLayer: bentLarge
+    camera: camera
+    light: light
+  )
+  shutdownDeferredRenderer(renderer: renderer)
+  log("the plane seen: {plainLight > 0.0}")
+  let turned: Float = Math.abs(value: bentLight - plainLight) / Math.max(a: plainLight, b: 0.000001)
+  log("the bent normal turns its light: {turned > 0.08}")
+  log(
+    "the flat picture leaves it: {Math.abs(value: flatLight - plainLight) / Math.max(
+      a: plainLight
+      b: 0.000001
+    ) < 0.02}"
+  )
+  log(
+    "the large one on a plain material turns it alike: {Math.abs(value: largeLight - bentLight) / Math.max(
+      a: bentLight
+      b: 0.000001
+    ) < 0.03}"
+  )
+  if Sys.getEnv(name: "CASE_VERBOSE").trim() is "1" {
+    log("plain {plainLight}, bent {bentLight}, flat {flatLight}, large {largeLight}")
+  }
+  ret 0
+}

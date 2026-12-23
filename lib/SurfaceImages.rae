@@ -47,6 +47,11 @@ const surfaceLargeBinding: Int = 31
 # picture back: it is refused, and the old array stays.
 const surfaceMadePrefix: String = "made:"
 
+# A layer named `data:<path>` in `paths` is a PNG whose values are data, not colors (a normal map:
+# Material3d normalTextureLayer, RendererImages rendererQueueSurfaceDataImage): its 0..255 are
+# taken as the linear values themselves, where a picture's are decoded from sRGB
+const surfaceDataPrefix: String = "data:"
+
 # Small pictures made in memory share a layer (rendererQueueSurfaceImageTile): four of 256 x 256
 # or sixteen of 128 x 128 to a 512 x 512 layer, each in a part of it (a tile: Material3d
 # colorTextureTile; surface_image_code.wgsl maps a mesh's coordinates into it). A QR code needs
@@ -315,8 +320,9 @@ func surfacePixelsOf(bytes: view List(UInt8)) ret List(Float) {
   ret own pixels
 }
 
-# A `size` x `size` PNG's pixels as linear RGBA floats; empty if it is not one
-func surfacePngPixels(path: view String, size: view Int) ret List(Float) {
+# A `size` x `size` PNG's pixels as linear RGBA floats (its values as they are when it holds
+# `data`); empty if it is not one
+func surfacePngPixels(path: view String, size: view Int, data: view Bool = false) ret List(Float) {
   var width: Int = 0
   var height: Int = 0
   let pixels: Buffer(Int) = Image.loadPng(path: path, width: width, height: height)
@@ -333,9 +339,18 @@ func surfacePngPixels(path: view String, size: view Int) ret List(Float) {
     unsafe {
       packed = rae_ext_rae_buf_get(Int, buf: pixels, index: pixel)
     }
-    linear.add(value: surfaceLinear(value: ((packed / 65536) % 256).toFloat() / 255.0))
-    linear.add(value: surfaceLinear(value: ((packed / 256) % 256).toFloat() / 255.0))
-    linear.add(value: surfaceLinear(value: (packed % 256).toFloat() / 255.0))
+    let red: Float = ((packed / 65536) % 256).toFloat() / 255.0
+    let green: Float = ((packed / 256) % 256).toFloat() / 255.0
+    let blue: Float = (packed % 256).toFloat() / 255.0
+    if data {
+      linear.add(value: red)
+      linear.add(value: green)
+      linear.add(value: blue)
+    } else {
+      linear.add(value: surfaceLinear(value: red))
+      linear.add(value: surfaceLinear(value: green))
+      linear.add(value: surfaceLinear(value: blue))
+    }
     linear.add(value: ((packed / 16777216) % 256).toFloat() / 255.0)
   }
   # loadPng's buffer is the caller's: 512 x 512 Ints, 2 MB per picture
@@ -366,6 +381,16 @@ func surfaceLayerPixels(
   let path: String = paths.copyAtDefault(index: layer)
   if path.startsWith(prefix: surfaceTilePrefix) {
     ret surfaceTileLayerPixels(images: images, path: path, size: size)
+  }
+  if path.startsWith(prefix: surfaceDataPrefix) {
+    ret surfacePngPixels(
+      path: path.sub(
+        start: surfaceDataPrefix.length()
+        len: path.length() - surfaceDataPrefix.length()
+      )
+      size: size
+      data: true
+    )
   }
   if not path.startsWith(prefix: surfaceMadePrefix) {
     ret surfacePngPixels(path: path, size: size)

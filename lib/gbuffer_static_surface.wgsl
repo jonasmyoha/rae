@@ -68,6 +68,48 @@ const leafCardRoundness: f32 = 0.85;
 // (roughnessCut: how much less rough than the material the surface is here, a
 // surface detail's; 0 as the material, negative rougher)
 struct BrickOut { albedo: vec3<f32>, nrm: vec3<f32>, roughnessCut: f32 };
+// The normal `n` bent by `bend` along a picture's u and v at `uv` (a normal
+// map's red and green, -1..1): the frame of the surface's directions along u
+// and v from the screen's derivatives of the coordinates and of the position
+// (no mesh tangents), scaled alike so the picture's own proportions stay
+fn surfaceBendAlong(n: vec3<f32>, uv: vec2<f32>, wpos: vec3<f32>, bend: vec2<f32>) -> vec3<f32> {
+  let gx = dpdx(uv);
+  let gy = dpdy(uv);
+  let px = dpdx(wpos);
+  let py = dpdy(wpos);
+  let pyPerp = cross(py, n);
+  let pxPerp = cross(n, px);
+  let alongU = pyPerp * gx.x + pxPerp * gy.x;
+  let alongV = pyPerp * gx.y + pxPerp * gy.y;
+  let size = max(dot(alongU, alongU), dot(alongV, alongV));
+  if (size <= 1e-20) {
+    return n;
+  }
+  let scale = inverseSqrt(size);
+  let up = sqrt(max(1.0 - dot(bend, bend), 0.0));
+  return normalize(alongU * scale * bend.x + alongV * scale * bend.y + n * up);
+}
+// A static draw's shading mode and its material's normal picture (GbufferRecord
+// setInstanceNormalPicture): the record's params.z is the mode (0..1) plus 2 x
+// (the normal picture's layer + 1), 0 none
+fn staticShadingMode(d: DrawU) -> f32 {
+  return d.params.z - 2.0 * floor(d.params.z * 0.5);
+}
+fn staticNormalLayer(d: DrawU) -> i32 {
+  return i32(floor(d.params.z * 0.5)) - 1;
+}
+// A material's own normal picture (Material3d normalTextureLayer, small or
+// large) at `uv` with these gradients, laid onto `o`: its red and green bend the
+// normal along the picture's u and v (0.5 flat), its blue scales the roughness
+// (0.5 as the material), as a surface detail's normal map is packed
+fn surfaceNormalOnto(o: BrickOut, layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>,
+    frameUv: vec2<f32>, wpos: vec3<f32>) -> BrickOut {
+  let packed = surfacePictureGrad(layer, uv, dx, dy);
+  var r = o;
+  r.nrm = surfaceBendAlong(o.nrm, frameUv, wpos, packed.xy * 2.0 - vec2<f32>(1.0));
+  r.roughnessCut = 1.0 - (1.0 - o.roughnessCut) * packed.z * 2.0;
+  return r;
+}
 // One surface detail's look at `uv` (its picture's 0..1 coordinates): how it
 // scales the albedo, how it bends the normal along u and v, and its roughness
 // factor, each by its strength
@@ -119,25 +161,10 @@ fn surfaceDetailOnto(o: BrickOut, detail: i32, uv: vec2<f32>, wpos: vec3<f32>) -
   }
   var r = o;
   r.albedo = o.albedo * look.colorScale;
-  // the frame: the surface's directions along u and v (the detail's own
-  // repeats scale both alike, so the main detail's coordinates serve)
-  let duv = uv * a.zw;
-  let gx = dpdx(duv);
-  let gy = dpdy(duv);
-  let n = o.nrm;
-  let px = dpdx(wpos);
-  let py = dpdy(wpos);
-  let pyPerp = cross(py, n);
-  let pxPerp = cross(n, px);
-  let alongU = pyPerp * gx.x + pxPerp * gy.x;
-  let alongV = pyPerp * gx.y + pxPerp * gy.y;
-  let size = max(dot(alongU, alongU), dot(alongV, alongV));
-  if (size > 1e-20) {
-    let scale = inverseSqrt(size);
-    let up = sqrt(max(1.0 - dot(look.bend, look.bend), 0.0));
-    r.nrm = normalize(alongU * scale * look.bend.x + alongV * scale * look.bend.y + n * up);
-  }
-  r.roughnessCut = 1.0 - look.rough * mask.r * 2.0;
+  // (the detail's own repeats scale u and v alike, so the main detail's
+  // coordinates give the frame)
+  r.nrm = surfaceBendAlong(o.nrm, uv * a.zw, wpos, look.bend);
+  r.roughnessCut = 1.0 - (1.0 - o.roughnessCut) * look.rough * mask.r * 2.0;
   return r;
 }
 fn gbBrick(wpos: vec3<f32>, n: vec3<f32>, base: vec3<f32>) -> BrickOut {
@@ -315,6 +342,12 @@ fn staticSurface(in: VsOut, d: DrawU) -> BrickOut {
     let texel = surfacePictureGrad(image.layer, image.uv,
       dpdx(in.uv) * image.scale, dpdy(in.uv) * image.scale);
     if (texel.a < 0.5) { discard; }
+    // the material's own normal picture, in the same part of its layer
+    let normalLayer = staticNormalLayer(d);
+    if (normalLayer >= 0) {
+      o = surfaceNormalOnto(o, normalLayer, image.uv, dpdx(in.uv) * image.scale,
+        dpdy(in.uv) * image.scale, in.uv, in.wpos);
+    }
     // On a material that paints grass, the material's color tints only the
     // texels painted as grass (a ground's season: its grass turns, its sand
     // and rock do not); elsewhere it tints the whole picture
@@ -366,6 +399,13 @@ fn staticSurface(in: VsOut, d: DrawU) -> BrickOut {
     o = gbRoofTiles(in.wpos, n, o.albedo);
   } else if (d.params.w > 0.5) {
     o = gbBrick(in.wpos, n, o.albedo);
+  } else {
+    // a plain material (no picture, no pattern) with its own normal picture,
+    // over the mesh's coordinates
+    let normalLayer = staticNormalLayer(d);
+    if (normalLayer >= 0) {
+      o = surfaceNormalOnto(o, normalLayer, in.uv, dpdx(in.uv), dpdy(in.uv), in.uv, in.wpos);
+    }
   }
   // snow on what faces up (lib/snow.wgsl): branches, trunks, the spruce's
   // tiers, rocks, roofs (a grass blade returned above: it sinks instead)

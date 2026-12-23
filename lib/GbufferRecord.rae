@@ -31,7 +31,9 @@ func modelMatrixOf(t: view Transform3d) pub ret Mat4 {
 # draws. One DrawU record is `instanceRecordFloats` floats:
 #   [0..15]  model         [16..31] prevModel
 #   [32..34] albedo rgb    [35] metallic
-#   [36] roughness  [37] emissive-or-occlusion  [38] shading mode
+#   [36] roughness  [37] emissive-or-occlusion
+#   [38] shading mode (0..1), plus 2 x (the normal picture's layer + 1) on a static
+#        draw whose material has one (setInstanceNormalPicture)
 #   [39] palette base (skinned) / picture layer (sprite) / pattern (static)
 #   [40..42] fade: the dither threshold, 1 when the instance is fading IN (0:
 #            out), a per-prop seed — all 0 for an instance not fading
@@ -169,6 +171,18 @@ func setInstanceFade(
   }
   records.set(index: base + 41, value: side)
   records.set(index: base + 42, value: seed)
+}
+
+# A static instance's own normal-and-roughness picture (Material3d normalTextureLayer; -1 none):
+# 2 x (its layer + 1) over the shading mode in [38] (gbuffer_static_surface.wgsl
+# staticNormalLayer takes them apart; a mode is under 2)
+func setInstanceNormalPicture(records: mod List(Float), slot: view Int, layer: view Int) {
+  if layer < 0 {
+    ret
+  }
+  let index: Int = slot * instanceRecordFloats + 38
+  let mode: Float = records.copyAtDefault(index: index)
+  records.set(index: index, value: mode + 2.0 * (layer + 1).toFloat())
 }
 
 # The pattern of a static instance (the static shader's params.w: brick,

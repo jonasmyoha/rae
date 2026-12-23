@@ -1,0 +1,41 @@
+# A normal-and-roughness picture (Material3d normalTextureLayer; a surface detail's normal map is
+# packed alike) made from a height field: red and green the normal's bend along the picture's u
+# and v (0.5 flat), blue a roughness factor (0.5 leaves the material's), alpha 1. The heights
+# wrap round at the edges, so a picture that repeats has no seam.
+import Math
+
+# `side` x `side` linear RGBA floats (rendererQueueSurfaceImagePixels takes 512) from `heights`
+# (side x side, row by row, v down; a height in texels' widths times `strength`) and
+# `roughness` (side x side factors, 0.5 as the material's; empty: 0.5 everywhere)
+func surfaceNormalPixels(
+  heights: view List(Float)
+  roughness: view List(Float)
+  side: view Int
+  strength: view Float
+) ret List(Float) {
+  var pixels: List(Float) = List.create(Float, cap: side * side * 4)
+  loop var y: Int = 0, y < side, ++y {
+    loop var x: Int = 0, x < side, ++x {
+      let left: Float = heights.copyAtDefault(index: y * side + (x + side - 1) % side)
+      let right: Float = heights.copyAtDefault(index: y * side + (x + 1) % side)
+      let up: Float = heights.copyAtDefault(index: ((y + side - 1) % side) * side + x)
+      let down: Float = heights.copyAtDefault(index: ((y + 1) % side) * side + x)
+      # (the normal leans away from the rise: its slope along u and v, halved for the two
+      # texels' step)
+      var bendU: Float = (left - right) * 0.5 * strength
+      var bendV: Float = (up - down) * 0.5 * strength
+      let size: Float = Math.sqrt(x: bendU * bendU + bendV * bendV + 1.0)
+      bendU = bendU / size
+      bendV = bendV / size
+      pixels.add(value: 0.5 + 0.5 * bendU)
+      pixels.add(value: 0.5 + 0.5 * bendV)
+      var factor: Float = 0.5
+      if roughness.length is side * side {
+        factor = roughness.copyAtDefault(index: y * side + x)
+      }
+      pixels.add(value: Math.clamp(val: factor, low: 0.0, high: 1.0))
+      pixels.add(value: 1.0)
+    }
+  }
+  ret own pixels
+}

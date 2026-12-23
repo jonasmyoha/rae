@@ -86,6 +86,13 @@ type Material3d {
   # A detail repeated over its picture (RendererImages rendererAddSurfaceDetail: a tiling color,
   # normal and roughness, as a road's grain over its painted wear): its index, -1 none
   surfaceDetail: Int = -1
+  # The material's own normal-and-roughness picture (a layer of the same arrays, small or large
+  # from surfaceLargeLayerBase; -1 none), packed as a surface detail's normal map: red and green
+  # bend the normal along the picture's u and v (0.5 flat), blue scales the roughness (0.5 as
+  # `roughness`), stored as linear values (rendererQueueSurfaceImagePixels, or a PNG queued as
+  # data: RendererImages rendererQueueSurfaceDataImage). Over the color picture's coordinates
+  # and tile, or the mesh's own when it has none. Static meshes (gbuffer_static_surface.wgsl).
+  normalTextureLayer: Int = -1
   # Its image's texels of alpha about 0.75 are painted as grass, with the painted grass's own
   # field and palette (a ground's: gbuffer_static_surface.wgsl). Off, alpha only cuts out.
   paintsGrass: Bool = false

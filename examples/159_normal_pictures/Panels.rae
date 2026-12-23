@@ -1,0 +1,76 @@
+# The panels' height fields and roughness, 512 a side (SurfaceNormalPictures makes the pictures)
+import Math
+
+const panelSide: Int = 512
+
+# Wooden boards standing side by side: `boards` across the picture, each with a rounded edge into a
+# rougher gap, a grain along its length, and a slight tilt of its own
+func boardHeights(boards: view Int) ret List(Float) {
+  var heights: List(Float) = List.create(Float, cap: panelSide * panelSide)
+  let width: Float = panelSide.toFloat() / boards.toFloat()
+  loop var y: Int = 0, y < panelSide, ++y {
+    loop var x: Int = 0, x < panelSide, ++x {
+      let board: Int = (x.toFloat() / width) as Int
+      let across: Float = x.toFloat() - board.toFloat() * width
+      let edge: Float = Math.min(a: across, b: width - across)
+      let rounded: Float = Math.clamp(val: edge / 3.0, low: 0.0, high: 1.0)
+      let grain: Float = Math.sin(
+        x: y.toFloat() * 0.21 + board.toFloat() * 1.7 + Math.sin(x: across * 0.4) * 1.3
+      ) * 0.25
+      let tilt: Float = Math.sin(x: board.toFloat() * 2.3) * across * 0.02
+      heights.add(value: rounded * 2.0 + grain * rounded + tilt)
+    }
+  }
+  ret own heights
+}
+
+func boardRoughness(boards: view Int) ret List(Float) {
+  var factors: List(Float) = List.create(Float, cap: panelSide * panelSide)
+  let width: Float = panelSide.toFloat() / boards.toFloat()
+  loop var y: Int = 0, y < panelSide, ++y {
+    loop var x: Int = 0, x < panelSide, ++x {
+      let across: Float = x.toFloat() - ((x.toFloat() / width) as Int).toFloat() * width
+      let edge: Float = Math.min(a: across, b: width - across)
+      factors.add(value: 0.5 + 0.15 * Math.clamp(val: 1.0 - edge / 3.0, low: 0.0, high: 1.0))
+    }
+  }
+  ret own factors
+}
+
+# A metal plate: domed rivets in a grid `count` a side, on a smoother plate
+func rivetHeights(count: view Int) ret List(Float) {
+  var heights: List(Float) = List.create(Float, cap: panelSide * panelSide)
+  let cell: Float = panelSide.toFloat() / count.toFloat()
+  let radius: Float = cell * 0.16
+  loop var y: Int = 0, y < panelSide, ++y {
+    loop var x: Int = 0, x < panelSide, ++x {
+      let cellX: Float = x.toFloat() - Math.floor(x: x.toFloat() / cell) * cell - cell * 0.5
+      let cellY: Float = y.toFloat() - Math.floor(x: y.toFloat() / cell) * cell - cell * 0.5
+      let distance: Float = Math.sqrt(x: cellX * cellX + cellY * cellY) / radius
+      var height: Float = 0.0
+      if distance < 1.0 {
+        height = Math.sqrt(x: 1.0 - distance * distance) * radius * 0.6
+      }
+      heights.add(value: height)
+    }
+  }
+  ret own heights
+}
+
+func rivetRoughness(count: view Int) ret List(Float) {
+  var factors: List(Float) = List.create(Float, cap: panelSide * panelSide)
+  let cell: Float = panelSide.toFloat() / count.toFloat()
+  loop var y: Int = 0, y < panelSide, ++y {
+    loop var x: Int = 0, x < panelSide, ++x {
+      let cellX: Float = x.toFloat() - Math.floor(x: x.toFloat() / cell) * cell - cell * 0.5
+      let cellY: Float = y.toFloat() - Math.floor(x: y.toFloat() / cell) * cell - cell * 0.5
+      # (the rivets polished, the plate between them brushed a little rougher)
+      var factor: Float = 0.55
+      if cellX * cellX + cellY * cellY < cell * cell * 0.0256 {
+        factor = 0.35
+      }
+      factors.add(value: factor)
+    }
+  }
+  ret own factors
+}

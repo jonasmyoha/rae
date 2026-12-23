@@ -1,0 +1,201 @@
+# A material's own normal-and-roughness picture (Material3d normalTextureLayer) on the deferred
+# renderer: three upright panels under a circling sun. On the left a plain one; in the middle
+# wooden boards, with rounded edges into rougher gaps and a grain; on the right a metal plate with
+# polished rivets. The two pictures are made in memory from height fields
+# (SurfaceNormalPictures surfaceNormalPixels; Panels.rae) and queued as linear values; no mesh
+# tangents are needed (the static shader takes the frame from the coordinates' derivatives).
+#
+# Controls: drag to orbit, wheel to zoom. RAE_NORMALS=0 draws the panels without their pictures.
+# Headless screenshot:
+#   RAE_SDL_HEADLESS_MS=3000 RAE_GPU2D_SCREENSHOT=/tmp/159.bmp rae run Main.rae
+import Gpu2d
+import Math
+import Sys
+import Vec3
+open Scene3d
+open ecs/Entity
+open RendererDeferred
+open RendererImages
+open Math3d
+open Mesh3d
+open SurfaceNormalPictures
+open Panels
+
+func uploadMeshData(renderer: mod DeferredRenderer, meshData: view MeshData) ret MeshHandle {
+  ret uploadMesh(
+    renderer: renderer
+    verts: meshData.verts
+    vertCount: meshData.vertCount
+    indices: meshData.indices
+  )
+}
+
+func panelMaterial(
+  color: view Vec3
+  metallic: view Float
+  roughness: view Float
+  normalLayer: view Int
+) ret Material3d {
+  ret Material3d {
+    baseColor: color
+    metallic: metallic
+    roughness: roughness
+    emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    toon: false
+    normalTextureLayer: normalLayer
+  }
+}
+
+func addPanel(
+  world: mod World3d
+  mesh: view MeshHandle
+  material: view Material3d
+  x: view Float
+) {
+  let unusedEntityId: EntityId = world3dAddMeshInstance(
+    world: world
+    mesh: mesh
+    material: material
+    position: Vec3.create(x: x, y: 0.0, z: 1.6)
+    rotation: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    scale: Vec3.create(x: 2.4, y: 0.2, z: 3.2)
+  )
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 1280, height: 800, title: "159: normal pictures")
+  var renderer: DeferredRenderer = createDeferredRenderer()
+  let normals: Bool = Sys.getEnv(name: "RAE_NORMALS").trim() is not "0"
+  var boards: Int = -1
+  var rivets: Int = -1
+  if normals {
+    boards = rendererQueueSurfaceImagePixels(
+      renderer: renderer
+      name: "boards"
+      pixels: surfaceNormalPixels(
+        heights: boardHeights(boards: 8)
+        roughness: boardRoughness(boards: 8)
+        side: panelSide
+        strength: 0.5
+      )
+    )
+    rivets = rendererQueueSurfaceImagePixels(
+      renderer: renderer
+      name: "rivets"
+      pixels: surfaceNormalPixels(
+        heights: rivetHeights(count: 6)
+        roughness: rivetRoughness(count: 6)
+        side: panelSide
+        strength: 0.6
+      )
+    )
+  }
+  rendererFlushSurfaceImages(renderer: renderer)
+  let box: MeshHandle = uploadMeshData(renderer: renderer, meshData: makeBox())
+  let ground: MeshHandle = uploadMeshData(renderer: renderer, meshData: makePlane(size: 30.0))
+  var world: World3d = create()
+  addPanel(
+    world: world
+    mesh: box
+    material: panelMaterial(
+      color: Vec3.create(x: 0.55, y: 0.12, z: 0.08)
+      metallic: 0.0
+      roughness: 0.7
+      normalLayer: -1
+    )
+    x: -2.8
+  )
+  addPanel(
+    world: world
+    mesh: box
+    material: panelMaterial(
+      color: Vec3.create(x: 0.55, y: 0.12, z: 0.08)
+      metallic: 0.0
+      roughness: 0.7
+      normalLayer: boards
+    )
+    x: 0.0
+  )
+  addPanel(
+    world: world
+    mesh: box
+    material: panelMaterial(
+      color: Vec3.create(x: 0.62, y: 0.64, z: 0.66)
+      metallic: 0.9
+      roughness: 0.4
+      normalLayer: rivets
+    )
+    x: 2.8
+  )
+  let unusedGroundEntityId: EntityId = world3dAddMeshInstance(
+    world: world
+    mesh: ground
+    material: panelMaterial(
+      color: Vec3.create(x: 0.25, y: 0.27, z: 0.24)
+      metallic: 0.0
+      roughness: 0.9
+      normalLayer: -1
+    )
+    position: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    rotation: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    scale: Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  )
+  var camera: Camera3d = defaultCamera3d()
+  camera.target = Vec3.create(x: 0.0, y: 0.0, z: 1.6)
+  var light: Light3d = defaultLight3d()
+  var yaw: Float = 0.0
+  var pitch: Float = 0.15
+  var distance: Float = 9.0
+  var lastX: Float = 0.0
+  var lastY: Float = 0.0
+  var dragging: Bool = false
+  let graph: Int = compileDeferred(renderer: renderer)
+  if graph is not 0 {
+    log("render graph invalid: {graph}")
+    ret 1
+  }
+  let startTime: Float64 = Gpu2d.nowSeconds()
+  loop not Gpu2d.pollClose() {
+    let pointerX: Float = Gpu2d.pointerX()
+    let pointerY: Float = Gpu2d.pointerY()
+    if Gpu2d.pointerDown() {
+      if dragging {
+        yaw = yaw + (pointerX - lastX) * 0.008
+        pitch = Math.clamp(val: pitch - (pointerY - lastY) * 0.008, low: 0.02, high: 1.4)
+      }
+      dragging = true
+    } else {
+      dragging = false
+    }
+    lastX = pointerX
+    lastY = pointerY
+    distance = Math.clamp(val: distance - Gpu2d.wheelMove() * 0.6, low: 3.0, high: 25.0)
+    camera.position = orbitEye(
+      targetX: camera.target.x
+      targetY: camera.target.y
+      targetZ: camera.target.z
+      yaw: yaw
+      pitch: pitch
+      dist: distance
+    )
+    # The sun circles low in front of the panels, so the boards' edges and the rivets catch it
+    # from one side and then the other
+    let time: Float = (Gpu2d.nowSeconds() - startTime) as Float
+    let sunAngle: Float = time * 0.4
+    light.sunDir = Vec3.create(x: Math.sin(x: sunAngle) * 0.9, y: 0.6, z: -0.45)
+    if Gpu2d.renderGate() {
+      renderDeferredFrameWorld(
+        renderer: renderer
+        world: world
+        camera: camera
+        light: light
+        aspect: Gpu2d.windowWidth().toFloat() / Gpu2d.windowHeight().toFloat()
+      )
+      world3dPrevTransformSystem(world: world)
+    }
+  }
+  shutdownDeferredRenderer(renderer: renderer)
+  Gbuffer.shutdown()
+  Gpu2d.closeWindow()
+  ret 0
+}
