@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.313, 2026-12-23: instances culled to the camera's view
+
+- Every instance batch (`GbufferInstanced drawInstances`), every terrain tile (`drawTerrainMesh`) and
+  every skinned draw (`drawSkinned`) is left out when its mesh's sphere (MeshStore
+  `meshStoreBounds`) through its model is outside the camera's four side planes (`lib/ViewCull.rae`,
+  taken from the frame's view-projection); a batch keeps one instanced draw of the instances in
+  view. The frame log says how many were culled. `RAE_VIEW_CULL=0` turns it off. In a game's views
+  the G-buffer drew 50 to 65% fewer instances and 25 to 38% fewer triangles, the frames the same.
+  Case 1779.
+
 ## 0.4.312, 2026-12-23: shadow casters only in the cascades they touch, the far cascades kept
 
 - A shadow caster with bounds goes only into the cascades whose light box its sphere touches
