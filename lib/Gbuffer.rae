@@ -157,6 +157,14 @@ type GbufferCache {
   viewPlanes: List(Float) = {}
   viewCullOn: Bool = true
   viewCulled: Int = 0
+  # The size culling (ViewCull sizeCullShare): the smallest an instance is drawn at (pixels across;
+  # 0 none), the pixels a metre is across at a depth of one (beginPass: the projection's [1][1]
+  # times half the target's height; 0 until a beginPass, no size culling), the row of the
+  # view-projection that gives a point's depth, and the instances left out this frame
+  sizeCullSmallest: Float = sizeCullPixels()
+  sizeCullScale: Float = 0.0
+  viewDepthRow: List(Float) = {}
+  sizeCulled: Int = 0
   viewKept: List(Float) = {}
   foliage: FoliagePass = {}
   drawFoliage: FoliagePass = {}
@@ -470,6 +478,9 @@ func uploadFrameUniform(
     cache.viewKept.add(value: value)
   }
   cache.viewPlanes = viewCullPlanes(m: cache.viewKept, base: 0)
+  cache.viewDepthRow = viewCullDepthRow(m: cache.viewKept, base: 0)
+  cache.sizeCulled = 0
+  cache.sizeCullScale = 0.0
   cache.viewKept.clear()
   cache.clearColor = Vec3.create(x: clearR, y: clearG, z: clearB)
   if not cache.havePrevViewProj {
@@ -733,6 +744,8 @@ func beginPass(
     clearG: light.clearColor.y
     clearB: light.clearColor.z
   )
+  # (the size culling's scale: how many pixels a metre is across at a depth of one)
+  cache.sizeCullScale = mat4Get(m: proj, i: 5) * cache.targetHeight.toFloat() * 0.5
 }
 
 # Reusable one-record scratch for the single-draw paths (#503), so a static or

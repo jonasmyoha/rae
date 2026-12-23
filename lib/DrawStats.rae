@@ -20,6 +20,8 @@ const drawKindCount: Int = 11
 type DrawStats {
   instances: List(Int)
   triangles: List(Int)
+  # the draw calls (each drawStatsAdd is one)
+  calls: List(Int) = {}
 }
 
 func createDrawStats() ret DrawStats {
@@ -29,13 +31,18 @@ func createDrawStats() ret DrawStats {
     instances.add(value: 0)
     triangles.add(value: 0)
   }
-  ret DrawStats { instances: own instances, triangles: own triangles }
+  var calls: List(Int) = List.create(Int, cap: drawKindCount)
+  loop var kind: Int = 0, kind < drawKindCount, ++kind {
+    calls.add(value: 0)
+  }
+  ret DrawStats { instances: own instances, triangles: own triangles, calls: own calls }
 }
 
 func drawStatsReset(stats: mod DrawStats) {
   loop var kind: Int = 0, kind < drawKindCount, ++kind {
     stats.instances.set(index: kind, value: 0)
     stats.triangles.set(index: kind, value: 0)
+    stats.calls.set(index: kind, value: 0)
   }
 }
 
@@ -55,6 +62,7 @@ func drawStatsAdd(
     index: at
     value: stats.triangles.copyAtFallback(index: at, fallback: 0) + triangles
   )
+  stats.calls.set(index: at, value: stats.calls.copyAtFallback(index: at, fallback: 0) + 1)
 }
 
 func drawStatsInstances(stats: view DrawStats, kind: view DrawKind) ret Int {
@@ -96,8 +104,15 @@ func drawStatsLine(name: view String, stats: view DrawStats) ret String {
       if kinds.length() > 0 {
         kinds = "{kinds}, "
       }
-      kinds = "{kinds}{(kind as DrawKind).toString()} {kindInstances} instances {kindTriangles} triangles"
+      kinds = "{kinds}{(kind as DrawKind).toString()} {kindInstances} instances in {stats.calls.copyAtFallback(
+        index: kind
+        fallback: 0
+      )} draws, {kindTriangles} triangles"
     }
   }
-  ret "[draws] {name}: {instances} instances, {triangles} triangles; {kinds}"
+  var calls: Int = 0
+  loop let count: view Int in stats.calls {
+    calls = calls + count
+  }
+  ret "[draws] {name}: {instances} instances in {calls} draws, {triangles} triangles; {kinds}"
 }

@@ -190,7 +190,7 @@ func frameLogDraws(
   } else {
     log(drawStatsLine(name: "gbuffer", stats: renderer.passes.gbuffer.drawStats))
     log(
-      "[draws] culled to the view: {renderer.passes.gbuffer.viewCulled} instances (RAE_VIEW_CULL=0 none)"
+      "[draws] culled to the view: {renderer.passes.gbuffer.viewCulled} instances (RAE_VIEW_CULL=0 none); too small on the screen: {renderer.passes.gbuffer.sizeCulled} (under {renderer.passes.gbuffer.sizeCullSmallest} px; RAE_SIZE_CULL=0 none)"
     )
     # the Hi-Z occlusion culling (HiZCull): last frame's tested instances, and of a frame read back
     # (RAE_HIZ_COUNT=1) the ones it drew

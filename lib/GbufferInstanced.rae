@@ -17,6 +17,7 @@
 # Zero per-frame allocation: `records` is sized once and refilled with set()
 # (packInstanceRecord), never add() — so an instanced field stays inside the
 # walker's zero-alloc frame budget (test 573).
+import Math
 open FoliagePipeline
 open Gbuffer
 open ViewCull
@@ -475,6 +476,9 @@ func drawInstances(
   if cache.viewCullOn and bounds.copyAtFallback(index: 3, fallback: -1.0) >= 0.0 {
     cache.viewKept.clear()
     var kept: Int = 0
+    var faded: Bool = false
+    var small: Int = 0
+    let sizing: Bool = cache.sizeCullSmallest > 0.0 and cache.sizeCullScale > 0.0 and not cache.forwardFrame
     loop var i: Int = 0, i < batch.count, ++i {
       let base: Int = i * instanceRecordFloats
       if viewCullInstanceSees(
@@ -484,17 +488,58 @@ func drawInstances(
         bounds: bounds
         slack: viewCullSlack
       ) {
-        loop var k: Int = 0, k < instanceRecordFloats, ++k {
-          cache.viewKept.add(value: batch.records.copyAtFallback(index: base + k, fallback: 0.0))
+        # too small on the screen: left out, or fading out a little larger (ViewCull sizeCullShare)
+        var share: Float = 1.0
+        if sizing {
+          let sphere: List(Float) = viewCullInstanceSphere(
+            records: batch.records
+            base: base
+            bounds: bounds
+          )
+          share = sizeCullShare(
+            pixels: viewCullScreenPixels(
+              depthRow: cache.viewDepthRow
+              pixelsPerUnit: cache.sizeCullScale
+              x: sphere.copyAtFallback(index: 0, fallback: 0.0)
+              y: sphere.copyAtFallback(index: 1, fallback: 0.0)
+              z: sphere.copyAtFallback(index: 2, fallback: 0.0)
+              radius: sphere.copyAtFallback(index: 3, fallback: 0.0)
+            )
+            smallest: cache.sizeCullSmallest
+          )
         }
-        kept = kept + 1
+        if share <= 0.0 {
+          small = small + 1
+        } else {
+          let at: Int = cache.viewKept.length
+          loop var k: Int = 0, k < instanceRecordFloats, ++k {
+            cache.viewKept.add(value: batch.records.copyAtFallback(index: base + k, fallback: 0.0))
+          }
+          # (a fade of its own unless its levels are already cross-fading it: GbufferRecord
+          # [40..42])
+          if share < 1.0 and cache.viewKept.copyAtFallback(index: at + 40, fallback: 0.0) <= 0.0 and cache.viewKept.copyAtFallback(
+            index: at + 41
+            fallback: 0.0
+          ) < 0.5 {
+            cache.viewKept.set(index: at + 40, value: 1.0 - share)
+            # (its dither's seed from where it stands, so neighbors do not fade in step)
+            let seed: Float = batch.records.copyAtFallback(index: base + 12, fallback: 0.0) * 0.137 + batch.records.copyAtFallback(
+              index: base + 13
+              fallback: 0.0
+            ) * 0.711
+            cache.viewKept.set(index: at + 42, value: seed - Math.floor(x: seed))
+            faded = true
+          }
+          kept = kept + 1
+        }
       }
     }
-    cache.viewCulled = cache.viewCulled + batch.count - kept
+    cache.viewCulled = cache.viewCulled + batch.count - kept - small
+    cache.sizeCulled = cache.sizeCulled + small
     if kept is 0 {
       ret
     }
-    if kept < batch.count {
+    if kept < batch.count or faded {
       if not drawRecordsHiZ(
         cache: cache
         resources: resources

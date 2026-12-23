@@ -1,0 +1,45 @@
+# The size culling's rules (ViewCull): a sphere's size across on the screen from its depth, and how
+# much of it is drawn: nothing under the smallest size, all from twice it, a smooth fade between,
+# all when the culling is off. Pure.
+import Math
+open ViewCull
+
+func near(a: view Float, b: view Float) ret Bool {
+  ret Math.abs(value: a - b) < 0.001
+}
+
+func main() ret Int {
+  # a camera looking down +y: the clip w is the distance along y
+  let depthRow: List(Float) = { 0.0, 1.0, 0.0, 0.0 }
+  # 1 m across at 10 m, 100 pixels a metre at a depth of one: 10 pixels
+  log("a metre at ten metres is ten pixels: {near(
+    a: viewCullScreenPixels(
+      depthRow: depthRow
+      pixelsPerUnit: 100.0
+      x: 0.0
+      y: 10.0
+      z: 0.0
+      radius: 0.5
+    )
+    b: 10.0
+  )}")
+  log("a sphere round the eye is very large: {viewCullScreenPixels(
+    depthRow: depthRow
+    pixelsPerUnit: 100.0
+    x: 0.0
+    y: 0.2
+    z: 0.0
+    radius: 0.5
+  ) > 10000.0}")
+  log("under the smallest: none drawn: {sizeCullShare(pixels: 1.5, smallest: 2.0) is 0.0}")
+  log("from twice it: all: {sizeCullShare(pixels: 4.0, smallest: 2.0) is 1.0}")
+  log("halfway: half: {near(a: sizeCullShare(pixels: 3.0, smallest: 2.0), b: 0.5)}")
+  log(
+    "more drawn as it grows: {sizeCullShare(pixels: 2.5, smallest: 2.0) < sizeCullShare(
+      pixels: 3.5
+      smallest: 2.0
+    )}"
+  )
+  log("off: all: {sizeCullShare(pixels: 0.1, smallest: 0.0) is 1.0}")
+  ret 0
+}

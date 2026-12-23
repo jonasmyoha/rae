@@ -4,7 +4,9 @@
 # drawInstances), so a game's cars, characters, buildings and the like behind the camera are not
 # drawn; the shadow passes keep their own cull, by cascade (ShadowCull). The side planes alone: no
 # near or far plane (a thing past the far plane is clipped anyway, and the four sides through the
-# eye leave out what is behind it). RAE_VIEW_CULL=0 turns it off. Pure.
+# eye leave out what is behind it). RAE_VIEW_CULL=0 turns it off. And by size: an instance whose
+# sphere is under a few pixels across on the screen is not drawn, and a little larger fades out
+# (sizeCullShare; RAE_SIZE_CULL, the pixels, 0 none). Pure.
 import Math
 import Sys
 
@@ -115,4 +117,98 @@ func viewCullInstanceSees(
     z: center.copyAtFallback(index: 2, fallback: 0.0)
     radius: radius * scale + slack
   )
+}
+
+# The smallest size on the screen an instance is drawn at (its sphere across, in pixels):
+# RAE_SIZE_CULL, default sizeCullDefaultPixels; 0 none
+const sizeCullDefaultPixels: Float = 2.0
+
+func sizeCullPixels() ret Float {
+  let asked: String = Sys.getEnv(name: "RAE_SIZE_CULL").trim()
+  if asked.length() > 0 {
+    ret Math.max(a: asked.toFloat(), b: 0.0)
+  }
+  ret sizeCullDefaultPixels
+}
+
+# An instance's sphere in the world: its mesh's (bounds: x, y, z, radius) through its record's
+# model (16 floats from `base` of `records`): x, y, z, radius
+func viewCullInstanceSphere(
+  records: view List(Float)
+  base: view Int
+  bounds: view List(Float)
+) ret List(Float) {
+  let lx: Float = bounds.copyAtFallback(index: 0, fallback: 0.0)
+  let ly: Float = bounds.copyAtFallback(index: 1, fallback: 0.0)
+  let lz: Float = bounds.copyAtFallback(index: 2, fallback: 0.0)
+  var sphere: List(Float) = List.create(Float, cap: 4)
+  loop var r: Int = 0, r < 3, ++r {
+    sphere.add(
+      value: records.copyAtFallback(index: base + r, fallback: 0.0) * lx + records.copyAtFallback(
+        index: base + 4 + r
+        fallback: 0.0
+      ) * ly + records.copyAtFallback(index: base + 8 + r, fallback: 0.0) * lz + records.copyAtFallback(
+        index: base + 12 + r
+        fallback: 0.0
+      )
+    )
+  }
+  var scale: Float = 0.0
+  loop var c: Int = 0, c < 3, ++c {
+    let x: Float = records.copyAtFallback(index: base + c * 4, fallback: 0.0)
+    let y: Float = records.copyAtFallback(index: base + c * 4 + 1, fallback: 0.0)
+    let z: Float = records.copyAtFallback(index: base + c * 4 + 2, fallback: 0.0)
+    scale = Math.max(a: scale, b: Math.sqrt(x: x * x + y * y + z * z))
+  }
+  sphere.add(value: bounds.copyAtFallback(index: 3, fallback: 0.0) * scale)
+  ret own sphere
+}
+
+# The clip w of a point from a column-major view-projection (16 floats from `base` of `m`): its
+# distance in front of the eye along the view (the row that makes w)
+func viewCullDepthRow(m: view List(Float), base: view Int) ret List(Float) {
+  ret List(Float) {
+    m.copyAtFallback(index: base + 3, fallback: 0.0)
+    m.copyAtFallback(index: base + 7, fallback: 0.0)
+    m.copyAtFallback(index: base + 11, fallback: 0.0)
+    m.copyAtFallback(index: base + 15, fallback: 1.0)
+  }
+}
+
+# A sphere's size across on the screen (pixels): its diameter times `pixelsPerUnit` (the
+# projection's [1][1] times half the target's height) over its depth (viewCullDepthRow); very
+# large when it reaches the eye
+func viewCullScreenPixels(
+  depthRow: view List(Float)
+  pixelsPerUnit: view Float
+  x: view Float
+  y: view Float
+  z: view Float
+  radius: view Float
+) ret Float {
+  let w: Float = depthRow.copyAtFallback(index: 0, fallback: 0.0) * x + depthRow.copyAtFallback(
+    index: 1
+    fallback: 0.0
+  ) * y + depthRow.copyAtFallback(index: 2, fallback: 0.0) * z + depthRow.copyAtFallback(
+    index: 3
+    fallback: 1.0
+  )
+  if w <= radius {
+    ret 1000000.0
+  }
+  ret 2.0 * radius * pixelsPerUnit / w
+}
+
+# How much of an instance `pixels` across is drawn: 0 under `smallest`, all from twice it, fading
+# between (a dither: GbufferRecord setInstanceFade), so a thing going small leaves without a pop;
+# all when `smallest` is 0 (off)
+func sizeCullShare(pixels: view Float, smallest: view Float) ret Float {
+  if smallest <= 0.0 or pixels >= smallest * 2.0 {
+    ret 1.0
+  }
+  if pixels <= smallest {
+    ret 0.0
+  }
+  let t: Float = (pixels - smallest) / smallest
+  ret t * t * (3.0 - 2.0 * t)
 }
