@@ -1,0 +1,185 @@
+# The impostor bake reads the large material pictures (SurfaceImages surfaceLargeSide, layers from
+# surfaceLargeLayerBase) as the static passes do: two boxes baked into an atlas, headless, one
+# whose part takes a large picture made in memory (2048, all blue) and one a small one (512, all
+# red). Read back, the first layer's covered texels are blue and the second's red: the bake bound
+# the large array at surfaceLargeBinding and read each picture from its own array.
+import Gpu2d
+import Math
+import Vec3
+open Gbuffer
+open Mesh3d
+open RendererDeferred
+open RendererImages
+open SurfaceImages
+open Scene3d
+open ImpostorAtlas
+open ImpostorBake
+open webgpu/WebgpuEnums
+open webgpu/ReadRequest
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuRenderTransfer
+open gpu/GpuTextures
+open gpu/GpuReadback
+
+# A picture of one color, `side` x `side` linear RGBA
+func solidPicture(
+  side: view Int
+  r: view Float
+  g: view Float
+  b: view Float
+) ret List(Float) {
+  var pixels: List(Float) = List.create(Float, cap: side * side * 4)
+  loop var i: Int = 0, i < side * side, ++i {
+    pixels.add(value: r)
+    pixels.add(value: g)
+    pixels.add(value: b)
+    pixels.add(value: 1.0)
+  }
+  ret pixels
+}
+
+# Layer `layer` of the atlas's albedo (RGBA8): the summed red and blue of its covered texels (alpha
+# over a half), empty when it could not be read
+func layerRedBlue(
+  resources: mod GpuResources
+  atlas: view ImpostorAtlas
+  layer: view Int
+) ret List(Float) {
+  let width: Int = textureWidth(resources: resources, id: atlas.albedoTexture)
+  let height: Int = textureHeight(resources: resources, id: atlas.albedoTexture)
+  let bytesPerRow: Int = ((width * 4 + 255) / 256) * 256
+  var sums: List(Float) = {}
+  if let buffer: BufferId = createBuffer(
+    resources: resources
+    size: bytesPerRow * height
+    usage: WGPUBufferUsage_CopyDst + WGPUBufferUsage_MapRead
+  ) {
+    if var recording: Recording = beginRecording(resources: resources) {
+      if recordCopyTextureToBuffer(
+        recording: recording
+        resources: resources
+        texture: atlas.albedoTexture
+        layer: layer
+        buffer: buffer
+        bytesPerRow: bytesPerRow
+      ) {
+        if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+          let done: Bool = waitSubmission(resources: resources, id: submission)
+          let retired: Bool = retireSubmission(resources: resources, id: submission)
+          if let request: ReadRequest = readBuffer(
+            resources: resources
+            id: buffer
+            offset: 0
+            size: bytesPerRow * height
+          ) {
+            var readStatus: Int = 0
+            loop var spins: Int = 0, readStatus is 0 and spins < 10000000, ++spins {
+              readStatus = poll(this: request)
+            }
+            var bytes: List(UInt8) = List.create(UInt8, cap: bytesPerRow * height)
+            loop var i: Int = 0, i < bytesPerRow * height, ++i {
+              bytes.add(value: 0)
+            }
+            if readStatus is 1 and copyToBytes(this: request, destination: bytes) {
+              var red: Float = 0.0
+              var blue: Float = 0.0
+              loop var y: Int = 0, y < height, ++y {
+                loop var x: Int = 0, x < width, ++x {
+                  let base: Int = y * bytesPerRow + x * 4
+                  if (bytes.copyAtDefault(index: base + 3) as Int) > 127 {
+                    red = red + (bytes.copyAtDefault(index: base) as Int).toFloat()
+                    blue = blue + (bytes.copyAtDefault(index: base + 2) as Int).toFloat()
+                  }
+                }
+              }
+              sums.add(value: red)
+              sums.add(value: blue)
+            }
+          }
+        }
+      }
+    }
+    let bufferRetired: Bool = retireBuffer(resources: resources, id: buffer)
+  }
+  ret sums
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 320, height: 200, title: "impostor large pictures")
+  var renderer: DeferredRenderer = createDeferredRenderer()
+  let status: Int = compileDeferred(renderer: renderer)
+  let largeLayer: Int = rendererQueueSurfaceImagePixelsLarge(
+    renderer: renderer
+    name: "blue"
+    pixels: solidPicture(
+      side: surfaceLargeSide
+      r: 0.02
+      g: 0.05
+      b: 0.9
+    )
+  )
+  let smallLayer: Int = rendererQueueSurfaceImagePixels(
+    renderer: renderer
+    name: "red"
+    pixels: solidPicture(
+      side: 512
+      r: 0.9
+      g: 0.03
+      b: 0.02
+    )
+  )
+  rendererFlushSurfaceImages(renderer: renderer)
+  let boxData: MeshData = makeBox()
+  let box: MeshHandle = uploadMesh(
+    renderer: renderer
+    verts: boxData.verts
+    vertCount: boxData.vertCount
+    indices: boxData.indices
+  )
+  let white: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  var subjects: List(ImpostorSubject) = {}
+  loop let layer: Int in List(Int) { largeLayer, smallLayer } {
+    var subject: ImpostorSubject = impostorSubject(
+      parts: { boxData }
+      meshes: { box }
+      albedos: { white }
+    )
+    subject.imageLayers = { layer }
+    subjects.add(value: subject)
+  }
+  var redBlue: List(Float) = {}
+  if let resources: mod GpuResources = renderer.gpuResources {
+    var atlas: ImpostorAtlas = bakeTexturedImpostorAtlas(
+      resources: resources
+      meshes: renderer.passes.gbuffer.meshes
+      subjects: subjects
+      settings: defaultImpostorSettings()
+      cutoff: 0.5
+      images: renderer.passes.gbuffer.surfaceImages
+      largeImages: renderer.passes.gbuffer.surfaceImagesLarge
+    )
+    log("baked: {atlas.layers is 2}")
+    loop let value: Float in layerRedBlue(resources: resources, atlas: atlas, layer: 0) {
+      redBlue.add(value: value)
+    }
+    loop let value: Float in layerRedBlue(resources: resources, atlas: atlas, layer: 1) {
+      redBlue.add(value: value)
+    }
+    retireImpostorAtlas(atlas: atlas, resources: resources)
+  }
+  shutdownDeferredRenderer(renderer: renderer)
+  log("both layers read: {redBlue.length is 4}")
+  log(
+    "the large picture's box baked blue: {redBlue.copyAtDefault(index: 1) > redBlue.copyAtDefault(
+      index: 0
+    ) * 4.0}"
+  )
+  log(
+    "the small picture's box baked red: {redBlue.copyAtDefault(index: 2) > redBlue.copyAtDefault(
+      index: 3
+    ) * 4.0}"
+  )
+  ret 0
+}

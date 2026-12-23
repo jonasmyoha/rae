@@ -18,6 +18,16 @@ struct Part { albedoLayer: vec4<f32>, surface: vec4<f32> };
 
 @group(0) @binding(3) var surfaceImages: texture_2d_array<f32>;
 @group(0) @binding(4) var surfaceSampler: sampler;
+// The large pictures (SurfaceImages surfaceLargeSide): a material's layer from 500
+// (surfaceLargeLayerBase) is this array's layer - 500, as in the static passes
+@group(0) @binding(31) var surfaceImagesLarge: texture_2d_array<f32>;
+fn bakePictureGrad(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+  if (layer >= 500) {
+    let large = clamp(layer - 500, 0, i32(textureNumLayers(surfaceImagesLarge)) - 1);
+    return textureSampleGrad(surfaceImagesLarge, surfaceSampler, uv, large, dx, dy);
+  }
+  return textureSampleGrad(surfaceImages, surfaceSampler, uv, layer, dx, dy);
+}
 
 struct VsOut {
   @builtin(position) pos: vec4<f32>,
@@ -101,8 +111,7 @@ fn fs(in: VsOut) -> FsOut {
   var albedo = in.albedo;
   if (in.imageCode < -0.5) {
     let image = surfaceImageRef(in.imageCode, in.uv);
-    let texel = textureSampleGrad(surfaceImages, surfaceSampler, image.uv,
-      image.layer, uvDx * image.scale, uvDy * image.scale);
+    let texel = bakePictureGrad(image.layer, image.uv, uvDx * image.scale, uvDy * image.scale);
     if (texel.a < 0.5) { discard; }
     albedo *= texel.rgb;
   }

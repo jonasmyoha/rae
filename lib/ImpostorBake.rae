@@ -175,6 +175,7 @@ func bakeImpostorAtlas(
   if not setSurfaceImages(images: images, resources: resources, paths: List.create(String, cap: 0)) {
     ret noImpostorAtlas()
   }
+  var large: SurfaceImages = { side: surfaceLargeSide }
   let atlas: ImpostorAtlas = bakeTexturedImpostorAtlas(
     resources: resources
     meshes: meshes
@@ -182,8 +183,10 @@ func bakeImpostorAtlas(
     settings: settings
     cutoff: cutoff
     images: images
+    largeImages: large
   )
   retireSurfaceImages(images: images, resources: resources)
+  retireSurfaceImages(images: large, resources: resources)
   ret atlas
 }
 
@@ -195,6 +198,7 @@ func bakeTexturedImpostorAtlas(
   settings: view ImpostorSettings
   cutoff: view Float
   images: view SurfaceImages
+  largeImages: mod SurfaceImages
 ) ret ImpostorAtlas {
   var atlas: ImpostorAtlas = noImpostorAtlas()
   if subjects.length < 1 or settings.viewsPerSide < 2 or settings.cellSize < 1 or settings.mips < 1 or not isValidTextureView(
@@ -216,6 +220,7 @@ func bakeTexturedImpostorAtlas(
     atlas: atlas
     cutoff: cutoff
     images: images
+    largeImages: largeImages
   )
   if baked {
     var frames: ArgWriter = createArgs(uniform: false)
@@ -256,6 +261,7 @@ func recordImpostorBake(
   atlas: view ImpostorAtlas
   cutoff: view Float
   images: view SurfaceImages
+  largeImages: mod SurfaceImages
 ) ret Bool {
   var scratch: GpuScratch = createGpuScratch()
   var baked: Bool = false
@@ -272,6 +278,7 @@ func recordImpostorBake(
         atlas: atlas
         scratch: scratch
         images: images
+        largeImages: largeImages
       ) and recordImpostorMips(
         recording: recording
         resources: resources
@@ -299,6 +306,7 @@ func rebakeImpostorAtlas(
   meshes: view MeshStore
   cutoff: view Float
   images: view SurfaceImages
+  largeImages: mod SurfaceImages
 ) ret Bool {
   if atlas.bakedSubjects.length < 1 {
     ret false
@@ -310,6 +318,7 @@ func rebakeImpostorAtlas(
     atlas: atlas
     cutoff: cutoff
     images: images
+    largeImages: largeImages
   )
 }
 
@@ -405,6 +414,7 @@ func recordImpostorViews(
   atlas: view ImpostorAtlas
   scratch: mod GpuScratch
   images: view SurfaceImages
+  largeImages: mod SurfaceImages
 ) ret Bool {
   let views: Int = atlas.settings.viewsPerSide
   let viewCount: Int = views * views
@@ -524,6 +534,8 @@ func recordImpostorViews(
     entries.add(value: bufferRef(id: framesBuffer))
     entries.add(value: textureViewRef(id: images.textureView))
     entries.add(value: samplerRef(id: images.sampler))
+    # the large pictures at surfaceLargeBinding (SurfaceImages surfaceImageLargeEntries)
+    surfaceImageLargeEntries(large: largeImages, resources: resources, entries: entries)
     var group: BindGroupId = noBindGroupId()
     if let created: BindGroupId = createRenderBindGroup(
       resources: resources
