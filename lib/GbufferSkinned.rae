@@ -18,6 +18,7 @@ open gpu/GpuIds
 open MeshStore
 open SkinStore
 open Gbuffer
+open GbufferInstanced
 open GbufferIssue
 open GbufferResources
 open ForwardMaterial
@@ -186,6 +187,15 @@ func drawSkinned(
   unsafe {
     let pipeline: RenderPipelineId = skinFramePipeline(cache: cache, resources: resources)
     if not gbSkinReady(cache: cache, resources: resources, mesh: mesh) {
+      ret
+    }
+    # (outside the camera's view: not drawn, ViewCull; a pose may reach past the bind pose's sphere)
+    if not gbViewSeesBounds(
+      cache: cache
+      bounds: meshStoreBounds(store: cache.skins.meshes, mesh: mesh)
+      model: model
+      slack: 1.0
+    ) {
       ret
     }
     let base: Int = gbDrawCount(cache: cache)

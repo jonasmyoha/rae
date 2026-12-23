@@ -189,6 +189,9 @@ func frameLogDraws(
     log(drawStatsLine(name: "forward", stats: renderer.passes.gbuffer.forwardDrawStats))
   } else {
     log(drawStatsLine(name: "gbuffer", stats: renderer.passes.gbuffer.drawStats))
+    log(
+      "[draws] culled to the view: {renderer.passes.gbuffer.viewCulled} instances (RAE_VIEW_CULL=0 none)"
+    )
   }
   loop var cascade: Int = 0, cascade < renderer.passes.shadow.cascadeCount, ++cascade {
     if let stats: view DrawStats = renderer.passes.shadow.drawStats.viewAt(index: cascade) {

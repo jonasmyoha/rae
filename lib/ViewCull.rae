@@ -1,0 +1,118 @@
+# ViewCull — what is in the camera's view: its four side planes from the view-projection, and a
+# sphere against them. The G-buffer and forward passes' instance batches skip the instances whose
+# mesh's sphere (MeshStore meshStoreBounds) through their model is outside (GbufferInstanced
+# drawInstances), so a game's cars, characters, buildings and the like behind the camera are not
+# drawn; the shadow passes keep their own cull, by cascade (ShadowCull). The side planes alone: no
+# near or far plane (a thing past the far plane is clipped anyway, and the four sides through the
+# eye leave out what is behind it). RAE_VIEW_CULL=0 turns it off. Pure.
+import Math
+import Sys
+
+func viewCullOn() ret Bool {
+  ret Sys.getEnv(name: "RAE_VIEW_CULL").trim() is not "0"
+}
+
+# The view's four side planes from a column-major view-projection (16 floats from `base` of `m`):
+# four of (a, b, c, d), each normalized, a point inside when a x + b y + c z + d >= 0 for all four
+# (left, right, bottom, top)
+func viewCullPlanes(m: view List(Float), base: view Int) ret List(Float) {
+  var planes: List(Float) = List.create(Float, cap: 16)
+  loop var side: Int = 0, side < 4, ++side {
+    # rows: x is row 0, y row 1, w row 3; left w + x, right w - x, bottom w + y, top w - y
+    let row: Int = side / 2
+    var sign: Float = 1.0
+    if side % 2 is 1 {
+      sign = -1.0
+    }
+    var plane: List(Float) = {}
+    loop var c: Int = 0, c < 4, ++c {
+      plane.add(
+        value: m.copyAtFallback(index: base + c * 4 + 3, fallback: 0.0) + sign * m.copyAtFallback(
+          index: base + c * 4 + row
+          fallback: 0.0
+        )
+      )
+    }
+    let a: Float = plane.copyAtFallback(index: 0, fallback: 0.0)
+    let b: Float = plane.copyAtFallback(index: 1, fallback: 0.0)
+    let c: Float = plane.copyAtFallback(index: 2, fallback: 0.0)
+    let length: Float = Math.max(a: Math.sqrt(x: a * a + b * b + c * c), b: 0.000001)
+    loop var k: Int = 0, k < 4, ++k {
+      planes.add(value: plane.copyAtFallback(index: k, fallback: 0.0) / length)
+    }
+  }
+  ret planes
+}
+
+# Is the sphere at (x, y, z) of `radius` inside or touching the view (`planes` from viewCullPlanes;
+# no planes: inside)?
+func viewCullSees(
+  planes: view List(Float)
+  x: view Float
+  y: view Float
+  z: view Float
+  radius: view Float
+) ret Bool {
+  if planes.length < 16 {
+    ret true
+  }
+  loop var side: Int = 0, side < 4, ++side {
+    let at: Int = side * 4
+    let distance: Float = planes.copyAtFallback(index: at, fallback: 0.0) * x + planes.copyAtFallback(
+      index: at + 1
+      fallback: 0.0
+    ) * y + planes.copyAtFallback(index: at + 2, fallback: 0.0) * z + planes.copyAtFallback(
+      index: at + 3
+      fallback: 0.0
+    )
+    if distance < 0.0 - radius {
+      ret false
+    }
+  }
+  ret true
+}
+
+# Is an instance in view: its mesh's local sphere `bounds` (x, y, z, radius; a radius below 0: not
+# known, always in view) through its model (16 floats from `base` of `records`), with `slack`
+# metres more (the wind's sway, a skinned pose past its bind pose)
+func viewCullInstanceSees(
+  planes: view List(Float)
+  records: view List(Float)
+  base: view Int
+  bounds: view List(Float)
+  slack: view Float
+) ret Bool {
+  let radius: Float = bounds.copyAtFallback(index: 3, fallback: -1.0)
+  if radius < 0.0 {
+    ret true
+  }
+  let lx: Float = bounds.copyAtFallback(index: 0, fallback: 0.0)
+  let ly: Float = bounds.copyAtFallback(index: 1, fallback: 0.0)
+  let lz: Float = bounds.copyAtFallback(index: 2, fallback: 0.0)
+  var center: List(Float) = {}
+  loop var r: Int = 0, r < 3, ++r {
+    center.add(
+      value: records.copyAtFallback(index: base + r, fallback: 0.0) * lx + records.copyAtFallback(
+        index: base + 4 + r
+        fallback: 0.0
+      ) * ly + records.copyAtFallback(index: base + 8 + r, fallback: 0.0) * lz + records.copyAtFallback(
+        index: base + 12 + r
+        fallback: 0.0
+      )
+    )
+  }
+  var scale: Float = 0.0
+  loop var c: Int = 0, c < 3, ++c {
+    let x: Float = records.copyAtFallback(index: base + c * 4, fallback: 0.0)
+    let y: Float = records.copyAtFallback(index: base + c * 4 + 1, fallback: 0.0)
+    let z: Float = records.copyAtFallback(index: base + c * 4 + 2, fallback: 0.0)
+    scale = Math.max(a: scale, b: Math.sqrt(x: x * x + y * y + z * z))
+  }
+  ret viewCullSees(
+    planes: planes
+    x: center.copyAtFallback(index: 0, fallback: 0.0)
+    y: center.copyAtFallback(index: 1, fallback: 0.0)
+    z: center.copyAtFallback(index: 2, fallback: 0.0)
+    radius: radius * scale + slack
+  )
+}

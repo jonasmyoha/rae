@@ -1,0 +1,137 @@
+# What is in the camera's view (ViewCull): its four side planes from a view-projection
+# (viewCullPlanes), a sphere against them (viewCullSees), and an instance's mesh sphere through its
+# model (viewCullInstanceSees). A camera at the origin looking along +y, 60 degrees high, twice as
+# wide. No GPU.
+open ViewCull
+open Math3d
+
+func floatsOf(m: view Mat4) ret List(Float) {
+  var out: List(Float) = {}
+  loop let value: Float in m.m {
+    out.add(value: value)
+  }
+  ret out
+}
+
+func main() ret Int {
+  let cameraView: Mat4 = mat4LookAt(
+    eyeX: 0.0
+    eyeY: 0.0
+    eyeZ: 0.0
+    atX: 0.0
+    atY: 10.0
+    atZ: 0.0
+    upX: 0.0
+    upY: 0.0
+    upZ: 1.0
+  )
+  let projection: Mat4 = mat4PerspectiveReverseZ(
+    fovYDeg: 60.0
+    aspect: 2.0
+    near: 0.1
+    far: 1000.0
+  )
+  let planes: List(Float) = viewCullPlanes(
+    m: floatsOf(m: mat4Mul(a: projection, b: cameraView))
+    base: 0
+  )
+  log("four planes: {planes.length / 4}")
+  log("ahead {viewCullSees(
+    planes: planes
+    x: 0.0
+    y: 50.0
+    z: 0.0
+    radius: 1.0
+  )}, behind {viewCullSees(
+    planes: planes
+    x: 0.0
+    y: -50.0
+    z: 0.0
+    radius: 1.0
+  )}, far to the right {viewCullSees(
+    planes: planes
+    x: 500.0
+    y: 50.0
+    z: 0.0
+    radius: 1.0
+  )}, high above {viewCullSees(
+    planes: planes
+    x: 0.0
+    y: 50.0
+    z: 200.0
+    radius: 1.0
+  )}")
+  # (the view's right edge at 50 m ahead is about 50 m right: tan 30 x 2 = 1.15)
+  log("just past the right edge but touching it {viewCullSees(
+    planes: planes
+    x: 59.0
+    y: 50.0
+    z: 0.0
+    radius: 3.0
+  )}, past it {viewCullSees(
+    planes: planes
+    x: 70.0
+    y: 50.0
+    z: 0.0
+    radius: 3.0
+  )}, behind but big enough to reach in {viewCullSees(
+    planes: planes
+    x: 0.0
+    y: -5.0
+    z: 0.0
+    radius: 10.0
+  )}")
+  # an instance: a 1 m sphere round its mesh's origin, moved 40 m behind, then scaled 100 there
+  # (round the eye)
+  var model: List(Float) = {
+    1.0
+    0.0
+    0.0
+    0.0
+    0.0
+    1.0
+    0.0
+    0.0
+    0.0
+    0.0
+    1.0
+    0.0
+    0.0
+    -40.0
+    0.0
+    1.0
+  }
+  let bounds: List(Float) = { 0.0, 0.0, 0.0, 1.0 }
+  let behind: Bool = viewCullInstanceSees(
+    planes: planes
+    records: model
+    base: 0
+    bounds: bounds
+    slack: 0.5
+  )
+  model.set(index: 0, value: 100.0)
+  model.set(index: 5, value: 100.0)
+  model.set(index: 10, value: 100.0)
+  let big: Bool = viewCullInstanceSees(
+    planes: planes
+    records: model
+    base: 0
+    bounds: bounds
+    slack: 0.5
+  )
+  let unknown: Bool = viewCullInstanceSees(
+    planes: planes
+    records: model
+    base: 0
+    bounds: { 0.0, 0.0, 0.0, -1.0 }
+    slack: 0.5
+  )
+  log("an instance 40 m behind {behind}; scaled 100 there {big}; its bounds not known {unknown}; no planes {viewCullSees(
+    planes: {}
+    x: 0.0
+    y: -50.0
+    z: 0.0
+    radius: 1.0
+  )}")
+  ret 0
+}

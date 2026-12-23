@@ -98,6 +98,10 @@ draws it as before (the low-poly blades to 20 m and the turf carpet to 130 m);
 GPU pass times; `RAE_CAMERA_AT` (or the older `RAE_WALKER_CAMERA`) and `RAE_WALKER_HOUR` set the start
 camera and hour, as in 136.
 
+The frame log's `[draws] culled to the view` line counts the instances left out because their
+mesh's sphere is outside the camera's view (lib/ViewCull.rae; the shadow cascades cull their own,
+lib/ShadowCull.rae). `RAE_VIEW_CULL=0` draws everything given, to compare the `[draws] gbuffer` line.
+
 The fixed landscape cameras, current counts and capture command are recorded in
 [`docs/landscape-comparison-views.md`](../../docs/landscape-comparison-views.md).
 Run `tools/capture-landscape-comparisons.sh captures` from the repository root

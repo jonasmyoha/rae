@@ -5,6 +5,7 @@
 # grass / sand / mud / rock / water. That is a terrain concern, not a G-buffer
 # primitive, and gbuffer.rae is at the compiler's hard 1000-line cap.
 open Gbuffer
+open GbufferInstanced
 open GbufferIssue
 open GbufferResources
 open GbufferRecord
@@ -449,6 +450,10 @@ func drawTerrainMesh(
       bind = cache.forward.terrainBind
     }
     if gbMeshReady(cache: cache, resources: resources, mesh: mesh) is 0 {
+      ret
+    }
+    # (a tile outside the camera's view is not drawn: ViewCull)
+    if not gbViewSees(cache: cache, mesh: mesh, model: model) {
       ret
     }
     let base: Int = gbDrawCount(cache: cache)

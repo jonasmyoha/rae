@@ -19,6 +19,8 @@
 # walker's zero-alloc frame budget (test 573).
 open FoliagePipeline
 open Gbuffer
+open ViewCull
+open MeshStore
 open GbufferIssue
 open SkinStore
 open GbufferSkinned
@@ -460,6 +462,42 @@ func drawInstances(
   if batch.count <= 0 {
     ret
   }
+  # Only the instances in the camera's view (ViewCull): the kept ones copied together, so the
+  # batch stays one instanced draw
+  let bounds: List(Float) = meshStoreBounds(store: cache.meshes, mesh: batch.meshId)
+  if cache.viewCullOn and bounds.copyAtFallback(index: 3, fallback: -1.0) >= 0.0 {
+    cache.viewKept.clear()
+    var kept: Int = 0
+    loop var i: Int = 0, i < batch.count, ++i {
+      let base: Int = i * instanceRecordFloats
+      if viewCullInstanceSees(
+        planes: cache.viewPlanes
+        records: batch.records
+        base: base
+        bounds: bounds
+        slack: viewCullSlack
+      ) {
+        loop var k: Int = 0, k < instanceRecordFloats, ++k {
+          cache.viewKept.add(value: batch.records.copyAtFallback(index: base + k, fallback: 0.0))
+        }
+        kept = kept + 1
+      }
+    }
+    cache.viewCulled = cache.viewCulled + batch.count - kept
+    if kept is 0 {
+      ret
+    }
+    if kept < batch.count {
+      drawRecords(
+        cache: cache
+        resources: resources
+        mesh: batch.meshId
+        records: cache.viewKept.data
+        count: kept
+      )
+      ret
+    }
+  }
   drawRecords(
     cache: cache
     resources: resources
@@ -468,6 +506,48 @@ func drawInstances(
     count: batch.count
   )
 }
+
+# Is one draw of mesh `mesh` with `model` in the camera's view (ViewCull; culling off or the mesh's
+# sphere not known: yes)? Counted in cache.viewCulled when not
+func gbViewSees(cache: mod GbufferCache, mesh: view Int, model: view Mat4) ret Bool {
+  ret gbViewSeesBounds(
+    cache: cache
+    bounds: meshStoreBounds(store: cache.meshes, mesh: mesh)
+    model: model
+    slack: viewCullSlack
+  )
+}
+
+# The same for a mesh's sphere `bounds` given (a skinned mesh's from its SkinStore), `slack` metres
+# more
+func gbViewSeesBounds(
+  cache: mod GbufferCache
+  bounds: view List(Float)
+  model: view Mat4
+  slack: view Float
+) ret Bool {
+  if not cache.viewCullOn or bounds.copyAtFallback(index: 3, fallback: -1.0) < 0.0 {
+    ret true
+  }
+  cache.viewKept.clear()
+  loop let value: Float in model.m {
+    cache.viewKept.add(value: value)
+  }
+  let sees: Bool = viewCullInstanceSees(
+    planes: cache.viewPlanes
+    records: cache.viewKept
+    base: 0
+    bounds: bounds
+    slack: slack
+  )
+  if not sees {
+    cache.viewCulled = cache.viewCulled + 1
+  }
+  ret sees
+}
+
+# How far past its mesh's sphere an instance is still counted in view (m: the wind's sway, a pose)
+const viewCullSlack: Float = 0.5
 
 # drawRecords for a part of the mesh: `indexCount` indices from `firstIndex`
 # on, clamped to the mesh's indices (one region of a mesh that holds many,

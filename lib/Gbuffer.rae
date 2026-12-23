@@ -27,6 +27,7 @@
 import Math
 import String
 open SurfaceImages
+open ViewCull
 open DrawStats
 open FoliagePipeline
 open SkyHosek
@@ -146,6 +147,13 @@ type GbufferCache {
   pipelinesMade: Bool
   surfaceImages: SurfaceImages = {}
   surfaceImagesBound: Int = -1
+  # The view's side planes this frame (ViewCull viewCullPlanes), whether instances are culled to
+  # them (RAE_VIEW_CULL=0: not), how many were left out this frame, and the scratch the kept ones
+  # are copied to (GbufferInstanced drawInstances)
+  viewPlanes: List(Float) = {}
+  viewCullOn: Bool = true
+  viewCulled: Int = 0
+  viewKept: List(Float) = {}
   foliage: FoliagePass = {}
   drawFoliage: FoliagePass = {}
   staticPipeline: RenderPipelineId
@@ -243,6 +251,7 @@ func createGbufferCache() ret GbufferCache {
       havePrevViewProj: false
       jitterFrame: 0
       taaEnabled: false
+      viewCullOn: viewCullOn()
       clearColor: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
       drawCount: 0
       recording: none
@@ -446,6 +455,13 @@ func uploadFrameUniform(
   clearB: copy Float
 ) ret Bool {
   cache.viewProj = viewProj
+  cache.viewCulled = 0
+  cache.viewKept.clear()
+  loop let value: Float in viewProj.m {
+    cache.viewKept.add(value: value)
+  }
+  cache.viewPlanes = viewCullPlanes(m: cache.viewKept, base: 0)
+  cache.viewKept.clear()
   cache.clearColor = Vec3.create(x: clearR, y: clearG, z: clearB)
   if not cache.havePrevViewProj {
     cache.prevViewProj = viewProj
