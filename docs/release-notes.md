@@ -4,6 +4,23 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.317, 2026-12-23: large material pictures (2048)
+
+- A second material picture array for the large pictures (`SurfaceImages` now has a `side`; the
+  renderer's `GbufferCache surfaceImagesLarge` is 2048 a side): a road's whole pavement, a scanned
+  texture at its own size. A material's `colorTextureLayer` from `surfaceLargeLayerBase` (500) is
+  that array's layer, so the image code and every material stay as they were; the static G-buffer,
+  forward and shadow cut-out shaders bind it at `surfaceLargeBinding` (31; `surfaceImageLargeEntries`
+  fills the bindings between with skips) and read it through one helper
+  (`gbuffer_static_surface.wgsl surfacePictureGrad`). `rendererQueueSurfaceImageLarge` (a 2048 PNG)
+  and `rendererQueueSurfaceImagePixelsLarge` (a picture made in memory), flushed with the small ones.
+  About 22 MB of GPU memory a layer with its mips. Not yet in the impostor bake (a tree's pictures
+  stay 512). Case 1783.
+- Binding arrays (wgpu's native `binding_array<texture_2d<f32>>`, one binding of textures of any
+  size, chosen per material) would hold every size in one place, but WebGPU in a browser does not
+  have them and Rae builds for the web too: a second array of a fixed larger size works on every
+  target, so it is that for now.
+
 ## 0.4.316, 2026-12-23: screen-space reflections on wet ground, glass and smooth metal
 
 - Screen-space reflections on the opaque surfaces (`lib/ScreenReflections.rae`, the lighting
