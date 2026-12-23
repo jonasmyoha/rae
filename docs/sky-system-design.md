@@ -233,7 +233,11 @@ Each step is independently useful and independently verifiable:
 2. **Layer B, procedural.** First real sky, zero assets, testable in
    CI. Test: zenith bluer than horizon, sun disc where it was placed.
 3. **SH9 irradiance from B**, replacing the constants. Test: SH
-   reconstruction against direct integration, to a few percent.
+   reconstruction against direct integration, to a few percent. Done in
+   0.4.314 (`lib/SkyIrradiance.rae`, case 1780): 256 directions a frame on
+   the CPU, nine coefficients in the light uniform; the specular side is
+   the sky model evaluated along the reflection, blurred toward the SH by
+   roughness, in place of step 7's cube for now.
 4. **Layer A, `.hdr` decode + background + SH.** Test: decode a known
    RGBE image, and assert extracted sun direction on a synthetic sky
    with one bright spot.

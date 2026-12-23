@@ -244,7 +244,7 @@ fn vs(@builtin(instance_index) ii: u32, @builtin(vertex_index) vi: u32) -> VsOut
   o.clipNow = o.pos;
   o.clipPrev = F.prevViewProj * vec4<f32>(world, 1.0);   // static prop: same world
   // emissive-or-occlusion (1.0: unoccluded); a negative one marks a prop
-  // without the sky's rim light (its gba.z below 0.25, as
+  // asking for the sky's rim light (its gba.z below 0.25, as
   // gbuffer_static.wgsl marks a mesh's), its size the occlusion
   o.emissive = d.params.y;
   // The shading mode (lit / emissive / toon) as the mesh instances carry it,

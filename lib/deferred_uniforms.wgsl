@@ -50,6 +50,11 @@ struct LightU {
   // the clouds had drifted; then the two halves' base heights, how much they
   // show (0 .. 1); then per half how much the exposure changed since
   cloudBake: array<vec4<f32>, 4>,
+  // The sky's diffuse light (lib/SkyIrradiance): nine spherical-harmonic
+  // coefficients (rgb), each with its constant and cosine convolution in it,
+  // summed by the normal's products (deferred_shade.wgsl skyIrradianceAt);
+  // all zero when the app gave none
+  irradiance: array<vec4<f32>, 9>,
 };
 struct ShadowU {
   lightViewProj: array<mat4x4<f32>, 4>,

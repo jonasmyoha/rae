@@ -207,10 +207,11 @@ func setInstanceLeafLoss(records: mod List(Float), slot: view Int, loss: view Fl
 # transform when an object did not move.
 # Bool -> Int at the extern boundary, where Rae's Bool has no defined
 # representation. One place to cross it, so both draw paths agree.
-# The roughness as packed in a draw record: negative when the material has
-# no rim light (gbuffer_static.wgsl reads its size and its sign)
+# The roughness as packed in a draw record: negative when the material asks
+# for the sky's rim light (off by default since the image-based light:
+# gbuffer_static.wgsl reads its size and its sign)
 func packedRoughness(material: view Material3d) ret Float {
-  if material.rimLight {
+  if not material.rimLight {
     ret material.roughness
   }
   ret -Math.max(a: material.roughness, b: 0.045)

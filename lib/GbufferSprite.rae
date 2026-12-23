@@ -442,7 +442,7 @@ func writeSpriteUniform(cache: mod SpriteCache, resources: mod GpuResources, ban
 # translation, at scale 1 (the shader reads the
 # height per unit scale from params.x, the roughness slot, and the layer from
 # slot 39, the skinned path's palette base — a billboard is never skinned).
-# `rimLight`: the sky's rim light at the picture's edges, on by default
+# `rimLight`: the sky's rim light at the picture's edges, off by default
 # (Material3d.rimLight of the meshes it stands for; carried as a negative
 # emissive, which sprite_billboard.wgsl reads back).
 func addSpriteInstance(
@@ -452,7 +452,7 @@ func addSpriteInstance(
   yaw: view Float
   layer: view Int
   toon: view Bool
-  rimLight: view Bool = true
+  rimLight: view Bool = false
 ) {
   if batch.count >= batch.capacity {
     ret
@@ -462,7 +462,7 @@ func addSpriteInstance(
     toonFlag = 1
   }
   var rimEmissive: Float = 0.0
-  if not rimLight {
+  if rimLight {
     rimEmissive = -1.0
   }
   # The turn and the translation written straight in (no matrix product:
@@ -491,8 +491,8 @@ func addSpriteInstance(
     paletteBase: layer
   )
   # packInstanceRecord writes a non-emitter's slot as 1.0 (unoccluded) and
-  # would drop the sign: the no-rim mark is written after it
-  if not rimLight {
+  # would drop the sign: the rim mark is written after it
+  if rimLight {
     batch.records.set(index: batch.count * spriteRecordFloats + 37, value: -1.0)
   }
   batch.count = batch.count + 1

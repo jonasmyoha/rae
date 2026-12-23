@@ -8,7 +8,7 @@ struct FsOut {
 @fragment
 fn fs(in: VsOut) -> FsOut {
   let d = draws[in.inst];
-  // a negative roughness marks a material without the sky's rim light
+  // a negative roughness marks a material asking for the sky's rim light
   // (GbufferRecord packedRoughness): z 0.1 tells the lighting so
   let rimZ = select(0.5, 0.1, d.params.x < 0.0);
   let now = in.clipNow.xy / in.clipNow.w;

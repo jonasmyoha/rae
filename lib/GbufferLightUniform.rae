@@ -1,0 +1,243 @@
+# The lighting passes' light uniform (LightU), written each frame (uploadLightUniform). Split from
+# GbufferTargets for its size.
+import Math
+import Sys
+open GbufferLightShader
+open Scene3d
+open Math3d
+open Vec3
+open Sky
+open SkyHosek
+open webgpu/Webgpu
+open webgpu/Context
+open gpu/GpuResources
+open gpu/GpuTextures
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuArgs
+open gpu/GpuIds
+open gpu/DeviceFeatures
+open Gbuffer
+open GbufferResources
+open GbufferPassesNative
+open GbufferFullscreen
+open SkyClouds
+open CloudShadow
+open GbufferTargets
+open SkyIrradiance
+
+# The whole light uniform (LightU): inverse jittered viewProj, camera +
+# exposure scale, sun, sun color (+ fog start in .w), sky ambient (+ fog end),
+# ground ambient, the fog block (#57: rgb + enabled flag, else the clear
+# color), the jittered viewProj, the sky params, then the cooked Hosek state.
+func uploadLightUniform(
+  targets: mod DeferredTargets
+  resources: mod GpuResources
+  gbuffer: view GbufferCache
+  camera: view Camera3d
+  exposureScale: copy Float
+  sunDir: view Vec3
+  sunColor: view Vec3
+  skyAmbient: view Vec3
+  groundAmbient: view Vec3
+  skyKind: copy Float
+  turbidity: copy Float
+  skyExposure: copy Float
+  sunSizeRad: copy Float
+  zenith: view Vec3
+  bands: copy Float
+  horizon: view Vec3
+  discIntensity: copy Float
+  skySunDir: view Vec3
+  moonDir: view Vec3
+  moonRadius: copy Float
+  moonIntensity: copy Float
+  nightLight: copy Float
+  moons: view List(SkyMoon)
+  sunCovered: copy Float
+  moonShadowDir: view Vec3
+  moonUmbra: copy Float
+  moonPenumbra: copy Float
+  # the sky's irradiance as nine spherical-harmonic coefficients (SkyIrradiance)
+  irradiance: view List(Float) = {}
+) ret Bool {
+  var fogStart: Float = 0.0
+  var fogEnd: Float = 0.0
+  var fogRgb: Vec3 = gbuffer.clearColor
+  var fogFlag: Float = 0.0
+  if targets.fogOn {
+    fogStart = targets.fogStart
+    fogEnd = targets.fogEnd
+    fogRgb = targets.fogColor
+    fogFlag = 1.0
+  }
+  resetArgs(writer: targets.args)
+  pushMatrixColumns(targets: targets, m: mat4Inverse(a: gbuffer.viewProjJittered))
+  pushVec4F(
+    writer: targets.args
+    x: camera.position.x
+    y: camera.position.y
+    z: camera.position.z
+    # the camera's exposure scale (LightUnits): the shader exposes the sky
+    # models, the moon and the night sky with it
+    w: exposureScale
+  )
+  pushVec4F(
+    writer: targets.args
+    x: sunDir.x
+    y: sunDir.y
+    z: sunDir.z
+    w: gbuffer.targetWidth.toFloat()  # the scene size: the forward entry rebuilds positions
+  )
+  pushVec4F(
+    writer: targets.args
+    x: sunColor.x
+    y: sunColor.y
+    z: sunColor.z
+    w: fogStart
+  )
+  pushVec4F(
+    writer: targets.args
+    x: skyAmbient.x
+    y: skyAmbient.y
+    z: skyAmbient.z
+    w: fogEnd
+  )
+  pushVec4F(
+    writer: targets.args
+    x: groundAmbient.x
+    y: groundAmbient.y
+    z: groundAmbient.z
+    w: gbuffer.targetHeight.toFloat()
+  )
+  pushVec4F(
+    writer: targets.args
+    x: fogRgb.x
+    y: fogRgb.y
+    z: fogRgb.z
+    w: fogFlag
+  )
+  pushMatrixColumns(targets: targets, m: gbuffer.viewProjJittered)
+  pushVec4F(
+    writer: targets.args
+    x: skyKind
+    y: turbidity
+    z: skyExposure
+    w: sunSizeRad
+  )
+  pushVec4F(
+    writer: targets.args
+    x: zenith.x
+    y: zenith.y
+    z: zenith.z
+    w: bands
+  )
+  pushVec4F(
+    writer: targets.args
+    x: horizon.x
+    y: horizon.y
+    z: horizon.z
+    w: discIntensity
+  )
+  loop var i: Int = 0, i < 9, ++i {
+    pushVec4F(
+      writer: targets.args
+      x: hosekAt(targets: targets, index: i * 4)
+      y: hosekAt(targets: targets, index: i * 4 + 1)
+      z: hosekAt(targets: targets, index: i * 4 + 2)
+      w: hosekAt(targets: targets, index: i * 4 + 3)
+    )
+  }
+  var mistFlag: Float = 0.0
+  if targets.mistOn {
+    mistFlag = 1.0
+  }
+  pushVec4F(
+    writer: targets.args
+    x: targets.mistDensity
+    y: targets.mistFalloff
+    z: targets.mistBaseHeight
+    w: mistFlag
+  )
+  pushVec4F(
+    writer: targets.args
+    x: targets.mistTint.x
+    y: targets.mistTint.y
+    z: targets.mistTint.z
+    w: targets.mistPaleness
+  )
+  # The sky's own sun (the key light may be the moon at night) and the moon:
+  # the way TOWARD each, as the sky shader looks
+  pushVec4F(
+    writer: targets.args
+    x: -skySunDir.x
+    y: -skySunDir.y
+    z: -skySunDir.z
+    w: moonRadius
+  )
+  pushVec4F(
+    writer: targets.args
+    x: -moonDir.x
+    y: -moonDir.y
+    z: -moonDir.z
+    w: moonIntensity
+  )
+  # the night sky's moonlight, and the light the mist scatters toward the
+  # eye from all round (RendererMist)
+  pushVec4F(
+    writer: targets.args
+    x: nightLight
+    y: targets.mistLight.x
+    z: targets.mistLight.y
+    w: targets.mistLight.z
+  )
+  # the extra moons (Sky.moons, skyMoonsMax of them): each the way TOWARD
+  # it and its radius, then its color times its luminance (0: none); the
+  # first's color w carries how much of the sun the earth's moon covers,
+  # the second's the earth's shadow's penumbra radius
+  loop var slot: Int = 0, slot < skyMoonsMax, ++slot {
+    var toward: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 1.0)
+    var radius: Float = 0.0
+    var light: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    if let moon: view SkyMoon = moons.viewAt(index: slot) {
+      toward = Vec3.create(x: -moon.direction.x, y: -moon.direction.y, z: -moon.direction.z)
+      radius = moon.radius
+      light = Vec3.vscale(a: moon.color, s: moon.intensity)
+    }
+    pushVec4F(
+      writer: targets.args
+      x: toward.x
+      y: toward.y
+      z: toward.z
+      w: radius
+    )
+    var spare: Float = 0.0
+    if slot is 0 {
+      spare = sunCovered
+    } else if slot is 1 {
+      spare = moonPenumbra
+    }
+    pushVec4F(
+      writer: targets.args
+      x: light.x
+      y: light.y
+      z: light.z
+      w: spare
+    )
+  }
+  # the earth's shadow on the earth's moon: the way TOWARD its center and
+  # its umbra radius
+  pushVec4F(
+    writer: targets.args
+    x: -moonShadowDir.x
+    y: -moonShadowDir.y
+    z: -moonShadowDir.z
+    w: moonUmbra
+  )
+  pushSkyClouds(writer: targets.args, clouds: targets.clouds)
+  # the sky's diffuse light (SkyIrradiance skyIrradianceSh): nine vec4, the zeroes when not given
+  loop var k: Int = 0, k < skyIrradianceFloats, ++k {
+    pushF32(writer: targets.args, value: irradiance.copyAtFallback(index: k, fallback: 0.0))
+  }
+  ret uploadArgs(writer: targets.args, resources: resources, buffer: targets.lightUniform)
+}

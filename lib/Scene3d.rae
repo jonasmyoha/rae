@@ -104,10 +104,10 @@ type Material3d {
   # Deferred only. The forward path ignores it rather than growing a
   # second implementation of the same look.
   toon: Bool
-  # The sky's rim light at the surface's silhouette (deferred_shade.wgsl).
-  # false for a surface whose edges should stay its own color (the
-  # reference tree's bark: the rim read as a blue outline). Deferred only.
-  rimLight: Bool = true
+  # The sky's rim light at the surface's silhouette (deferred_shade.wgsl), for
+  # a look that wants it: off by default since the image-based light (its
+  # Fresnel lights the edges by the sky they face). Deferred only.
+  rimLight: Bool = false
 }
 
 # A material's image code for the shaders (surface_image_code.wgsl takes it apart):

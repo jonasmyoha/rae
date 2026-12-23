@@ -202,9 +202,10 @@ struct ShadedSurface {
   emissive: f32,
   mode: f32,
   ssao: f32,
-  // 1: no sky rim light here (the G-buffer's z channel below 0.25; 0 by
-  // default, so a surface built without it keeps the rim)
-  noRim: f32,
+  // 1: the sky's rim light here (the G-buffer's z channel below 0.25, a
+  // material asking for it; 0 by default: the image-based light's Fresnel
+  // lights the edges now)
+  rim: f32,
 };
 // How much of the key light the clouds let through at `wpos` (the clouds'
 // shadow map, lib/CloudShadow; read with four loads and blended between
@@ -236,6 +237,46 @@ fn cloudSkyLight() -> f32 {
   if (L.clouds.x <= 0.001) { return 1.0; }
   return 1.0 - 0.5 * textureLoad(cloudShadowTex, vec2<i32>(0, i32(cloudShadowTexels)), 0).y;
 }
+// The sky's diffuse light round `n` (lib/SkyIrradiance: nine coefficients
+// summed by the normal's products), the cosine-weighted mean radiance there in
+// the ambient's units; false in `.w` when the app gave none
+fn skyIrradianceAt(n: vec3<f32>) -> vec4<f32> {
+  let given = dot(abs(L.irradiance[0].xyz), vec3<f32>(1.0)) > 0.0;
+  let e = L.irradiance[0].xyz
+    + L.irradiance[1].xyz * n.y + L.irradiance[2].xyz * n.z + L.irradiance[3].xyz * n.x
+    + L.irradiance[4].xyz * (n.x * n.y) + L.irradiance[5].xyz * (n.y * n.z)
+    + L.irradiance[6].xyz * (3.0 * n.z * n.z - 1.0) + L.irradiance[7].xyz * (n.x * n.z)
+    + L.irradiance[8].xyz * (n.x * n.x - n.y * n.y);
+  return vec4<f32>(max(e, vec3<f32>(0.0)), select(0.0, 1.0, given));
+}
+// The sky as a mirror sees it along `dir` (the image-based light's specular):
+// the sky model's own light and the night sky, as skyColor has them but
+// without the sun's and the moon's discs (their light comes as the key
+// light); below the horizon the ground's light
+fn skyReflection(dir: vec3<f32>) -> vec3<f32> {
+  let kind = L.skyParams.x;
+  var toSun = normalize(-L.sunDir.xyz);
+  if (dot(L.skySun.xyz, L.skySun.xyz) > 0.25) { toSun = normalize(L.skySun.xyz); }
+  // (the models are fitted above the horizon: a ray under it reads the horizon's)
+  let up = normalize(vec3<f32>(dir.x, dir.y, max(dir.z, 0.02)));
+  var c = L.clearColor.rgb;
+  if (kind > 1.5 && kind < 2.5) { c = skyProcedural(up, toSun, L.skyParams.y) * L.camPos.w; }
+  if (kind > 2.5 && kind < 3.5) { c = skyStylized(up, toSun); }
+  if (kind > 3.5) { c = skyHosek(up, toSun) * L.camPos.w; }
+  c = c * L.skyParams.z;
+  if (kind > 1.5) {
+    let night = 1.0 - clamp(L.skyParams.z, 0.0, 1.0);
+    let height = clamp(up.z, 0.0, 1.0);
+    let nightSky = mix(vec3<f32>(400.0, 560.0, 1000.0), vec3<f32>(120.0, 200.0, 520.0), height)
+      * (0.35 + 2.4 * L.night.x) * L.camPos.w;
+    c = c + nightSky * night;
+  }
+  return mix(L.ambGround.rgb, c, smoothstep(-0.08, 0.03, dir.z));
+}
+// How rough a surface is before its reflection is the sky's diffuse light
+// round the reflected ray rather than a mirror's (a stand-in for a filtered
+// environment's mip levels)
+const RAE_ENV_BLUR = 0.75;
 // The radiance of a surface (linear HDR), fog included
 fn shadeSurface(s: ShadedSurface) -> vec3<f32> {
   let mode = s.mode;
@@ -293,11 +334,26 @@ fn shadeSurface(s: ShadedSurface) -> vec3<f32> {
   toonCol = mix(toonDeep, toonCol, mix(half(1.0), sunVis * cloudBand, half(0.85)));
   let toonLight = half3(L.sunColor.rgb * cloudSun) * 0.34 + hemi * 0.75;
   let toonShaded = toonCol * toonLight;
-  let ambient = (hemi * albedo * (1.0 - metallic) + hemi * ambF) * ao * ssao;
+  // The image-based light (lib/SkyIrradiance): the sky's diffuse light round
+  // the normal, and its specular along the reflected ray by roughness (a
+  // mirror sees the sky there, a rough surface the sky's light round it),
+  // through the split-sum term (envBrdf, Fresnel); the two-colour hemisphere
+  // where the app gave no coefficients
+  let shN = skyIrradianceAt(N);
+  var diffuseEnv = hemi;
+  var specularEnv = hemi;
+  if (shN.w > 0.5) {
+    let R = reflect(-V, N);
+    let shR = skyIrradianceAt(R).xyz;
+    let blur = smoothstep(0.0, RAE_ENV_BLUR, roughF);
+    diffuseEnv = half3(min(shN.xyz, vec3<f32>(60000.0))) * skyUnder;
+    specularEnv = half3(min(mix(skyReflection(R), shR, blur), vec3<f32>(60000.0))) * skyUnder;
+  }
+  let ambient = (diffuseEnv * albedo * (1.0 - metallic) + specularEnv * ambF) * ao * ssao;
   let emit = albedo * emissive;
   let rimF = pow(clamp(1.0 - NoV, half(0.0), half(1.0)), half(RAE_RIM_POWER));
   let rimUp = 1.0 - clamp(Nh.z, half(0.0), half(1.0));
-  let rim = half3(L.ambSky.rgb) * skyUnder * (rimF * rimUp * RAE_RIM_STRENGTH) * half(1.0 - s.noRim);
+  let rim = half3(L.ambSky.rgb) * skyUnder * (rimF * rimUp * RAE_RIM_STRENGTH) * half(s.rim);
   let contactAO = mix(half(1.0), ao * ssao, half(RAE_AO_CONTACT));
   let castShadowAmb = mix(half(1.0), sunVis, half(SH.shadowCfg.z));
   var lit = direct * contactAO + ambient * castShadowAmb + emit + rim;

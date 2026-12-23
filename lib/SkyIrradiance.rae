@@ -1,0 +1,163 @@
+# SkyIrradiance — the sky's diffuse light as nine spherical-harmonic coefficients, for the lighting
+# passes' image-based light (deferred_shade.wgsl skyIrradianceAt): the sky (Sky radiance, exposed
+# and desaturated as the ambient is) over directions spread evenly round the sphere, the ground's
+# light below the horizon, projected on the nine harmonics and convolved with the cosine
+# (Ramamoorthi
+# and Hanrahan's constants), divided by pi: what a white Lambert surface facing a normal reflects,
+# in the units of the ambient the lighting adds (Scene3d Light3d ambSky). Each coefficient is
+# stored with its harmonic's constant in it, so the shader sums them by the normal's x, y, z
+# products (skyIrradianceShOf). RAE_IBL=0 turns it off (skyIrradianceLight: the lighting's two-color
+# hemisphere comes back, for comparing). Pure but for the sky's own radiance and that switch.
+import Math
+import Sys
+import Vec3
+open Sky
+
+# The floats the light uniform carries for it: nine vec4 (rgb, one unused)
+const skyIrradianceFloats: Int = 36
+
+# How many directions the sphere is sampled in
+const skyIrradianceSamples: Int = 256
+
+# Direction `i` of `count` spread evenly over the sphere (a Fibonacci spiral)
+func skyIrradianceDirection(i: view Int, count: view Int) ret Vec3 {
+  let z: Float = 1.0 - (i.toFloat() + 0.5) * 2.0 / count.toFloat()
+  let ring: Float = Math.sqrt(x: Math.max(a: 1.0 - z * z, b: 0.0))
+  let angle: Float = i.toFloat() * 2.39996323
+  ret Vec3.create(x: Math.cos(x: angle) * ring, y: Math.sin(x: angle) * ring, z: z)
+}
+
+# The nine harmonics' values for direction `d`, without their constants (1, y, z, x, xy, yz,
+# 3z^2 - 1, xz, x^2 - y^2)
+func skyIrradianceBasis(d: view Vec3) ret List(Float) {
+  ret List(Float) {
+    1.0
+    d.y
+    d.z
+    d.x
+    d.x * d.y
+    d.y * d.z
+    3.0 * d.z * d.z - 1.0
+    d.x * d.z
+    d.x * d.x - d.y * d.y
+  }
+}
+
+# Each harmonic's normalizing constant squared, times its band's cosine convolution over pi (1,
+# 2/3, 1/4): projecting with the constant and evaluating with it again folds both in one factor
+func skyIrradianceWeights() ret List(Float) {
+  let c0: Float = 0.282095
+  let c1: Float = 0.488603
+  let c2: Float = 1.092548
+  let c3: Float = 0.315392
+  let c4: Float = 0.546274
+  ret List(Float) {
+    c0 * c0
+    c1 * c1 * 2.0 / 3.0
+    c1 * c1 * 2.0 / 3.0
+    c1 * c1 * 2.0 / 3.0
+    c2 * c2 * 0.25
+    c2 * c2 * 0.25
+    c3 * c3 * 0.25
+    c2 * c2 * 0.25
+    c4 * c4 * 0.25
+  }
+}
+
+# The coefficients (skyIrradianceFloats) of the light from directions `dirs` with radiance `light`
+# (r, g, b each): the shader's sum by the normal gives the cosine-weighted mean radiance round it
+func skyIrradianceShOf(dirs: view List(Vec3), light: view List(Float)) ret List(Float) {
+  let weights: List(Float) = skyIrradianceWeights()
+  var sums: List(Float) = List.create(Float, cap: 27)
+  loop var k: Int = 0, k < 27, ++k {
+    sums.add(value: 0.0)
+  }
+  let count: Int = Math.max(a: dirs.length, b: 1)
+  loop var i: Int = 0, i < dirs.length, ++i {
+    let basis: List(Float) = skyIrradianceBasis(d: dirs.copyAtDefault(index: i))
+    loop var b: Int = 0, b < 9, ++b {
+      loop var c: Int = 0, c < 3, ++c {
+        sums.set(
+          index: b * 3 + c
+          value: sums.copyAtDefault(index: b * 3 + c) + basis.copyAtDefault(index: b) * light.copyAtDefault(
+            index: i * 3 + c
+          )
+        )
+      }
+    }
+  }
+  # (the sphere's 4 pi spread over the samples)
+  let share: Float = 4.0 * 3.14159265 / count.toFloat()
+  var out: List(Float) = List.create(Float, cap: skyIrradianceFloats)
+  loop var b: Int = 0, b < 9, ++b {
+    loop var c: Int = 0, c < 3, ++c {
+      out.add(value: sums.copyAtDefault(index: b * 3 + c) * share * weights.copyAtDefault(index: b))
+    }
+    out.add(value: 0.0)
+  }
+  ret out
+}
+
+# The shader's sum (deferred_shade.wgsl skyIrradianceAt), for checks: the light round `normal`
+func skyIrradianceEval(sh: view List(Float), normal: view Vec3) ret Vec3 {
+  let basis: List(Float) = skyIrradianceBasis(d: normal)
+  var rgb: List(Float) = { 0.0, 0.0, 0.0 }
+  loop var b: Int = 0, b < 9, ++b {
+    loop var c: Int = 0, c < 3, ++c {
+      rgb.set(
+        index: c
+        value: rgb.copyAtDefault(index: c) + sh.copyAtDefault(index: b * 4 + c) * basis.copyAtDefault(
+          index: b
+        )
+      )
+    }
+  }
+  ret Vec3.create(
+    x: rgb.copyAtDefault(index: 0)
+    y: rgb.copyAtDefault(index: 1)
+    z: rgb.copyAtDefault(index: 2)
+  )
+}
+
+# The sky's coefficients: above the horizon the sky's radiance (Sky radiance) with its night
+# ambient, desaturated by its ambientSaturation, times `scale` (the camera's exposure: LightUnits);
+# below it `ground`, the ground's light as the lighting has it (already exposed)
+func skyIrradianceSh(sky: view Sky, scale: view Float, ground: view Vec3) ret List(Float) {
+  var dirs: List(Vec3) = List.create(Vec3, cap: skyIrradianceSamples)
+  var light: List(Float) = List.create(Float, cap: skyIrradianceSamples * 3)
+  loop var i: Int = 0, i < skyIrradianceSamples, ++i {
+    let d: Vec3 = skyIrradianceDirection(i: i, count: skyIrradianceSamples)
+    dirs.add(value: d)
+    if d.z > 0.0 {
+      let c: Vec3 = Vec3.vscale(
+        a: Vec3.vadd(
+          a: desaturate(c: radiance(sky: sky, dir: d), sat: sky.ambientSaturation)
+          b: sky.nightAmbient
+        )
+        s: scale
+      )
+      light.add(value: c.x)
+      light.add(value: c.y)
+      light.add(value: c.z)
+    } else {
+      light.add(value: ground.x)
+      light.add(value: ground.y)
+      light.add(value: ground.z)
+    }
+  }
+  ret skyIrradianceShOf(dirs: dirs, light: light)
+}
+
+# Is the image-based light on (RAE_IBL=0 turns it off)?
+func skyIrradianceOn() ret Bool {
+  ret Sys.getEnv(name: "RAE_IBL").trim() is not "0"
+}
+
+# The coefficients the lighting gets: the sky's (skyIrradianceSh), or none when the image-based
+# light is off, so the lighting keeps its two-color hemisphere
+func skyIrradianceLight(sky: view Sky, scale: view Float, ground: view Vec3) ret List(Float) {
+  if not skyIrradianceOn() {
+    ret List(Float) {}
+  }
+  ret skyIrradianceSh(sky: sky, scale: scale, ground: ground)
+}

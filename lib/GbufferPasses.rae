@@ -35,6 +35,8 @@ open gpu/GpuArgs
 open gpu/GpuIds
 open GbufferResources
 open GbufferTargets
+open GbufferLightUniform
+open SkyIrradiance
 open gpu/GpuTextures
 open GbufferPassesNative
 open GbufferFullscreen
@@ -542,6 +544,8 @@ func uploadSceneLight(
     moonShadowDir: sky.moonShadowDir
     moonUmbra: sky.moonUmbra
     moonPenumbra: sky.moonPenumbra
+    # the sky's diffuse light round any normal (SkyIrradiance; the image-based light)
+    irradiance: skyIrradianceLight(sky: sky, scale: scale, ground: gndC)
   )
   ret uploaded
 }

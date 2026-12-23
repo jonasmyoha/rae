@@ -1,0 +1,73 @@
+# The sky's diffuse light as nine spherical-harmonic coefficients (SkyIrradiance): an even light
+# from every direction gives that light round every normal, a light from above only gives more
+# facing up than facing down and about half facing sideways, and a real sky's coefficients are
+# brighter facing the sky than facing the ground. No GPU.
+import Math
+open SkyIrradiance
+open Sky
+open Vec3
+
+func near(a: view Float, b: view Float, within: view Float) ret Bool {
+  ret Math.abs(value: a - b) < within
+}
+
+func main() ret Int {
+  let count: Int = 1024
+  var dirs: List(Vec3) = {}
+  var even: List(Float) = {}
+  var above: List(Float) = {}
+  loop var i: Int = 0, i < count, ++i {
+    let d: Vec3 = skyIrradianceDirection(i: i, count: count)
+    dirs.add(value: d)
+    even.add(value: 2.0)
+    even.add(value: 1.0)
+    even.add(value: 0.5)
+    var light: Float = 0.0
+    if d.z > 0.0 {
+      light = 1.0
+    }
+    above.add(value: light)
+    above.add(value: light)
+    above.add(value: light)
+  }
+  let evenSh: List(Float) = skyIrradianceShOf(dirs: dirs, light: even)
+  log("floats: {evenSh.length}")
+  let up: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 1.0)
+  let down: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: -1.0)
+  let side: Vec3 = Vec3.create(x: 0.6, y: 0.8, z: 0.0)
+  let evenUp: Vec3 = skyIrradianceEval(sh: evenSh, normal: up)
+  let evenSide: Vec3 = skyIrradianceEval(sh: evenSh, normal: side)
+  log(
+    "even light the same round every normal: {near(a: evenUp.x, b: 2.0, within: 0.01) and near(
+      a: evenUp.y
+      b: 1.0
+      within: 0.01
+    ) and near(a: evenUp.z, b: 0.5, within: 0.01) and near(a: evenSide.x, b: 2.0, within: 0.01)}"
+  )
+  let aboveSh: List(Float) = skyIrradianceShOf(dirs: dirs, light: above)
+  let aboveUp: Float = skyIrradianceEval(sh: aboveSh, normal: up).x
+  let aboveDown: Float = skyIrradianceEval(sh: aboveSh, normal: down).x
+  let aboveSide: Float = skyIrradianceEval(sh: aboveSh, normal: side).x
+  # (exact: 1 up, 0 down, 0.5 sideways; nine harmonics ring a little)
+  log(
+    "light from above: up near 1 {near(a: aboveUp, b: 1.0, within: 0.1)}, down near 0 {near(
+      a: aboveDown
+      b: 0.0
+      within: 0.1
+    )}, sideways near half {near(a: aboveSide, b: 0.5, within: 0.05)}"
+  )
+  let sky: Sky = createSkyProcedural(
+    sunDir: Vec3.create(x: 0.3, y: 0.2, z: -0.9)
+    sunColor: Vec3.create(x: 1.0, y: 0.95, z: 0.9)
+    turbidity: 3.0
+  )
+  let skySh: List(Float) = skyIrradianceSh(
+    sky: sky
+    scale: 1.0
+    ground: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  )
+  let skyUp: Vec3 = skyIrradianceEval(sh: skySh, normal: up)
+  let skyDown: Vec3 = skyIrradianceEval(sh: skySh, normal: down)
+  log("a sky brighter facing up than down: {skyUp.z > skyDown.z and skyUp.z > 0.0}")
+  ret 0
+}

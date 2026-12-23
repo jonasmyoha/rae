@@ -263,10 +263,10 @@ func createSkyHosek(
     yawDeg: 0.0
     sunDir: sunDir
     sunColor: sunColor
-    # The hemisphere anchors stay populated: irradiance still uses them until
-    # SH9 irradiance lands (#401), so a Hosek sky is currently lit by the same
-    # authored ambient as any other while its BACKGROUND is the fitted model.
-    # Leaving them zero would light the scene from nothing.
+    # The hemisphere anchors stay populated: the deferred lighting takes the
+    # sky's own SH9 irradiance (SkyIrradiance), but the toon path and a
+    # lighting given no coefficients still use the authored ambient.
+    # Leaving them zero would light those from nothing.
     ambSky: Vec3.create(x: 6400.0, y: 9000.0, z: 12400.0)
     ambientSaturation: 1.0
     ambGround: Vec3.create(x: 3600.0, y: 3200.0, z: 2600.0)
@@ -415,12 +415,10 @@ func hemisphereIrradiance(ambSky: view Vec3, ambGround: view Vec3, normal: view 
 # at one brightness and light the scene at another.
 func irradiance(sky: view Sky, normal: view Vec3) pub ret Vec3 {
   if sky.kind is SkyKind.procedural {
-    # A STOPGAP, and marked as one. Ambient here is the model sampled at
-    # the zenith and at the horizon away from the sun, then blended as a
-    # hemisphere — which is the shape the lighting pass already consumes,
-    # so #400 needs no shader change. It is not the correct integral of
-    # the sky over the hemisphere; that is #401's SH9, and it will
-    # replace this function's body rather than sit beside it.
+    # The hemisphere's two colors: the model sampled at the zenith and at
+    # the horizon away from the sun. Not the integral of the sky over the
+    # hemisphere: that is SkyIrradiance's SH9, which the deferred lighting
+    # takes; these two stay for the toon path and the hemisphere fallback.
     let up: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 1.0)
     let toSun: Vec3 = Vec3.create(
       x: 0.0 - sky.sunDir.x
