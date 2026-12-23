@@ -4,6 +4,24 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.314, 2026-12-23: the sky's image-based light, the rim light off by default
+
+- The deferred and forward lighting take their ambient from the sky itself: its radiance over 256
+  directions a frame, projected on nine spherical harmonics on the CPU (`lib/SkyIrradiance.rae`,
+  carried in the light uniform, now 864 bytes) for the diffuse light, and the sky model evaluated
+  along each pixel's reflection for the specular, blurred toward the harmonics by roughness, through
+  the split-sum term already there (`deferred_shade.wgsl` `skyIrradianceAt`, `skyReflection`). No
+  cube texture: no shader gains a binding. The reflection has no clouds (only their dimming) and the
+  blur is an approximation, not a prefiltered map. `RAE_IBL=0` turns it off (the two-color
+  hemisphere). The toon path keeps the hemisphere.
+- The sky's rim light (the sky's blue added at every silhouette) is off by default and drawn only
+  where a material asks for it: `Material3d.rimLight` and `addSpriteInstance(rimLight:)` default to
+  false, the G-buffer's mark is inverted (a negative roughness or sprite emissive now means "rim"),
+  so skinned characters and forward surfaces get none. A game's character had a blue outline from it.
+- `uploadLightUniform` moved to `lib/GbufferLightUniform.rae` (GbufferTargets was at the line cap).
+- Cost in a game's 74-bot match: none measurable on an M-series Mac; about 0.7 ms of GPU a frame on
+  an iPhone 15 Pro (19.3 against 18.6 ms), the frames the same. Case 1780.
+
 ## 0.4.313, 2026-12-23: instances culled to the camera's view
 
 - Every instance batch (`GbufferInstanced drawInstances`), every terrain tile (`drawTerrainMesh`) and
