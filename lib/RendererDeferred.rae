@@ -30,6 +30,7 @@
 # path touches the allocator zero times.
 import Gpu2d
 import RendererImages
+open ScreenReflections
 open Rendergraph
 open Math3d
 open Scene3d
@@ -329,6 +330,7 @@ func shutdownDeferredRenderer(renderer: mod DeferredRenderer) {
     inspectorShutdown(cache: renderer.passes.inspect, resources: resources)
     transparentShutdown(cache: renderer.passes.transparent, resources: resources)
     underwaterShutdown(cache: renderer.passes.underwater, resources: resources)
+    screenReflectionsShutdown(reflections: renderer.passes.reflections, resources: resources)
     deferredTargetsShutdown(targets: renderer.passes.targets, resources: resources)
     shadowShutdown(shadow: renderer.passes.shadow, resources: resources)
     shutdownForwardMain(forward: renderer.passes.forward, resources: resources)
@@ -640,6 +642,12 @@ func renderDeferredPassWith(
       gbuffer: renderer.passes.gbuffer
       camera: camera
     )
+    screenReflectionsPass(
+      reflections: renderer.passes.reflections
+      resources: resources
+      targets: renderer.passes.targets
+      gbuffer: renderer.passes.gbuffer
+    )
   }
   if tag is RenderTag.taa {
     taaPass(
@@ -837,6 +845,12 @@ func setUnderwater(renderer: mod DeferredRenderer, params: view UnderwaterParams
 
 func rendererIsUnderwater(renderer: view DeferredRenderer) pub ret Bool {
   ret renderer.underwater.active
+}
+
+# Screen-space reflections on the opaque surfaces (ScreenReflections): on by default; an app turns
+# them off for a graphics preset
+func setRendererScreenReflections(renderer: mod DeferredRenderer, on: view Bool) {
+  renderer.passes.reflections.on = on
 }
 
 # The opaque snapshot BEFORE a refracting surface draws (#832): apps call this

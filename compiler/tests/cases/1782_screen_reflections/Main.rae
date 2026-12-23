@@ -1,0 +1,274 @@
+# Screen-space reflections (lib/ScreenReflections) on the GPU: a deferred renderer draws a smooth
+# plane (roughness 0.1) with a red glowing cube standing on it, seen from low over the plane,
+# headless.
+# Down the middle column, the plane in front of the cube reflects it: with the reflections on, that
+# part of the plane is redder than with them off (the sky cube's reflection alone), and the rest of
+# the frame the same.
+import Gpu2d
+import Math
+import Vec3
+open Gbuffer
+open Mesh3d
+open RendererDeferred
+open RendererPasses
+open GbufferTargets
+open Scene3d
+open Sky
+open webgpu/WebgpuEnums
+open webgpu/ReadRequest
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuRenderTransfer
+
+const width: Int = 320
+
+const height: Int = 200
+
+const frames: Int = 3
+
+func buildScene(renderer: mod DeferredRenderer) ret World3d {
+  let planeData: MeshData = makePlane(size: 40.0)
+  let plane: MeshHandle = uploadMesh(
+    renderer: renderer
+    verts: planeData.verts
+    vertCount: planeData.vertCount
+    indices: planeData.indices
+  )
+  let cubeData: MeshData = makeBox()
+  let cube: MeshHandle = uploadMesh(
+    renderer: renderer
+    verts: cubeData.verts
+    vertCount: cubeData.vertCount
+    indices: cubeData.indices
+  )
+  var world: World3d = create()
+  let planeEntityId: EntityId = world3dAddMeshInstance(
+    world: world
+    mesh: plane
+    material: Material3d {
+      baseColor: Vec3.create(x: 0.2, y: 0.2, z: 0.2)
+      metallic: 0.0
+      roughness: 0.1
+      emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+      toon: false
+    }
+    position: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    rotation: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    scale: Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  )
+  let cubeEntityId: EntityId = world3dAddMeshInstance(
+    world: world
+    mesh: cube
+    material: Material3d {
+      baseColor: Vec3.create(x: 1.0, y: 0.05, z: 0.05)
+      metallic: 0.0
+      roughness: 0.6
+      emission: Vec3.create(x: 8.0, y: 0.2, z: 0.2)
+      toon: false
+    }
+    position: Vec3.create(x: 0.0, y: 6.0, z: 1.5)
+    rotation: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    scale: Vec3.create(x: 3.0, y: 3.0, z: 3.0)
+  )
+  ret world
+}
+
+func smallFloat(bits: view Int, mantissaBits: view Int) ret Float {
+  let mantissa: Int = bits bitand ((1 shl mantissaBits) - 1)
+  let exponent: Int = (bits shr mantissaBits) bitand 31
+  let fraction: Float = mantissa.toFloat() / (1 shl mantissaBits).toFloat()
+  if exponent is 0 {
+    ret fraction * Math.pow(base: 2.0, exp: -14.0)
+  }
+  ret (1.0 + fraction) * Math.pow(base: 2.0, exp: (exponent - 15).toFloat())
+}
+
+func halfFloat(bits: view Int) ret Float {
+  let value: Float = smallFloat(bits: bits bitand 32767, mantissaBits: 10)
+  if (bits shr 15) bitand 1 is 1 {
+    ret -value
+  }
+  ret value
+}
+
+# One pixel of the read-back lit image as red, green, blue
+func pixelColor(
+  bytes: view List(UInt8)
+  bytesPerRow: view Int
+  texel: view Int
+  x: view Int
+  y: view Int
+) ret List(Float) {
+  let base: Int = y * bytesPerRow + x * texel
+  if texel is 4 {
+    var word: Int = 0
+    loop var b: Int = 3, b >= 0, --b {
+      word = word * 256 + (bytes.copyAtDefault(index: base + b) as Int)
+    }
+    ret List(Float) {
+      smallFloat(bits: word bitand 2047, mantissaBits: 6)
+      smallFloat(bits: (word shr 11) bitand 2047, mantissaBits: 6)
+      smallFloat(bits: (word shr 22) bitand 1023, mantissaBits: 5)
+    }
+  }
+  var out: List(Float) = {}
+  loop var c: Int = 0, c < 3, ++c {
+    out.add(
+      value: halfFloat(
+        bits: (bytes.copyAtDefault(index: base + c * 2) as Int) + (bytes.copyAtDefault(
+          index: base + c * 2 + 1
+        ) as Int) * 256
+      )
+    )
+  }
+  ret out
+}
+
+# The lit image's pixels down the middle column (red, green, blue each); empty when it could not be
+# read
+func readColumn(renderer: mod DeferredRenderer) ret List(Float) {
+  var samples: List(Float) = {}
+  var texel: Int = 8
+  if (renderer.passes.targets.litFormat is WGPUTextureFormat_RG11B10Ufloat) {
+    texel = 4
+  }
+  let litWidth: Int = renderer.passes.gbuffer.targetWidth
+  let litHeight: Int = renderer.passes.gbuffer.targetHeight
+  let bytesPerRow: Int = ((litWidth * texel + 255) / 256) * 256
+  if let resources: mod GpuResources = renderer.gpuResources {
+    if let buffer: BufferId = createBuffer(
+      resources: resources
+      size: bytesPerRow * litHeight
+      usage: WGPUBufferUsage_CopyDst + WGPUBufferUsage_MapRead
+    ) {
+      if var recording: Recording = beginRecording(resources: resources) {
+        if recordCopyTextureToBuffer(
+          recording: recording
+          resources: resources
+          texture: renderer.passes.targets.lit
+          buffer: buffer
+          bytesPerRow: bytesPerRow
+        ) {
+          if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+            var status: Int = 0
+            loop var spins: Int = 0, status is 0 and spins < 10000000, ++spins {
+              status = pollSubmission(resources: resources, id: submission)
+            }
+            let retired: Bool = retireSubmission(resources: resources, id: submission)
+            if let request: ReadRequest = readBuffer(
+              resources: resources
+              id: buffer
+              offset: 0
+              size: bytesPerRow * litHeight
+            ) {
+              var readStatus: Int = 0
+              loop var spins: Int = 0, readStatus is 0 and spins < 10000000, ++spins {
+                readStatus = poll(this: request)
+              }
+              var bytes: List(UInt8) = List.create(UInt8, cap: bytesPerRow * litHeight)
+              loop var i: Int = 0, i < bytesPerRow * litHeight, ++i {
+                bytes.add(value: 0)
+              }
+              if readStatus is 1 and copyToBytes(this: request, destination: bytes) {
+                loop var y: Int = 0, y < litHeight, ++y {
+                  let rgb: List(Float) = pixelColor(
+                    bytes: bytes
+                    bytesPerRow: bytesPerRow
+                    texel: texel
+                    x: litWidth / 2
+                    y: y
+                  )
+                  loop let value: Float in rgb {
+                    samples.add(value: value)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      let bufferRetired: Bool = retireBuffer(resources: resources, id: buffer)
+    }
+  }
+  ret samples
+}
+
+# `count` frames of the renderer's graph, without presenting
+func renderFrames(
+  renderer: mod DeferredRenderer
+  world: view World3d
+  camera: view Camera3d
+  light: view Light3d
+  count: view Int
+) {
+  loop var frame: Int = 0, frame < count, ++frame {
+    loop var i: Int = 0, i < deferredOrderLength(renderer: renderer), ++i {
+      let tag: Int = deferredTagAt(renderer: renderer, i: i)
+      if tag is not RenderTag.present {
+        renderDeferredPassWorld(
+          renderer: renderer
+          tag: tag
+          world: world
+          camera: camera
+          light: light
+          aspect: width.toFloat() / height.toFloat()
+        )
+      }
+    }
+  }
+}
+
+# Red over green down the middle column, from row `from` to `to`
+func redness(column: view List(Float), from: view Int, to: view Int) ret Float {
+  var red: Float = 0.0
+  var green: Float = 0.0
+  loop var y: Int = from, y < to, ++y {
+    red = red + column.copyAtDefault(index: y * 3)
+    green = green + column.copyAtDefault(index: y * 3 + 1)
+  }
+  ret red / Math.max(a: green, b: 0.000001)
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: width, height: height, title: "screen reflections")
+  var renderer: DeferredRenderer = createDeferredRenderer()
+  let status: Int = compileDeferred(renderer: renderer)
+  var light: Light3d = defaultLight3d()
+  light.sunDir = Vec3.create(x: 0.3, y: -0.5, z: -0.8)
+  setRendererSky(
+    renderer: renderer
+    sky: createSkyProcedural(sunDir: light.sunDir, sunColor: light.sunColor, turbidity: 3.0)
+  )
+  var world: World3d = buildScene(renderer: renderer)
+  var camera: Camera3d = defaultCamera3d()
+  camera.position = Vec3.create(x: 0.0, y: -6.0, z: 1.2)
+  camera.target = Vec3.create(x: 0.0, y: 6.0, z: 0.6)
+  # the same renderer, its reflections off, then on
+  setRendererScreenReflections(renderer: renderer, on: false)
+  renderFrames(
+    renderer: renderer
+    world: world
+    camera: camera
+    light: light
+    count: frames
+  )
+  let off: List(Float) = readColumn(renderer: renderer)
+  setRendererScreenReflections(renderer: renderer, on: true)
+  renderFrames(
+    renderer: renderer
+    world: world
+    camera: camera
+    light: light
+    count: frames
+  )
+  let on: List(Float) = readColumn(renderer: renderer)
+  shutdownDeferredRenderer(renderer: renderer)
+  let rows: Int = Math.min(a: off.length, b: on.length) / 3
+  log("columns read: {rows > 0}")
+  # the plane below the cube: the lower half of the frame
+  let offRed: Float = redness(column: off, from: rows / 2 + rows / 10, to: rows - rows / 10)
+  let onRed: Float = redness(column: on, from: rows / 2 + rows / 10, to: rows - rows / 10)
+  log("the plane under the cube redder with the reflections: {onRed > offRed * 1.15}")
+  ret 0
+}

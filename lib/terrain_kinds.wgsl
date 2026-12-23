@@ -182,7 +182,9 @@ fn gbufferSurface(in: VsOut) -> FsOut {
   var wetRough = rough;
   if (F.weather.x > 0.0) {
     albedo = albedo * mix(1.0, 0.62, F.weather.x);
-    wetRough = rough * mix(1.0, 0.55, F.weather.x);
+    // a film of water: toward its own roughness (0.12), so wet ground takes reflections
+    // (ScreenReflections; gbuffer_static.wgsl wets the up-facing meshes the same way)
+    wetRough = mix(rough, 0.12, 0.7 * F.weather.x);
   }
   // snow by the depth and the slope, patchy at its edge
   if (F.scene.x > 0.0) {

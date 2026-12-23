@@ -17,7 +17,13 @@ fn fs(in: VsOut) -> FsOut {
   let mEnc = clamp(motion, vec2<f32>(-0.5), vec2<f32>(0.5)) + vec2<f32>(0.50196078);
   let surface = staticSurface(in, d);
   // (a surface detail's roughness factor: gbuffer_static_surface.wgsl)
-  let rough = clamp(abs(d.params.x) * (1.0 - surface.roughnessCut), 0.045, 1.0);
+  // Wet in the rain (Gbuffer setGbufferWetness, F.weather.x): a surface facing up (a deck, a road, a
+  // roof) under a film of water, its roughness toward the water's (0.12) and a little darker, as the
+  // ground is (terrain_kinds.wgsl), so it takes the sky's and the screen's reflections
+  // (ScreenReflections)
+  let wet = F.weather.x * clamp((surface.nrm.z - 0.5) / 0.4, 0.0, 1.0);
+  let dryRough = abs(d.params.x) * (1.0 - surface.roughnessCut);
+  let rough = clamp(mix(dryRough, 0.12, 0.7 * wet), 0.045, 1.0);
   // A level of detail fading in or out (fade_dither.wgsl)
   if (!fadeKeeps(d.fade, in.pos.xy, fadeFrameOffset(F.jitter.xy))) {
     discard;
@@ -25,7 +31,7 @@ fn fs(in: VsOut) -> FsOut {
   let octB = octEncode(surface.nrm);
   var o: FsOut;
   o.gba = vec4<f32>(octB.x, octB.y, rimZ, d.params.z);
-  o.gbb = vec4<f32>(surface.albedo, rough);
+  o.gbb = vec4<f32>(surface.albedo * mix(1.0, 0.8, wet), rough);
   o.gbc = vec4<f32>(mEnc.x, mEnc.y,
                      clamp(in.metallic, 0.0, 1.0), d.params.y);
   return o;

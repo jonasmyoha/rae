@@ -1,0 +1,133 @@
+# ScreenReflections — screen-space reflections on the opaque surfaces, after the deferred lighting
+# and the local lights: the lit image copied (TransparentForward copyOpaqueRadiance: the water's
+# and the transparents' snapshot), then one fullscreen pass (deferred_light.wgsl fsReflect) added
+# into the lit target. Each lit pixel smooth enough (its G-buffer roughness under 0.55, fully from
+# 0.25: wet ground's, polished metal's, glass's) marches its reflected ray in world space as the
+# water does, and where it hits something on the screen trades the sky cube's reflection the
+# lighting gave (lib/SkyCube) for that thing's light, by the surface's split-sum term and its
+# material's AO, fading toward the screen's edges and the ray's end; a miss keeps the cube's. Each
+# frame alone (no temporal accumulation). At the scene's render size; RAE_SSR=0 turns it off, and
+# an app's setting (RendererDeferred setRendererScreenReflections) for a graphics preset.
+import Sys
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuRenderPass
+open gpu/GpuIds
+open gpu/GpuTextures
+open webgpu/Webgpu
+open webgpu/Context
+open Gbuffer
+open GbufferResources
+open GbufferPasses
+open GbufferTargets
+open GbufferFullscreen
+open GbufferLightShader
+open TransparentForward
+
+type ScreenReflections {
+  # the app's setting (a graphics preset's)
+  on: Bool = true
+  made: Bool = false
+  pipeline: RenderPipelineId = noRenderPipelineId()
+  bind: BindGroupId = noBindGroupId()
+  # the targets' generation the bind was made for (a resize makes them again)
+  bindGen: Int = -1
+}
+
+func createScreenReflections() ret ScreenReflections {
+  ret ScreenReflections {}
+}
+
+# Are they drawn: the app's setting, and not RAE_SSR=0
+func screenReflectionsWanted(reflections: view ScreenReflections) ret Bool {
+  ret reflections.on and Sys.getEnv(name: "RAE_SSR").trim() is not "0"
+}
+
+# This frame's reflections, after the lighting and the local lights (RendererDeferred)
+func screenReflectionsPass(
+  reflections: mod ScreenReflections
+  resources: mod GpuResources
+  targets: mod DeferredTargets
+  gbuffer: view GbufferCache
+) {
+  if not screenReflectionsWanted(reflections: reflections) or not postPassReady(
+    targets: targets
+    resources: resources
+    gbuffer: gbuffer
+  ) {
+    ret
+  }
+  if not reflections.made {
+    reflections.made = true
+    var spec: RenderPipelineSpec = fullscreenPipelineSpec(format: targets.litFormat)
+    # (added into the lit target: One / One)
+    spec.alphaBlend = true
+    spec.additive = true
+    if let pipeline: RenderPipelineId = createRenderPipeline(
+      resources: resources
+      shader: deferredLightShader()
+      vertexEntry: "vs"
+      fragmentEntry: "fsReflect"
+      spec: spec
+    ) {
+      reflections.pipeline = pipeline
+    }
+  }
+  if not isValidRenderPipeline(resources: resources, id: reflections.pipeline) or not targets.skyCube.made {
+    ret
+  }
+  if not (reflections.bindGen is targets.gen) or not bindGroupIsUsable(
+    resources: resources
+    id: reflections.bind
+  ) {
+    retireBindGroup(resources: resources, id: reflections.bind)
+    reflections.bind = noBindGroupId()
+    reflections.bindGen = targets.gen
+    # the lighting shader's bindings (deferred_light.wgsl), those fsReflect does not read skipped
+    var entries: List(ResourceRef) = List.create(ResourceRef, cap: 16)
+    entries.add(value: bufferRef(id: targets.lightUniform))
+    entries.add(value: gbufferTargetRef(cache: gbuffer, index: gbufferTargetA))
+    entries.add(value: gbufferTargetRef(cache: gbuffer, index: gbufferTargetB))
+    entries.add(value: gbufferTargetRef(cache: gbuffer, index: gbufferTargetC))
+    entries.add(value: gbufferTargetRef(cache: gbuffer, index: gbufferTargetDepth))
+    loop var skipped: Int = 5, skipped < 12, ++skipped {
+      entries.add(value: skipRef())
+    }
+    entries.add(value: samplerRef(id: targets.readSampler))
+    entries.add(value: textureViewRef(id: targets.skyCube.cubeView))
+    entries.add(value: samplerRef(id: targets.skyCube.sampler))
+    entries.add(value: textureViewRef(id: targets.litCopyView))
+    if let bind: BindGroupId = createRenderBindGroup(
+      resources: resources
+      pipeline: reflections.pipeline
+      entries: entries
+    ) {
+      reflections.bind = bind
+    }
+  }
+  if not bindGroupIsUsable(resources: resources, id: reflections.bind) {
+    ret
+  }
+  copyOpaqueRadiance(resources: resources, targets: targets)
+  unsafe {
+    runFullscreenInBatchInstances(
+      encoder: postEncoder(targets: targets, resources: resources)
+      resources: resources
+      pipeline: reflections.pipeline
+      bind: reflections.bind
+      target: textureViewHandle(resources: resources, id: targets.litView)
+      timestampWrites: webgpuNull()
+      instance: 0
+      count: 1
+      clear: false
+    )
+  }
+}
+
+# The pass's GPU objects (renderer shutdown)
+func screenReflectionsShutdown(reflections: mod ScreenReflections, resources: mod GpuResources) {
+  retireBindGroup(resources: resources, id: reflections.bind)
+  let retired: Bool = retireRenderPipeline(resources: resources, id: reflections.pipeline)
+  reflections = createScreenReflections()
+}

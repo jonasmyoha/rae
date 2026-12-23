@@ -14,6 +14,7 @@ open ShadowMaps
 open Shadow3d
 open ForwardMain
 open LocalLights
+open ScreenReflections
 
 # The Rae-side deferred-pass caches, aggregated. Fields hold each pass's "have I
 # built the pipeline/bind, and at which target generation" state — one struct so
@@ -41,6 +42,8 @@ type RenderPasses {
   forwardMain: Bool
   # The frame's spot and point lights (LocalLights)
   localLights: LocalLights = LocalLights {}
+  # Screen-space reflections on the opaque surfaces (ScreenReflections), after the lighting
+  reflections: ScreenReflections = createScreenReflections()
 }
 
 func createRenderPasses() ret RenderPasses {
