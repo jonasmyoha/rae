@@ -4,6 +4,20 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.320, 2026-12-23: normal pictures projected along an object's axes; the frame's sign fixed
+
+- `Material3d normalTextureProjected`: a material's normal picture projected along its object's
+  own axes, a repeat every so many meters (0.1 to 40), from the axis the surface faces most, for a
+  mesh with no usable coordinates (a vehicle's body). It moves with the object and needs no mesh
+  coordinates or tangents (`gbuffer_static_surface.wgsl surfaceProjectedNormalOnto`). Its length
+  rides on the record's mode float too: mode + 2 x (layer + 1) + 2048 x (tenths of a meter)
+  (`GbufferRecord setInstanceNormalPicture`, `staticNormalProjected`).
+- Fixed: the screen-derivative frame that lays a surface detail's or a normal picture's bend over
+  a mesh's coordinates (`surfaceBendAlong`) was turned round (WGSL's `dpdy` runs down the screen,
+  GLSL's up, and the frame was written as in GLSL), so every such normal was bent the wrong way:
+  bumps drawn as dents, a road's grain and cracks inverted. Case 1784 now checks the coordinates'
+  frame against the object's axes (the same light from both).
+
 ## 0.4.319, 2026-12-23: toon relief from a material's normal picture
 
 - In toon shading a normal picture hardly showed: a band changes only where the bent normal crosses
