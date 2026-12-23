@@ -4,6 +4,19 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.319, 2026-12-23: toon relief from a material's normal picture
+
+- In toon shading a normal picture hardly showed: a band changes only where the bent normal crosses
+  its edge, so a board's grooves showed only under grazing light. Now a toon surface's steep
+  slopes from its normal picture or surface detail (how far the picture tilts it, `BrickOut
+  relief`) are drawn darker, by up to the toon relief (`gbuffer_static_surface.wgsl
+  toonReliefShade`: smoothstep from a tilt of 0.2 to 0.6), so a groove or a rivet's rim reads as a
+  line in any light. Surfaces without a normal picture or detail, and gentle slopes (a wood grain,
+  a road's aggregate), do not change. `Gbuffer setGbufferToonRelief` (default 0.45; 0 none),
+  `RAE_TOON_RELIEF` for a comparison; carried in the frame uniform's `jitter.w`. Prototype numbers.
+- Case 1784 checks it (a toon plane with a steep picture darker with the relief than without);
+  example 159 draws its panels in toon with `RAE_TOON=1`.
+
 ## 0.4.318, 2026-12-23: a material's own normal-and-roughness picture
 
 - `Material3d normalTextureLayer`: a static material's own normal-and-roughness picture beside its
