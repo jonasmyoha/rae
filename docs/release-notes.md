@@ -4,6 +4,22 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.322, 2026-12-23: Hi-Z occlusion culling of the instance batches
+
+- The G-buffer pass's instance batches are culled on the GPU against the last frame's depth
+  pyramid and drawn with one `drawIndexedIndirect` each (docs/hiz-culling.md; `lib/HiZCull.rae`,
+  `lib/hiz_cull.wgsl`, `GbufferHiZ drawRecordsHiZ`). The compute runs at the pass's end, its own
+  submission before the pass's. Needs the device's indirect-first-instance, now asked for where
+  the adapter has it (`gpu/DeviceFeatures`); `RAE_HIZ=0` turns it off, `RAE_HIZ_SLACK` /
+  `RAE_HIZ_MORE` make the tested spheres larger, `RAE_HIZ_COUNT=1` reads the survivors back for
+  the frame log. The shadow passes keep their own culling.
+- The depth pyramid is now the MIN chain its comment said it was (with reverse Z, the farthest
+  depth of each texel's area): it took the max (the nearest). Only example 133 asked for it.
+- `gpu/GpuRenderPass recordDrawIndexedIndirectInPass`.
+- `Gbuffer.rae` met its line cap: the one-at-a-time draws (`draw`, `drawInstance`) moved to
+  `GbufferDraw.rae` (open it where they are called).
+- Case 1786.
+
 ## 0.4.321, 2026-12-23: the impostor bake reads the large pictures
 
 - The impostor bake (`lib/impostor_bake.wgsl`, `ImpostorBake.rae`) binds the large material
