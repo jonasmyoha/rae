@@ -1,0 +1,318 @@
+# The large material pictures (SurfaceImages surfaceLargeSide, layers from surfaceLargeLayerBase) on
+# the GPU: a deferred renderer draws a plane whose material takes a large picture made in memory
+# (2048 x 2048, all blue) and a box on it whose material takes a small one (512, all red), headless.
+# Down the middle column, the plane below the box is blue and the box red: each material read its
+# own array, the large one bound at surfaceLargeBinding in the static pass.
+import Gpu2d
+import Math
+import Vec3
+open Gbuffer
+open Mesh3d
+open RendererDeferred
+open RendererImages
+open RendererPasses
+open GbufferTargets
+open SurfaceImages
+open Scene3d
+open Sky
+open webgpu/WebgpuEnums
+open webgpu/ReadRequest
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuRenderTransfer
+
+const width: Int = 320
+
+const height: Int = 200
+
+const frames: Int = 3
+
+# A picture of one color, `side` x `side` linear RGBA
+func solidPicture(
+  side: view Int
+  r: view Float
+  g: view Float
+  b: view Float
+) ret List(Float) {
+  var pixels: List(Float) = List.create(Float, cap: side * side * 4)
+  loop var i: Int = 0, i < side * side, ++i {
+    pixels.add(value: r)
+    pixels.add(value: g)
+    pixels.add(value: b)
+    pixels.add(value: 1.0)
+  }
+  ret pixels
+}
+
+func buildScene(
+  renderer: mod DeferredRenderer
+  largeLayer: view Int
+  smallLayer: view Int
+) ret World3d {
+  let planeData: MeshData = makePlane(size: 40.0)
+  let plane: MeshHandle = uploadMesh(
+    renderer: renderer
+    verts: planeData.verts
+    vertCount: planeData.vertCount
+    indices: planeData.indices
+  )
+  let boxData: MeshData = makeBox()
+  let box: MeshHandle = uploadMesh(
+    renderer: renderer
+    verts: boxData.verts
+    vertCount: boxData.vertCount
+    indices: boxData.indices
+  )
+  var world: World3d = create()
+  let planeEntityId: EntityId = world3dAddMeshInstance(
+    world: world
+    mesh: plane
+    material: Material3d {
+      baseColor: Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+      metallic: 0.0
+      roughness: 0.9
+      emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+      toon: false
+      colorTextureLayer: largeLayer
+    }
+    position: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    rotation: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    scale: Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  )
+  let boxEntityId: EntityId = world3dAddMeshInstance(
+    world: world
+    mesh: box
+    material: Material3d {
+      baseColor: Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+      metallic: 0.0
+      roughness: 0.9
+      emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+      toon: false
+      colorTextureLayer: smallLayer
+    }
+    position: Vec3.create(x: 0.0, y: 6.0, z: 1.5)
+    rotation: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    scale: Vec3.create(x: 3.0, y: 3.0, z: 3.0)
+  )
+  ret world
+}
+
+func smallFloat(bits: view Int, mantissaBits: view Int) ret Float {
+  let mantissa: Int = bits bitand ((1 shl mantissaBits) - 1)
+  let exponent: Int = (bits shr mantissaBits) bitand 31
+  let fraction: Float = mantissa.toFloat() / (1 shl mantissaBits).toFloat()
+  if exponent is 0 {
+    ret fraction * Math.pow(base: 2.0, exp: -14.0)
+  }
+  ret (1.0 + fraction) * Math.pow(base: 2.0, exp: (exponent - 15).toFloat())
+}
+
+func halfFloat(bits: view Int) ret Float {
+  let value: Float = smallFloat(bits: bits bitand 32767, mantissaBits: 10)
+  if (bits shr 15) bitand 1 is 1 {
+    ret -value
+  }
+  ret value
+}
+
+# One pixel of the read-back lit image as red, green, blue
+func pixelColor(
+  bytes: view List(UInt8)
+  bytesPerRow: view Int
+  texel: view Int
+  x: view Int
+  y: view Int
+) ret List(Float) {
+  let base: Int = y * bytesPerRow + x * texel
+  if texel is 4 {
+    var word: Int = 0
+    loop var b: Int = 3, b >= 0, --b {
+      word = word * 256 + (bytes.copyAtDefault(index: base + b) as Int)
+    }
+    ret List(Float) {
+      smallFloat(bits: word bitand 2047, mantissaBits: 6)
+      smallFloat(bits: (word shr 11) bitand 2047, mantissaBits: 6)
+      smallFloat(bits: (word shr 22) bitand 1023, mantissaBits: 5)
+    }
+  }
+  var out: List(Float) = {}
+  loop var c: Int = 0, c < 3, ++c {
+    out.add(
+      value: halfFloat(
+        bits: (bytes.copyAtDefault(index: base + c * 2) as Int) + (bytes.copyAtDefault(
+          index: base + c * 2 + 1
+        ) as Int) * 256
+      )
+    )
+  }
+  ret out
+}
+
+# The lit image's pixels down the middle column (red, green, blue each); empty when it could not be
+# read
+func readColumn(renderer: mod DeferredRenderer) ret List(Float) {
+  var samples: List(Float) = {}
+  var texel: Int = 8
+  if (renderer.passes.targets.litFormat is WGPUTextureFormat_RG11B10Ufloat) {
+    texel = 4
+  }
+  let litWidth: Int = renderer.passes.gbuffer.targetWidth
+  let litHeight: Int = renderer.passes.gbuffer.targetHeight
+  let bytesPerRow: Int = ((litWidth * texel + 255) / 256) * 256
+  if let resources: mod GpuResources = renderer.gpuResources {
+    if let buffer: BufferId = createBuffer(
+      resources: resources
+      size: bytesPerRow * litHeight
+      usage: WGPUBufferUsage_CopyDst + WGPUBufferUsage_MapRead
+    ) {
+      if var recording: Recording = beginRecording(resources: resources) {
+        if recordCopyTextureToBuffer(
+          recording: recording
+          resources: resources
+          texture: renderer.passes.targets.lit
+          buffer: buffer
+          bytesPerRow: bytesPerRow
+        ) {
+          if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+            var status: Int = 0
+            loop var spins: Int = 0, status is 0 and spins < 10000000, ++spins {
+              status = pollSubmission(resources: resources, id: submission)
+            }
+            let retired: Bool = retireSubmission(resources: resources, id: submission)
+            if let request: ReadRequest = readBuffer(
+              resources: resources
+              id: buffer
+              offset: 0
+              size: bytesPerRow * litHeight
+            ) {
+              var readStatus: Int = 0
+              loop var spins: Int = 0, readStatus is 0 and spins < 10000000, ++spins {
+                readStatus = poll(this: request)
+              }
+              var bytes: List(UInt8) = List.create(UInt8, cap: bytesPerRow * litHeight)
+              loop var i: Int = 0, i < bytesPerRow * litHeight, ++i {
+                bytes.add(value: 0)
+              }
+              if readStatus is 1 and copyToBytes(this: request, destination: bytes) {
+                loop var y: Int = 0, y < litHeight, ++y {
+                  let rgb: List(Float) = pixelColor(
+                    bytes: bytes
+                    bytesPerRow: bytesPerRow
+                    texel: texel
+                    x: litWidth / 2
+                    y: y
+                  )
+                  loop let value: Float in rgb {
+                    samples.add(value: value)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      let bufferRetired: Bool = retireBuffer(resources: resources, id: buffer)
+    }
+  }
+  ret samples
+}
+
+# `count` frames of the renderer's graph, without presenting
+func renderFrames(
+  renderer: mod DeferredRenderer
+  world: view World3d
+  camera: view Camera3d
+  light: view Light3d
+  count: view Int
+) {
+  loop var frame: Int = 0, frame < count, ++frame {
+    loop var i: Int = 0, i < deferredOrderLength(renderer: renderer), ++i {
+      let tag: Int = deferredTagAt(renderer: renderer, i: i)
+      if tag is not RenderTag.present {
+        renderDeferredPassWorld(
+          renderer: renderer
+          tag: tag
+          world: world
+          camera: camera
+          light: light
+          aspect: width.toFloat() / height.toFloat()
+        )
+      }
+    }
+  }
+}
+
+# Blue over red down the middle column, from row `from` to `to`
+func blueOverRed(column: view List(Float), from: view Int, to: view Int) ret Float {
+  var red: Float = 0.0
+  var blue: Float = 0.0
+  loop var y: Int = from, y < to, ++y {
+    red = red + column.copyAtDefault(index: y * 3)
+    blue = blue + column.copyAtDefault(index: y * 3 + 2)
+  }
+  ret blue / Math.max(a: red, b: 0.000001)
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: width, height: height, title: "large surface images")
+  var renderer: DeferredRenderer = createDeferredRenderer()
+  let status: Int = compileDeferred(renderer: renderer)
+  let largeLayer: Int = rendererQueueSurfaceImagePixelsLarge(
+    renderer: renderer
+    name: "blue"
+    pixels: solidPicture(
+      side: surfaceLargeSide
+      r: 0.02
+      g: 0.05
+      b: 0.9
+    )
+  )
+  let smallLayer: Int = rendererQueueSurfaceImagePixels(
+    renderer: renderer
+    name: "red"
+    pixels: solidPicture(
+      side: 512
+      r: 0.9
+      g: 0.03
+      b: 0.02
+    )
+  )
+  rendererFlushSurfaceImages(renderer: renderer)
+  log(
+    "the large picture's layer from the base: {largeLayer >= surfaceLargeLayerBase}, the small one's under it: {smallLayer >= 0 and smallLayer < surfaceLargeLayerBase}"
+  )
+  var light: Light3d = defaultLight3d()
+  light.sunDir = Vec3.create(x: 0.3, y: 0.5, z: -0.8)
+  var world: World3d = buildScene(
+    renderer: renderer
+    largeLayer: largeLayer
+    smallLayer: smallLayer
+  )
+  var camera: Camera3d = defaultCamera3d()
+  camera.position = Vec3.create(x: 0.0, y: -6.0, z: 4.0)
+  camera.target = Vec3.create(x: 0.0, y: 6.0, z: 1.0)
+  renderFrames(
+    renderer: renderer
+    world: world
+    camera: camera
+    light: light
+    count: frames
+  )
+  let column: List(Float) = readColumn(renderer: renderer)
+  shutdownDeferredRenderer(renderer: renderer)
+  let rows: Int = column.length / 3
+  log("column read: {rows > 0}")
+  # the plane: the frame's lowest fifth; the box: the band above the middle
+  log(
+    "the plane blue (the large picture): {blueOverRed(
+      column: column
+      from: rows - rows / 5
+      to: rows
+    ) > 4.0}"
+  )
+  log(
+    "the box red (the small picture): {blueOverRed(column: column, from: rows / 3, to: rows / 2) < 0.5}"
+  )
+  ret 0
+}

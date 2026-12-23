@@ -94,11 +94,62 @@ func rendererQueueSurfaceImageTile(
   )
 }
 
-# Build the material image array with every queued image, once
+# Build the material image arrays with every queued image, once
 func rendererFlushSurfaceImages(renderer: mod DeferredRenderer) {
   if let resources: mod GpuResources = renderer.gpuResources {
     flushSurfaceImages(images: renderer.passes.gbuffer.surfaceImages, resources: resources)
+    flushSurfaceImages(images: renderer.passes.gbuffer.surfaceImagesLarge, resources: resources)
   }
+}
+
+# Queue a large material image file (a surfaceLargeSide x surfaceLargeSide PNG: SurfaceImages) for
+# the next rendererFlushSurfaceImages; its layer as a material takes it (from
+# surfaceLargeLayerBase), or -1
+func rendererQueueSurfaceImageLarge(renderer: mod DeferredRenderer, path: view String) ret Int {
+  ensureRendererResources(renderer: renderer)
+  let resolved: String = Sys.stdlibPath(path: path)
+  let images: mod SurfaceImages = renderer.passes.gbuffer.surfaceImagesLarge
+  loop var layer: Int = 0, layer < images.paths.length, ++layer {
+    if images.paths.copyAtDefault(index: layer) is resolved {
+      ret surfaceLargeLayerBase + layer
+    }
+  }
+  if images.paths.length >= surfaceLargeLayerBase {
+    log("the large material images are full: {path}")
+    ret -1
+  }
+  images.paths.add(value: resolved)
+  images.stale = true
+  ret surfaceLargeLayerBase + images.paths.length - 1
+}
+
+# Queue a large picture made in memory (surfaceLargeSide x surfaceLargeSide linear RGBA floats,
+# alpha 0..1) for the next rendererFlushSurfaceImages; its layer as a material takes it (from
+# surfaceLargeLayerBase), or -1
+func rendererQueueSurfaceImagePixelsLarge(
+  renderer: mod DeferredRenderer
+  name: view String
+  pixels: view List(Float)
+) ret Int {
+  ensureRendererResources(renderer: renderer)
+  let path: String = "{surfaceMadePrefix}{name}"
+  let images: mod SurfaceImages = renderer.passes.gbuffer.surfaceImagesLarge
+  loop var layer: Int = 0, layer < images.paths.length, ++layer {
+    if images.paths.copyAtDefault(index: layer) is path {
+      ret surfaceLargeLayerBase + layer
+    }
+  }
+  if pixels.length is not surfaceLargeSide * surfaceLargeSide * 4 {
+    log(
+      "a large made material image must have {surfaceLargeSide} x {surfaceLargeSide} RGBA pixels: {name}"
+    )
+    ret -1
+  }
+  images.madeNames.add(value: "{path}")
+  images.madePixels.add(value: surfaceBytesOf(pixels: pixels))
+  images.paths.add(value: path)
+  images.stale = true
+  ret surfaceLargeLayerBase + images.paths.length - 1
 }
 
 # Add a picture made in memory (512 x 512 linear RGBA floats, alpha 0..1:
@@ -142,11 +193,19 @@ func prepareShadowImages(renderer: mod DeferredRenderer) {
     if not isValidTextureView(resources: resources, id: images.textureView) {
       setSurfaceImages(images: images, resources: resources, paths: List.create(String, cap: 0))
     }
+    let large: mod SurfaceImages = renderer.passes.gbuffer.surfaceImagesLarge
+    if large.stale {
+      flushSurfaceImages(images: large, resources: resources)
+    }
+    if not isValidTextureView(resources: resources, id: large.textureView) {
+      setSurfaceImages(images: large, resources: resources, paths: List.create(String, cap: 0))
+    }
     FoliageShadow.setFoliageShadowImages(
       shadow: renderer.passes.shadow
       resources: resources
       imageView: images.textureView
       imageSampler: images.sampler
+      largeView: large.textureView
     )
   }
 }

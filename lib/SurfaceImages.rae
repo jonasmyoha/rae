@@ -23,6 +23,18 @@ open gpu/GpuFault
 # none (an array over the cap is refused whole). Now WebGPU's own guarantee.
 const surfaceImageMaxLayers: Int = 256
 
+# The large pictures (a road's whole pavement, a scanned texture at its own size): a second array
+# of their own side (SurfaceImages side), in the renderer's GbufferCache surfaceImagesLarge, bound
+# at surfaceLargeBinding in the static G-buffer, forward and shadow cut-out shaders
+# (gbuffer_static_surface.wgsl surfacePictureGrad). A material's layer from surfaceLargeLayerBase
+# is that array's (layer - the base); about 22 MB of GPU memory a 2048 layer with its mips. Not in
+# the impostor bake yet (a tree's pictures stay 512).
+const surfaceLargeSide: Int = 2048
+
+const surfaceLargeLayerBase: Int = 500
+
+const surfaceLargeBinding: Int = 31
+
 # A layer named `made:<name>` in `paths` is a picture made in memory
 # (rendererAddSurfaceImagePixels): its pixels are kept in madePixels as the
 # texture's own bytes (sRGB RGBA8, straight alpha: surfaceBytesOf), 1 MB a
@@ -130,6 +142,8 @@ type SurfaceTileCell {
 }
 
 type SurfaceImages {
+  # Every layer's side (pixels): 512, or surfaceLargeSide for the large pictures' array
+  side: Int = 512
   paths: List(String) = List.create(String, cap: 0)
   madeNames: List(String) = List.create(String, cap: 0)
   madePixels: List(List(UInt8)) = List.create(List(UInt8), cap: 0)
@@ -201,7 +215,8 @@ func retireSurfaceImages(images: mod SurfaceImages, resources: mod GpuResources)
   retireTexture(resources: resources, id: images.texture)
   retireSampler(resources: resources, id: images.sampler)
   let generation: Int = images.generation + 1
-  images = SurfaceImages { generation: generation }
+  let side: Int = images.side
+  images = SurfaceImages { generation: generation, side: side }
 }
 
 func surfaceLinear(value: view Float) ret Float {
@@ -300,13 +315,13 @@ func surfacePixelsOf(bytes: view List(UInt8)) ret List(Float) {
   ret own pixels
 }
 
-# A 512 x 512 PNG's pixels as linear RGBA floats; empty if it is not one
+# A `size` x `size` PNG's pixels as linear RGBA floats; empty if it is not one
 func surfacePngPixels(path: view String, size: view Int) ret List(Float) {
   var width: Int = 0
   var height: Int = 0
   let pixels: Buffer(Int) = Image.loadPng(path: path, width: width, height: height)
   if width is not size or height is not size {
-    log("surface image must be a 512 x 512 PNG: {path}")
+    log("surface image must be a {size} x {size} PNG: {path}")
     unsafe {
       rae_ext_rae_buf_free(buf: pixels)
     }
@@ -491,7 +506,7 @@ func setSurfaceImages(
     resources: resources
     paths: paths
     layers: List.create(List(Float), cap: 0)
-    size: 512
+    size: images.side
   )
 }
 
@@ -894,4 +909,25 @@ func surfaceImageEntries(
   }
   entries.add(value: textureViewRef(id: images.textureView))
   entries.add(value: samplerRef(id: images.sampler))
+}
+
+# The large pictures' array (`large`: SurfaceImages of surfaceLargeSide) at binding
+# surfaceLargeBinding: `entries` filled with skipped bindings up to it (a binding's number is its
+# place in the list: gpu/GpuRender appendOrderedEntries), then its view (it shares the small
+# array's sampler)
+func surfaceImageLargeEntries(
+  large: mod SurfaceImages
+  resources: mod GpuResources
+  entries: mod List(ResourceRef)
+) {
+  if large.stale {
+    flushSurfaceImages(images: large, resources: resources)
+  }
+  if not isValidTextureView(resources: resources, id: large.textureView) {
+    setSurfaceImages(images: large, resources: resources, paths: List.create(String, cap: 0))
+  }
+  loop entries.length < surfaceLargeBinding {
+    entries.add(value: skipRef())
+  }
+  entries.add(value: textureViewRef(id: large.textureView))
 }

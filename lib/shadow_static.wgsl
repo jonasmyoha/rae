@@ -41,6 +41,8 @@ fn fsFade(in: FadeOut) {
 
 @group(0) @binding(2) var surfaceImages: texture_2d_array<f32>;
 @group(0) @binding(3) var surfaceSampler: sampler;
+// the large pictures (SurfaceImages surfaceLargeSide), layers from 500 (gbuffer_static_surface.wgsl)
+@group(0) @binding(31) var surfaceImagesLarge: texture_2d_array<f32>;
 struct FoliageOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) @interpolate(flat) fade: vec4<f32>,
@@ -82,8 +84,16 @@ fn fsFoliage(in: FoliageOut) {
   let uvDy = dpdy(in.uv);
   if (in.imageCode < -0.5) {
     let image = surfaceImageRef(in.imageCode, in.uv);
-    if (textureSampleGrad(surfaceImages, surfaceSampler, image.uv, image.layer, uvDx * image.scale,
-        uvDy * image.scale).a < 0.5) {
+    var alpha = 1.0;
+    if (image.layer >= 500) {
+      let large = clamp(image.layer - 500, 0, i32(textureNumLayers(surfaceImagesLarge)) - 1);
+      alpha = textureSampleGrad(surfaceImagesLarge, surfaceSampler, image.uv, large, uvDx * image.scale,
+        uvDy * image.scale).a;
+    } else {
+      alpha = textureSampleGrad(surfaceImages, surfaceSampler, image.uv, image.layer, uvDx * image.scale,
+        uvDy * image.scale).a;
+    }
+    if (alpha < 0.5) {
       discard;
     }
   }

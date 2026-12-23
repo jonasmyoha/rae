@@ -32,6 +32,19 @@ struct DrawU {
 @group(0) @binding(1) var<storage, read> draws: array<DrawU>;
 @group(0) @binding(2) var surfaceImages: texture_2d_array<f32>;
 @group(0) @binding(3) var surfaceSampler: sampler;
+// The large pictures (SurfaceImages surfaceLargeSide: a road's whole pavement): a material's layer
+// from 500 (surfaceLargeLayerBase) is this array's layer - 500
+@group(0) @binding(31) var surfaceImagesLarge: texture_2d_array<f32>;
+
+// A material picture's texel at `uv` with these gradients: layers from 500 the large array's
+fn surfacePictureGrad(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+  if (layer >= 500) {
+    let large = clamp(layer - 500, 0, i32(textureNumLayers(surfaceImagesLarge)) - 1);
+    return textureSampleGrad(surfaceImagesLarge, surfaceSampler, uv, large, dx, dy);
+  }
+  let small = clamp(layer, 0, i32(textureNumLayers(surfaceImages)) - 1);
+  return textureSampleGrad(surfaceImages, surfaceSampler, uv, small, dx, dy);
+}
 struct VsOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) nrm: vec3<f32>,
@@ -299,8 +312,7 @@ fn staticSurface(in: VsOut, d: DrawU) -> BrickOut {
     // (surface_image_code.wgsl; Scene3d surfaceImageCode)
     let image = surfaceImageRef(d.params.w, in.uv);
     let paintsGrass = image.paintsGrass;
-    let layer = clamp(image.layer, 0, i32(textureNumLayers(surfaceImages)) - 1);
-    let texel = textureSampleGrad(surfaceImages, surfaceSampler, image.uv, layer,
+    let texel = surfacePictureGrad(image.layer, image.uv,
       dpdx(in.uv) * image.scale, dpdy(in.uv) * image.scale);
     if (texel.a < 0.5) { discard; }
     // On a material that paints grass, the material's color tints only the

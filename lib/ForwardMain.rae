@@ -23,6 +23,7 @@
 # World3d query): a forward frame opens the GbufferCache's pass on these
 # targets with the forward pipeline, and the same draw calls fill it.
 open SkyCube
+open GbufferResources
 open SurfaceImages
 open FoliagePipeline
 open Vec3
@@ -325,7 +326,9 @@ func ensureForwardBinds(
   targets: view DeferredTargets
   shadow: view ShadowCache
 ) {
-  if not (targets.gen is forward.bindTargetsGen) or not (shadow.gen is forward.bindShadowGen) or forward.surfaceImagesBound is not gbuffer.surfaceImages.generation {
+  if not (targets.gen is forward.bindTargetsGen) or not (shadow.gen is forward.bindShadowGen) or forward.surfaceImagesBound is not surfaceImagesKey(
+    cache: gbuffer
+  ) {
     forward.bindTargetsGen = targets.gen
     forward.bindShadowGen = shadow.gen
     let staticRetired: Bool = retireBindGroup(resources: resources, id: forward.staticBind)
@@ -366,7 +369,7 @@ func ensureForwardBinds(
     entries.add(value: bufferRef(id: gbuffer.frameUniform))
     entries.add(value: bufferRef(id: gbuffer.draws))
     surfaceImageEntries(images: gbuffer.surfaceImages, resources: resources, entries: entries)
-    forward.surfaceImagesBound = gbuffer.surfaceImages.generation
+    forward.surfaceImagesBound = surfaceImagesKey(cache: gbuffer)
     entries.add(value: bufferRef(id: targets.lightUniform))
     entries.add(value: bufferRef(id: shadow.frameUniform))
     entries.add(value: textureViewRef(id: shadow.arrayView))
@@ -376,6 +379,11 @@ func ensureForwardBinds(
     entries.add(value: textureViewRef(id: targets.cloudShadow.textureView))
     entries.add(value: textureViewRef(id: targets.skyCube.cubeView))
     entries.add(value: samplerRef(id: targets.skyCube.sampler))
+    surfaceImageLargeEntries(
+      large: gbuffer.surfaceImagesLarge
+      resources: resources
+      entries: entries
+    )
     if let bind: BindGroupId = createRenderBindGroup(
       resources: resources
       pipeline: forward.staticPipeline

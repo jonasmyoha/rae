@@ -16,6 +16,8 @@ const shadowFoliageKeyBit: Int = 4398046511104
 type FoliageShadow {
   imageView: TextureViewId = noTextureViewId()
   imageSampler: SamplerId = noSamplerId()
+  # the large pictures' array (SurfaceImages surfaceLargeBinding)
+  largeView: TextureViewId = noTextureViewId()
   pipeline: RenderPipelineId = noRenderPipelineId()
   binds: List(BindGroupId) = fillBindGroupIds(count: shadowMaxCascades)
 }
@@ -60,6 +62,10 @@ func bindFoliageShadow(shadow: mod ShadowCache, resources: mod GpuResources) {
       entries.add(value: bufferRef(id: shadow.models))
       entries.add(value: textureViewRef(id: shadow.foliage.imageView))
       entries.add(value: samplerRef(id: shadow.foliage.imageSampler))
+      loop entries.length < surfaceLargeBinding {
+        entries.add(value: skipRef())
+      }
+      entries.add(value: textureViewRef(id: shadow.foliage.largeView))
       if let bind: BindGroupId = createRenderBindGroup(
         resources: resources
         pipeline: shadow.foliage.pipeline
@@ -88,8 +94,9 @@ func setFoliageShadowImages(
   resources: mod GpuResources
   imageView: view TextureViewId
   imageSampler: view SamplerId
+  largeView: view TextureViewId
 ) {
-  if shadow.foliage.imageView is imageView and shadow.foliage.imageSampler is imageSampler {
+  if shadow.foliage.imageView is imageView and shadow.foliage.imageSampler is imageSampler and shadow.foliage.largeView is largeView {
     ret
   }
   loop let bind: mod BindGroupId in shadow.foliage.binds {
@@ -98,6 +105,7 @@ func setFoliageShadowImages(
   }
   shadow.foliage.imageView = imageView
   shadow.foliage.imageSampler = imageSampler
+  shadow.foliage.largeView = largeView
 }
 
 # The last shadow caster's picture: layer `layer` of the material images, its tile `tile`

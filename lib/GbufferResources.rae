@@ -208,7 +208,7 @@ func ensureGbBuffers(cache: mod GbufferCache, resources: mod GpuResources) {
 # Create the static geometry bind group once (frame uniform @0, draws storage
 # @1 — manager buffers, created once and surviving resizes).
 func ensureStaticBind(cache: mod GbufferCache, resources: mod GpuResources) {
-  if cache.surfaceImagesBound is not cache.surfaceImages.generation {
+  if cache.surfaceImagesBound is not surfaceImagesKey(cache: cache) {
     retireBindGroup(resources: resources, id: cache.staticBind)
     retireBindGroup(resources: resources, id: cache.foliage.bind)
     cache.staticBind = noBindGroupId()
@@ -224,7 +224,8 @@ func ensureStaticBind(cache: mod GbufferCache, resources: mod GpuResources) {
   entries.add(value: bufferRef(id: cache.frameUniform))
   entries.add(value: bufferRef(id: cache.draws))
   surfaceImageEntries(images: cache.surfaceImages, resources: resources, entries: entries)
-  cache.surfaceImagesBound = cache.surfaceImages.generation
+  surfaceImageLargeEntries(large: cache.surfaceImagesLarge, resources: resources, entries: entries)
+  cache.surfaceImagesBound = surfaceImagesKey(cache: cache)
   if let bind: BindGroupId = createRenderBindGroup(
     resources: resources
     pipeline: cache.staticPipeline
@@ -325,4 +326,9 @@ func fullResolutionScale(cache: mod GbufferCache) ret Float {
     ret 1.0
   }
   ret Math.min(a: 1.0, b: cache.panelPixelsPerPoint / drawablePerPoint)
+}
+
+# Both material arrays' generations as one number, for a bind made over them to know they changed
+func surfaceImagesKey(cache: view GbufferCache) ret Int {
+  ret cache.surfaceImages.generation + 1000000 * cache.surfaceImagesLarge.generation
 }

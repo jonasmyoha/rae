@@ -146,6 +146,8 @@ type GbufferCache {
   inFlight: List(SubmissionId)
   pipelinesMade: Bool
   surfaceImages: SurfaceImages = {}
+  # the large pictures (SurfaceImages surfaceLargeSide), layers from surfaceLargeLayerBase
+  surfaceImagesLarge: SurfaceImages = { side: surfaceLargeSide }
   surfaceImagesBound: Int = -1
   # The view's side planes this frame (ViewCull viewCullPlanes), whether instances are culled to
   # them (RAE_VIEW_CULL=0: not), how many were left out this frame, and the scratch the kept ones
@@ -943,6 +945,7 @@ func gbufferShutdown(cache: mod GbufferCache, resources: mod GpuResources) pub {
   }
   drainSubmissions(inFlight: cache.inFlight, resources: resources)
   retireSurfaceImages(images: cache.surfaceImages, resources: resources)
+  retireSurfaceImages(images: cache.surfaceImagesLarge, resources: resources)
   retireFoliage(pass: cache.foliage, resources: resources)
   retireBindGroup(resources: resources, id: cache.staticBind)
   retireBindGroup(resources: resources, id: cache.skinBind)
