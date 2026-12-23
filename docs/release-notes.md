@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.312, 2026-12-23: shadow casters only in the cascades they touch, the far cascades kept
+
+- A shadow caster with bounds goes only into the cascades whose light box its sphere touches
+  (`ShadowCull shadowCascadeMaskOf`); every mesh now has its sphere (`MeshStore meshStoreBounds`, from
+  its vertices at upload and when they are written again). On a game's highway the first cascade
+  drew 41 instances where it drew 1,079.
+- `setShadowRefreshEvery(shadow:, every:)` draws each cascade again only every so many frames (the
+  first every frame); a kept map is read with the matrix it was drawn with, a staggered cascade is
+  fitted a tenth larger and drawn again at once when its kept box no longer holds the one it would
+  have now. Example 142 takes `RAE_SHADOW_EVERY=1,2,3,4`. `RAE_SHADOW_CULL=0` turns both off.
+  Case 1778.
+
 ## 0.4.311, 2026-12-22: props that lean with their ground
 
 - `PropPlacement` gains `up` (straight up by default): a prop on a slope, a rock or a stone, leans
