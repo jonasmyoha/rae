@@ -237,14 +237,18 @@ Each step is independently useful and independently verifiable:
    0.4.314 (`lib/SkyIrradiance.rae`, case 1780): 256 directions a frame on
    the CPU, nine coefficients in the light uniform; the specular side is
    the sky model evaluated along the reflection, blurred toward the SH by
-   roughness, in place of step 7's cube for now.
+   roughness, in place of step 7's cube for now (step 7 came in 0.4.315).
 4. **Layer A, `.hdr` decode + background + SH.** Test: decode a known
    RGBE image, and assert extracted sun direction on a synthetic sky
    with one bright spot.
 5. **Sun extraction driving the shadow cascades**, closing the loop
    between visible sun and cast shadow.
 6. **Layer C, stylized**, in example 113 alongside toon shading.
-7. **Prefiltered specular cube** (deferred, see §7).
+7. **Prefiltered specular cube** (deferred, see §7). Done in 0.4.315
+   (`lib/SkyCube.rae`, case 1781): 64 x 64 a face, five levels for
+   roughness 0 to 1, drawn again every frame by compute after the clouds
+   (the baked clouds' map, else the 2D cloud layer), no sun disc in it;
+   the lighting reads level roughness x 4.
 
 Steps 1–3 need no binary asset at all, which is the argument for that
 ordering: the first three land as pure code with real tests.

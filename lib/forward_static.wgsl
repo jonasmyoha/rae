@@ -15,6 +15,10 @@
 @group(0) @binding(9) var aoDepthTex: texture_2d<f32>;
 // The clouds' shadow map (lib/CloudShadow; cloudSunLight in deferred_shade.wgsl)
 @group(0) @binding(10) var cloudShadowTex: texture_2d<f32>;
+// The sky as surfaces reflect it, its levels filtered for roughness (lib/SkyCube;
+// shadeSurface's image-based specular)
+@group(0) @binding(11) var envCube: texture_cube<f32>;
+@group(0) @binding(12) var envSamp: sampler;
 override forwardSsao: f32 = 0.0;
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {

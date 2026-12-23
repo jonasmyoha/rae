@@ -37,6 +37,7 @@ open GbufferResources
 open GbufferTargets
 open GbufferLightUniform
 open SkyIrradiance
+open SkyCube
 open gpu/GpuTextures
 open GbufferPassesNative
 open GbufferFullscreen
@@ -610,6 +611,18 @@ func lightingPassSky(
       volumetric: cloudTierRank(tier: sky.cloudTier) >= 3
       steps: sky.cloudSteps
     )
+    # the sky as reflected, its clouds this frame's (SkyCube), before the lighting that reads it
+    var bakedMap: TextureViewId = noTextureViewId()
+    if targets.cloudShadow.bake.on {
+      bakedMap = targets.cloudShadow.bake.mapView
+    }
+    drawSkyCube(
+      cube: targets.skyCube
+      resources: resources
+      lightUniform: targets.lightUniform
+      cloudMap: bakedMap
+      readSampler: targets.readSampler
+    )
   }
   let gen: Int = targets.gen
   let slabGen: Int = targets.cloudShadow.slab.generation
@@ -644,6 +657,8 @@ func lightingPassSky(
       entries.add(value: textureViewRef(id: targets.cloudShadow.slab.resolvedView))
     }
     entries.add(value: samplerRef(id: targets.readSampler))
+    entries.add(value: textureViewRef(id: targets.skyCube.cubeView))
+    entries.add(value: samplerRef(id: targets.skyCube.sampler))
     if let bind: BindGroupId = createRenderBindGroup(
       resources: resources
       pipeline: targets.lightPipeline

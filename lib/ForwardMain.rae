@@ -22,6 +22,7 @@
 # The draws are the G-buffer pass's (the mesh store, the draw records, the
 # World3d query): a forward frame opens the GbufferCache's pass on these
 # targets with the forward pipeline, and the same draw calls fill it.
+open SkyCube
 open SurfaceImages
 open FoliagePipeline
 open Vec3
@@ -343,6 +344,8 @@ func ensureForwardBinds(
     gbuffer.sdf.forwardInputs.add(value: textureViewRef(id: targets.aoView))
     gbuffer.sdf.forwardInputs.add(value: textureViewRef(id: targets.aoDepthView))
     gbuffer.sdf.forwardInputs.add(value: textureViewRef(id: targets.cloudShadow.textureView))
+    gbuffer.sdf.forwardInputs.add(value: textureViewRef(id: targets.skyCube.cubeView))
+    gbuffer.sdf.forwardInputs.add(value: samplerRef(id: targets.skyCube.sampler))
     # And the G-buffer materials' forward binds (ForwardMaterial)
     gbuffer.forward.inputs.clear()
     gbuffer.forward.inputs.add(value: bufferRef(id: targets.lightUniform))
@@ -352,6 +355,8 @@ func ensureForwardBinds(
     gbuffer.forward.inputs.add(value: textureViewRef(id: targets.aoView))
     gbuffer.forward.inputs.add(value: textureViewRef(id: targets.aoDepthView))
     gbuffer.forward.inputs.add(value: textureViewRef(id: targets.cloudShadow.textureView))
+    gbuffer.forward.inputs.add(value: textureViewRef(id: targets.skyCube.cubeView))
+    gbuffer.forward.inputs.add(value: samplerRef(id: targets.skyCube.sampler))
     gbuffer.forward.inputsGen = gbuffer.forward.inputsGen + 1
   }
   gbuffer.sdf.forwardPipeline = forward.sdfPipeline
@@ -369,6 +374,8 @@ func ensureForwardBinds(
     entries.add(value: textureViewRef(id: targets.aoView))
     entries.add(value: textureViewRef(id: targets.aoDepthView))
     entries.add(value: textureViewRef(id: targets.cloudShadow.textureView))
+    entries.add(value: textureViewRef(id: targets.skyCube.cubeView))
+    entries.add(value: samplerRef(id: targets.skyCube.sampler))
     if let bind: BindGroupId = createRenderBindGroup(
       resources: resources
       pipeline: forward.staticPipeline
@@ -442,6 +449,14 @@ func beginForwardMain(
       slabTier: false
       volumetric: false
       steps: 0
+    )
+    # the sky as reflected (SkyCube; the forward frame's clouds the 2D layer)
+    drawSkyCube(
+      cube: targets.skyCube
+      resources: resources
+      lightUniform: targets.lightUniform
+      cloudMap: noTextureViewId()
+      readSampler: targets.readSampler
     )
   }
   ensureShadowDefaults(shadow: shadow, resources: resources)

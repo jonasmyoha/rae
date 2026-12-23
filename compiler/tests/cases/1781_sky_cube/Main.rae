@@ -1,0 +1,256 @@
+# The sky cube (lib/SkyCube) on the GPU: a deferred renderer draws a mirror sphere, with nothing
+# under it, under a blue procedural sky, headless. A mirror's upper half sees the sky in the cube
+# and its lower half the ground's warm light below the cube's horizon, so the upper half is bluer;
+# a cube with its faces mixed up or upside down would turn that round. The cube is made, and the
+# sphere's reflection is lit.
+import Gpu2d
+import Math
+import Vec3
+open Gbuffer
+open Mesh3d
+open RendererDeferred
+open RendererPasses
+open GbufferTargets
+open Scene3d
+open Sky
+open webgpu/WebgpuEnums
+open webgpu/ReadRequest
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuRenderTransfer
+
+const width: Int = 320
+
+const height: Int = 200
+
+const frames: Int = 3
+
+func buildScene(renderer: mod DeferredRenderer) ret World3d {
+  let sphereData: MeshData = makeSphere(rings: 32, segments: 48)
+  let sphere: MeshHandle = uploadMesh(
+    renderer: renderer
+    verts: sphereData.verts
+    vertCount: sphereData.vertCount
+    indices: sphereData.indices
+  )
+  var world: World3d = create()
+  let sphereEntityId: EntityId = world3dAddMeshInstance(
+    world: world
+    mesh: sphere
+    material: Material3d {
+      baseColor: Vec3.create(x: 0.95, y: 0.95, z: 0.95)
+      metallic: 1.0
+      roughness: 0.05
+      emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+      toon: false
+    }
+    position: Vec3.create(x: 0.0, y: 0.0, z: 1.5)
+    rotation: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    scale: Vec3.create(x: 1.5, y: 1.5, z: 1.5)
+  )
+  ret world
+}
+
+# A 5-bit-exponent unsigned float with `mantissaBits` of mantissa (the rg11b10ufloat channels)
+func smallFloat(bits: view Int, mantissaBits: view Int) ret Float {
+  let mantissa: Int = bits bitand ((1 shl mantissaBits) - 1)
+  let exponent: Int = (bits shr mantissaBits) bitand 31
+  let fraction: Float = mantissa.toFloat() / (1 shl mantissaBits).toFloat()
+  if exponent is 0 {
+    ret fraction * Math.pow(base: 2.0, exp: -14.0)
+  }
+  ret (1.0 + fraction) * Math.pow(base: 2.0, exp: (exponent - 15).toFloat())
+}
+
+func halfFloat(bits: view Int) ret Float {
+  let value: Float = smallFloat(bits: bits bitand 32767, mantissaBits: 10)
+  if (bits shr 15) bitand 1 is 1 {
+    ret -value
+  }
+  ret value
+}
+
+# One pixel of the read-back lit image as red, green, blue
+func pixelColor(
+  bytes: view List(UInt8)
+  bytesPerRow: view Int
+  texel: view Int
+  x: view Int
+  y: view Int
+) ret List(Float) {
+  let base: Int = y * bytesPerRow + x * texel
+  if texel is 4 {
+    var word: Int = 0
+    loop var b: Int = 3, b >= 0, --b {
+      word = word * 256 + (bytes.copyAtDefault(index: base + b) as Int)
+    }
+    ret List(Float) {
+      smallFloat(bits: word bitand 2047, mantissaBits: 6)
+      smallFloat(bits: (word shr 11) bitand 2047, mantissaBits: 6)
+      smallFloat(bits: (word shr 22) bitand 1023, mantissaBits: 5)
+    }
+  }
+  var out: List(Float) = {}
+  loop var c: Int = 0, c < 3, ++c {
+    out.add(
+      value: halfFloat(
+        bits: (bytes.copyAtDefault(index: base + c * 2) as Int) + (bytes.copyAtDefault(
+          index: base + c * 2 + 1
+        ) as Int) * 256
+      )
+    )
+  }
+  ret out
+}
+
+# The lit image's pixels down the middle column (red, green, blue each); empty when it could not be
+# read
+func readColumn(renderer: mod DeferredRenderer) ret List(Float) {
+  var samples: List(Float) = {}
+  var texel: Int = 8
+  if (renderer.passes.targets.litFormat is WGPUTextureFormat_RG11B10Ufloat) {
+    texel = 4
+  }
+  let litWidth: Int = renderer.passes.gbuffer.targetWidth
+  let litHeight: Int = renderer.passes.gbuffer.targetHeight
+  let bytesPerRow: Int = ((litWidth * texel + 255) / 256) * 256
+  if let resources: mod GpuResources = renderer.gpuResources {
+    if let buffer: BufferId = createBuffer(
+      resources: resources
+      size: bytesPerRow * litHeight
+      usage: WGPUBufferUsage_CopyDst + WGPUBufferUsage_MapRead
+    ) {
+      if var recording: Recording = beginRecording(resources: resources) {
+        if recordCopyTextureToBuffer(
+          recording: recording
+          resources: resources
+          texture: renderer.passes.targets.lit
+          buffer: buffer
+          bytesPerRow: bytesPerRow
+        ) {
+          if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+            var status: Int = 0
+            loop var spins: Int = 0, status is 0 and spins < 10000000, ++spins {
+              status = pollSubmission(resources: resources, id: submission)
+            }
+            let retired: Bool = retireSubmission(resources: resources, id: submission)
+            if let request: ReadRequest = readBuffer(
+              resources: resources
+              id: buffer
+              offset: 0
+              size: bytesPerRow * litHeight
+            ) {
+              var readStatus: Int = 0
+              loop var spins: Int = 0, readStatus is 0 and spins < 10000000, ++spins {
+                readStatus = poll(this: request)
+              }
+              var bytes: List(UInt8) = List.create(UInt8, cap: bytesPerRow * litHeight)
+              loop var i: Int = 0, i < bytesPerRow * litHeight, ++i {
+                bytes.add(value: 0)
+              }
+              if readStatus is 1 and copyToBytes(this: request, destination: bytes) {
+                loop var y: Int = 0, y < litHeight, ++y {
+                  let rgb: List(Float) = pixelColor(
+                    bytes: bytes
+                    bytesPerRow: bytesPerRow
+                    texel: texel
+                    x: litWidth / 2
+                    y: y
+                  )
+                  loop let value: Float in rgb {
+                    samples.add(value: value)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      let bufferRetired: Bool = retireBuffer(resources: resources, id: buffer)
+    }
+  }
+  ret samples
+}
+
+# Blue over red at row `y` of the column
+func blueness(column: view List(Float), y: view Int) ret Float {
+  ret column.copyAtDefault(index: y * 3 + 2) / Math.max(
+    a: column.copyAtDefault(index: y * 3)
+    b: 0.000001
+  )
+}
+
+# `count` frames of the renderer's graph, without presenting
+func renderFrames(
+  renderer: mod DeferredRenderer
+  world: view World3d
+  camera: view Camera3d
+  light: view Light3d
+  count: view Int
+) {
+  loop var frame: Int = 0, frame < count, ++frame {
+    loop var i: Int = 0, i < deferredOrderLength(renderer: renderer), ++i {
+      let tag: Int = deferredTagAt(renderer: renderer, i: i)
+      if tag is not RenderTag.present {
+        renderDeferredPassWorld(
+          renderer: renderer
+          tag: tag
+          world: world
+          camera: camera
+          light: light
+          aspect: width.toFloat() / height.toFloat()
+        )
+      }
+    }
+  }
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: width, height: height, title: "sky cube")
+  var renderer: DeferredRenderer = createDeferredRenderer()
+  let status: Int = compileDeferred(renderer: renderer)
+  var light: Light3d = defaultLight3d()
+  light.sunDir = Vec3.create(x: 0.3, y: 0.5, z: -0.8)
+  setRendererSky(
+    renderer: renderer
+    sky: createSkyProcedural(sunDir: light.sunDir, sunColor: light.sunColor, turbidity: 3.0)
+  )
+  var world: World3d = buildScene(renderer: renderer)
+  var camera: Camera3d = defaultCamera3d()
+  camera.position = Vec3.create(x: 0.0, y: -5.0, z: 1.5)
+  camera.target = Vec3.create(x: 0.0, y: 0.0, z: 1.5)
+  renderFrames(
+    renderer: renderer
+    world: world
+    camera: camera
+    light: light
+    count: frames
+  )
+  log("the cube made: {renderer.passes.targets.skyCube.made}")
+  let column: List(Float) = readColumn(renderer: renderer)
+  let rows: Int = column.length / 3
+  log("column read: {rows > 0}")
+  # the sphere's top and bottom quarters down the middle column (it spans about the middle 60%)
+  let upper: Int = rows / 2 - rows / 6
+  let lower: Int = rows / 2 + rows / 6
+  let upperBlue: Float = blueness(column: column, y: upper)
+  let lowerBlue: Float = blueness(column: column, y: lower)
+  log("the upper half bluer than the lower: {upperBlue > lowerBlue * 1.2}")
+  log("the reflection lit: {column.copyAtDefault(index: upper * 3 + 2) > 0.001}")
+  # The cube's submissions are retired as they finish: after 30 more frames it holds only the
+  # last few (a submission's slot is held till retired; keeping one a frame filled the table in a
+  # minute of play, and every submission after it failed)
+  renderFrames(
+    renderer: renderer
+    world: world
+    camera: camera
+    light: light
+    count: 30
+  )
+  log(
+    "the cube's submissions retired as they finish: {renderer.passes.targets.skyCube.inFlight.length <= 8}"
+  )
+  shutdownDeferredRenderer(renderer: renderer)
+  ret 0
+}

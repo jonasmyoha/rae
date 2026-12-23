@@ -1,0 +1,293 @@
+# SkyCube — the sky as surfaces reflect it, in a small HDR cube with its levels filtered for
+# roughness: the lighting's image-based specular (deferred_shade.wgsl reads level roughness x 4).
+# Drawn again every frame by compute, after the clouds (so the baked clouds' map is this frame's):
+# level 0 from the sky model, the night sky and the clouds along each texel's direction
+# (lib/sky_cube.wgsl), each next level the one above blurred by the spread its roughness adds
+# (lib/sky_cube_filter.wgsl). 64 x 64 a face and five levels (64 to 4), as a game engine's sky
+# cube is; six faces of 24,576 texels at level 0, about a fortieth of a 720p frame's pixels, and
+# each a texture read for the lighting where it was the sky model. RAE_IBL=0 (SkyIrradiance) turns
+# the image-based light off, the cube with it.
+open SkyIrradiance
+open webgpu/Webgpu
+open webgpu/Context
+open webgpu/WebgpuEnums
+open gpu/GpuResources
+open gpu/GpuRender
+open gpu/GpuLifetime
+open gpu/GpuTextures
+open gpu/GpuIds
+open gpu/GpuArgs
+
+# A face's size at level 0 (sky_cube_filter.wgsl skyCubeSize)
+const skyCubeSize: Int = 64
+
+# Its levels: 64, 32, 16, 8, 4 (the lighting reads roughness x 4)
+const skyCubeLevels: Int = 5
+
+type SkyCube {
+  texture: TextureId = noTextureId()
+  # every level of the six faces as a cube, for the lighting
+  cubeView: TextureViewId = noTextureViewId()
+  sampler: SamplerId = noSamplerId()
+  # each level as six layers to write
+  storeViews: List(TextureViewId) = List.create(TextureViewId, cap: 5)
+  # each level as a cube, for the next level's filter to read
+  levelViews: List(TextureViewId) = List.create(TextureViewId, cap: 5)
+  # a 1 x 1 map in place of the baked clouds' when the frame has none
+  blankTexture: TextureId = noTextureId()
+  blankView: TextureViewId = noTextureViewId()
+  drawPipeline: PipelineId = noPipelineId()
+  filterPipeline: PipelineId = noPipelineId()
+  drawBind: BindGroupId = noBindGroupId()
+  # the clouds' map the draw bind holds
+  drawBindMap: TextureViewId = noTextureViewId()
+  filterBinds: List(BindGroupId) = List.create(BindGroupId, cap: 4)
+  # its submissions not yet seen done, retired as they finish (a submission's slot is held till
+  # then)
+  inFlight: List(SubmissionId) = List.create(SubmissionId, cap: 4)
+  made: Bool = false
+  failed: Bool = false
+}
+
+func createSkyCube() ret SkyCube {
+  ret SkyCube {}
+}
+
+# Is the cube there to bind (made, or made now)?
+func ensureSkyCube(cube: mod SkyCube, resources: mod GpuResources) ret Bool {
+  if cube.made {
+    ret true
+  }
+  if cube.failed {
+    ret false
+  }
+  cube.failed = true
+  let usage: UInt64 = WGPUTextureUsage_TextureBinding + WGPUTextureUsage_StorageBinding
+  if let texture: TextureId = createTextureArray(
+    resources: resources
+    width: skyCubeSize
+    height: skyCubeSize
+    layers: 6
+    format: WGPUTextureFormat_RGBA16Float
+    usage: usage
+    mipLevels: skyCubeLevels
+  ) {
+    cube.texture = texture
+  } else {
+    ret false
+  }
+  if let cubeView: TextureViewId = createTextureViewRange(
+    resources: resources
+    texture: cube.texture
+    range: TextureViewRange {
+      baseMip: 0
+      mipCount: skyCubeLevels
+      baseLayer: 0
+      layerCount: 6
+      dimension: WGPUTextureViewDimension_Cube
+    }
+  ) {
+    cube.cubeView = cubeView
+  } else {
+    ret false
+  }
+  loop var level: Int = 0, level < skyCubeLevels, ++level {
+    if let store: TextureViewId = createTextureViewRange(
+      resources: resources
+      texture: cube.texture
+      range: TextureViewRange {
+        baseMip: level
+        mipCount: 1
+        baseLayer: 0
+        layerCount: 6
+        dimension: WGPUTextureViewDimension_2DArray
+      }
+    ) {
+      cube.storeViews.add(value: store)
+    } else {
+      ret false
+    }
+    if let read: TextureViewId = createTextureViewRange(
+      resources: resources
+      texture: cube.texture
+      range: TextureViewRange {
+        baseMip: level
+        mipCount: 1
+        baseLayer: 0
+        layerCount: 6
+        dimension: WGPUTextureViewDimension_Cube
+      }
+    ) {
+      cube.levelViews.add(value: read)
+    } else {
+      ret false
+    }
+  }
+  if let sampler: SamplerId = createSamplerMipped(
+    resources: resources
+    addressMode: WGPUAddressMode_ClampToEdge
+  ) {
+    cube.sampler = sampler
+  } else {
+    ret false
+  }
+  if let blank: TextureId = createTexture(
+    resources: resources
+    width: 1
+    height: 1
+    format: WGPUTextureFormat_RGBA16Float
+    usage: WGPUTextureUsage_TextureBinding
+  ) {
+    cube.blankTexture = blank
+    if let blankView: TextureViewId = createTextureView(resources: resources, texture: blank) {
+      cube.blankView = blankView
+    } else {
+      ret false
+    }
+  } else {
+    ret false
+  }
+  let drawShader: Shader = shader(files: [
+    "lib/precision_f32.wgsl"
+    "lib/reads_gathered.wgsl"
+    "lib/sky_hosek.wgsl"
+    "lib/deferred_uniforms.wgsl"
+    "lib/cloud_baked_read.wgsl"
+    "lib/sky_cube_dir.wgsl"
+    "lib/sky_cube.wgsl"
+  ])
+  if let draw: PipelineId = createComputePipeline(
+    resources: resources
+    shader: drawShader
+    entryPoint: "drawLevel"
+  ) {
+    cube.drawPipeline = draw
+  } else {
+    ret false
+  }
+  let filterShader: Shader = shader(files: ["lib/sky_cube_dir.wgsl", "lib/sky_cube_filter.wgsl"])
+  if let filter: PipelineId = createComputePipeline(
+    resources: resources
+    shader: filterShader
+    entryPoint: "filterLevel"
+  ) {
+    cube.filterPipeline = filter
+  } else {
+    ret false
+  }
+  loop var level: Int = 1, level < skyCubeLevels, ++level {
+    var entries: List(ResourceRef) = List.create(ResourceRef, cap: 3)
+    entries.add(value: textureViewRef(id: cube.levelViews.copyAtDefault(index: level - 1)))
+    entries.add(value: samplerRef(id: cube.sampler))
+    entries.add(value: textureViewRef(id: cube.storeViews.copyAtDefault(index: level)))
+    if let bind: BindGroupId = createComputeBindGroupOrdered(
+      resources: resources
+      pipeline: cube.filterPipeline
+      entries: entries
+    ) {
+      cube.filterBinds.add(value: bind)
+    } else {
+      ret false
+    }
+  }
+  cube.failed = false
+  cube.made = true
+  ret true
+}
+
+# A face's size at `level`
+func skyCubeLevelSize(level: view Int) ret Int {
+  var size: Int = skyCubeSize
+  loop var halving: Int = 0, halving < level, ++halving {
+    size = size / 2
+  }
+  ret size
+}
+
+# Draw the cube again from the light uniform just uploaded (`lightUniform`) and the baked
+# clouds' map (`cloudMap`; an invalid one: none), read with `readSampler`: one compute pass of
+# five dispatches, submitted at once (before the lighting that reads it)
+func drawSkyCube(
+  cube: mod SkyCube
+  resources: mod GpuResources
+  lightUniform: view BufferId
+  cloudMap: view TextureViewId
+  readSampler: view SamplerId
+) {
+  pollSubmissions(inFlight: cube.inFlight, resources: resources)
+  if not ensureSkyCube(cube: cube, resources: resources) or not skyIrradianceOn() {
+    ret
+  }
+  var map: TextureViewId = cloudMap
+  if not isValidTextureView(resources: resources, id: map) {
+    map = cube.blankView
+  }
+  if not (map is cube.drawBindMap) or not bindGroupIsUsable(resources: resources, id: cube.drawBind) {
+    retireBindGroup(resources: resources, id: cube.drawBind)
+    cube.drawBind = noBindGroupId()
+    var entries: List(ResourceRef) = List.create(ResourceRef, cap: 4)
+    entries.add(value: bufferRef(id: lightUniform))
+    entries.add(value: textureViewRef(id: map))
+    entries.add(value: samplerRef(id: readSampler))
+    entries.add(value: textureViewRef(id: cube.storeViews.copyAtDefault(index: 0)))
+    if let bind: BindGroupId = createComputeBindGroupOrdered(
+      resources: resources
+      pipeline: cube.drawPipeline
+      entries: entries
+    ) {
+      cube.drawBind = bind
+      cube.drawBindMap = map
+    } else {
+      ret
+    }
+  }
+  var commands: List(ComputeCommand) = List.create(ComputeCommand, cap: skyCubeLevels)
+  let groups: Int = (skyCubeSize + 7) / 8
+  commands.add(value: computeCommand(
+    pipeline: cube.drawPipeline
+    bindGroup: cube.drawBind
+    workgroupsX: groups
+    workgroupsY: groups
+    workgroupsZ: 6
+  ))
+  loop var level: Int = 1, level < skyCubeLevels, ++level {
+    let levelGroups: Int = (skyCubeLevelSize(level: level) + 7) / 8
+    commands.add(value: computeCommand(
+      pipeline: cube.filterPipeline
+      bindGroup: cube.filterBinds.copyAtDefault(index: level - 1)
+      workgroupsX: levelGroups
+      workgroupsY: levelGroups
+      workgroupsZ: 6
+    ))
+  }
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "SkyCube") {
+    unsafe {
+      let recorded: Bool = recordComputeCommands(
+        recording: recording
+        resources: resources
+        commands: commands
+        timestampWrites: webgpuNull()
+      )
+    }
+    if let submitted: SubmissionId = submit(resources: resources, recording: recording) {
+      cube.inFlight.add(value: submitted)
+    }
+  }
+}
+
+# The cube's GPU objects (renderer shutdown)
+func retireSkyCube(cube: mod SkyCube, resources: mod GpuResources) {
+  drainSubmissions(inFlight: cube.inFlight, resources: resources)
+  retireBindGroup(resources: resources, id: cube.drawBind)
+  retireBindGroupIds(resources: resources, list: cube.filterBinds)
+  let drawRetired: Bool = retirePipeline(resources: resources, id: cube.drawPipeline)
+  let filterRetired: Bool = retirePipeline(resources: resources, id: cube.filterPipeline)
+  retireTextureViewIds(resources: resources, list: cube.storeViews)
+  retireTextureViewIds(resources: resources, list: cube.levelViews)
+  let cubeRetired: Bool = retireTextureView(resources: resources, id: cube.cubeView)
+  let blankViewRetired: Bool = retireTextureView(resources: resources, id: cube.blankView)
+  let samplerRetired: Bool = retireSampler(resources: resources, id: cube.sampler)
+  let textureRetired: Bool = retireTexture(resources: resources, id: cube.texture)
+  let blankRetired: Bool = retireTexture(resources: resources, id: cube.blankTexture)
+  cube = createSkyCube()
+}

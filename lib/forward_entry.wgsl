@@ -19,6 +19,10 @@
 @group(0) @binding(17) var aoDepthTex: texture_2d<f32>;
 // The clouds' shadow map (lib/CloudShadow; cloudSunLight in deferred_shade.wgsl)
 @group(0) @binding(18) var cloudShadowTex: texture_2d<f32>;
+// The sky as surfaces reflect it, its levels filtered for roughness (lib/SkyCube;
+// shadeSurface's image-based specular)
+@group(0) @binding(19) var envCube: texture_cube<f32>;
+@group(0) @binding(20) var envSamp: sampler;
 override forwardSsao: f32 = 0.0;
 // gbuffer_octahedral.wgsl's octDecode under its own name: not every material
 // composes that file, and some define their own octEncode
