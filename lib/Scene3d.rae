@@ -93,6 +93,10 @@ type Material3d {
   # data: RendererImages rendererQueueSurfaceDataImage). Over the color picture's coordinates
   # and tile, or the mesh's own when it has none. Static meshes (gbuffer_static_surface.wgsl).
   normalTextureLayer: Int = -1
+  # The normal picture projected along the object's own axes, a repeat every this many meters
+  # (0.1 to 40), from the axis the surface faces most: for a mesh with no usable coordinates (a
+  # vehicle's body), and it moves with the object. 0 lays it over the coordinates as above.
+  normalTextureProjected: Float = 0.0
   # Its image's texels of alpha about 0.75 are painted as grass, with the painted grass's own
   # field and palette (a ground's: gbuffer_static_surface.wgsl). Off, alpha only cuts out.
   paintsGrass: Bool = false

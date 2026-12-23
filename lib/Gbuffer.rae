@@ -766,6 +766,7 @@ func draw(
   colorTextureLayer: copy Int
   colorTextureTile: copy Int = 0
   normalTextureLayer: copy Int = -1
+  normalTextureProjected: copy Float = 0.0
 ) pub {
   unsafe {
     if gbMeshReady(cache: cache, resources: resources, mesh: mesh) is 0 {
@@ -794,7 +795,12 @@ func draw(
         paintsGrass: false
       )
     )
-    setInstanceNormalPicture(records: cache.drawScratch, slot: 0, layer: normalTextureLayer)
+    setInstanceNormalPicture(
+      records: cache.drawScratch
+      slot: 0
+      layer: normalTextureLayer
+      projected: normalTextureProjected
+    )
     if meshStoreHasFoliage(store: cache.meshes, mesh: mesh) {
       setInstanceSway(records: cache.drawScratch, slot: 0, sway: 1.0)
     }
@@ -853,6 +859,7 @@ func drawInstance(
     colorTextureLayer: material.colorTextureLayer
     colorTextureTile: material.colorTextureTile
     normalTextureLayer: material.normalTextureLayer
+    normalTextureProjected: material.normalTextureProjected
   )
 }
 

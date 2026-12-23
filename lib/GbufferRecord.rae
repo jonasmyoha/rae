@@ -33,7 +33,8 @@ func modelMatrixOf(t: view Transform3d) pub ret Mat4 {
 #   [32..34] albedo rgb    [35] metallic
 #   [36] roughness  [37] emissive-or-occlusion
 #   [38] shading mode (0..1), plus 2 x (the normal picture's layer + 1) on a static
-#        draw whose material has one (setInstanceNormalPicture)
+#        draw whose material has one, plus 2048 x its projection in tenths of a
+#        meter (setInstanceNormalPicture)
 #   [39] palette base (skinned) / picture layer (sprite) / pattern (static)
 #   [40..42] fade: the dither threshold, 1 when the instance is fading IN (0:
 #            out), a per-prop seed — all 0 for an instance not fading
@@ -173,16 +174,28 @@ func setInstanceFade(
   records.set(index: base + 42, value: seed)
 }
 
-# A static instance's own normal-and-roughness picture (Material3d normalTextureLayer; -1 none):
-# 2 x (its layer + 1) over the shading mode in [38] (gbuffer_static_surface.wgsl
-# staticNormalLayer takes them apart; a mode is under 2)
-func setInstanceNormalPicture(records: mod List(Float), slot: view Int, layer: view Int) {
+# A static instance's own normal-and-roughness picture (Material3d normalTextureLayer; -1 none)
+# and its projection along the object's axes (normalTextureProjected, m a repeat; 0 over the
+# mesh's coordinates): 2 x (its layer + 1) and 2048 x the projection in tenths of a meter (1 to
+# 400: 0.1 to 40 m) over the shading mode in [38] (gbuffer_static_surface.wgsl staticNormalLayer
+# and staticNormalProjected take them apart; a mode is under 2 and a layer under 1000, and the
+# sum stays under 2^20, where a float still keeps a mode's thirds apart)
+func setInstanceNormalPicture(
+  records: mod List(Float)
+  slot: view Int
+  layer: view Int
+  projected: view Float = 0.0
+) {
   if layer < 0 {
     ret
   }
   let index: Int = slot * instanceRecordFloats + 38
   let mode: Float = records.copyAtDefault(index: index)
-  records.set(index: index, value: mode + 2.0 * (layer + 1).toFloat())
+  var steps: Int = 0
+  if projected > 0.0 {
+    steps = Math.clamp(val: (projected * 10.0 + 0.5).toInt(), low: 1, high: 400)
+  }
+  records.set(index: index, value: mode + 2.0 * (layer + 1).toFloat() + 2048.0 * steps.toFloat())
 }
 
 # The pattern of a static instance (the static shader's params.w: brick,

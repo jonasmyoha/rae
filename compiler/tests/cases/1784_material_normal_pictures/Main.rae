@@ -1,11 +1,14 @@
 # A material's own normal-and-roughness picture (Material3d normalTextureLayer) on the GPU: a
-# deferred renderer draws one lit plane, headless, six times. Without a normal picture; with one
-# whose red bends the normal along -u (0.2, 0.5) over a white color picture; with a flat one
-# (0.5, 0.5, 0.5); and with the bent one as a large picture (from surfaceLargeLayerBase) on a plain
-# material with no color picture. The bent normal turns the plane's light from the flat one's, the
-# flat picture leaves it as it was, and the large one on the plain material turns it as the small
-# one did over the picture. Then a toon plane with a steep picture (0.1, 0.5), with the toon relief
-# and without it (Gbuffer setGbufferToonRelief 0): its steep slope is drawn darker with it.
+# deferred renderer draws one lit plane, headless, seven times. Without a normal picture; with one
+# whose red bends the normal along +u (0.8, 0.5), away from the sun, over a white color picture;
+# with a flat one (0.5, 0.5, 0.5); with the bent one as a large picture (from surfaceLargeLayerBase)
+# on a plain material with no color picture; and with it projected along the plane's own axes
+# (Material3d normalTextureProjected). The bent normal turns the plane's light from the flat one's,
+# the flat picture leaves it as it was, and the large one and the projected one turn it as the
+# small one did over the coordinates (the coordinates' frame and the object's axes agree on which
+# way u runs: before 0.4.320 the frame was turned round). Then a toon plane with a steep picture
+# (0.1, 0.5), with the toon relief and without it (Gbuffer setGbufferToonRelief 0): its steep
+# slope is drawn darker with it.
 import Gpu2d
 import Math
 import Sys
@@ -55,6 +58,7 @@ func buildScene(
   colorLayer: view Int
   normalLayer: view Int
   toon: view Bool = false
+  projected: view Float = 0.0
 ) ret World3d {
   var world: World3d = create()
   let planeEntityId: EntityId = world3dAddMeshInstance(
@@ -68,6 +72,7 @@ func buildScene(
       toon: toon
       colorTextureLayer: colorLayer
       normalTextureLayer: normalLayer
+      normalTextureProjected: projected
     }
     position: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
     rotation: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
@@ -242,12 +247,14 @@ func planeLightWith(
   camera: view Camera3d
   light: view Light3d
   toon: view Bool = false
+  projected: view Float = 0.0
 ) ret Float {
   let world: World3d = buildScene(
     plane: plane
     colorLayer: colorLayer
     normalLayer: normalLayer
     toon: toon
+    projected: projected
   )
   renderFrames(
     renderer: renderer
@@ -278,7 +285,7 @@ func main() ret Int {
     name: "bent"
     pixels: solidPicture(
       side: 512
-      r: 0.2
+      r: 0.8
       g: 0.5
       b: 0.5
     )
@@ -298,7 +305,7 @@ func main() ret Int {
     name: "bent large"
     pixels: solidPicture(
       side: surfaceLargeSide
-      r: 0.2
+      r: 0.8
       g: 0.5
       b: 0.5
     )
@@ -361,6 +368,17 @@ func main() ret Int {
     camera: camera
     light: light
   )
+  # The bent picture projected along the plane's own axes (a repeat every 2 m), on a plain
+  # material: the plane faces up, so its x and y carry the picture's u and v as its coordinates do
+  let projectedLight: Float = planeLightWith(
+    renderer: renderer
+    plane: plane
+    colorLayer: -1
+    normalLayer: bent
+    camera: camera
+    light: light
+    projected: 2.0
+  )
   # A toon plane with the steep picture, with the toon relief and without it (Gbuffer
   # setGbufferToonRelief): its steep slope drawn darker
   let toonRelief: Float = planeLightWith(
@@ -399,11 +417,17 @@ func main() ret Int {
     ) < 0.03}"
   )
   log(
+    "projected along its axes it turns it alike: {Math.abs(value: projectedLight - bentLight) / Math.max(
+      a: bentLight
+      b: 0.000001
+    ) < 0.03}"
+  )
+  log(
     "a toon surface's steep relief is darker: {toonRelief < toonPlain * 0.85 and toonRelief > 0.0}"
   )
   if Sys.getEnv(name: "CASE_VERBOSE").trim() is "1" {
     log(
-      "plain {plainLight}, bent {bentLight}, flat {flatLight}, large {largeLight}, toon {toonRelief} against {toonPlain}"
+      "plain {plainLight}, bent {bentLight}, flat {flatLight}, large {largeLight}, toon {toonRelief} against {toonPlain}, projected {projectedLight}"
     )
   }
   ret 0

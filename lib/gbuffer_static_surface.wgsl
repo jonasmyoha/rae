@@ -86,8 +86,10 @@ fn surfaceBendAlong(n: vec3<f32>, uv: vec2<f32>, wpos: vec3<f32>, bend: vec2<f32
   let gy = dpdy(uv);
   let px = dpdx(wpos);
   let py = dpdy(wpos);
-  let pyPerp = cross(py, n);
-  let pxPerp = cross(n, px);
+  // (the cotangent frame as in GLSL, turned round: WGSL's dpdy runs down the screen,
+  // which turns it; before 0.4.320 a picture's normals were bent the wrong way)
+  let pyPerp = cross(n, py);
+  let pxPerp = cross(px, n);
   let alongU = pyPerp * gx.x + pxPerp * gy.x;
   let alongV = pyPerp * gx.y + pxPerp * gy.y;
   let size = max(dot(alongU, alongU), dot(alongV, alongV));
@@ -100,12 +102,56 @@ fn surfaceBendAlong(n: vec3<f32>, uv: vec2<f32>, wpos: vec3<f32>, bend: vec2<f32
 }
 // A static draw's shading mode and its material's normal picture (GbufferRecord
 // setInstanceNormalPicture): the record's params.z is the mode (0..1) plus 2 x
-// (the normal picture's layer + 1), 0 none
+// (the normal picture's layer + 1, 0 none) plus 2048 x its projection's length in
+// tenths of a meter (0: over the mesh's coordinates)
+fn staticModeField(d: DrawU) -> f32 {
+  return d.params.z - 2048.0 * floor(d.params.z / 2048.0);
+}
 fn staticShadingMode(d: DrawU) -> f32 {
-  return d.params.z - 2.0 * floor(d.params.z * 0.5);
+  let field = staticModeField(d);
+  return field - 2.0 * floor(field * 0.5);
 }
 fn staticNormalLayer(d: DrawU) -> i32 {
-  return i32(floor(d.params.z * 0.5)) - 1;
+  return i32(floor(staticModeField(d) * 0.5)) - 1;
+}
+fn staticNormalProjected(d: DrawU) -> f32 {
+  return floor(d.params.z / 2048.0) * 0.1;
+}
+// A material's own normal picture projected along its object's own axes, a repeat
+// every `meters` (Material3d normalTextureProjected: a mesh with no usable
+// coordinates, a vehicle's body): from the axis the surface faces most, so it
+// moves with the object and needs no mesh coordinates; laid onto `o` as
+// surfaceNormalOnto lays it
+fn surfaceProjectedNormalOnto(o: BrickOut, layer: i32, wpos: vec3<f32>, d: DrawU,
+    meters: f32) -> BrickOut {
+  let axisX = normalize(d.model[0].xyz);
+  let axisY = normalize(d.model[1].xyz);
+  let axisZ = normalize(d.model[2].xyz);
+  let offset = wpos - d.model[3].xyz;
+  let place = vec3<f32>(dot(offset, axisX), dot(offset, axisY), dot(offset, axisZ)) / meters;
+  let n = o.nrm;
+  let facing = abs(vec3<f32>(dot(n, axisX), dot(n, axisY), dot(n, axisZ)));
+  var uv = place.xy;
+  var alongU = axisX;
+  var alongV = axisY;
+  if (facing.x >= facing.y && facing.x >= facing.z) {
+    uv = place.yz;
+    alongU = axisY;
+    alongV = axisZ;
+  } else if (facing.y >= facing.z) {
+    uv = place.xz;
+    alongV = axisZ;
+  }
+  let packed = surfacePictureGrad(layer, uv, dpdx(uv), dpdy(uv));
+  let bend = packed.xy * 2.0 - vec2<f32>(1.0);
+  let u = alongU - n * dot(alongU, n);
+  let v = alongV - n * dot(alongV, n);
+  let up = sqrt(max(1.0 - dot(bend, bend), 0.0));
+  var r = o;
+  r.nrm = normalize(normalize(u) * bend.x + normalize(v) * bend.y + n * up);
+  r.relief = max(o.relief, length(bend));
+  r.roughnessCut = 1.0 - (1.0 - o.roughnessCut) * packed.z * 2.0;
+  return r;
 }
 // A material's own normal picture (Material3d normalTextureLayer, small or
 // large) at `uv` with these gradients, laid onto `o`: its red and green bend the
@@ -356,7 +402,9 @@ fn staticSurface(in: VsOut, d: DrawU) -> BrickOut {
     if (texel.a < 0.5) { discard; }
     // the material's own normal picture, in the same part of its layer
     let normalLayer = staticNormalLayer(d);
-    if (normalLayer >= 0) {
+    if (normalLayer >= 0 && staticNormalProjected(d) > 0.0) {
+      o = surfaceProjectedNormalOnto(o, normalLayer, in.wpos, d, staticNormalProjected(d));
+    } else if (normalLayer >= 0) {
       o = surfaceNormalOnto(o, normalLayer, image.uv, dpdx(in.uv) * image.scale,
         dpdy(in.uv) * image.scale, in.uv, in.wpos);
     }
@@ -415,7 +463,9 @@ fn staticSurface(in: VsOut, d: DrawU) -> BrickOut {
     // a plain material (no picture, no pattern) with its own normal picture,
     // over the mesh's coordinates
     let normalLayer = staticNormalLayer(d);
-    if (normalLayer >= 0) {
+    if (normalLayer >= 0 && staticNormalProjected(d) > 0.0) {
+      o = surfaceProjectedNormalOnto(o, normalLayer, in.wpos, d, staticNormalProjected(d));
+    } else if (normalLayer >= 0) {
       o = surfaceNormalOnto(o, normalLayer, in.uv, dpdx(in.uv), dpdy(in.uv), in.uv, in.wpos);
     }
   }
