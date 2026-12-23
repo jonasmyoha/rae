@@ -310,6 +310,64 @@ func recordDrawIndexedRangeInPass(
   ret true
 }
 
+# An indexed draw whose instance count (and first instance) a compute pass wrote: the five u32 of
+# DrawIndexedIndirect (index count, instance count, first index, base vertex, first instance) at
+# `offset` bytes in `indirect` (a buffer with Indirect usage). A first instance other than 0 needs
+# the device's indirect-first-instance feature (gpu/DeviceFeatures deviceHasFeature).
+func recordDrawIndexedIndirectInPass(
+  resources: view GpuResources
+  pass: copy Ptr
+  pipeline: view RenderPipelineId
+  bindGroup: view BindGroupId
+  vertexBuffer: copy Ptr
+  indexBuffer: copy Ptr
+  indirect: view BufferId
+  offset: view Int
+) unsafe ret Bool {
+  if isValidRenderPipeline(resources: resources, id: pipeline) is false or bindGroupIsUsable(
+    resources: resources
+    id: bindGroup
+  ) is false or isValidBuffer(resources: resources, id: indirect) is false or offset < 0 {
+    ret false
+  }
+  unsafe {
+    if pass is webgpuNull() or vertexBuffer is webgpuNull() or indexBuffer is webgpuNull() {
+      ret false
+    }
+    wgpuRenderPassEncoderSetPipeline(
+      renderPassEncoder: pass
+      pipeline: slotHandle(table: resources.renderPipelines, slot: pipeline.slot)
+    )
+    wgpuRenderPassEncoderSetBindGroup(
+      renderPassEncoder: pass
+      groupIndex: 0
+      group: slotHandle(table: resources.bindGroups, slot: bindGroup.slot)
+      dynamicOffsetCount: 0
+      dynamicOffsets: webgpuNull()
+    )
+    wgpuRenderPassEncoderSetVertexBuffer(
+      renderPassEncoder: pass
+      slot: 0
+      buffer: vertexBuffer
+      offset: 0
+      size: wgpuBufferGetSize(buffer: vertexBuffer)
+    )
+    wgpuRenderPassEncoderSetIndexBuffer(
+      renderPassEncoder: pass
+      buffer: indexBuffer
+      format: WGPUIndexFormat_Uint32
+      offset: 0
+      size: wgpuBufferGetSize(buffer: indexBuffer)
+    )
+    wgpuRenderPassEncoderDrawIndexedIndirect(
+      renderPassEncoder: pass
+      indirectBuffer: slotHandle(table: resources.buffers, slot: indirect.slot)
+      indirectOffset: offset as UInt64
+    )
+  }
+  ret true
+}
+
 # Binds a manager pipeline + bind group in a pass the caller opened without
 # drawing — for a pass that the legacy C-driven code expects to find a known
 # pipeline bound in (the geometry pass's static pipeline).

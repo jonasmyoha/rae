@@ -28,6 +28,7 @@
 # why transforms flow through the #354 value types: a Mat4 is 16 floats by
 # value and modelMatrix no longer allocates, so a frame's per-object data
 # path touches the allocator zero times.
+import Math
 import Gpu2d
 import RendererImages
 open ScreenReflections
@@ -37,6 +38,7 @@ open Scene3d
 open MeshStore
 open SkinStore
 open Gbuffer
+open HiZCull
 open GbufferWorld
 open GbufferTerrain
 open GbufferInspector
@@ -599,12 +601,27 @@ func renderDeferredPassWith(
     )
   }
   if tag is RenderTag.depthPyramid {
+    # the Hi-Z culling (HiZCull) culls the next frame against this frame's pyramid
+    let culling: Bool = hiZWantsPyramid(cull: renderer.passes.gbuffer.hiZ)
+    if culling {
+      renderer.passes.targets.pyramidWanted = true
+    }
     buildDepthPyramid(
       cache: renderer.passes.pyr
       resources: resources
       targets: renderer.passes.targets
       gbuffer: renderer.passes.gbuffer
     )
+    if culling and renderer.passes.targets.pyramidMips > 0 {
+      hiZNotePyramid(
+        cull: renderer.passes.gbuffer.hiZ
+        pyramid: renderer.passes.targets.pyramid
+        width: Math.max(a: renderer.passes.targets.width / 2, b: 1)
+        height: Math.max(a: renderer.passes.targets.height / 2, b: 1)
+        mips: renderer.passes.targets.pyramidMips
+        viewProj: renderer.passes.gbuffer.prevViewProj
+      )
+    }
   }
   if tag is RenderTag.ssao {
     ssaoPass(

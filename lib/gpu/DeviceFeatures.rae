@@ -31,6 +31,8 @@ func chooseDeviceFeatures() {
     var wanted: List(Int32) = List.create(Int32, cap: 3)
     wanted.add(value: WGPUFeatureName_RG11B10UfloatRenderable)
     wanted.add(value: WGPUFeatureName_TimestampQuery)
+    # (an indirect draw from an instance other than 0: the Hi-Z culling's survivors, HiZCull)
+    wanted.add(value: WGPUFeatureName_IndirectFirstInstance)
     if Sys.getEnv(name: "RAE_SHADER_F16") is not "0" {
       wanted.add(value: WGPUFeatureName_ShaderF16)
     }

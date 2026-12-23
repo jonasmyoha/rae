@@ -1,0 +1,128 @@
+# One mesh drawn at a time into the G-buffer (moved from Gbuffer.rae, 0.4.322, when the file met
+# its line cap): draw (a mesh with a model matrix and a material's numbers, one DrawU record) and
+# drawInstance (a Transform3d and a Material3d, as the World3d path draws). The instanced batches
+# are GbufferInstanced's.
+open Gbuffer
+open GbufferIssue
+open GbufferRecord
+open FoliagePipeline
+open MeshStore
+open Scene3d
+open Math3d
+
+# One static mesh instance into the G-buffer (#503, was the C `draw`). Builds the
+# single DrawU record in Rae (packInstanceRecord) and issues it through the same
+# Rae upload+draw path as the instanced grass — the static pipeline reads
+# draws[instance_index], so one record at firstInstance=base is this draw.
+func draw(
+  cache: mod GbufferCache
+  resources: mod GpuResources
+  mesh: copy Int
+  model: view Mat4
+  prevModel: view Mat4
+  r: copy Float
+  g: copy Float
+  b: copy Float
+  metallic: copy Float
+  roughness: copy Float
+  emissive: copy Float
+  toon: copy Int
+  colorTextureLayer: copy Int
+  colorTextureTile: copy Int = 0
+  normalTextureLayer: copy Int = -1
+  normalTextureProjected: copy Float = 0.0
+) pub {
+  unsafe {
+    if gbMeshReady(cache: cache, resources: resources, mesh: mesh) is 0 {
+      ret
+    }
+    let base: Int = gbDrawCount(cache: cache)
+    if base >= gbufferMaxDraws {
+      ret
+    }
+    ensureDrawScratch(cache: cache)
+    packInstanceRecord(
+      records: cache.drawScratch
+      slot: 0
+      model: model
+      prevModel: prevModel
+      r: r
+      g: g
+      b: b
+      metallic: metallic
+      roughness: roughness
+      emissive: emissive
+      toon: toon
+      paletteBase: surfaceImageCode(
+        layer: colorTextureLayer
+        tile: colorTextureTile
+        paintsGrass: false
+      )
+    )
+    setInstanceNormalPicture(
+      records: cache.drawScratch
+      slot: 0
+      layer: normalTextureLayer
+      projected: normalTextureProjected
+    )
+    if meshStoreHasFoliage(store: cache.meshes, mesh: mesh) {
+      setInstanceSway(records: cache.drawScratch, slot: 0, sway: 1.0)
+    }
+    gbIssueInstanced(
+      cache: cache
+      resources: resources
+      pipeline: meshDrawPipeline(cache: cache, mesh: mesh)
+      bind: meshDrawBind(cache: cache, mesh: mesh)
+      vbuf: gbMeshVbuf(cache: cache, resources: resources, mesh: mesh)
+      ibuf: gbMeshIbuf(cache: cache, resources: resources, mesh: mesh)
+      icount: gbMeshIcount(cache: cache, mesh: mesh)
+      base: base
+      count: 1
+      records: cache.drawScratch.data
+    )
+  }
+}
+
+func drawInstance(
+  cache: mod GbufferCache
+  resources: mod GpuResources
+  mesh: view MeshHandle
+  transform: view Transform3d
+  prevTransform: view Transform3d
+  material: view Material3d
+) pub {
+  if not meshHandleIsValid(h: mesh) {
+    ret
+  }
+  let model: Mat4 = modelMatrixOf(t: transform)
+  let prevModel: Mat4 = modelMatrixOf(t: prevTransform)
+  # Emissive is ONE scalar, not a color: an emitter's base color is the
+  # color it emits, so the G-buffer stores intensity and lighting tints it
+  # by albedo. The brightest component is the intensity — using luminance
+  # would dim a saturated single-channel emitter to near nothing.
+  var emissive: Float = material.emission.x
+  if material.emission.y > emissive {
+    emissive = material.emission.y
+  }
+  if material.emission.z > emissive {
+    emissive = material.emission.z
+  }
+  draw(
+    cache: cache
+    resources: resources
+    mesh: mesh.id
+    model: model
+    prevModel: prevModel
+    r: material.baseColor.x
+    g: material.baseColor.y
+    b: material.baseColor.z
+    metallic: material.metallic
+    roughness: packedRoughness(material: material)
+    emissive: emissive
+    toon: toonFlag(material: material)
+    colorTextureLayer: material.colorTextureLayer
+    colorTextureTile: material.colorTextureTile
+    normalTextureLayer: material.normalTextureLayer
+    normalTextureProjected: material.normalTextureProjected
+  )
+}

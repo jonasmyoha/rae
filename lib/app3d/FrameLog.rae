@@ -192,6 +192,13 @@ func frameLogDraws(
     log(
       "[draws] culled to the view: {renderer.passes.gbuffer.viewCulled} instances (RAE_VIEW_CULL=0 none)"
     )
+    # the Hi-Z occlusion culling (HiZCull): last frame's tested instances, and of a frame read back
+    # (RAE_HIZ_COUNT=1) the ones it drew
+    if renderer.passes.gbuffer.hiZ.on {
+      log(
+        "[draws] occlusion: {renderer.passes.gbuffer.hiZ.lastTested} instances tested on the GPU; counted (RAE_HIZ_COUNT=1, else -1): {renderer.passes.gbuffer.hiZ.lastDrawn} drawn of {renderer.passes.gbuffer.hiZ.countedTested} (RAE_HIZ=0 none)"
+      )
+    }
   }
   loop var cascade: Int = 0, cascade < renderer.passes.shadow.cascadeCount, ++cascade {
     if let stats: view DrawStats = renderer.passes.shadow.drawStats.viewAt(index: cascade) {

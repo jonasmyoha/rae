@@ -1,3 +1,6 @@
+// The depth pyramid (GbufferPasses buildDepthPyramid): a MIN chain, each texel the least of the
+// four under it: with the renderer's reverse Z the farthest depth of its area, what the Hi-Z
+// occlusion culling (lib/hiz_cull.wgsl) tests against.
 @group(0) @binding(0) var srcTex: texture_depth_2d;
 // For the gather of the four depths (gatherReads: reads_gathered.wgsl), clamp-to-edge
 @group(0) @binding(1) var readSamp: sampler;
@@ -16,11 +19,11 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) f32 {
     // min() did for an odd size's last texel
     let corner = vec2<f32>(px + vec2<i32>(1)) / vec2<f32>(textureDimensions(srcTex, 0));
     let four = textureGather(srcTex, readSamp, corner);
-    return max(max(four.x, four.y), max(four.z, four.w));
+    return min(min(four.x, four.y), min(four.z, four.w));
   }
   let a = textureLoad(srcTex, min(px,                  dim), 0);
   let b = textureLoad(srcTex, min(px + vec2<i32>(1,0), dim), 0);
   let c = textureLoad(srcTex, min(px + vec2<i32>(0,1), dim), 0);
   let d = textureLoad(srcTex, min(px + vec2<i32>(1,1), dim), 0);
-  return max(max(a, b), max(c, d));
+  return min(min(a, b), min(c, d));
 }

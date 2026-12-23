@@ -1,0 +1,72 @@
+# An instance batch drawn through the Hi-Z occlusion culling (HiZCull): its records uploaded as
+# drawRecords uploads them, as many slots again kept after them for the survivors the compute
+# writes, and one drawIndexedIndirect over those with the count it writes. GbufferInstanced
+# drawInstances asks here first; false leaves the batch to be drawn as before.
+open Gbuffer
+open GbufferIssue
+open GbufferRecord
+open FoliagePipeline
+open MeshStore
+open HiZCull
+open gpu/GpuResources
+open gpu/GpuRenderPass
+open gpu/GpuRenderTransfer
+
+func drawRecordsHiZ(
+  cache: mod GbufferCache
+  resources: mod GpuResources
+  mesh: copy Int
+  records: copy Ptr
+  count: copy Int
+) ret Bool {
+  if cache.forwardFrame or not hiZTakes(cull: cache.hiZ, resources: resources, count: count) {
+    ret false
+  }
+  let bounds: List(Float) = meshStoreBounds(store: cache.meshes, mesh: mesh)
+  if bounds.copyAtFallback(index: 3, fallback: -1.0) < 0.0 {
+    ret false
+  }
+  unsafe {
+    if gbMeshReady(cache: cache, resources: resources, mesh: mesh) is 0 {
+      ret false
+    }
+    let base: Int = gbDrawCount(cache: cache)
+    if count * 2 > gbufferMaxDraws - base {
+      ret false
+    }
+    let strideBytes: Int = instanceRecordFloats * 4
+    if not writeBufferFromPtr(
+      resources: resources
+      id: cache.draws
+      offset: base * strideBytes
+      data: records
+      size: count * strideBytes
+    ) {
+      ret false
+    }
+    let icount: Int = gbMeshIcount(cache: cache, mesh: mesh)
+    let offset: Int = hiZAddBatch(
+      cull: cache.hiZ
+      inBase: base
+      count: count
+      outBase: base + count
+      sphere: bounds
+      indexCount: icount
+    )
+    if recordDrawIndexedIndirectInPass(
+      resources: resources
+      pass: cache.pass
+      pipeline: meshDrawPipeline(cache: cache, mesh: mesh)
+      bindGroup: meshDrawBind(cache: cache, mesh: mesh)
+      vertexBuffer: gbMeshVbuf(cache: cache, resources: resources, mesh: mesh)
+      indexBuffer: gbMeshIbuf(cache: cache, resources: resources, mesh: mesh)
+      indirect: hiZArgs(cull: cache.hiZ)
+      offset: offset
+    ) {
+      gbAdvanceDraws(cache: cache, count: count * 2)
+      # (counted as tested: how many the compute keeps is read back with RAE_HIZ_COUNT=1)
+      gbCountDraw(cache: cache, instances: count, triangles: count * icount / 3)
+    }
+  }
+  ret true
+}

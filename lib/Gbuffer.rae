@@ -37,6 +37,7 @@ open Scene3d
 open Sky
 open Math3d
 open GbufferRecord
+open HiZCull
 open ecs/Entity  # #793: World3d render path reads entities/components
 open ecs/ComponentTable
 # The instanced draw path (#502) runs in Rae directly on the WebGPU bindings.
@@ -203,6 +204,8 @@ type GbufferCache {
   # How much a toon surface darkens where its normal picture or surface detail tilts steeply
   # (setGbufferToonRelief; -1 until set: RAE_TOON_RELIEF, else gbufferToonReliefDefault)
   toonRelief: Float = -1.0
+  # The Hi-Z occlusion culling of the instance batches (HiZCull), dispatched at the pass's end
+  hiZ: HiZCull = {}
   # The painted grass's wind shimmer on the ground painted as grass, 0 none to 1
   # (setGbufferGrassShimmer)
   grassShimmer: Float = 1.0
@@ -746,123 +749,6 @@ func ensureDrawScratch(cache: mod GbufferCache) {
   }
 }
 
-# One static mesh instance into the G-buffer (#503, was the C `draw`). Builds the
-# single DrawU record in Rae (packInstanceRecord) and issues it through the same
-# Rae upload+draw path as the instanced grass — the static pipeline reads
-# draws[instance_index], so one record at firstInstance=base is this draw.
-func draw(
-  cache: mod GbufferCache
-  resources: mod GpuResources
-  mesh: copy Int
-  model: view Mat4
-  prevModel: view Mat4
-  r: copy Float
-  g: copy Float
-  b: copy Float
-  metallic: copy Float
-  roughness: copy Float
-  emissive: copy Float
-  toon: copy Int
-  colorTextureLayer: copy Int
-  colorTextureTile: copy Int = 0
-  normalTextureLayer: copy Int = -1
-  normalTextureProjected: copy Float = 0.0
-) pub {
-  unsafe {
-    if gbMeshReady(cache: cache, resources: resources, mesh: mesh) is 0 {
-      ret
-    }
-    let base: Int = gbDrawCount(cache: cache)
-    if base >= gbufferMaxDraws {
-      ret
-    }
-    ensureDrawScratch(cache: cache)
-    packInstanceRecord(
-      records: cache.drawScratch
-      slot: 0
-      model: model
-      prevModel: prevModel
-      r: r
-      g: g
-      b: b
-      metallic: metallic
-      roughness: roughness
-      emissive: emissive
-      toon: toon
-      paletteBase: surfaceImageCode(
-        layer: colorTextureLayer
-        tile: colorTextureTile
-        paintsGrass: false
-      )
-    )
-    setInstanceNormalPicture(
-      records: cache.drawScratch
-      slot: 0
-      layer: normalTextureLayer
-      projected: normalTextureProjected
-    )
-    if meshStoreHasFoliage(store: cache.meshes, mesh: mesh) {
-      setInstanceSway(records: cache.drawScratch, slot: 0, sway: 1.0)
-    }
-    gbIssueInstanced(
-      cache: cache
-      resources: resources
-      pipeline: meshDrawPipeline(cache: cache, mesh: mesh)
-      bind: meshDrawBind(cache: cache, mesh: mesh)
-      vbuf: gbMeshVbuf(cache: cache, resources: resources, mesh: mesh)
-      ibuf: gbMeshIbuf(cache: cache, resources: resources, mesh: mesh)
-      icount: gbMeshIcount(cache: cache, mesh: mesh)
-      base: base
-      count: 1
-      records: cache.drawScratch.data
-    )
-  }
-}
-
-func drawInstance(
-  cache: mod GbufferCache
-  resources: mod GpuResources
-  mesh: view MeshHandle
-  transform: view Transform3d
-  prevTransform: view Transform3d
-  material: view Material3d
-) pub {
-  if not meshHandleIsValid(h: mesh) {
-    ret
-  }
-  let model: Mat4 = modelMatrixOf(t: transform)
-  let prevModel: Mat4 = modelMatrixOf(t: prevTransform)
-  # Emissive is ONE scalar, not a color: an emitter's base color is the
-  # color it emits, so the G-buffer stores intensity and lighting tints it
-  # by albedo. The brightest component is the intensity — using luminance
-  # would dim a saturated single-channel emitter to near nothing.
-  var emissive: Float = material.emission.x
-  if material.emission.y > emissive {
-    emissive = material.emission.y
-  }
-  if material.emission.z > emissive {
-    emissive = material.emission.z
-  }
-  draw(
-    cache: cache
-    resources: resources
-    mesh: mesh.id
-    model: model
-    prevModel: prevModel
-    r: material.baseColor.x
-    g: material.baseColor.y
-    b: material.baseColor.z
-    metallic: material.metallic
-    roughness: packedRoughness(material: material)
-    emissive: emissive
-    toon: toonFlag(material: material)
-    colorTextureLayer: material.colorTextureLayer
-    colorTextureTile: material.colorTextureTile
-    normalTextureLayer: material.normalTextureLayer
-    normalTextureProjected: material.normalTextureProjected
-  )
-}
-
 # The skinned draws (drawSkinned / drawSkinnedRecords / drawSkinnedInstance)
 # live in GbufferSkinned.rae since #921, over the cache's SkinStore.
 
@@ -877,6 +763,8 @@ func end(cache: mod GbufferCache, resources: mod GpuResources) pub {
   if not gbufferFrameActive(cache: cache) {
     ret
   }
+  # the culled batches' survivors and counts, submitted before this pass's commands
+  hiZDispatch(cull: cache.hiZ, resources: resources, draws: cache.draws)
   unsafe {
     endRenderPass(pass: cache.pass)
     cache.pass = webgpuNull()
@@ -977,6 +865,7 @@ func gbufferShutdown(cache: mod GbufferCache, resources: mod GpuResources) pub {
     end(cache: cache, resources: resources)
   }
   drainSubmissions(inFlight: cache.inFlight, resources: resources)
+  hiZShutdown(cull: cache.hiZ, resources: resources)
   retireSurfaceImages(images: cache.surfaceImages, resources: resources)
   retireSurfaceImages(images: cache.surfaceImagesLarge, resources: resources)
   retireFoliage(pass: cache.foliage, resources: resources)

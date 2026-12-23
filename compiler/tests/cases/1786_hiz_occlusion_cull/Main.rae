@@ -1,0 +1,311 @@
+# Hi-Z occlusion culling (HiZCull) on the GPU: a deferred renderer draws, headless, a wall across
+# the view and one instance batch of 128 small boxes, 64 between the camera and the wall and 64
+# behind it. From the second frame on the batches are culled against the last frame's depth
+# pyramid and drawn with one drawIndexedIndirect each (the wall's batch of one too): all 129 are
+# tested, and the ones the compute keeps (read back every frame) are the wall and the 64 boxes in
+# front, not the hidden ones; the image is the same as with the culling off (the indirect draw
+# read the survivors' slots).
+import Gpu2d
+import Math
+import Quat
+import Sys
+import Vec3
+open Gbuffer
+open GbufferInstanced
+open HiZCull
+open Mesh3d
+open RendererDeferred
+open Rendergraph
+open Scene3d
+open Math3d
+open ecs/Transform
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuRender
+open gpu/GpuRenderTransfer
+open gpu/GpuReadback
+open GbufferTargets
+open webgpu/WebgpuEnums
+open webgpu/ReadRequest
+
+const width: Int = 320
+
+const height: Int = 200
+
+func material(r: view Float, g: view Float, b: view Float) ret Material3d {
+  ret Material3d {
+    baseColor: Vec3.create(x: r, y: g, z: b)
+    metallic: 0.0
+    roughness: 0.8
+    emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    toon: false
+  }
+}
+
+func boxAt(
+  x: view Float
+  y: view Float
+  z: view Float
+  scale: view Vec3
+) ret Mat4 {
+  ret transform3dToMatrix(
+    t: Transform3D {
+      position: Vec3.create(x: x, y: y, z: z)
+      rotation: Quat.identity()
+      scale: scale
+    }
+  )
+}
+
+func smallFloat(bits: view Int, mantissaBits: view Int) ret Float {
+  let mantissa: Int = bits bitand ((1 shl mantissaBits) - 1)
+  let exponent: Int = (bits shr mantissaBits) bitand 31
+  let fraction: Float = mantissa.toFloat() / (1 shl mantissaBits).toFloat()
+  if exponent is 0 {
+    ret fraction * Math.pow(base: 2.0, exp: -14.0)
+  }
+  ret (1.0 + fraction) * Math.pow(base: 2.0, exp: (exponent - 15).toFloat())
+}
+
+func halfFloat(bits: view Int) ret Float {
+  let value: Float = smallFloat(bits: bits bitand 32767, mantissaBits: 10)
+  if (bits shr 15) bitand 1 is 1 {
+    ret -value
+  }
+  ret value
+}
+
+# One pixel of the read-back lit image as red, green, blue
+func pixelColor(
+  bytes: view List(UInt8)
+  bytesPerRow: view Int
+  texel: view Int
+  x: view Int
+  y: view Int
+) ret List(Float) {
+  let base: Int = y * bytesPerRow + x * texel
+  if texel is 4 {
+    var word: Int = 0
+    loop var b: Int = 3, b >= 0, --b {
+      word = word * 256 + (bytes.copyAtDefault(index: base + b) as Int)
+    }
+    ret List(Float) {
+      smallFloat(bits: word bitand 2047, mantissaBits: 6)
+      smallFloat(bits: (word shr 11) bitand 2047, mantissaBits: 6)
+      smallFloat(bits: (word shr 22) bitand 1023, mantissaBits: 5)
+    }
+  }
+  var out: List(Float) = {}
+  loop var c: Int = 0, c < 3, ++c {
+    out.add(
+      value: halfFloat(
+        bits: (bytes.copyAtDefault(index: base + c * 2) as Int) + (bytes.copyAtDefault(
+          index: base + c * 2 + 1
+        ) as Int) * 256
+      )
+    )
+  }
+  ret out
+}
+
+# How many pixels of the lit image are the front boxes' red (red over twice the blue); -1 when it
+# could not be read
+func redPixels(renderer: mod DeferredRenderer) ret Int {
+  var texel: Int = 8
+  if (renderer.passes.targets.litFormat is WGPUTextureFormat_RG11B10Ufloat) {
+    texel = 4
+  }
+  let litWidth: Int = renderer.passes.gbuffer.targetWidth
+  let litHeight: Int = renderer.passes.gbuffer.targetHeight
+  let bytesPerRow: Int = ((litWidth * texel + 255) / 256) * 256
+  var red: Int = -1
+  if let resources: mod GpuResources = renderer.gpuResources {
+    if let buffer: BufferId = createBuffer(
+      resources: resources
+      size: bytesPerRow * litHeight
+      usage: WGPUBufferUsage_CopyDst + WGPUBufferUsage_MapRead
+    ) {
+      if var recording: Recording = beginRecording(resources: resources) {
+        if recordCopyTextureToBuffer(
+          recording: recording
+          resources: resources
+          texture: renderer.passes.targets.lit
+          buffer: buffer
+          bytesPerRow: bytesPerRow
+        ) {
+          if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+            let done: Bool = waitSubmission(resources: resources, id: submission)
+            let retired: Bool = retireSubmission(resources: resources, id: submission)
+            if let request: ReadRequest = readBuffer(
+              resources: resources
+              id: buffer
+              offset: 0
+              size: bytesPerRow * litHeight
+            ) {
+              var readStatus: Int = 0
+              loop var spins: Int = 0, readStatus is 0 and spins < 10000000, ++spins {
+                readStatus = poll(this: request)
+              }
+              var bytes: List(UInt8) = List.create(UInt8, cap: bytesPerRow * litHeight)
+              loop var i: Int = 0, i < bytesPerRow * litHeight, ++i {
+                bytes.add(value: 0)
+              }
+              if readStatus is 1 and copyToBytes(this: request, destination: bytes) {
+                red = 0
+                loop var y: Int = 0, y < litHeight, ++y {
+                  loop var x: Int = 0, x < litWidth, ++x {
+                    let rgb: List(Float) = pixelColor(
+                      bytes: bytes
+                      bytesPerRow: bytesPerRow
+                      texel: texel
+                      x: x
+                      y: y
+                    )
+                    if rgb.copyAtDefault(index: 0) > 0.05 and rgb.copyAtDefault(index: 0) > rgb.copyAtDefault(
+                      index: 2
+                    ) * 2.0 {
+                      red = red + 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      let bufferRetired: Bool = retireBuffer(resources: resources, id: buffer)
+    }
+  }
+  ret red
+}
+
+# `count` frames: the wall and the boxes drawn by the app into the G-buffer, the rest by the graph
+func renderFrames(
+  renderer: mod DeferredRenderer
+  wall: view InstanceBatch
+  boxes: view InstanceBatch
+  camera: view Camera3d
+  light: view Light3d
+  count: view Int
+) {
+  loop var frame: Int = 0, frame < count, ++frame {
+    loop var i: Int = 0, i < deferredOrderLength(renderer: renderer), ++i {
+      let tag: Int = deferredTagAt(renderer: renderer, i: i)
+      if tag is RenderTag.gbuffer {
+        ensureRendererResources(renderer: renderer)
+        if let resources: mod GpuResources = renderer.gpuResources {
+          beginPass(
+            cache: renderer.passes.gbuffer
+            resources: resources
+            camera: camera
+            light: light
+            aspect: width.toFloat() / height.toFloat()
+          )
+          drawInstances(cache: renderer.passes.gbuffer, resources: resources, batch: wall)
+          drawInstances(cache: renderer.passes.gbuffer, resources: resources, batch: boxes)
+          endPass(cache: renderer.passes.gbuffer, resources: resources)
+        }
+      } else if tag is not RenderTag.present {
+        renderDeferredPass(
+          renderer: renderer
+          tag: tag
+          camera: camera
+          light: light
+          aspect: width.toFloat() / height.toFloat()
+        )
+      }
+    }
+  }
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: width, height: height, title: "hiz occlusion cull")
+  var renderer: DeferredRenderer = createDeferredRenderer()
+  let status: Int = compileDeferred(renderer: renderer)
+  let boxData: MeshData = makeBox()
+  let box: MeshHandle = uploadMesh(
+    renderer: renderer
+    verts: boxData.verts
+    vertCount: boxData.vertCount
+    indices: boxData.indices
+  )
+  var wall: InstanceBatch = createInstanceBatch(mesh: box, capacity: 1)
+  var boxes: InstanceBatch = createInstanceBatch(mesh: box, capacity: 128)
+  let wallModel: Mat4 = boxAt(
+    x: 0.0
+    y: 0.0
+    z: 2.5
+    scale: Vec3.create(x: 30.0, y: 0.5, z: 12.0)
+  )
+  addInstance(
+    batch: wall
+    model: wallModel
+    prevModel: wallModel
+    material: material(r: 0.7, g: 0.7, b: 0.7)
+  )
+  let small: Vec3 = Vec3.create(x: 0.3, y: 0.3, z: 0.3)
+  loop var i: Int = 0, i < 64, ++i {
+    let x: Float = ((i % 8).toFloat() - 3.5) * 0.7
+    let z: Float = 0.6 + (i / 8).toFloat() * 0.4
+    let front: Mat4 = boxAt(
+      x: x
+      y: -3.0
+      z: z
+      scale: small
+    )
+    addInstance(
+      batch: boxes
+      model: front
+      prevModel: front
+      material: material(r: 0.9, g: 0.2, b: 0.1)
+    )
+    let behind: Mat4 = boxAt(
+      x: x
+      y: 4.0
+      z: z
+      scale: small
+    )
+    addInstance(
+      batch: boxes
+      model: behind
+      prevModel: behind
+      material: material(r: 0.1, g: 0.2, b: 0.9)
+    )
+  }
+  var camera: Camera3d = defaultCamera3d()
+  camera.position = Vec3.create(x: 0.0, y: -10.0, z: 2.0)
+  camera.target = Vec3.create(x: 0.0, y: 0.0, z: 2.0)
+  var light: Light3d = defaultLight3d()
+  hiZCountEveryFrame(cull: renderer.passes.gbuffer.hiZ)
+  renderFrames(
+    renderer: renderer
+    wall: wall
+    boxes: boxes
+    camera: camera
+    light: light
+    count: 6
+  )
+  let red: Int = redPixels(renderer: renderer)
+  let tested: Int = renderer.passes.gbuffer.hiZ.lastTested
+  let drawn: Int = renderer.passes.gbuffer.hiZ.lastDrawn
+  # the same frame with the culling off (every instance drawn as before)
+  renderer.passes.gbuffer.hiZ.on = false
+  renderFrames(
+    renderer: renderer
+    wall: wall
+    boxes: boxes
+    camera: camera
+    light: light
+    count: 2
+  )
+  let plainRed: Int = redPixels(renderer: renderer)
+  shutdownDeferredRenderer(renderer: renderer)
+  log("the batches culled on the GPU, the wall and all 128 boxes tested: {tested is 129}")
+  log("the wall and the 64 in front kept: {drawn >= 65}")
+  log("the 64 behind the wall culled: {drawn >= 0 and drawn < 73}")
+  log("the image the same as with the culling off: {red > 0 and red is plainRed}")
+  if Sys.getEnv(name: "CASE_VERBOSE").trim() is "1" {
+    log("tested {tested}, drawn {drawn}, red pixels {red} and {plainRed}")
+  }
+  ret 0
+}

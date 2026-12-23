@@ -25,6 +25,7 @@ open GbufferIssue
 open SkinStore
 open GbufferSkinned
 open GbufferRecord
+open GbufferHiZ
 open gpu/GpuResources
 open Scene3d
 open Math3d
@@ -494,15 +495,32 @@ func drawInstances(
       ret
     }
     if kept < batch.count {
-      drawRecords(
+      if not drawRecordsHiZ(
         cache: cache
         resources: resources
         mesh: batch.meshId
         records: cache.viewKept.data
         count: kept
-      )
+      ) {
+        drawRecords(
+          cache: cache
+          resources: resources
+          mesh: batch.meshId
+          records: cache.viewKept.data
+          count: kept
+        )
+      }
       ret
     }
+  }
+  if drawRecordsHiZ(
+    cache: cache
+    resources: resources
+    mesh: batch.meshId
+    records: batch.records.data
+    count: batch.count
+  ) {
+    ret
   }
   drawRecords(
     cache: cache
