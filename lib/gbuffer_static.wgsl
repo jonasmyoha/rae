@@ -31,7 +31,12 @@ fn fs(in: VsOut) -> FsOut {
   let octB = octEncode(surface.nrm);
   var o: FsOut;
   o.gba = vec4<f32>(octB.x, octB.y, rimZ, staticShadingMode(d));
-  o.gbb = vec4<f32>(surface.albedo * mix(1.0, 0.8, wet), rough);
+  // a toon surface's relief (toonReliefShade): its normal picture's grooves as lines
+  var albedo = surface.albedo;
+  if (staticShadingMode(d) > 0.66) {
+    albedo *= toonReliefShade(surface.relief);
+  }
+  o.gbb = vec4<f32>(albedo * mix(1.0, 0.8, wet), rough);
   o.gbc = vec4<f32>(mEnc.x, mEnc.y,
                      clamp(in.metallic, 0.0, 1.0), d.params.y);
   return o;

@@ -1,10 +1,11 @@
 # A material's own normal-and-roughness picture (Material3d normalTextureLayer) on the GPU: a
-# deferred renderer draws one lit plane, headless, four times. Without a normal picture; with one
+# deferred renderer draws one lit plane, headless, six times. Without a normal picture; with one
 # whose red bends the normal along -u (0.2, 0.5) over a white color picture; with a flat one
 # (0.5, 0.5, 0.5); and with the bent one as a large picture (from surfaceLargeLayerBase) on a plain
 # material with no color picture. The bent normal turns the plane's light from the flat one's, the
 # flat picture leaves it as it was, and the large one on the plain material turns it as the small
-# one did over the picture.
+# one did over the picture. Then a toon plane with a steep picture (0.1, 0.5), with the toon relief
+# and without it (Gbuffer setGbufferToonRelief 0): its steep slope is drawn darker with it.
 import Gpu2d
 import Math
 import Sys
@@ -49,7 +50,12 @@ func solidPicture(
 }
 
 # The plane, its material with these pictures (-1 none)
-func buildScene(plane: view MeshHandle, colorLayer: view Int, normalLayer: view Int) ret World3d {
+func buildScene(
+  plane: view MeshHandle
+  colorLayer: view Int
+  normalLayer: view Int
+  toon: view Bool = false
+) ret World3d {
   var world: World3d = create()
   let planeEntityId: EntityId = world3dAddMeshInstance(
     world: world
@@ -59,7 +65,7 @@ func buildScene(plane: view MeshHandle, colorLayer: view Int, normalLayer: view 
       metallic: 0.0
       roughness: 0.9
       emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
-      toon: false
+      toon: toon
       colorTextureLayer: colorLayer
       normalTextureLayer: normalLayer
     }
@@ -235,8 +241,14 @@ func planeLightWith(
   normalLayer: view Int
   camera: view Camera3d
   light: view Light3d
+  toon: view Bool = false
 ) ret Float {
-  let world: World3d = buildScene(plane: plane, colorLayer: colorLayer, normalLayer: normalLayer)
+  let world: World3d = buildScene(
+    plane: plane
+    colorLayer: colorLayer
+    normalLayer: normalLayer
+    toon: toon
+  )
   renderFrames(
     renderer: renderer
     world: world
@@ -291,6 +303,16 @@ func main() ret Int {
       b: 0.5
     )
   )
+  let steep: Int = rendererQueueSurfaceImagePixels(
+    renderer: renderer
+    name: "steep"
+    pixels: solidPicture(
+      side: 512
+      r: 0.1
+      g: 0.5
+      b: 0.5
+    )
+  )
   rendererFlushSurfaceImages(renderer: renderer)
   log(
     "the pictures queued: {white >= 0 and bent >= 0 and flat >= 0 and bentLarge >= surfaceLargeLayerBase}"
@@ -339,6 +361,27 @@ func main() ret Int {
     camera: camera
     light: light
   )
+  # A toon plane with the steep picture, with the toon relief and without it (Gbuffer
+  # setGbufferToonRelief): its steep slope drawn darker
+  let toonRelief: Float = planeLightWith(
+    renderer: renderer
+    plane: plane
+    colorLayer: white
+    normalLayer: steep
+    camera: camera
+    light: light
+    toon: true
+  )
+  setGbufferToonRelief(cache: renderer.passes.gbuffer, relief: 0.0)
+  let toonPlain: Float = planeLightWith(
+    renderer: renderer
+    plane: plane
+    colorLayer: white
+    normalLayer: steep
+    camera: camera
+    light: light
+    toon: true
+  )
   shutdownDeferredRenderer(renderer: renderer)
   log("the plane seen: {plainLight > 0.0}")
   let turned: Float = Math.abs(value: bentLight - plainLight) / Math.max(a: plainLight, b: 0.000001)
@@ -355,8 +398,13 @@ func main() ret Int {
       b: 0.000001
     ) < 0.03}"
   )
+  log(
+    "a toon surface's steep relief is darker: {toonRelief < toonPlain * 0.85 and toonRelief > 0.0}"
+  )
   if Sys.getEnv(name: "CASE_VERBOSE").trim() is "1" {
-    log("plain {plainLight}, bent {bentLight}, flat {flatLight}, large {largeLight}")
+    log(
+      "plain {plainLight}, bent {bentLight}, flat {flatLight}, large {largeLight}, toon {toonRelief} against {toonPlain}"
+    )
   }
   ret 0
 }

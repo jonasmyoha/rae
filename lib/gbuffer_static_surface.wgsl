@@ -5,7 +5,8 @@
 struct Frame {
   viewProj: mat4x4<f32>,
   prevViewProj: mat4x4<f32>,
-  jitter: vec4<f32>,    // xy the TAA jitter, z the wind's time last frame
+  jitter: vec4<f32>,    // xy the TAA jitter, z the wind's time last frame, w the toon relief
+                        // (Gbuffer setGbufferToonRelief)
   wind: vec4<f32>,      // the wind (lib/wind.wgsl): direction * strength, gustiness, time
   previousWind: vec4<f32>,
   // x: the snow depth (m; lib/snow.wgsl, Gbuffer setGbufferSnow)
@@ -67,7 +68,15 @@ struct VsOut {
 const leafCardRoundness: f32 = 0.85;
 // (roughnessCut: how much less rough than the material the surface is here, a
 // surface detail's; 0 as the material, negative rougher)
-struct BrickOut { albedo: vec3<f32>, nrm: vec3<f32>, roughnessCut: f32 };
+// (relief: how steeply a normal picture or surface detail tilts it here, 0 flat .. 1;
+// toonReliefShade)
+struct BrickOut { albedo: vec3<f32>, nrm: vec3<f32>, roughnessCut: f32, relief: f32 };
+// A toon surface's shade from its relief: its normal picture's or detail's steep slopes darker
+// by up to F.jitter.w, so a board's groove or a rivet's rim reads as a line in any light (a toon
+// band changes only where the bent normal crosses its edge, deferred_shade.wgsl)
+fn toonReliefShade(relief: f32) -> f32 {
+  return 1.0 - F.jitter.w * smoothstep(0.2, 0.6, relief);
+}
 // The normal `n` bent by `bend` along a picture's u and v at `uv` (a normal
 // map's red and green, -1..1): the frame of the surface's directions along u
 // and v from the screen's derivatives of the coordinates and of the position
@@ -106,7 +115,9 @@ fn surfaceNormalOnto(o: BrickOut, layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: 
     frameUv: vec2<f32>, wpos: vec3<f32>) -> BrickOut {
   let packed = surfacePictureGrad(layer, uv, dx, dy);
   var r = o;
-  r.nrm = surfaceBendAlong(o.nrm, frameUv, wpos, packed.xy * 2.0 - vec2<f32>(1.0));
+  let bend = packed.xy * 2.0 - vec2<f32>(1.0);
+  r.nrm = surfaceBendAlong(o.nrm, frameUv, wpos, bend);
+  r.relief = max(o.relief, length(bend));
   r.roughnessCut = 1.0 - (1.0 - o.roughnessCut) * packed.z * 2.0;
   return r;
 }
@@ -164,6 +175,7 @@ fn surfaceDetailOnto(o: BrickOut, detail: i32, uv: vec2<f32>, wpos: vec3<f32>) -
   // (the detail's own repeats scale u and v alike, so the main detail's
   // coordinates give the frame)
   r.nrm = surfaceBendAlong(o.nrm, uv * a.zw, wpos, look.bend);
+  r.relief = max(o.relief, length(look.bend));
   r.roughnessCut = 1.0 - (1.0 - o.roughnessCut) * look.rough * mask.r * 2.0;
   return r;
 }

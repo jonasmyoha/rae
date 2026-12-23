@@ -5,7 +5,9 @@
 # (SurfaceNormalPictures surfaceNormalPixels; Panels.rae) and queued as linear values; no mesh
 # tangents are needed (the static shader takes the frame from the coordinates' derivatives).
 #
-# Controls: drag to orbit, wheel to zoom. RAE_NORMALS=0 draws the panels without their pictures.
+# Controls: drag to orbit, wheel to zoom. RAE_NORMALS=0 draws the panels without their pictures;
+# RAE_TOON=1 draws them in toon shading, where the pictures' steep slopes (the boards' grooves, the
+# rivets' rims) are drawn darker as lines (Gbuffer setGbufferToonRelief; RAE_TOON_RELIEF=0 none).
 # Headless screenshot:
 #   RAE_SDL_HEADLESS_MS=3000 RAE_GPU2D_SCREENSHOT=/tmp/159.bmp rae run Main.rae
 import Gpu2d
@@ -36,12 +38,13 @@ func panelMaterial(
   roughness: view Float
   normalLayer: view Int
 ) ret Material3d {
+  let toon: Bool = Sys.getEnv(name: "RAE_TOON").trim() is "1"
   ret Material3d {
     baseColor: color
     metallic: metallic
     roughness: roughness
     emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
-    toon: false
+    toon: toon
     normalTextureLayer: normalLayer
   }
 }

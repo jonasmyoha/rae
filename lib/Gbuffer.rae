@@ -26,6 +26,7 @@
 # docs/coordinate-system.md — the same as the forward path.
 import Math
 import String
+import Sys
 open SurfaceImages
 open ViewCull
 open DrawStats
@@ -199,6 +200,9 @@ type GbufferCache {
   # How wet the ground is (0 .. 1; setGbufferWetness): the terrain darker
   # and glossier while it rains and the hour after
   groundWet: Float = 0.0
+  # How much a toon surface darkens where its normal picture or surface detail tilts steeply
+  # (setGbufferToonRelief; -1 until set: RAE_TOON_RELIEF, else gbufferToonReliefDefault)
+  toonRelief: Float = -1.0
   # The painted grass's wind shimmer on the ground painted as grass, 0 none to 1
   # (setGbufferGrassShimmer)
   grassShimmer: Float = 1.0
@@ -507,7 +511,15 @@ func uploadFrameUniform(
   cache.frameFloats.add(value: jx)
   cache.frameFloats.add(value: jy)
   cache.frameFloats.add(value: cache.windPrevTime)
-  cache.frameFloats.add(value: 0.0)
+  # (jitter.w: the toon relief, setGbufferToonRelief)
+  if cache.toonRelief < 0.0 {
+    let fromEnv: String = Sys.getEnv(name: "RAE_TOON_RELIEF").trim()
+    cache.toonRelief = gbufferToonReliefDefault
+    if fromEnv.length() > 0 {
+      cache.toonRelief = Math.clamp(val: fromEnv.toFloat(), low: 0.0, high: 1.0)
+    }
+  }
+  cache.frameFloats.add(value: cache.toonRelief)
   cache.frameFloats.add(value: cache.windX)
   cache.frameFloats.add(value: cache.windY)
   cache.frameFloats.add(value: cache.windGustiness)
@@ -595,6 +607,17 @@ func setGbufferSnowMesh(
   cache.snowMeshCenterX = centerX
   cache.snowMeshCenterY = centerY
   cache.snowMeshHalf = half
+}
+
+# A toon surface's relief (0 none .. 1): its normal picture's or surface detail's steep slopes (a
+# board's groove, a rivet's rim) drawn darker, as a line in any light, since a toon band changes
+# only
+# where the bent normal crosses its edge (gbuffer_static_surface.wgsl toonReliefShade). The frame
+# uniform's jitter.w.
+const gbufferToonReliefDefault: Float = 0.45
+
+func setGbufferToonRelief(cache: mod GbufferCache, relief: view Float) {
+  cache.toonRelief = Math.clamp(val: relief, low: 0.0, high: 1.0)
 }
 
 # How wet the ground is (0 dry .. 1; lib/Weather weatherGroundWet): the
