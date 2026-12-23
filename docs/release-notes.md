@@ -4,6 +4,19 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.323, 2026-12-23: small things culled by their size on the screen; draw calls counted
+
+- Size culling (`ViewCull sizeCullShare`, `viewCullScreenPixels`, `viewCullInstanceSphere`): an
+  instance batch's instance whose sphere is under `RAE_SIZE_CULL` pixels across on the screen
+  (default 2; 0 none) is not drawn, and up to twice that it fades out through the records' own
+  dither fade (`GbufferRecord` [40..42]; not over a level cross-fade already running), so it
+  leaves without a pop. In the G-buffer pass after `beginPass` (its projection gives the pixels a
+  metre is across: `GbufferCache sizeCullScale`); the shadows keep theirs. The frame log says how
+  many were left out.
+- The draw stats count draw calls (`DrawStats calls`): the frame log's `[draws]` lines say
+  "N instances in M draws", for each kind too.
+- Case 1787 (the rules).
+
 ## 0.4.322, 2026-12-23: Hi-Z occlusion culling of the instance batches
 
 - The G-buffer pass's instance batches are culled on the GPU against the last frame's depth
