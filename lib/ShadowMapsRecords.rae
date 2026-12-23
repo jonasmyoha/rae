@@ -8,6 +8,7 @@ open MeshStore
 open gpu/GpuResources
 open gpu/GpuIds
 open ShadowMaps
+open ShadowCull
 open DrawStats
 open ShadowMapsSprite
 open gpu/GpuRender
@@ -30,6 +31,8 @@ func shadowQueueRecords(
   records: view List(Float)
   stride: view Int
   count: view Int
+  # (the mesh's sphere in its own space: MeshStore meshStoreBounds; empty: every cascade)
+  bounds: view List(Float) = {}
 ) {
   if not shadow.enabled or icount < 1 {
     ret
@@ -55,6 +58,12 @@ func shadowQueueRecords(
         records: records
         base: base
         fades: fades
+        mask: shadowMaskFor(
+          shadow: shadow
+          model: records
+          base: base
+          bounds: bounds
+        )
       )
     }
   }
@@ -71,6 +80,7 @@ func shadowQueueRecord(
   records: view List(Float)
   base: copy Int
   fades: copy Bool
+  mask: copy Int = 15
 ) {
   loop var i: Int = 0, i < 16, ++i {
     shadow.modelFloats.add(value: records.copyAtFallback(index: base + i, fallback: 0.0))
@@ -89,6 +99,7 @@ func shadowQueueRecord(
     casterKey = key + shadowFadeKeyBit
   }
   shadow.paletteBaseRows.add(value: 0 as Int32)
+  shadow.casterMasks.add(value: mask)
   shadow.casterKeys.add(value: casterKey)
   shadow.casterKinds.add(value: shadow.drawKind as Int)
   shadow.casterVbufs.add(value: vbuf)
@@ -124,6 +135,7 @@ func drawShadowCasterRecords(
     records: records
     stride: stride
     count: count
+    bounds: meshStoreBounds(store: meshes, mesh: mesh.id)
   )
 }
 
@@ -155,11 +167,16 @@ func drawShadowCasters(
 ) {
   var i: Int = 0
   loop i < shadow.drawCount {
+    # (only the casters whose sphere touches this cascade: ShadowCull)
+    if not shadowCasterIn(shadow: shadow, at: i, cascade: cascade) {
+      i = i + 1
+      continue
+    }
     let key: Int = shadow.casterKeys.copyAtFallback(index: i, fallback: -1)
     let firstIndex: Int = shadow.casterFirstIndices.copyAtFallback(index: i, fallback: 0)
     let indexCount: Int = shadow.casterIcounts.copyAtFallback(index: i, fallback: 0)
     var runEnd: Int = i + 1
-    loop runEnd < shadow.drawCount and shadowSameDraw(
+    loop runEnd < shadow.drawCount and shadowCasterIn(shadow: shadow, at: runEnd, cascade: cascade) and shadowSameDraw(
       shadow: shadow
       at: runEnd
       key: key
@@ -266,4 +283,41 @@ func shadowCountSprites(shadow: mod ShadowCache, cascade: view Int) {
       triangles: count * 2
     )
   }
+}
+
+# A caster's cascades (a bit a cascade) from its model (16 floats from `base` of `model`) and its
+# sphere: every cascade drawn this frame when culling is off or its bounds are not known
+func shadowMaskFor(
+  shadow: view ShadowCache
+  model: view List(Float)
+  base: view Int
+  bounds: view List(Float)
+) ret Int {
+  if not shadow.stagger.cullOn {
+    ret shadow.stagger.drawnMask
+  }
+  ret shadowCascadeMaskOf(
+    model: model
+    base: base
+    bounds: bounds
+    viewProj: shadow.cascadeVp
+    count: shadow.cascadeCount
+    drawn: shadow.stagger.drawnMask
+  )
+}
+
+# How often each cascade's map is drawn again (frames, one a cascade; 1 every frame; the first
+# cascade is drawn every frame whatever it says): a far cascade's light and casters change little
+# from frame to frame (ShadowCull)
+func setShadowRefreshEvery(shadow: mod ShadowCache, every: view List(Int)) {
+  shadow.stagger.refreshEvery = every
+}
+
+# Is caster `at` drawn into cascade `cascade`?
+func shadowCasterIn(shadow: view ShadowCache, at: view Int, cascade: view Int) ret Bool {
+  var bit: Int = 1
+  loop var k: Int = 0, k < cascade, ++k {
+    bit = bit * 2
+  }
+  ret (shadow.casterMasks.copyAtFallback(index: at, fallback: 15) / bit) % 2 is 1
 }

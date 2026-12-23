@@ -14,7 +14,10 @@
 #
 # For agents, every setting has an environment override, so a headless
 # screenshot can show any fit: RAE_SHADOW_FAR (m), RAE_SHADOW_FOCUS=0, RAE_SHADOW_LAMBDA,
-# RAE_SHADOW_COUNT, RAE_SHADOW_RES, RAE_SHADOW_BACK (m), RAE_SHADOW_DEBUG=0
+# RAE_SHADOW_COUNT, RAE_SHADOW_RES, RAE_SHADOW_BACK (m), RAE_SHADOW_DEBUG=0,
+# RAE_SHADOW_EVERY=1,2,3,4
+# (the far cascades drawn again less often; RAE_SHADOW_CULL=0 turns that and the casters' cascade
+# culling off)
 # (debug colors off), RAE_SHADOW_HOUR (sun), RAE_SHADOW_VIEW=follow | high |
 # low, RAE_SHADOW_PANEL=1 (side panel open). Every fit is logged as a
 # "[shadow] ..." line with its split distances and texel sizes.
@@ -28,6 +31,7 @@ open Rendergraph
 open Math3d
 open Shadow3d
 open ShadowScene
+open ShadowMapsRecords
 open app3d/CameraRig
 open app3d/ControlPanel
 open app3d/EditorPanel
@@ -302,6 +306,12 @@ func createShadowState() ret ShadowState {
   let sceneWorld: World3d = buildShadowScene(renderer: renderer)
   let fit: CascadeFit = initialFit()
   setShadowCascadeDebug(renderer: renderer, on: fit.debugColors)
+  # RAE_SHADOW_EVERY=1,2,3,4: how often each cascade is drawn again (ShadowCull; the kept ones keep
+  # their debug colors' squares where they were drawn)
+  setShadowRefreshEvery(
+    shadow: renderer.passes.shadow
+    every: shadowEveryOf(text: Sys.getEnv(name: "RAE_SHADOW_EVERY"))
+  )
 
   var settings: SettingsState = createSettingsState(
     scene: 1
@@ -543,4 +553,15 @@ func main() ret Int {
     runShadowFrame(state: state)
   }
   ret 0
+}
+
+# "1,2,3,4" as frames a cascade (empty: every cascade every frame)
+func shadowEveryOf(text: view String) ret List(Int) {
+  var every: List(Int) = {}
+  loop let part: view String in text.trim().split(sep: ",") {
+    if part.trim().length() > 0 {
+      every.add(value: part.trim().toInt())
+    }
+  }
+  ret every
 }

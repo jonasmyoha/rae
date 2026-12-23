@@ -53,6 +53,7 @@ open gpu/GpuRenderTransfer
 open gpu/GpuIds
 open ShadowMapsSdf
 open ShadowMapsSprite
+open ShadowCull
 open GbufferRecord
 open ecs/Entity
 open ecs/ComponentTable
@@ -156,6 +157,12 @@ type ShadowCache {
   casterIbufs: List(BufferId)
   casterIcounts: List(Int)
   casterFirstIndices: List(Int)
+  # Which cascades each caster is drawn into (a bit a cascade: ShadowCull shadowCascadeMaskOf), how
+  # often each cascade is drawn again and its kept maps (ShadowCull ShadowStagger), and the scratch
+  # a caster's model is copied to for its mask
+  casterMasks: List(Int) = {}
+  stagger: ShadowStagger = {}
+  maskScratch: List(Float) = {}
   shadowAmbient: Float
   # Paint each cascade's area, its map's square and its split distance in
   # its own color (shadowCfg.w; example 142)
@@ -227,6 +234,9 @@ func createShadowCacheWith(casterBias: view ShadowCasterBias) ret ShadowCache {
     casterIbufs: List.create(BufferId, cap: 64)
     casterIcounts: List.create(Int, cap: 64)
     casterFirstIndices: List.create(Int, cap: 64)
+    casterMasks: List.create(Int, cap: 64)
+    stagger: createShadowStagger()
+    maskScratch: List.create(Float, cap: 16)
     shadowAmbient: 0.0
     debugCascades: false
     sdf: createShadowSdfCache()
@@ -451,6 +461,7 @@ func shadowBegin(
   shadow.casterIbufs.clear()
   shadow.casterIcounts.clear()
   shadow.casterFirstIndices.clear()
+  shadow.casterMasks.clear()
   shadowSdfReset(sdf: shadow.sdf)
   shadowSpriteReset(sprites: shadow.sprites)
   if cascades.count < 1 or cascades.viewProj.length < cascades.count * 16 {
@@ -488,9 +499,21 @@ func shadowBegin(
   }
   loop var c: Int = 0, c < count, ++c {
     shadow.depthRange.add(value: cascades.depthRange.copyAtFallback(index: c, fallback: 1.0))
+  }
+  # Which cascades are drawn again, and the matrices, depth ranges and texel sizes each map is drawn
+  # (or was kept) with (ShadowCull)
+  let texels: List(Float) = shadowStaggerFrame(
+    stagger: shadow.stagger
+    gen: shadow.gen
+    count: count
+    viewProj: shadow.cascadeVp
+    depthRange: shadow.depthRange
+    texelWorld: cascades.texelWorld
+  )
+  loop var c: Int = 0, c < count, ++c {
     shadow.scratch.clear()
     loop var k: Int = 0, k < 16, ++k {
-      shadow.scratch.add(value: cascades.viewProj.copyAtFallback(index: c * 16 + k, fallback: 0.0))
+      shadow.scratch.add(value: shadow.cascadeVp.copyAtFallback(index: c * 16 + k, fallback: 0.0))
     }
     # The wind the swaying casters bend in, as in the main pass
     shadow.scratch.add(value: shadow.windX)
@@ -527,17 +550,14 @@ func shadowBegin(
     shadow.scratch.add(value: 0.0)
   }
   loop var i: Int = 0, i < count * 16, ++i {
-    shadow.scratch.set(index: i, value: cascades.viewProj.copyAtFallback(index: i, fallback: 0.0))
+    shadow.scratch.set(index: i, value: shadow.cascadeVp.copyAtFallback(index: i, fallback: 0.0))
   }
   loop var c: Int = 0, c < count, ++c {
     shadow.scratch.set(
       index: 64 + c
       value: cascades.splitFar.copyAtFallback(index: c, fallback: 0.0)
     )
-    shadow.scratch.set(
-      index: 68 + c
-      value: cascades.texelWorld.copyAtFallback(index: c, fallback: 0.0)
-    )
+    shadow.scratch.set(index: 68 + c, value: texels.copyAtFallback(index: c, fallback: 0.0))
     shadow.scratch.set(
       index: 72 + c
       value: shadow.depthRange.copyAtFallback(index: c, fallback: 0.0)
@@ -568,13 +588,23 @@ func shadowQueue(
   icount: copy Int
   model: view Mat4
   paletteBase: copy Int
+  # (its mesh's sphere in its own space: MeshStore meshStoreBounds; empty: every cascade)
+  bounds: view List(Float) = {}
 ) {
   if not shadow.enabled or icount < 1 or shadow.drawCount >= shadowMaxDraws {
     ret
   }
+  shadow.maskScratch.clear()
   loop let column: Float in model.m {
     shadow.modelFloats.add(value: column)
+    shadow.maskScratch.add(value: column)
   }
+  shadow.casterMasks.add(value: shadowMaskFor(
+    shadow: shadow
+    model: shadow.maskScratch
+    base: 0
+    bounds: bounds
+  ))
   loop var i: Int = 0, i < shadowCasterFloats - 16, ++i {
     shadow.modelFloats.add(value: 0.0)
   }
@@ -617,6 +647,7 @@ func drawShadowCaster(
     icount: meshStoreIndexCount(store: meshes, mesh: mesh.id)
     model: model
     paletteBase: 0
+    bounds: meshStoreBounds(store: meshes, mesh: mesh.id)
   )
 }
 
@@ -655,6 +686,7 @@ func drawShadowCasterRange(
     icount: indices
     model: model
     paletteBase: 0
+    bounds: meshStoreBounds(store: meshes, mesh: mesh.id)
   )
   if shadow.drawCount > first {
     shadow.casterFirstIndices.set(index: first, value: firstIndex)
@@ -695,6 +727,7 @@ func drawShadowCasterSkinned(
     icount: skinStoreIndexCount(store: skins, mesh: mesh.id)
     model: model
     paletteBase: paletteBase
+    bounds: meshStoreBounds(store: skins.meshes, mesh: mesh.id)
   )
 }
 
@@ -790,6 +823,10 @@ func shadowEnd(shadow: mod ShadowCache, resources: mod GpuResources) {
   let spritesReady: Bool = shadowSpritePrepare(shadow: shadow, resources: resources)
   if var recording: Recording = beginRecordingNamed(resources: resources, label: "ShadowMaps") {
     loop var c: Int = 0, c < shadow.cascadeCount, ++c {
+      # (a cascade not drawn again keeps its map: ShadowCull)
+      if not shadowStaggerDrawn(stagger: shadow.stagger, cascade: c) {
+        continue
+      }
       var targets: RenderTargetSet = createRenderTargetSet(clear: false)
       setDepthTarget(
         targets: targets

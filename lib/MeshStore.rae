@@ -10,6 +10,7 @@
 # Vertex layout is the renderer's: 8 Floats per vertex (pos3 / nrm3 / uv2),
 # uploaded as f32 straight from the Rae list; indices are Rae Ints narrowed to
 # u32 on upload (the GPU index format is Uint32).
+import Math
 open gpu/GpuResources
 open gpu/GpuIds
 open gpu/GpuLifetime
@@ -33,6 +34,76 @@ type MeshEntry {
   # How many indices its index buffer holds (meshStoreUpdateIndices may
   # write fewer, never more)
   indexCapacity: Int = 0
+  # The sphere round its vertices in its own space (the middle of their box
+  # and the farthest from it; a radius below 0: not known), for culling it
+  # (ShadowCull: which shadow cascades a caster touches)
+  boundX: Float = 0.0
+  boundY: Float = 0.0
+  boundZ: Float = 0.0
+  boundRadius: Float = -1.0
+}
+
+# The sphere round the first `count` vertices of `verts` (`stride` floats each, the position
+# first): x, y, z and the radius; the radius -1 for no vertices
+func meshBoundsOf(verts: view List(Float), count: view Int, stride: view Int) ret List(Float) {
+  if count < 1 or stride < 3 {
+    ret List(Float) { 0.0, 0.0, 0.0, -1.0 }
+  }
+  var low: List(Float) = { 1000000000.0, 1000000000.0, 1000000000.0 }
+  var high: List(Float) = { -1000000000.0, -1000000000.0, -1000000000.0 }
+  loop var v: Int = 0, v < count, ++v {
+    loop var a: Int = 0, a < 3, ++a {
+      let value: Float = verts.copyAtFallback(index: v * stride + a, fallback: 0.0)
+      if value < low.copyAtFallback(index: a, fallback: 0.0) {
+        low.set(index: a, value: value)
+      }
+      if value > high.copyAtFallback(index: a, fallback: 0.0) {
+        high.set(index: a, value: value)
+      }
+    }
+  }
+  var middle: List(Float) = {}
+  loop var a: Int = 0, a < 3, ++a {
+    middle.add(
+      value: (low.copyAtFallback(index: a, fallback: 0.0) + high.copyAtFallback(
+        index: a
+        fallback: 0.0
+      )) * 0.5
+    )
+  }
+  var far: Float = 0.0
+  loop var v: Int = 0, v < count, ++v {
+    let dx: Float = verts.copyAtFallback(index: v * stride, fallback: 0.0) - middle.copyAtFallback(
+      index: 0
+      fallback: 0.0
+    )
+    let dy: Float = verts.copyAtFallback(index: v * stride + 1, fallback: 0.0) - middle.copyAtFallback(
+      index: 1
+      fallback: 0.0
+    )
+    let dz: Float = verts.copyAtFallback(index: v * stride + 2, fallback: 0.0) - middle.copyAtFallback(
+      index: 2
+      fallback: 0.0
+    )
+    let d: Float = dx * dx + dy * dy + dz * dz
+    if d > far {
+      far = d
+    }
+  }
+  ret List(Float) {
+    middle.copyAtFallback(index: 0, fallback: 0.0)
+    middle.copyAtFallback(index: 1, fallback: 0.0)
+    middle.copyAtFallback(index: 2, fallback: 0.0)
+    Math.sqrt(x: far)
+  }
+}
+
+# Mesh `mesh`'s sphere in its own space (meshBoundsOf); a radius of -1 when it is not known
+func meshStoreBounds(store: view MeshStore, mesh: copy Int) ret List(Float) {
+  if let entry: view MeshEntry = store.entries.viewAt(index: mesh - 1) {
+    ret List(Float) { entry.boundX, entry.boundY, entry.boundZ, entry.boundRadius }
+  }
+  ret List(Float) { 0.0, 0.0, 0.0, -1.0 }
 }
 
 type MeshStore {
@@ -127,6 +198,7 @@ func meshStoreUploadStride(
           size: indexBytes
         )
       }
+      let bounds: List(Float) = meshBoundsOf(verts: verts, count: vertCount, stride: vertexFloats)
       store.entries.add(value: MeshEntry {
         vbuf: vbuf
         ibuf: ibuf
@@ -134,6 +206,10 @@ func meshStoreUploadStride(
         vertexCount: vertCount
         vertexFloats: vertexFloats
         indexCapacity: indices.length
+        boundX: bounds.copyAtFallback(index: 0, fallback: 0.0)
+        boundY: bounds.copyAtFallback(index: 1, fallback: 0.0)
+        boundZ: bounds.copyAtFallback(index: 2, fallback: 0.0)
+        boundRadius: bounds.copyAtFallback(index: 3, fallback: -1.0)
       })
       var keptVerts: List(Float) = {}
       var keptIndices: List(Int32) = {}
@@ -188,6 +264,14 @@ func meshStoreUpdateVerts(
       verts: verts
       count: count * meshVertexFloats
     )
+    # (new vertices, a new sphere)
+    let bounds: List(Float) = meshBoundsOf(verts: verts, count: count, stride: meshVertexFloats)
+    if let held: mod MeshEntry = store.entries.modAt(index: mesh.id - 1) {
+      held.boundX = bounds.copyAtFallback(index: 0, fallback: 0.0)
+      held.boundY = bounds.copyAtFallback(index: 1, fallback: 0.0)
+      held.boundZ = bounds.copyAtFallback(index: 2, fallback: 0.0)
+      held.boundRadius = bounds.copyAtFallback(index: 3, fallback: -1.0)
+    }
   }
 }
 
@@ -272,6 +356,10 @@ func meshStoreUpdateVertsRange(
       verts: verts
       count: count * meshVertexFloats
     )
+    # (a part rewritten: its sphere no longer known; culled as one without bounds)
+    if let held: mod MeshEntry = store.entries.modAt(index: mesh.id - 1) {
+      held.boundRadius = -1.0
+    }
   }
 }
 

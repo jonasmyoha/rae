@@ -72,6 +72,8 @@ RAE_SHADOW_FAR=200 RAE_SHADOW_COUNT=4 RAE_SHADOW_LAMBDA=0.9 RAE_SHADOW_VIEW=high
 | `RAE_SHADOW_HOUR` | the sun's hour | 15.5 |
 | `RAE_SHADOW_VIEW` | `follow` (game camera), `high` (down the avenue), `low` (eye height) | follow |
 | `RAE_SHADOW_PANEL` | `1` opens the side panel | closed |
+| `RAE_SHADOW_EVERY` | how often each cascade is drawn again, in frames (`1,2,3,4`; ShadowCull) | every frame |
+| `RAE_SHADOW_CULL` | `0`: every caster into every cascade, every cascade every frame | on |
 
 Any app can show the same colors: `setShadowCascadeDebug(renderer:, on: true)`
 (`lib/RendererDeferred.rae`), on the deferred and the forward path.

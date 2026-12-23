@@ -1,0 +1,243 @@
+# Shadow casters only in the cascades they touch, and the far cascades kept (ShadowCull): a caster's
+# sphere against each cascade's light box (shadowCascadeMaskOf), a mesh's sphere (MeshStore
+# meshBoundsOf), a box grown round its middle (shadowPadded), whether a kept box holds a new one
+# (shadowBoxHolds), and which cascades a frame draws again (shadowStaggerFrame). No GPU.
+open ShadowCull
+open MeshStore
+
+# An orthographic light looking down -z: x and y over `half` m round (cx, cy), z from 50 down to -50
+# (clip depth 0 at the top), column-major
+func box(half: view Float, cx: view Float, cy: view Float) ret List(Float) {
+  ret List(Float) {
+    1.0 / half
+    0.0
+    0.0
+    0.0
+    0.0
+    1.0 / half
+    0.0
+    0.0
+    0.0
+    0.0
+    -0.01
+    0.0
+    0.0 - cx / half
+    0.0 - cy / half
+    0.5
+    1.0
+  }
+}
+
+func moved(model: view List(Float), x: view Float, y: view Float) ret List(Float) {
+  var out: List(Float) = model
+  out.set(index: 12, value: x)
+  out.set(index: 13, value: y)
+  ret out
+}
+
+func main() ret Int {
+  var cascades: List(Float) = box(half: 10.0, cx: 0.0, cy: 0.0)
+  loop let value: view Float in box(half: 60.0, cx: 0.0, cy: 0.0) {
+    cascades.add(value: value)
+  }
+  let identity: List(Float) = {
+    1.0
+    0.0
+    0.0
+    0.0
+    0.0
+    1.0
+    0.0
+    0.0
+    0.0
+    0.0
+    1.0
+    0.0
+    0.0
+    0.0
+    0.0
+    1.0
+  }
+  let small: List(Float) = { 0.0, 0.0, 1.0, 1.0 }
+  let near: Int = shadowCascadeMaskOf(
+    model: moved(model: identity, x: 2.0, y: 3.0)
+    base: 0
+    bounds: small
+    viewProj: cascades
+    count: 2
+    drawn: 3
+  )
+  let far: Int = shadowCascadeMaskOf(
+    model: moved(model: identity, x: 40.0, y: 0.0)
+    base: 0
+    bounds: small
+    viewProj: cascades
+    count: 2
+    drawn: 3
+  )
+  let gone: Int = shadowCascadeMaskOf(
+    model: moved(model: identity, x: 200.0, y: 0.0)
+    base: 0
+    bounds: small
+    viewProj: cascades
+    count: 2
+    drawn: 3
+  )
+  let edge: Int = shadowCascadeMaskOf(
+    model: moved(model: identity, x: 11.0, y: 0.0)
+    base: 0
+    bounds: small
+    viewProj: cascades
+    count: 2
+    drawn: 3
+  )
+  let unknown: Int = shadowCascadeMaskOf(
+    model: moved(model: identity, x: 200.0, y: 0.0)
+    base: 0
+    bounds: {}
+    viewProj: cascades
+    count: 2
+    drawn: 3
+  )
+  let notDrawn: Int = shadowCascadeMaskOf(
+    model: moved(model: identity, x: 2.0, y: 3.0)
+    base: 0
+    bounds: small
+    viewProj: cascades
+    count: 2
+    drawn: 1
+  )
+  log(
+    "masks: near {near}, far {far}, off both {gone}, just past the near box {edge}, no bounds {unknown}, the far cascade not drawn {notDrawn}"
+  )
+  # a scaled model: a 1 m sphere scaled 20 reaches the near box from 25 m
+  var big: List(Float) = moved(model: identity, x: 25.0, y: 0.0)
+  big.set(index: 0, value: 20.0)
+  big.set(index: 5, value: 20.0)
+  big.set(index: 10, value: 20.0)
+  log("a mesh scaled 20, 25 m out: {shadowCascadeMaskOf(
+    model: big
+    base: 0
+    bounds: small
+    viewProj: cascades
+    count: 2
+    drawn: 3
+  )}")
+  # a mesh's sphere: two corners of a 2 x 4 x 6 box
+  let verts: List(Float) = {
+    1.0
+    2.0
+    3.0
+    0.0
+    0.0
+    1.0
+    0.0
+    0.0
+    3.0
+    6.0
+    9.0
+    0.0
+    0.0
+    1.0
+    0.0
+    0.0
+  }
+  let bounds: List(Float) = meshBoundsOf(verts: verts, count: 2, stride: 8)
+  log(
+    "a mesh's sphere: ({bounds.copyAtDefault(index: 0)}, {bounds.copyAtDefault(index: 1)}, {bounds.copyAtDefault(
+      index: 2
+    )}) radius {(bounds.copyAtDefault(index: 3) * 1000.0).toInt()} mm; none: {meshBoundsOf(
+      verts: {}
+      count: 0
+      stride: 8
+    ).copyAtDefault(index: 3)}"
+  )
+  # a grown box still has its middle in the middle, and holds the box it grew from
+  var grown: List(Float) = box(half: 60.0, cx: 5.0, cy: -5.0)
+  shadowPadded(values: grown, base: 0, pad: 0.1)
+  let holds: Bool = shadowBoxHolds(
+    kept: grown
+    keptBase: 0
+    now: box(half: 60.0, cx: 5.0, cy: -5.0)
+    nowBase: 0
+  )
+  let holdsMoved: Bool = shadowBoxHolds(
+    kept: grown
+    keptBase: 0
+    now: box(half: 60.0, cx: 8.0, cy: -5.0)
+    nowBase: 0
+  )
+  let holdsFar: Bool = shadowBoxHolds(
+    kept: grown
+    keptBase: 0
+    now: box(half: 60.0, cx: 30.0, cy: -5.0)
+    nowBase: 0
+  )
+  log(
+    "grown by a tenth: holds its own box {holds}, one 3 m off {holdsMoved}, one 25 m off {holdsFar}"
+  )
+  # the stagger: every second frame for the far cascade; the first frame draws both
+  var stagger: ShadowStagger = { refreshEvery: List(Int) { 1, 2 } }
+  var said: String = ""
+  loop var frame: Int = 0, frame < 4, ++frame {
+    var vp: List(Float) = box(half: 10.0, cx: 0.1 * frame.toFloat(), cy: 0.0)
+    loop let value: view Float in box(half: 60.0, cx: 0.1 * frame.toFloat(), cy: 0.0) {
+      vp.add(value: value)
+    }
+    var depth: List(Float) = { 100.0, 100.0 }
+    let texels: List(Float) = shadowStaggerFrame(
+      stagger: stagger
+      gen: 1
+      count: 2
+      viewProj: vp
+      depthRange: depth
+      texelWorld: { 0.01, 0.06 }
+    )
+    said = "{said} {stagger.drawnMask}"
+    if frame is 1 {
+      # (not drawn again: the kept map's matrix, from frame 0, not this frame's)
+      log(
+        "frame 1's far cascade the kept one: {not shadowStaggerDrawn(stagger: stagger, cascade: 1) and stagger.keptVp.copyAtDefault(
+          index: 16 + 12
+        ) is vp.copyAtDefault(index: 16 + 12)}, its texel grown {(texels.copyAtDefault(index: 1) * 1000.0).toInt()} mm"
+      )
+    }
+  }
+  log("cascades drawn a frame (bits):{said}")
+  # moved far: drawn again at once
+  var jump: List(Float) = box(half: 10.0, cx: 40.0, cy: 0.0)
+  loop let value: view Float in box(half: 60.0, cx: 40.0, cy: 0.0) {
+    jump.add(value: value)
+  }
+  var depth: List(Float) = { 100.0, 100.0 }
+  let unusedTexels: List(Float) = shadowStaggerFrame(
+    stagger: stagger
+    gen: 1
+    count: 2
+    viewProj: jump
+    depthRange: depth
+    texelWorld: { 0.01, 0.06 }
+  )
+  log("40 m on in a frame: both drawn {stagger.drawnMask}")
+  # culling off: every cascade every frame
+  var off: ShadowStagger = { cullOn: false, refreshEvery: List(Int) { 1, 4 } }
+  var drawnOff: String = ""
+  loop var frame: Int = 0, frame < 3, ++frame {
+    var vp: List(Float) = box(half: 10.0, cx: 0.0, cy: 0.0)
+    loop let value: view Float in box(half: 60.0, cx: 0.0, cy: 0.0) {
+      vp.add(value: value)
+    }
+    var depth2: List(Float) = { 100.0, 100.0 }
+    let unusedOff: List(Float) = shadowStaggerFrame(
+      stagger: off
+      gen: 1
+      count: 2
+      viewProj: vp
+      depthRange: depth2
+      texelWorld: { 0.01, 0.06 }
+    )
+    drawnOff = "{drawnOff} {off.drawnMask}"
+  }
+  log("culling off:{drawnOff}")
+  ret 0
+}

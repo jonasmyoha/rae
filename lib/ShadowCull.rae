@@ -1,0 +1,309 @@
+# ShadowCull — which cascades a shadow caster is drawn into, and which cascades are drawn again this
+# frame. Split from ShadowMaps for its size.
+#
+# - A caster with bounds (its mesh's sphere: MeshStore meshStoreBounds) is drawn only into the
+#   cascades whose box its sphere touches (shadowCascadeMask): a cascade a few metres across near
+#   the camera no longer draws the whole island's casters. Without bounds a caster goes into every
+#   cascade, as before.
+# - A cascade may be drawn again only every few frames (ShadowStagger refreshEvery, set by the app:
+#   ShadowMaps setShadowRefreshEvery). One not drawn keeps its map, and the lighting reads it with
+#   the matrix it
+#   was drawn with. So that a map kept a few frames still covers what its cascade must, a cascade
+#   that is staggered is fitted shadowStaggerPad larger, and it is drawn again at once when the box
+#   it would have now is no longer inside the kept one (the camera turned or moved far), or when the
+#   targets were made again. The first cascade, near the camera, is drawn every frame.
+# - RAE_SHADOW_CULL=0 turns both off, for comparing.
+import Math
+import Sys
+open Math3d
+
+# How much larger a staggered cascade is fitted (a share of its size), for the frames its map is
+# kept
+const shadowStaggerPad: Float = 0.1
+
+# How far past a cascade's box a caster's sphere is still counted in it (m: the wind's sway, a
+# skinned pose past its bind pose)
+const shadowCullSlack: Float = 0.5
+
+func shadowCullOn() ret Bool {
+  ret Sys.getEnv(name: "RAE_SHADOW_CULL").trim() is not "0"
+}
+
+# A point through a column-major 4 x 4 matrix (16 floats from `base` of `m`)
+func shadowTransformOf(
+  m: view List(Float)
+  base: view Int
+  x: view Float
+  y: view Float
+  z: view Float
+) ret List(Float) {
+  var out: List(Float) = List.create(Float, cap: 3)
+  loop var r: Int = 0, r < 3, ++r {
+    out.add(
+      value: m.copyAtFallback(index: base + r, fallback: 0.0) * x + m.copyAtFallback(
+        index: base + 4 + r
+        fallback: 0.0
+      ) * y + m.copyAtFallback(index: base + 8 + r, fallback: 0.0) * z + m.copyAtFallback(
+        index: base + 12 + r
+        fallback: 0.0
+      )
+    )
+  }
+  ret out
+}
+
+# The length of row `r`'s first three entries of a column-major matrix (how much a world metre
+# stretches that clip axis)
+func shadowRowLength(m: view List(Float), base: view Int, r: view Int) ret Float {
+  let a: Float = m.copyAtFallback(index: base + r, fallback: 0.0)
+  let b: Float = m.copyAtFallback(index: base + 4 + r, fallback: 0.0)
+  let c: Float = m.copyAtFallback(index: base + 8 + r, fallback: 0.0)
+  ret Math.sqrt(x: a * a + b * b + c * c)
+}
+
+# The cascades (bit c for cascade c) whose box a caster touches: its local sphere `bounds` (x, y, z,
+# radius; empty or a radius below 0: unknown, every cascade) through its model matrix (16 floats
+# from `base` of `model`), against each cascade's light view-projection (`viewProj`, 16 floats a
+# cascade); a cascade not drawn again this frame (`drawn`, a bit a cascade) gets nothing
+func shadowCascadeMaskOf(
+  model: view List(Float)
+  base: view Int
+  bounds: view List(Float)
+  viewProj: view List(Float)
+  count: view Int
+  drawn: view Int
+) ret Int {
+  let radius: Float = bounds.copyAtFallback(index: 3, fallback: -1.0)
+  if radius < 0.0 {
+    ret drawn
+  }
+  let center: List(Float) = shadowTransformOf(
+    m: model
+    base: base
+    x: bounds.copyAtFallback(index: 0, fallback: 0.0)
+    y: bounds.copyAtFallback(index: 1, fallback: 0.0)
+    z: bounds.copyAtFallback(index: 2, fallback: 0.0)
+  )
+  # (the largest of the model's three axis scales)
+  var scale: Float = 0.0
+  loop var c: Int = 0, c < 3, ++c {
+    let x: Float = model.copyAtFallback(index: base + c * 4, fallback: 0.0)
+    let y: Float = model.copyAtFallback(index: base + c * 4 + 1, fallback: 0.0)
+    let z: Float = model.copyAtFallback(index: base + c * 4 + 2, fallback: 0.0)
+    scale = Math.max(a: scale, b: Math.sqrt(x: x * x + y * y + z * z))
+  }
+  let reach: Float = radius * scale + shadowCullSlack
+  var mask: Int = 0
+  var bit: Int = 1
+  loop var k: Int = 0, k < count, ++k {
+    if (drawn / bit) % 2 is 1 {
+      let clip: List(Float) = shadowTransformOf(
+        m: viewProj
+        base: k * 16
+        x: center.copyAtFallback(index: 0, fallback: 0.0)
+        y: center.copyAtFallback(index: 1, fallback: 0.0)
+        z: center.copyAtFallback(index: 2, fallback: 0.0)
+      )
+      let ex: Float = reach * shadowRowLength(m: viewProj, base: k * 16, r: 0)
+      let ey: Float = reach * shadowRowLength(m: viewProj, base: k * 16, r: 1)
+      let ez: Float = reach * shadowRowLength(m: viewProj, base: k * 16, r: 2)
+      let x: Float = clip.copyAtFallback(index: 0, fallback: 0.0)
+      let y: Float = clip.copyAtFallback(index: 1, fallback: 0.0)
+      let z: Float = clip.copyAtFallback(index: 2, fallback: 0.0)
+      # (the depth runs 0 near the light to 1; past either end the rasterizer clips it anyway)
+      if Math.abs(value: x) <= 1.0 + ex and Math.abs(value: y) <= 1.0 + ey and z >= 0.0 - ez and z <= 1.0 + ez {
+        mask = mask + bit
+      }
+    }
+    bit = bit * 2
+  }
+  ret mask
+}
+
+# A matrix's 16 floats from `base` of a list, as a Mat4
+func shadowMat4Of(values: view List(Float), base: view Int) ret Mat4 {
+  var m: Mat4 = mat4Identity()
+  loop var i: Int = 0, i < 16, ++i {
+    m.m.set(index: i, value: values.copyAtFallback(index: base + i, fallback: 0.0))
+  }
+  ret m
+}
+
+# Does the kept box (`kept`, 16 floats from `keptBase`) hold the box `now` (16 floats from
+# `nowBase`)
+# whole: its eight clip corners inside the kept one's?
+func shadowBoxHolds(
+  kept: view List(Float)
+  keptBase: view Int
+  now: view List(Float)
+  nowBase: view Int
+) ret Bool {
+  let back: Mat4 = mat4Inverse(a: shadowMat4Of(values: now, base: nowBase))
+  var backFloats: List(Float) = List.create(Float, cap: 16)
+  loop var i: Int = 0, i < 16, ++i {
+    backFloats.add(value: back.m.copyAtFallback(index: i, fallback: 0.0))
+  }
+  loop var corner: Int = 0, corner < 8, ++corner {
+    let cx: Float = (corner % 2) as Float * 2.0 - 1.0
+    let cy: Float = ((corner / 2) % 2) as Float * 2.0 - 1.0
+    let cz: Float = (corner / 4) as Float
+    let world: List(Float) = shadowTransformOf(
+      m: backFloats
+      base: 0
+      x: cx
+      y: cy
+      z: cz
+    )
+    let clip: List(Float) = shadowTransformOf(
+      m: kept
+      base: keptBase
+      x: world.copyAtFallback(index: 0, fallback: 0.0)
+      y: world.copyAtFallback(index: 1, fallback: 0.0)
+      z: world.copyAtFallback(index: 2, fallback: 0.0)
+    )
+    let x: Float = clip.copyAtFallback(index: 0, fallback: 0.0)
+    let y: Float = clip.copyAtFallback(index: 1, fallback: 0.0)
+    let z: Float = clip.copyAtFallback(index: 2, fallback: 0.0)
+    if Math.abs(value: x) > 1.0001 or Math.abs(value: y) > 1.0001 or z < -0.0001 or z > 1.0001 {
+      ret false
+    }
+  }
+  ret true
+}
+
+# A cascade's matrix grown by `pad` round its middle (its clip x and y about 0, its depth about
+# 0.5):
+# the same light, a box `pad` larger each way
+func shadowPadded(values: mod List(Float), base: view Int, pad: view Float) {
+  let s: Float = 1.0 / (1.0 + pad)
+  loop var c: Int = 0, c < 4, ++c {
+    let x: Float = values.copyAtFallback(index: base + c * 4, fallback: 0.0)
+    let y: Float = values.copyAtFallback(index: base + c * 4 + 1, fallback: 0.0)
+    let z: Float = values.copyAtFallback(index: base + c * 4 + 2, fallback: 0.0)
+    let w: Float = values.copyAtFallback(index: base + c * 4 + 3, fallback: 0.0)
+    values.set(index: base + c * 4, value: x * s)
+    values.set(index: base + c * 4 + 1, value: y * s)
+    values.set(index: base + c * 4 + 2, value: z * s + 0.5 * (1.0 - s) * w)
+  }
+}
+
+# The cascades' stagger: how often each is drawn again, the frames counted, each kept map's
+# matrix, depth range and texel size, what they were kept for (the targets' generation, the count),
+# and this frame's cascades drawn (a bit a cascade)
+type ShadowStagger {
+  cullOn: Bool = true
+  refreshEvery: List(Int) = {}
+  frame: Int = 0
+  keptVp: List(Float) = {}
+  keptDepth: List(Float) = {}
+  keptTexel: List(Float) = {}
+  keptGen: Int = -1
+  keptCount: Int = 0
+  drawnMask: Int = 15
+}
+
+func createShadowStagger() ret ShadowStagger {
+  ret ShadowStagger { cullOn: shadowCullOn() }
+}
+
+# This frame's cascades (`count`, targets of generation `gen`): which are drawn again
+# (stagger.drawnMask), the staggered ones grown by shadowStaggerPad, and for the cascades not drawn
+# the matrix, depth range and texel size their kept maps were drawn with, in place of this frame's
+# (in `viewProj`, `depthRange`); the texel sizes the lighting is to use
+func shadowStaggerFrame(
+  stagger: mod ShadowStagger
+  gen: view Int
+  count: view Int
+  viewProj: mod List(Float)
+  depthRange: mod List(Float)
+  texelWorld: view List(Float)
+) ret List(Float) {
+  stagger.frame = stagger.frame + 1
+  let fresh: Bool = stagger.keptGen is not gen or stagger.keptCount is not count or stagger.keptVp.length < count * 16
+  var texels: List(Float) = List.create(Float, cap: count)
+  var mask: Int = 0
+  var bit: Int = 1
+  loop var c: Int = 0, c < count, ++c {
+    let every: Int = stagger.refreshEvery.copyAtFallback(index: c, fallback: 1)
+    let staggered: Bool = stagger.cullOn and every > 1 and c > 0
+    var texel: Float = texelWorld.copyAtFallback(index: c, fallback: 0.0)
+    var drawNow: Bool = true
+    if staggered {
+      # (does the kept map still hold this frame's box, as the lighting needs it?)
+      let holds: Bool = not fresh and shadowBoxHolds(
+        kept: stagger.keptVp
+        keptBase: c * 16
+        now: viewProj
+        nowBase: c * 16
+      )
+      shadowPadded(values: viewProj, base: c * 16, pad: shadowStaggerPad)
+      texel = texel * (1.0 + shadowStaggerPad)
+      depthRange.set(
+        index: c
+        value: depthRange.copyAtFallback(index: c, fallback: 1.0) * (1.0 + shadowStaggerPad)
+      )
+      drawNow = not holds or (stagger.frame + c) % every is 0
+    }
+    if drawNow {
+      mask = mask + bit
+      shadowKeep(
+        stagger: stagger
+        cascade: c
+        viewProj: viewProj
+        depth: depthRange.copyAtFallback(index: c, fallback: 1.0)
+        texel: texel
+      )
+    } else {
+      loop var k: Int = 0, k < 16, ++k {
+        viewProj.set(
+          index: c * 16 + k
+          value: stagger.keptVp.copyAtFallback(index: c * 16 + k, fallback: 0.0)
+        )
+      }
+      depthRange.set(index: c, value: stagger.keptDepth.copyAtFallback(index: c, fallback: 1.0))
+      texel = stagger.keptTexel.copyAtFallback(index: c, fallback: texel)
+    }
+    texels.add(value: texel)
+    bit = bit * 2
+  }
+  stagger.keptGen = gen
+  stagger.keptCount = count
+  stagger.drawnMask = mask
+  ret texels
+}
+
+# Cascade `cascade`'s matrix (16 floats of `viewProj`), depth range and texel size kept as its map's
+func shadowKeep(
+  stagger: mod ShadowStagger
+  cascade: view Int
+  viewProj: view List(Float)
+  depth: view Float
+  texel: view Float
+) {
+  loop stagger.keptVp.length < (cascade + 1) * 16 {
+    stagger.keptVp.add(value: 0.0)
+  }
+  loop stagger.keptDepth.length <= cascade {
+    stagger.keptDepth.add(value: 1.0)
+  }
+  loop stagger.keptTexel.length <= cascade {
+    stagger.keptTexel.add(value: 0.0)
+  }
+  loop var k: Int = 0, k < 16, ++k {
+    stagger.keptVp.set(
+      index: cascade * 16 + k
+      value: viewProj.copyAtFallback(index: cascade * 16 + k, fallback: 0.0)
+    )
+  }
+  stagger.keptDepth.set(index: cascade, value: depth)
+  stagger.keptTexel.set(index: cascade, value: texel)
+}
+
+# Is cascade `cascade` drawn again this frame?
+func shadowStaggerDrawn(stagger: view ShadowStagger, cascade: view Int) ret Bool {
+  var bit: Int = 1
+  loop var k: Int = 0, k < cascade, ++k {
+    bit = bit * 2
+  }
+  ret (stagger.drawnMask / bit) % 2 is 1
+}
