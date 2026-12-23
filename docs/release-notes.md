@@ -4,6 +4,24 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.316, 2026-12-23: screen-space reflections on wet ground, glass and smooth metal
+
+- Screen-space reflections on the opaque surfaces (`lib/ScreenReflections.rae`, the lighting
+  shader's `fsReflect` in `deferred_light.wgsl`): after the lighting and the local lights the lit
+  image is copied, and one fullscreen pass, added into the lit target, marches each smooth pixel's
+  reflected ray in world space (24 steps out to 60 m, bisected at the crossing, as the water's
+  reflections do). Where it hits something on the screen it trades the sky cube's reflection
+  (0.4.315) for that thing's light, by the surface's split-sum term and its material's AO, fading
+  with roughness (full to 0.25, none past 0.55), toward the screen's edges and the ray's end; a miss
+  keeps the cube's. A toon surface, whose light has no sky reflection, gets the whole reflection when
+  it is smooth enough (painted ground wet in the rain). No temporal accumulation. On by default;
+  `setRendererScreenReflections(renderer:, on:)` for a graphics preset, `RAE_SSR=0` to compare.
+- Wet ground is a film of water: the terrain's and the up-facing static meshes' roughness goes toward
+  0.12 by 0.7 of the wetness (`setGbufferWetness`; it was the terrain's only, times 0.55), and the
+  meshes darken a little as the ground does, so wet roads, decks and yards take reflections.
+- Cost in a game's perf scene on an M-series Mac: none measurable (GPU busy 17.3 against 18.0 ms
+  dry, 14.2 and 14.5 against 14.5 and 13.5 in rain). Case 1782.
+
 ## 0.4.315, 2026-12-23: the sky cube, reflections with the clouds
 
 - The lighting's reflections come from a sky cube with its levels filtered for roughness
