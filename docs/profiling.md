@@ -387,6 +387,7 @@ and its Compare view lists each zone's change, most certain first.
 | `ssao`, `bloom`, `depthPyramid` | that pass (what reads its result reads the last one) |
 | `water` | the FFT waves, the water's draw and the opaque snapshot it reads |
 | `clouds` | the sky's cloud layer: the sky is drawn with no cover and no cirrus (the cloud shadow map still draws) |
+| `cloudShadow`, `cloudField`, `cloudTrace`, `cloudResolve` | that cloud pass alone (lib/CloudShadow `CloudPassesOff`: the shadow map, the slab's field map, its trace or volume march, its resolve and history copy); what reads it reads its last result, so the look holds still while the time it saves shows |
 
 An unknown name logs `[ab] error:` with the list, and the app ends at once. A new feature worth
 comparing gets a field in `AbSwitches`, a line in `abSwitchOff` and an `if` at its draw.

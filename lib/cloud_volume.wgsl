@@ -2,19 +2,15 @@
 // §8.1 tier 3), shared by the trace of a frame (cloud_volume_trace.wgsl) and
 // the bake of the sky map (cloud_bake.wgsl). Composed after
 // cloud_slab_common.wgsl; each pass declares the bindings read here (L,
-// fieldTex, lutTex).
+// fieldTex, fieldSamp, lutTex).
+// The field round the eye at `world`, bilinear between its texels: by the sampler's own filter
+// (fieldSamp, linear: one fetch, where four loads were blended here; 16-bit floats filter)
 fn volumeField(world: vec2<f32>) -> vec4<f32> {
   let at = (world - cloudFieldOrigin()) / cloudFieldSpan * cloudFieldTexels - 0.5;
   if (at.x < 0.0 || at.y < 0.0 || at.x > cloudFieldTexels - 2.0 || at.y > cloudFieldTexels - 2.0) {
     return vec4<f32>(0.0);
   }
-  let cell = vec2<i32>(floor(at));
-  let f = at - floor(at);
-  let a = textureLoad(fieldTex, cell, 0);
-  let b = textureLoad(fieldTex, cell + vec2<i32>(1, 0), 0);
-  let c = textureLoad(fieldTex, cell + vec2<i32>(0, 1), 0);
-  let d = textureLoad(fieldTex, cell + vec2<i32>(1, 1), 0);
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  return textureSampleLevel(fieldTex, fieldSamp, (at + 0.5) / cloudFieldTexels, 0.0);
 }
 fn volumeProfile(height: f32, kind: f32) -> f32 {
   if (height <= 0.0 || height >= 1.0) { return 0.0; }
@@ -51,23 +47,40 @@ fn volumeBillows(p: vec3<f32>) -> f32 {
   let b = 1.0 - abs(volumeNoise(p * 2.03 + vec3<f32>(3.1, 1.7, 5.3)) * 2.0 - 1.0);
   return a * 0.65 + b * 0.35;
 }
+// The cloud's shape at a point: its density from the footprint and the profile
+// alone (0 .. 1; 0 outside it), and how high in its column the point is
+struct VolumeShape { shape: f32, height: f32 };
+fn volumeShapeAt(p: vec3<f32>, base: f32, depth: f32, kind: f32) -> VolumeShape {
+  var out: VolumeShape;
+  let field = volumeField(p.xy);
+  if (field.x <= 0.01) { return out; }
+  let dome = sqrt(clamp(1.0 - dot(field.zw, field.zw), 0.0, 1.0));
+  // the square root rounds the column's top (linear, it would be a cone)
+  let column = mix(1.0, sqrt(clamp(field.y * (0.3 + 0.8 * dome), 0.0, 1.0)), kind);
+  if (column <= 0.02) { return out; }
+  let height = (p.z - base) / (depth * column);
+  let profile = volumeProfile(height, kind);
+  if (profile <= 0.0) { return out; }
+  out.shape = field.x * profile;
+  out.height = height;
+  return out;
+}
 // The cloud's density at a point (0 .. 1), in three levels of detail: 0 the
 // shape alone (the footprint and the profile: the search through clear air
 // and the far light samples), 1 with the billows (the near light samples),
 // 2 with the edge detail too (the view samples)
 fn volumeDensity(p: vec3<f32>, base: f32, depth: f32, kind: f32, level: i32) -> f32 {
-  let field = volumeField(p.xy);
-  if (field.x <= 0.01) { return 0.0; }
-  let dome = sqrt(clamp(1.0 - dot(field.zw, field.zw), 0.0, 1.0));
-  // the square root rounds the column's top (linear, it would be a cone)
-  let column = mix(1.0, sqrt(clamp(field.y * (0.3 + 0.8 * dome), 0.0, 1.0)), kind);
-  if (column <= 0.02) { return 0.0; }
-  let height = (p.z - base) / (depth * column);
-  let profile = volumeProfile(height, kind);
-  if (profile <= 0.0) { return 0.0; }
+  let at = volumeShapeAt(p, base, depth, kind);
+  if (at.shape <= 0.0) { return 0.0; }
+  return volumeDetail(p, at, kind, level);
+}
+// The density over a point's shape `at` (volumeShapeAt, inside a cloud), at `level` (as
+// volumeDensity): what the march's step inside a cloud asks once it has the shape
+fn volumeDetail(p: vec3<f32>, at: VolumeShape, kind: f32, level: i32) -> f32 {
+  let height = at.height;
   let scale = max(L.cloudShape.w, 0.1);
   let wind = vec3<f32>(L.clouds.z * 1600.0 * scale, L.clouds.z * 560.0 * scale, 0.0);
-  let shape = field.x * profile;
+  let shape = at.shape;
   if (level == 0) { return shape; }
   // the billows round it (towers in cumulus, soft swells in a sheet)
   let billows = volumeBillows((p + wind) / (480.0 * scale)) * 0.7 + volumeBillows((p + wind) / (1300.0 * scale)) * 0.3;
@@ -125,7 +138,8 @@ fn volumeMarch(dir: vec3<f32>, jitter: f32, steps: i32) -> vec4<f32> {
     let p = eye + dir * t;
     // cheap whole steps through clear air; at the first cloud, a step back
     // and half steps inside it, so its edge does not stair-step
-    let coarse = volumeDensity(p, base, depth, kind, 0);
+    let at = volumeShapeAt(p, base, depth, kind);
+    let coarse = at.shape;
     if (coarse <= 0.001) {
       t = t + step;
       s = s + 1;
@@ -138,7 +152,8 @@ fn volumeMarch(dir: vec3<f32>, jitter: f32, steps: i32) -> vec4<f32> {
       s = s + 1;
       continue;
     }
-    let density = volumeDensity(p, base, depth, kind, 2);
+    // (the shape just read: its field and profile not read again)
+    let density = volumeDetail(p, at, kind, 2);
     if (density > 0.001) {
       let sigma = density * sigmaFull;
       // the light: 5 samples in a cone toward the sun, the last one far

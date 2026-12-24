@@ -19,6 +19,7 @@ const PI = 3.14159265;  // sky_hosek.wgsl reads it
 @group(0) @binding(1) var<uniform> S: SlabU;
 @group(0) @binding(2) var fieldTex: texture_2d<f32>;
 @group(0) @binding(3) var lutTex: texture_2d<f32>;
+@group(0) @binding(4) var fieldSamp: sampler;
 struct BakeOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) @interpolate(flat) tile: u32,

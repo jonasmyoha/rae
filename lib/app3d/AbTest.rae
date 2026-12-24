@@ -13,6 +13,7 @@ import Math
 import Profile
 import Sys
 open Sky
+open CloudShadow
 
 const abHoldSeconds: Float = 9.0
 
@@ -38,6 +39,11 @@ type AbSwitches {
   water: Bool = false
   # the sky's cloud layer: no cover and no cirrus, as a clear sky draws
   clouds: Bool = false
+  # one cloud pass each (lib/CloudShadow CloudPassesOff): what reads it reads its last result
+  cloudShadow: Bool = false
+  cloudField: Bool = false
+  cloudTrace: Bool = false
+  cloudResolve: Bool = false
 }
 
 type AbCase {
@@ -100,6 +106,14 @@ func abSwitchOff(off: mod AbSwitches, name: view String) ret Bool {
     off.water = true
   } else if name is "clouds" {
     off.clouds = true
+  } else if name is "cloudShadow" {
+    off.cloudShadow = true
+  } else if name is "cloudField" {
+    off.cloudField = true
+  } else if name is "cloudTrace" {
+    off.cloudTrace = true
+  } else if name is "cloudResolve" {
+    off.cloudResolve = true
   } else {
     ret false
   }
@@ -251,6 +265,16 @@ func abUpdate(test: mod AbTest, deltaTime: view Float) {
 }
 
 # Each frame: a phase with `clouds` off draws the sky with no cloud layer, and the next has it back
+# The cloud passes this phase leaves out, to the renderer's cloud map (lib/CloudShadow)
+func abCloudPasses(test: view AbTest, map: mod CloudShadowMap) {
+  map.passesOff = CloudPassesOff {
+    shadow: test.off.cloudShadow
+    field: test.off.cloudField
+    trace: test.off.cloudTrace
+    resolve: test.off.cloudResolve
+  }
+}
+
 func abHideClouds(test: mod AbTest, sky: mod Sky) {
   if test.off.clouds and not test.cloudsHidden {
     test.keptCover = sky.cloudCover

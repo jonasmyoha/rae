@@ -226,6 +226,7 @@ func ensureCloudBake(
     entries.add(value: bufferRef(id: bake.uniform))
     entries.add(value: textureViewRef(id: slab.fieldView))
     entries.add(value: textureViewRef(id: slab.profileView))
+    entries.add(value: samplerRef(id: slab.fieldSampler))
     if let bind: BindGroupId = createRenderBindGroup(
       resources: resources
       pipeline: bake.pipeline

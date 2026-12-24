@@ -50,6 +50,17 @@ type CloudShadowMap {
   # the cloud passes' own GPU time, and the submissions still running
   timing: CloudTiming = createCloudTiming()
   inFlight: List(SubmissionId) = List.create(SubmissionId, cap: 4)
+  # passes left out this frame, for measuring what each costs (app3d/AbTest abCloudPasses)
+  passesOff: CloudPassesOff = {}
+}
+
+# The cloud passes a frame leaves out (RAE_AB's cloudShadow, cloudField, cloudTrace,
+# cloudResolve): what reads one reads its last result
+type CloudPassesOff {
+  shadow: Bool = false
+  field: Bool = false
+  trace: Bool = false
+  resolve: Bool = false
 }
 
 func createCloudShadowMap() ret CloudShadowMap {
@@ -191,12 +202,14 @@ func drawFrameClouds(
   if var recording: Recording = beginRecordingNamed(resources: resources, label: "CloudShadow") {
     unsafe {
       let encoder: Ptr = recording.encoder
-      drawCloudShadow(
-        map: map
-        resources: resources
-        lightUniform: lightUniform
-        encoder: encoder
-      )
+      if not map.passesOff.shadow {
+        drawCloudShadow(
+          map: map
+          resources: resources
+          lightUniform: lightUniform
+          encoder: encoder
+        )
+      }
       if map.bake.on and not slabReady {
         map.bake.state = CloudBakeState {}
       } else if map.bake.on {
@@ -217,6 +230,7 @@ func drawFrameClouds(
           cloudTiming: map.timing
           volumetric: volumetric
           steps: steps
+          off: map.passesOff
         )
       }
     }

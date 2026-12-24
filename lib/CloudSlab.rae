@@ -65,6 +65,8 @@ type CloudSlab {
   fieldBind: BindGroupId = noBindGroupId()
   traceBind: BindGroupId = noBindGroupId()
   volumeBind: BindGroupId = noBindGroupId()
+  # the field's linear sampler (cloud_volume.wgsl volumeField: one filtered fetch)
+  fieldSampler: SamplerId = noSamplerId()
   resolveBind: BindGroupId = noBindGroupId()
   # the light uniform the binds read
   boundUniform: BufferId = noBufferId()
@@ -154,6 +156,11 @@ func ensureCloudSlab(
   let width: Int = Math.max(a: (litWidth + 1) / 2, b: 2)
   let height: Int = Math.max(a: (litHeight + 1) / 2, b: 2)
   let attach: UInt64 = WGPUTextureUsage_RenderAttachment + WGPUTextureUsage_TextureBinding
+  if not isValidSampler(resources: resources, id: slab.fieldSampler) {
+    if let sampler: SamplerId = createSampler(resources: resources) {
+      slab.fieldSampler = sampler
+    }
+  }
   if not isValidTextureView(resources: resources, id: slab.fieldView) {
     cloudSlabTexture(
       resources: resources
@@ -350,6 +357,7 @@ func cloudSlabBinds(
     entries.add(value: bufferRef(id: slab.uniform))
     entries.add(value: textureViewRef(id: slab.fieldView))
     entries.add(value: textureViewRef(id: slab.profileView))
+    entries.add(value: samplerRef(id: slab.fieldSampler))
     if let bind: BindGroupId = createRenderBindGroup(
       resources: resources
       pipeline: slab.volumePipeline
@@ -407,6 +415,7 @@ func drawCloudSlab(
   cloudTiming: mod CloudTiming
   volumetric: view Bool
   steps: view Int
+  off: view CloudPassesOff = CloudPassesOff {}
 ) {
   unsafe {
     if encoder is webgpuNull() or slab.width < 2 {
@@ -441,15 +450,19 @@ func drawCloudSlab(
   )
   let uploaded: Bool = uploadArgs(writer: writer, resources: resources, buffer: slab.uniform)
   unsafe {
-    runFullscreenInBatchTimed(
-      encoder: encoder
-      resources: resources
-      pipeline: slab.fieldPipeline
-      bind: slab.fieldBind
-      target: textureViewHandle(resources: resources, id: slab.fieldView)
-      timestampWrites: cloudTimingPass(cloudTiming: cloudTiming, name: "cloud field")
-    )
-    if volumetric and bindGroupIsUsable(resources: resources, id: slab.volumeBind) {
+    if not off.field {
+      runFullscreenInBatchTimed(
+        encoder: encoder
+        resources: resources
+        pipeline: slab.fieldPipeline
+        bind: slab.fieldBind
+        target: textureViewHandle(resources: resources, id: slab.fieldView)
+        timestampWrites: cloudTimingPass(cloudTiming: cloudTiming, name: "cloud field")
+      )
+    }
+    if off.trace {
+      # (left out: the resolve reads the last trace)
+    } else if volumetric and bindGroupIsUsable(resources: resources, id: slab.volumeBind) {
       runFullscreenInBatchTimed(
         encoder: encoder
         resources: resources
@@ -467,6 +480,11 @@ func drawCloudSlab(
         target: textureViewHandle(resources: resources, id: slab.traceView)
         timestampWrites: cloudTimingPass(cloudTiming: cloudTiming, name: "cloud trace")
       )
+    }
+    if off.resolve {
+      slab.lastViewProj = current
+      slab.frame = slab.frame + 1
+      ret
     }
     runFullscreenInBatchTimed(
       encoder: encoder
@@ -497,6 +515,8 @@ func drawCloudSlab(
 # The slab's GPU objects (renderer shutdown)
 func retireCloudSlab(slab: mod CloudSlab, resources: mod GpuResources) {
   retireCloudSlabBinds(slab: slab, resources: resources)
+  let samplerRetired: Bool = retireSampler(resources: resources, id: slab.fieldSampler)
+  slab.fieldSampler = noSamplerId()
   let pipelines: List(RenderPipelineId) = [
     slab.fieldPipeline
     slab.tracePipeline
