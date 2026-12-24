@@ -4,6 +4,21 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.324, 2026-12-24: the volumetric clouds' march a third cheaper; each cloud pass's A/B
+
+- The volume march (`cloud_volume.wgsl`, the volumetric tier's trace and the bake) reads the cloud's
+  shape once a step: inside a cloud each step read the field map and the height profile twice
+  (the coarse shape, then the full density over it); now `volumeShapeAt` gives the shape and
+  `volumeDetail` builds on it, the same arithmetic. And the field map is read through a linear
+  sampler (one filtered fetch, where four loads were blended by hand; a 16-bit float texture, so
+  the filter keeps its precision). The look is the same (screenshots at noon, dusk and in rain).
+  A game's perf scene on a Mac (`RAE_AB` against the old march in one launch): about 1.2 to 1.8 ms
+  less a frame, of the march's 4.65.
+- `RAE_AB` switches for each cloud pass (app3d/AbTest; `CloudShadow CloudPassesOff`):
+  `cloudShadow`, `cloudField`, `cloudTrace`, `cloudResolve`, each left out with what reads it
+  reading its last result (docs/profiling.md). In that scene they saved 1.3 to 3.0, 0.4, 4.65 and
+  0 ms; all the clouds 5.0.
+
 ## 0.4.323, 2026-12-23: small things culled by their size on the screen; draw calls counted
 
 - Size culling (`ViewCull sizeCullShare`, `viewCullScreenPixels`, `viewCullInstanceSphere`): an
