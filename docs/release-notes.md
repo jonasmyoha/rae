@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.325, 2026-12-26: foliage cards' bounds fixed; the Hi-Z culling off by default
+
+- A mesh's sphere (`MeshStore meshBoundsOf`) now holds its foliage cards as they are drawn: a
+  card's corner turns round its card's center to face the camera (`leafCardOffset`), so it may land
+  as far out as the center's distance plus its own from the center; from the raw corners the sphere
+  was too small by up to two card sizes. A tree's crown then hid its own sphere from the Hi-Z
+  culling (trees in view were not drawn, while the camera moved in a game's fight), and the view and
+  size culling cut such meshes too soon at the screen's edges. Case 1788.
+- The Hi-Z occlusion culling (0.4.322) is off unless `RAE_HIZ=1`: it saved no time one could
+  measure in that game, and a swaying crown can still lean outside its sphere (a swaying instance's
+  sphere is now tested 15% larger). `HiZCull hiZEnable` turns it on (case 1786).
+
 ## 0.4.324, 2026-12-24: the volumetric clouds' march a third cheaper; each cloud pass's A/B
 
 - The volume march (`cloud_volume.wgsl`, the volumetric tier's trace and the bake) reads the cloud's
