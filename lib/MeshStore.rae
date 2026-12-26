@@ -85,7 +85,25 @@ func meshBoundsOf(verts: view List(Float), count: view Int, stride: view Int) re
       index: 2
       fallback: 0.0
     )
-    let d: Float = dx * dx + dy * dy + dz * dz
+    var d: Float = Math.sqrt(x: dx * dx + dy * dy + dz * dz)
+    # A foliage card's corner (FoliageMesh: 16 floats a vertex, the card's center at 12..14 and
+    # 15 above 0 when it turns to face the camera, gbuffer_static_surface.wgsl leafCardOffset) is
+    # drawn turned round its card's center: as far from the middle as that center's distance and
+    # the corner's from it, in any direction. Its raw place left the sphere too small by up to two
+    # card sizes, and a tree's crown then hid its own sphere from the occlusion culling (HiZCull)
+    # and fell out of the view culling at the screen's edges (found 2026-12-26).
+    if stride >= 16 and verts.copyAtFallback(index: v * stride + 15, fallback: 0.0) > 0.0 {
+      let cx: Float = verts.copyAtFallback(index: v * stride + 12, fallback: 0.0)
+      let cy: Float = verts.copyAtFallback(index: v * stride + 13, fallback: 0.0)
+      let cz: Float = verts.copyAtFallback(index: v * stride + 14, fallback: 0.0)
+      let ox: Float = verts.copyAtFallback(index: v * stride, fallback: 0.0) - cx
+      let oy: Float = verts.copyAtFallback(index: v * stride + 1, fallback: 0.0) - cy
+      let oz: Float = verts.copyAtFallback(index: v * stride + 2, fallback: 0.0) - cz
+      let mx: Float = cx - middle.copyAtFallback(index: 0, fallback: 0.0)
+      let my: Float = cy - middle.copyAtFallback(index: 1, fallback: 0.0)
+      let mz: Float = cz - middle.copyAtFallback(index: 2, fallback: 0.0)
+      d = Math.sqrt(x: mx * mx + my * my + mz * mz) + Math.sqrt(x: ox * ox + oy * oy + oz * oz)
+    }
     if d > far {
       far = d
     }
@@ -94,7 +112,7 @@ func meshBoundsOf(verts: view List(Float), count: view Int, stride: view Int) re
     middle.copyAtFallback(index: 0, fallback: 0.0)
     middle.copyAtFallback(index: 1, fallback: 0.0)
     middle.copyAtFallback(index: 2, fallback: 0.0)
-    Math.sqrt(x: far)
+    far
   }
 }
 

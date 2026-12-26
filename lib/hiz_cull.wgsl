@@ -75,7 +75,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let model = mat4x4<f32>(record.v[0], record.v[1], record.v[2], record.v[3]);
   let center = (model * vec4<f32>(job.sphere.xyz, 1.0)).xyz;
   let scale = max(length(record.v[0].xyz), max(length(record.v[1].xyz), length(record.v[2].xyz)));
-  let radius = job.sphere.w * scale * U.size.w + U.more.x;
+  // (a swaying instance, its record's sway [43] above 0, leans with the wind: its sphere a
+  // little larger again)
+  let sway = select(1.0, 1.15, record.v[10].w > 0.0);
+  let radius = job.sphere.w * scale * U.size.w * sway + U.more.x;
   if (hizSees(center, radius)) {
     let slot = atomicAdd(&args[job.counts.w * 5u + 1u], 1u);
     draws[job.counts.z + slot] = record;

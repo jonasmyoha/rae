@@ -1,0 +1,91 @@
+# A mesh's sphere holds its foliage cards as they are drawn (MeshStore meshBoundsOf): a card's
+# corner
+# is turned round its card's center to face the camera (gbuffer_static_surface.wgsl
+# leafCardOffset), so it may land as far from the middle as that center's distance and its own from
+# the center, in any direction. Two cards 4 m apart, each corner 1 m from its center: the sphere
+# holds every turned corner (3 m), where the raw corners gave less. Pure.
+import Math
+open MeshStore
+
+# One foliage vertex (16 floats): its place, a normal, coordinates, a pivot, its card's center and 1
+func cardVertex(
+  verts: mod List(Float)
+  x: view Float
+  y: view Float
+  z: view Float
+  cx: view Float
+) {
+  loop let value: Float in List(Float) {
+    x
+    y
+    z
+    0.0
+    0.0
+    1.0
+    0.0
+    0.0
+    0.0
+    0.0
+    0.0
+    0.0
+    cx
+    0.0
+    0.0
+    1.0
+  } {
+    verts.add(value: value)
+  }
+}
+
+func main() ret Int {
+  var verts: List(Float) = {}
+  # each card's corners 1 m from its center along x (their raw places reach 3 m from the middle
+  # along
+  # x only)
+  loop let cx: Float in List(Float) { -2.0, 2.0 } {
+    cardVertex(
+      verts: verts
+      x: cx - 1.0
+      y: 0.0
+      z: 0.0
+      cx: cx
+    )
+    cardVertex(
+      verts: verts
+      x: cx + 1.0
+      y: 0.0
+      z: 0.0
+      cx: cx
+    )
+  }
+  let bounds: List(Float) = meshBoundsOf(verts: verts, count: 4, stride: 16)
+  let radius: Float = bounds.copyAtFallback(index: 3, fallback: -1.0)
+  # a corner turned to face the camera, e.g. up from the card at x 2: (2, 0, 1), 2.24 m out; the far
+  # side of a center turned outward: 3 m
+  log(
+    "the middle between the cards: {Math.abs(value: bounds.copyAtFallback(index: 0, fallback: 9.0)) < 0.001}"
+  )
+  log("the sphere holds every turned corner (3 m): {radius >= 2.999}")
+  # a mesh with no cards keeps its sphere round its vertices
+  var plain: List(Float) = {}
+  loop let x: Float in List(Float) { -1.0, 1.0 } {
+    loop let value: Float in List(Float) {
+      x
+      0.0
+      0.0
+      0.0
+      0.0
+      1.0
+      0.0
+      0.0
+    } {
+      plain.add(value: value)
+    }
+  }
+  log(
+    "a mesh without cards as before: {Math.abs(
+      value: meshBoundsOf(verts: plain, count: 2, stride: 8).copyAtFallback(index: 3, fallback: 0.0) - 1.0
+    ) < 0.001}"
+  )
+  ret 0
+}

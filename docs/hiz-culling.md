@@ -47,7 +47,7 @@ does not pop; uncovering does. The spheres are tested larger (`RAE_HIZ_SLACK`, 1
 
 ## Switches and counts
 
-- `RAE_HIZ=0`: off (the batches drawn as before), for comparing.
+- Off by default since 0.4.325: in a game it hid trees that were in view (their leaf cards' bounds were too small, fixed in MeshStore meshBoundsOf, and a crown's own depth hid its sphere) and saved no time one could measure. `RAE_HIZ=1` turns it on for comparing.
 - `RAE_HIZ_COUNT=1`: every 120 frames the survivors are read back (blocking) for the frame log
   (`app3d/FrameLog`: `[draws] occlusion: N instances tested on the GPU; counted: M drawn of K`).
 - Case 1786: a wall and a batch of boxes in front of it and behind it: all tested, the hidden

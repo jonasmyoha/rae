@@ -276,6 +276,7 @@ func main() ret Int {
   camera.position = Vec3.create(x: 0.0, y: -10.0, z: 2.0)
   camera.target = Vec3.create(x: 0.0, y: 0.0, z: 2.0)
   var light: Light3d = defaultLight3d()
+  hiZEnable(cull: renderer.passes.gbuffer.hiZ)
   hiZCountEveryFrame(cull: renderer.passes.gbuffer.hiZ)
   renderFrames(
     renderer: renderer

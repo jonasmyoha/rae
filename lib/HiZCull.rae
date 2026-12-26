@@ -6,7 +6,8 @@
 # the farthest depth, built after each frame's G-buffer) through the view-projection that frame
 # drew with, before the pass's own commands run (its own submission, made first). The shadow
 # passes keep their own culling. Needs the device's indirect-first-instance (the survivors start
-# past slot 0); without it, or with RAE_HIZ=0, or before a pyramid exists, the batches are drawn
+# past slot 0). Off unless RAE_HIZ=1 (since 0.4.325); without the feature, or before a pyramid
+# exists, the batches are drawn
 # as before. RAE_HIZ_SLACK (default 1.1) and RAE_HIZ_MORE (metres, default 0.25) make the tested
 # spheres larger; RAE_HIZ_COUNT=1 reads the survivors back every 120 frames for the frame log.
 # Each frame alone: last frame's depth may hide for one frame what the camera just turned or
@@ -81,13 +82,15 @@ func createHiZCull() ret HiZCull {
   ret HiZCull {}
 }
 
-# Is the culling asked for (RAE_HIZ, not 0) and can the device draw it (indirect-first-instance)?
+# Is the culling asked for (RAE_HIZ=1) and can the device draw it (indirect-first-instance)?
 func hiZDecide(cull: mod HiZCull) {
   if cull.decided {
     ret
   }
   cull.decided = true
-  cull.on = Sys.getEnv(name: "RAE_HIZ").trim() is not "0" and deviceHasFeature(
+  # (off unless asked for, since 0.4.325: in a game it hid trees that were in view, and saved no
+  # time one could measure; RAE_HIZ=1 turns it on for comparing)
+  cull.on = Sys.getEnv(name: "RAE_HIZ").trim() is "1" and deviceHasFeature(
     feature: WGPUFeatureName_IndirectFirstInstance
   )
   let slack: String = Sys.getEnv(name: "RAE_HIZ_SLACK").trim()
@@ -376,6 +379,12 @@ func hiZReadDrawn(cull: mod HiZCull, resources: mod GpuResources) ret Int {
     retireReadback(resources: resources, id: read)
   }
   ret drawn
+}
+
+# Turn the culling on whatever RAE_HIZ says, where the device can draw it (a test)
+func hiZEnable(cull: mod HiZCull) {
+  hiZDecide(cull: cull)
+  cull.on = deviceHasFeature(feature: WGPUFeatureName_IndirectFirstInstance)
 }
 
 # Count the survivors every frame (a test; blocking, so not in play)
