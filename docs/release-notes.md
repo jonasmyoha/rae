@@ -4,6 +4,12 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.332, 2026-12-27: a QR code as SVG (qr 2.1.0)
+
+- `packages/qr` 2.1.0: `qrSvg(symbol, quietZone)` writes a QR symbol as an SVG document for a web
+  page (one path of the dark modules, crisp edges, a viewBox of whole modules; docs/qr.md).
+  Case 1791 reads the path back into the modules.
+
 ## 0.4.331, 2026-12-27: HTTP replies with header fields, held requests, CBOR writing
 
 - lib/http: `HttpField` and `httpAppendResponseWith` write a response's header fields beyond

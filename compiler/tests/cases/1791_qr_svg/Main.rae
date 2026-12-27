@@ -1,0 +1,82 @@
+# qr/QrSvg: a QR symbol as SVG. Its path read back (each "M x y h w" a run of dark modules)
+# gives the symbol's modules exactly, shifted by the quiet zone; the viewBox is the symbol and the
+# quiet zone on each side. A small symbol's whole SVG is shown.
+open qr/QrTables
+open qr/QrEncoder
+open qr/QrSvg
+
+# The number after `at` in `text` (digits), and where it ends
+type Number {
+  value: Int
+  end: Int
+}
+
+func numberAt(text: view String, at: view Int) ret Number {
+  var value: Int = 0
+  var i: Int = at
+  loop i < text.length() and text.byteAt(index: i) >= 48 and text.byteAt(index: i) <= 57 {
+    value = value * 10 + text.byteAt(index: i) - 48
+    i = i + 1
+  }
+  ret Number { value: value, end: i }
+}
+
+func check(text: view String, quietZone: view Int) {
+  if let symbol: QrSymbol = qrEncodeText(text: text, level: QrErrorCorrection.medium) {
+    let svg: String = qrSvg(symbol: symbol, quietZone: quietZone)
+    let side: Int = symbol.size + quietZone * 2
+    var grid: List(Bool) = List.create(Bool, cap: symbol.size * symbol.size)
+    loop var i: Int = 0, i < symbol.size * symbol.size, ++i {
+      grid.add(value: false)
+    }
+    var runs: Int = 0
+    var outside: Int = 0
+    loop var i: Int = 0, i < svg.length(), ++i {
+      if svg.byteAt(index: i) is 77 {
+        let x: Number = numberAt(text: svg, at: i + 1)
+        let y: Number = numberAt(text: svg, at: x.end + 1)
+        let w: Number = numberAt(text: svg, at: y.end + 1)
+        runs = runs + 1
+        loop var k: Int = 0, k < w.value, ++k {
+          let mx: Int = x.value - quietZone + k
+          let my: Int = y.value - quietZone
+          if mx < 0 or my < 0 or mx >= symbol.size or my >= symbol.size {
+            outside = outside + 1
+          } else {
+            grid.set(index: my * symbol.size + mx, value: true)
+          }
+        }
+      }
+    }
+    var mismatches: Int = 0
+    loop var y: Int = 0, y < symbol.size, ++y {
+      loop var x: Int = 0, x < symbol.size, ++x {
+        if grid.copyAtFallback(index: y * symbol.size + x, fallback: false) is not qrModule(
+          symbol: symbol
+          x: x
+          y: y
+        ) {
+          mismatches = mismatches + 1
+        }
+      }
+    }
+    log(
+      "\"{text}\": version {symbol.version}, {symbol.size} modules, {runs} runs, {mismatches} modules differ, {outside} outside, viewBox of {side}: {svg.contains(
+        sub: "viewBox=\"0 0 {side} {side}\""
+      )}"
+    )
+  }
+}
+
+func main() ret Int {
+  check(text: "HELLO", quietZone: 4)
+  check(text: "sumu-pair:https://sumu.example.org/sync?code=K7QM-2XRA", quietZone: 4)
+  check(
+    text: "https://example.org/a-much-longer-address-that-needs-a-bigger-version-of-the-symbol/0123456789"
+    quietZone: 2
+  )
+  if let small: QrSymbol = qrEncodeText(text: "1", level: QrErrorCorrection.low) {
+    log(qrSvg(symbol: small, quietZone: 1))
+  }
+  ret 0
+}
