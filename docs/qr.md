@@ -81,6 +81,14 @@ from any distance the code is readable at. `makeBox`'s faces all show a
 picture the right way round (they used to mirror it on two sides), so a box
 carries a code that scans from every side.
 
+## On a web page: SVG
+
+`qr/QrSvg.rae` (qr 2.1.0): `qrSvg(symbol:, quietZone:)` is the symbol as an SVG document: a
+white square of the symbol and its quiet zone, in a viewBox of whole modules, and one path of the
+dark modules (each run of dark modules in a row one rectangle), drawn with crisp edges; the page
+gives it its size. A server puts it in a page as it is (case 1791 reads the path back into the
+modules).
+
 ## In the UI: the QrCode node
 
 `qr/qrCodeSystem`: a `QrCode` component on a `.raescene` node,

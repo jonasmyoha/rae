@@ -1,0 +1,26 @@
+# A QR symbol as SVG (docs/qr.md), for a web page: one path of the dark modules, each a unit
+# square, on a white square that holds the quiet zone, in a viewBox of whole modules; the page
+# sets its size, and `shape-rendering="crispEdges"` keeps the edges sharp at any scale. A run of
+# dark modules in a row is one rectangle, so a version 4 symbol is a few hundred path pieces.
+open qr/QrEncoder
+
+func qrSvg(symbol: view QrSymbol, quietZone: view Int) ret String {
+  let side: Int = symbol.size + quietZone * 2
+  var path: String = ""
+  loop var y: Int = 0, y < symbol.size, ++y {
+    var x: Int = 0
+    loop x < symbol.size {
+      if qrModule(symbol: symbol, x: x, y: y) {
+        var end: Int = x + 1
+        loop end < symbol.size and qrModule(symbol: symbol, x: end, y: y) {
+          end = end + 1
+        }
+        path = "{path}M{x + quietZone} {y + quietZone}h{end - x}v1h-{end - x}z"
+        x = end
+      } else {
+        x = x + 1
+      }
+    }
+  }
+  ret "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {side} {side}\" shape-rendering=\"crispEdges\"><rect width=\"{side}\" height=\"{side}\" fill=\"#fff\"/><path d=\"{path}\" fill=\"#000\"/></svg>"
+}
