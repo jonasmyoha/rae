@@ -1,0 +1,11 @@
+# Inside a string's `{...}` a string is written with plain quotes. An escaped quote there gets one
+# error that says so, and no "unterminated string literal" after it.
+func label(key: view String) ret String {
+  ret "<{key}>"
+}
+
+func main() {
+  log("plain quotes: {label(key: "cover")}")
+  log("escaped: {label(key: \"cover\")}")
+  log("the next line is read normally")
+}

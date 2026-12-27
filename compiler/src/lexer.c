@@ -712,6 +712,16 @@ TokenList lexer_tokenize(Arena* arena,
                                    scan_number(&lexer, &buffer, start_index, token_line, token_column, c);
                                  } else if (is_ident_start(c)) {
                                    scan_identifier(&lexer, &buffer, start_index, token_line, token_column);
+                                 } else if (c == '\\' && lexer.interpolation_depth > 0 && lexer_peek(&lexer) == '"') {
+                                   /* `"{label(key: \"cover\")}"`: one error that says what to
+                                    * write. The rest of the line is skipped and the open holes
+                                    * forgotten, so no "unterminated string literal" follows from
+                                    * reading the line's quotes the wrong way round. */
+                                   lexer_error(&lexer, token_line, token_column,
+                                               "inside `{...}` a string is written with plain quotes, not `\\\"`");
+                                   while (!lexer_is_at_end(&lexer) && lexer_peek(&lexer) != '\n') lexer_advance(&lexer);
+                                   lexer.interpolation_depth = 0;
+                                   memset(lexer.hole_braces, 0, sizeof lexer.hole_braces);
                                  } else {
                                    lexer_error(&lexer, token_line, token_column, "unexpected character '%c'", c);
                                  }
