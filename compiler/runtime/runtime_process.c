@@ -20,6 +20,21 @@ extern char** environ;
 /* What a read or a write answers when nothing can move now (EAGAIN's number differs by system) */
 #define RAE_PROCESS_WOULD_BLOCK (-1000)
 
+/* The child's working folder. macOS 26 renamed posix_spawn_file_actions_addchdir_np to the POSIX
+ * name and deprecated the old one; a program built with that SDK may still run on an older macOS,
+ * which has only the old name. Linux and older SDKs have only the old name. */
+static int rae_process_addchdir(posix_spawn_file_actions_t* actions, const char* folder) {
+#if defined(__APPLE__) && defined(__MAC_26_0)
+  if (__builtin_available(macOS 26.0, *)) return posix_spawn_file_actions_addchdir(actions, folder);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  return posix_spawn_file_actions_addchdir_np(actions, folder);
+#pragma clang diagnostic pop
+#else
+  return posix_spawn_file_actions_addchdir_np(actions, folder);
+#endif
+}
+
 static int rae_process_nonblocking(int fd) {
   int flags = fcntl(fd, F_GETFL, 0);
   if (flags < 0) return -1;
@@ -90,7 +105,7 @@ int64_t rae_ext_Process_spawn(uint8_t* blob, int64_t blobLength, int64_t argCoun
     posix_spawn_file_actions_addclose(&actions, in[0]);
     posix_spawn_file_actions_addclose(&actions, outPipe[1]);
     posix_spawn_file_actions_addclose(&actions, errPipe[1]);
-    if (folder[0]) posix_spawn_file_actions_addchdir_np(&actions, folder);
+    if (folder[0]) rae_process_addchdir(&actions, folder);
     posix_spawnattr_init(&attributes);
     /* its own group (signals reach it and its children), the default signal handling */
     sigset_t none, all;
