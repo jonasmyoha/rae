@@ -20,6 +20,7 @@
 # Elsewhere there is no system connection yet: connecting answers a failed
 # event that says so.
 import String
+open text/Base64
 cheader "runtime_network_apple.h"
 cheader "runtime_network_android.h"
 
@@ -57,6 +58,16 @@ when hasSystemConnection {
   func rae_ext_Nw_eventCode(handle: Int) unsafe extern("rae_ext_Nw_eventCode") ret Int
 
   func rae_ext_Nw_eventLength(handle: Int) unsafe extern("rae_ext_Nw_eventLength") ret Int
+
+  func rae_ext_Nw_connectTrusting(
+    hostZ: Buffer(UInt8)
+    port: Int
+    urlZ: Buffer(UInt8)
+    mode: Int
+    anchor: Buffer(UInt8)
+    anchorCount: Int
+    handshakeMs: Int
+  ) unsafe extern("rae_ext_Nw_connectTrusting") ret Int
 
   func rae_ext_Nw_eventCopy(handle: Int, into: Buffer(UInt8)) unsafe extern("rae_ext_Nw_eventCopy")
 
@@ -249,6 +260,90 @@ func networkConnectWebSocketWithin(url: view String, handshakeMs: view Int) ret 
     insecure: false
     handshakeMs: handshakeMs
   )
+}
+
+# A connection whose server certificate is also trusted when `anchorDer` (a CA certificate, DER:
+# networkCertificateDer) issued its chain, besides the system's trust store: a server with a CA of
+# its own (a test's local CA, a private host). The chain is checked as usual (its name, its dates);
+# only one more anchor is trusted, for this connection alone. On Apple; elsewhere (Android: not
+# yet) it does not open, and so answers `failed`: never a connection checked less than asked
+func networkOpenTrusting(
+  host: view String
+  port: view Int
+  url: view String
+  mode: view NetworkMode
+  anchorDer: view List(UInt8)
+  handshakeMs: view Int
+) ret NetworkConnection {
+  var handle: Int = 0
+  when hasSystemConnection {
+    var hostZ: List(UInt8) = networkBytesZ(text: host)
+    var urlZ: List(UInt8) = networkBytesZ(text: url)
+    unsafe {
+      handle = rae_ext_Nw_connectTrusting(
+        hostZ: hostZ.data
+        port: port
+        urlZ: urlZ.data
+        mode: networkModeCode(mode: mode)
+        anchor: anchorDer.data
+        anchorCount: anchorDer.length
+        handshakeMs: handshakeMs
+      )
+    }
+  }
+  ret NetworkConnection { handle: handle, mode: mode, open: handle is not 0 }
+}
+
+# A TLS connection to `host`:`port` that also trusts the CA `anchorDer` (networkOpenTrusting)
+func networkConnectTlsTrusting(
+  host: view String
+  port: view Int
+  anchorDer: view List(UInt8)
+) ret NetworkConnection {
+  ret networkOpenTrusting(
+    host: host
+    port: port
+    url: ""
+    mode: NetworkMode.tls
+    anchorDer: anchorDer
+    handshakeMs: webSocketHandshakeMs
+  )
+}
+
+# A WebSocket client to a wss:// URL that also trusts the CA `anchorDer` (networkOpenTrusting)
+func networkConnectWebSocketTrusting(
+  url: view String
+  anchorDer: view List(UInt8)
+) ret NetworkConnection {
+  ret networkOpenTrusting(
+    host: ""
+    port: 0
+    url: url
+    mode: NetworkMode.webSocket
+    anchorDer: anchorDer
+    handshakeMs: webSocketHandshakeMs
+  )
+}
+
+# The DER bytes of the first certificate in `pem` (its text between "-----BEGIN CERTIFICATE-----"
+# and "-----END CERTIFICATE-----", base64 over lines); none when there is none or it does not decode
+func networkCertificateDer(pem: view String) ret opt List(UInt8) {
+  let begin: String = "-----BEGIN CERTIFICATE-----"
+  let end: String = "-----END CERTIFICATE-----"
+  if let start: Int = pem.indexOf(sub: begin) {
+    let rest: String = pem.sub(
+      start: start + begin.length()
+      len: pem.length() - start - begin.length()
+    )
+    if let stop: Int = rest.indexOf(sub: end) {
+      var body: String = ""
+      loop let line: view String in rest.sub(start: 0, len: stop).split(sep: "\n") {
+        body = "{body}{line.trim()}"
+      }
+      ret base64Decode(text: body)
+    }
+  }
+  ret none
 }
 
 func networkNoEvent(kind: view NetworkEventKind, text: view String) ret NetworkEvent {

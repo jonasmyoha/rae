@@ -1,0 +1,113 @@
+# lib/net's trust anchor (networkOpenTrusting): a TLS server whose certificate a CA of its own
+# issued
+# (run.sh makes it and starts `openssl s_server -www` on TRUST_CHECK_PORT). The system's trust store
+# alone refuses it; with its CA as the anchor the connection is made and the server answers; with
+# another CA it is refused; a text that is no certificate gives no DER. On Apple; elsewhere it says
+# so and passes. Exits 0 when every test passed.
+import String
+import Sys
+open net/NetworkConnection
+
+# The first event that is not `none`, waiting up to `ms`
+func nextEventWithin(connection: view NetworkConnection, ms: view Int) ret NetworkEvent {
+  loop var waited: Int = 0, waited < ms, waited += 100 {
+    let event: NetworkEvent = networkNextEvent(connection: connection, timeoutMs: 100)
+    if event.kind is not NetworkEventKind.none and event.kind is not NetworkEventKind.pathChanged {
+      ret event
+    }
+  }
+  ret NetworkEvent {
+    kind: NetworkEventKind.none
+    code: 0
+    bytes: List.create(UInt8, cap: 0)
+    text: "no event in {ms} ms"
+  }
+}
+
+func derOf(path: view String) ret List(UInt8) {
+  if let text: String = Sys.readFile(path: path) {
+    if let der: List(UInt8) = networkCertificateDer(pem: text) {
+      ret der
+    }
+  }
+  ret List.create(UInt8, cap: 0)
+}
+
+func main() ret Int {
+  if not Target.isApple {
+    log("[trustAnchor] not on Apple: a trust anchor is not there yet, nothing to test")
+    ret 0
+  }
+  let port: Int = Sys.getEnv(name: "TRUST_CHECK_PORT").toInt()
+  var failures: Int = 0
+  let anchor: List(UInt8) = derOf(path: Sys.getEnv(name: "TRUST_CHECK_CA"))
+  let other: List(UInt8) = derOf(path: Sys.getEnv(name: "TRUST_CHECK_OTHER_CA"))
+  if anchor.length is 0 or other.length is 0 or port is 0 {
+    log(
+      "[trustAnchor] FAIL run it with run.sh (TRUST_CHECK_PORT, TRUST_CHECK_CA, TRUST_CHECK_OTHER_CA)"
+    )
+    Sys.exit(code: 1)
+  }
+  if networkCertificateDer(pem: "not a certificate") is not none {
+    log("[trustAnchor] FAIL a text with no certificate gave DER")
+    failures = failures + 1
+  }
+  # 1. the system's trust store alone: refused
+  var plain: NetworkConnection = networkConnectTls(host: "localhost", port: port)
+  let plainEvent: NetworkEvent = nextEventWithin(connection: plain, ms: 10000)
+  networkClose(connection: plain)
+  if plainEvent.kind is NetworkEventKind.ready {
+    log(
+      "[trustAnchor] FAIL the system's trust store alone accepted a certificate of the check's CA"
+    )
+    failures = failures + 1
+  }
+  # 2. its CA as the anchor: connected, and the server answers a request
+  var trusting: NetworkConnection = networkConnectTlsTrusting(
+    host: "localhost"
+    port: port
+    anchorDer: anchor
+  )
+  let ready: NetworkEvent = nextEventWithin(connection: trusting, ms: 10000)
+  var answer: String = ""
+  if ready.kind is NetworkEventKind.ready {
+    let sent: Bool = networkSend(
+      connection: trusting
+      bytes: networkTextBytes(text: "GET / HTTP/1.0\r\n\r\n")
+    )
+    let message: NetworkEvent = nextEventWithin(connection: trusting, ms: 10000)
+    if message.kind is NetworkEventKind.message {
+      answer = String.fromBytes(bytes: message.bytes, count: message.bytes.length)
+    }
+  }
+  networkClose(connection: trusting)
+  if ready.kind is not NetworkEventKind.ready or answer.startsWith(prefix: "HTTP/1.0 200") is false {
+    log(
+      "[trustAnchor] FAIL with its CA as the anchor: {ready.kind} {ready.text}, answer '{answer.sub(
+        start: 0
+        len: 40
+      )}'"
+    )
+    failures = failures + 1
+  }
+  # 3. another CA as the anchor: refused
+  var wrong: NetworkConnection = networkConnectTlsTrusting(
+    host: "localhost"
+    port: port
+    anchorDer: other
+  )
+  let wrongEvent: NetworkEvent = nextEventWithin(connection: wrong, ms: 10000)
+  networkClose(connection: wrong)
+  if wrongEvent.kind is NetworkEventKind.ready {
+    log("[trustAnchor] FAIL another CA as the anchor was accepted")
+    failures = failures + 1
+  }
+  if failures > 0 {
+    log("[trustAnchor] FAIL {failures} tests")
+    Sys.exit(code: 1)
+  }
+  log(
+    "[trustAnchor] ok: the system's store alone refused the check CA's server ({plainEvent.kind}), its CA as the anchor connected and the server answered, another CA was refused ({wrongEvent.kind})"
+  )
+  ret 0
+}

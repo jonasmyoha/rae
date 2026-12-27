@@ -201,6 +201,15 @@ int64_t rae_ext_Nw_connect(uint8_t* hostZ, int64_t port, uint8_t* urlZ, int64_t 
   return (int64_t)(intptr_t)c;
 }
 
+/* A connection with a trust anchor of its own (lib/net networkConnectTrusting): not on Android yet
+ * (its Java side, RaeNetwork, would need a TrustManager with the anchor); it does not open, so a
+ * caller never connects with less checking than it asked for. */
+int64_t rae_ext_Nw_connectTrusting(uint8_t* hostZ, int64_t port, uint8_t* urlZ, int64_t mode,
+                                   uint8_t* anchor, int64_t anchorCount, int64_t handshakeMs) {
+  (void)hostZ; (void)port; (void)urlZ; (void)mode; (void)anchor; (void)anchorCount; (void)handshakeMs;
+  return 0;
+}
+
 /* Send `count` bytes of `bytes` from `offset`. On a WebSocket `opcode` says the
  * message's kind (1 text, 2 binary, 8 close with `closeCode`, 9 ping); elsewhere it is
  * ignored. A failure arrives as a send-failed event. */

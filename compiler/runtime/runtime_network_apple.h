@@ -26,6 +26,7 @@
 #if defined(__APPLE__) && !defined(__wasm__) && !defined(__EMSCRIPTEN__)
 #include <Network/Network.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <pthread.h>
@@ -80,6 +81,8 @@ typedef struct RaeNwConnection {
   /* a WebSocket's URL, and whether the second asking of a refused upgrade (rae_nw_ask_refusal)
    * is still out (it keeps the connection too) */
   char* url;
+  /* a CA certificate trusted for this connection (rae_ext_Nw_connectTrusting), or NULL */
+  SecCertificateRef anchor;
   int tls;
   int askPending;
 } RaeNwConnection;
@@ -142,6 +145,7 @@ static void rae_nw_push_data(RaeNwConnection* c, int64_t kind, int64_t code, dis
 static void rae_nw_maybe_free(RaeNwConnection* c) {
   if (!c->finished || !c->released || c->timerPending || c->askPending) return;
   nw_release(c->connection);
+  if (c->anchor) CFRelease(c->anchor);
   free(c->url);
   RaeNwEvent* event = c->head;
   while (event) {
@@ -316,11 +320,26 @@ static void rae_nw_ask_refusal(RaeNwConnection* c) {
 
 /* Open a connection: to `hostZ`:`port` (TCP or TLS), or to the ws:// / wss://
  * `urlZ` (a WebSocket client). `insecure` accepts any server certificate
- * (only for a test against a self-signed server). The handle, or 0. */
-int64_t rae_ext_Nw_connect(uint8_t* hostZ, int64_t port, uint8_t* urlZ, int64_t mode, int64_t insecure,
-                           int64_t handshakeMs) {
+ * (only for a test against a self-signed server). `anchor` (DER, `anchorCount` bytes; NULL for
+ * none) is a CA certificate trusted for this connection besides the system's: the server's chain
+ * is evaluated as usual (its name, its dates) with that one more anchor. The handle, or 0. */
+static int64_t rae_nw_open(uint8_t* hostZ, int64_t port, uint8_t* urlZ, int64_t mode, int64_t insecure,
+                           int64_t handshakeMs, const uint8_t* anchor, int64_t anchorCount) {
+  SecCertificateRef anchorCertificate = NULL;
+  if (anchor && anchorCount > 0) {
+    CFDataRef der = CFDataCreate(NULL, anchor, (CFIndex)anchorCount);
+    if (der) {
+      anchorCertificate = SecCertificateCreateWithData(NULL, der);
+      CFRelease(der);
+    }
+    if (!anchorCertificate) return 0;
+  }
   RaeNwConnection* c = (RaeNwConnection*)calloc(1, sizeof *c);
-  if (!c) return 0;
+  if (!c) {
+    if (anchorCertificate) CFRelease(anchorCertificate);
+    return 0;
+  }
+  c->anchor = anchorCertificate;
   pthread_mutex_init(&c->lock, NULL);
   pthread_cond_init(&c->arrived, NULL);
   c->webSocket = mode == RAE_NW_MODE_WEBSOCKET;
@@ -340,6 +359,23 @@ int64_t rae_ext_Nw_connect(uint8_t* hostZ, int64_t port, uint8_t* urlZ, int64_t 
           ^(sec_protocol_metadata_t metadata, sec_trust_t trust, sec_protocol_verify_complete_t complete) {
             (void)metadata; (void)trust;
             complete(true);
+          }, queue);
+        nw_release(security);
+      } else if (anchorCertificate) {
+        sec_protocol_options_t security = nw_tls_copy_sec_protocol_options(tlsOptions);
+        sec_protocol_options_set_verify_block(security,
+          ^(sec_protocol_metadata_t metadata, sec_trust_t trust, sec_protocol_verify_complete_t complete) {
+            (void)metadata;
+            SecTrustRef evaluated = sec_trust_copy_ref(trust);
+            const void* anchors[1] = { anchorCertificate };
+            CFArrayRef anchorList = CFArrayCreate(NULL, anchors, 1, &kCFTypeArrayCallBacks);
+            SecTrustSetAnchorCertificates(evaluated, anchorList);
+            /* the system's anchors stay trusted too */
+            SecTrustSetAnchorCertificatesOnly(evaluated, false);
+            bool trusted = SecTrustEvaluateWithError(evaluated, NULL);
+            CFRelease(anchorList);
+            CFRelease(evaluated);
+            complete(trusted);
           }, queue);
         nw_release(security);
       }
@@ -362,6 +398,7 @@ int64_t rae_ext_Nw_connect(uint8_t* hostZ, int64_t port, uint8_t* urlZ, int64_t 
   }
   if (!endpoint) {
     nw_release(parameters);
+    if (c->anchor) CFRelease(c->anchor);
     free(c->url);
     pthread_mutex_destroy(&c->lock);
     pthread_cond_destroy(&c->arrived);
@@ -441,6 +478,18 @@ int64_t rae_ext_Nw_connect(uint8_t* hostZ, int64_t port, uint8_t* urlZ, int64_t 
   }
   nw_connection_start(c->connection);
   return (int64_t)(intptr_t)c;
+}
+
+int64_t rae_ext_Nw_connect(uint8_t* hostZ, int64_t port, uint8_t* urlZ, int64_t mode, int64_t insecure,
+                           int64_t handshakeMs) {
+  return rae_nw_open(hostZ, port, urlZ, mode, insecure, handshakeMs, NULL, 0);
+}
+
+/* As rae_ext_Nw_connect, the server's certificate also trusted when `anchor` (a CA certificate,
+ * DER, `anchorCount` bytes) issued its chain. 0 when the anchor is not a certificate. */
+int64_t rae_ext_Nw_connectTrusting(uint8_t* hostZ, int64_t port, uint8_t* urlZ, int64_t mode,
+                                   uint8_t* anchor, int64_t anchorCount, int64_t handshakeMs) {
+  return rae_nw_open(hostZ, port, urlZ, mode, 0, handshakeMs, anchor, anchorCount);
 }
 
 /* Send `count` bytes of `bytes` from `offset`. On a WebSocket `opcode` says

@@ -19,6 +19,7 @@ the server side's BSD sockets.)
 | `networkConnectWebSocketWithin(url, handshakeMs)` | the same, its upgrade allowed `handshakeMs` unanswered (15 s above) |
 | `networkConnectTcp(host, port)` | plain TCP (a local server, a test) |
 | `networkConnectTlsInsecure(host, port)` | TLS accepting any certificate: tests against a self-signed server only |
+| `networkConnectTlsTrusting(host, port, anchorDer)`, `networkConnectWebSocketTrusting(url, anchorDer)` | TLS / a WebSocket that also trusts the CA certificate `anchorDer` (DER: `networkCertificateDer(pem)`), besides the system's trust store: a server with a CA of its own (a local test CA, a private host). The chain is checked as usual, name and dates; on Apple since 0.4.328 (on Android it does not open: its Java side needs a TrustManager for it). A certificate it refuses is a `waiting` event with the reason, as Network.framework reports it, not `failed` |
 | `networkSend` / `networkSendText` | bytes / text (a WebSocket: one binary / text message) |
 | `networkSendClose(connection, code)` | a WebSocket close (1000: normal) |
 | `networkNextEvent(connection, timeoutMs)` | the next event, waiting up to `timeoutMs` (0: do not wait) |
@@ -100,6 +101,10 @@ echo and close, an HTTP GET, a refused connection waiting, chunked and URL
 parsing; it is on the TSan gate. TLS needs the internet, so it is checked by
 hand: `httpGet(url: "https://www.apple.com/robots.txt", timeoutMs: 15000)`
 answers 200.
+
+checks/networkTrustAnchor (`run.sh`: a test CA, a certificate it issued for localhost and
+`openssl s_server`) checks the trust anchor: the system's store alone refuses that server, its CA
+as the anchor connects and the server answers a request, another CA is refused.
 
 Case 1720 has two local servers on a worker thread, one answering the upgrade
 with a 404 and one silent: the client fails at once and after its 2 s

@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.328, 2026-12-27: a TLS connection may trust a CA of its own
+
+- lib/net: `networkConnectTlsTrusting(host, port, anchorDer)` and
+  `networkConnectWebSocketTrusting(url, anchorDer)` (and `networkOpenTrusting`) also trust the CA
+  certificate `anchorDer` besides the system's trust store, for that connection alone: a server
+  with a CA of its own, as a local test CA or a private host's. The chain is checked as usual (its
+  name, its dates). `networkCertificateDer(pem)` gives a PEM certificate's DER. On Apple
+  (Network.framework's verify step with SecTrust); on Android it does not open yet, never checking
+  less than asked. checks/networkTrustAnchor (its run.sh) checks it against `openssl s_server`.
+
 ## 0.4.327, 2026-12-27: WASM modules instantiate on an iPhone
 
 - WAMR's iOS and iOS simulator libraries use software bound checks (tools/wamr/CMakeLists.txt):
