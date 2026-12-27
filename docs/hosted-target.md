@@ -240,6 +240,24 @@ loops are now `mainLoop`s). In such a build:
   native build to the pixel, and a click changes it. Mac only so far (Linux builds a `.so`, not
   yet run).
 
+## On iOS (0.4.326)
+
+- **The build.** `rae build --target hosted --native --ios` builds the same library for an iOS
+  device: arm64, with Xcode's iOS SDK (`xcrun --sdk iphoneos clang`), at the deployment target
+  tools/ios builds apps for (`RAE_IOS_DEPLOYMENT_TARGET`, 15.0 by default), with UIKit, which the
+  runtime's iOS calls use. Without `--out` it is `build/hosted/guest.ios-arm64.dylib`. `--ios`
+  without `--native` is refused, and it needs a Mac with Xcode.
+- **In an app.** iOS loads no code that is not signed by the app's own team, and none that was
+  downloaded. A library the app carries among its files (its pack's `assets` name the folder) is
+  signed by the app's build: tools/ios/sign-bundled-code.sh, a post-build step of the Xcode target
+  gen-ios.sh writes, signs every `.dylib` and `.so` in the app with the identity Xcode then signs
+  the app with (none for the simulator's unsigned build). The host opens it with
+  `hostedGuestLoadNative` as on the Mac.
+- **The check:** hosted-check builds the test guest with `--ios` and checks it is an arm64 iOS
+  library (not run: no device); SUMU ran Tetris this way on an iPhone 15 Pro (424 us a frame in
+  the app). A library outside a `.framework` is fine on a device; the App Store's upload checks may
+  want each in a framework, which is not done yet.
+
 ## The next steps (SUMU's queue)
 
 1. **appSdk's guest contract** ([guest apps 6/12]): HostedRunner over the runtimes, fastest first

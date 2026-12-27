@@ -95,6 +95,8 @@ typedef struct {
   const char* aot_cpu;
   /* --native with --target hosted: the guest as a native shared library, not a WASM module */
   bool hosted_native;
+  /* --ios with --native: the library for an iOS device (arm64), not for this machine */
+  bool hosted_native_ios;
 } BuildOptions;
 
 typedef struct {
@@ -680,6 +682,7 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
   opts->no_implicit = false;
   opts->aot_cpu = NULL;
   opts->hosted_native = false;
+  opts->hosted_native_ios = false;
 
   const char* entry_from_flag = NULL;
   const char* entry_positional = NULL;
@@ -799,6 +802,11 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
       i += 1;
       continue;
     }
+    if (strcmp(arg, "--ios") == 0) {
+      opts->hosted_native_ios = true;
+      i += 1;
+      continue;
+    }
     if (strcmp(arg, "--aot") == 0) {
       if (i + 1 >= argc || (strcmp(argv[i + 1], "arm64") != 0 && strcmp(argv[i + 1], "x86_64") != 0)) {
         fprintf(stderr, "error: --aot expects a CPU: arm64 or x86_64\n");
@@ -889,6 +897,10 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
     fprintf(stderr, "error: --native builds a hosted guest as a native library: use it with --target hosted\n");
     return false;
   }
+  if (opts->hosted_native_ios && !opts->hosted_native) {
+    fprintf(stderr, "error: --ios builds a hosted guest's native library for an iOS device: use it with --target hosted --native\n");
+    return false;
+  }
   if (opts->hosted_native && opts->aot_cpu) {
     fprintf(stderr, "error: --native builds a native library and --aot a WASM module's AOT file: give one of them\n");
     return false;
@@ -900,7 +912,8 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
         break;
       case BUILD_TARGET_HOSTED:
 #if defined(__APPLE__)
-        opts->out_path = opts->hosted_native ? "build/hosted/guest.dylib" : "build/hosted/guest.wasm";
+        opts->out_path = opts->hosted_native_ios ? "build/hosted/guest.ios-arm64.dylib"
+                         : opts->hosted_native ? "build/hosted/guest.dylib" : "build/hosted/guest.wasm";
 #else
         opts->out_path = opts->hosted_native ? "build/hosted/guest.so" : "build/hosted/guest.wasm";
 #endif
@@ -2714,7 +2727,9 @@ static void print_usage(const char* prog) {
           "                           --aot <arm64|x86_64> (a wasm module also compiled\n"
           "                           ahead of time by wamrc: <name>.<cpu>.aot next to it)\n"
           "                           --native (with --target hosted: the guest as a native\n"
-          "                           shared library, .dylib or .so, not a WASM module)\n");
+          "                           shared library, .dylib or .so, not a WASM module)\n"
+          "                           --ios (with --native: the library for an iOS device,\n"
+          "                           arm64, with Xcode's iOS SDK; a host app bundles and signs it)\n");
   fprintf(stderr,
           "                  --target compiled: with --emit-c the C at --out, else the\n"
           "                  program at --out (default build/app), compiled as `run` does\n"
@@ -3881,27 +3896,51 @@ static void hosted_raw_webgpu(const char* project_root, char* message, size_t ca
  * system's C compiler as a native program is, every symbol hidden but the guest functions
  * (runtime_hosted.c's RAE_HOSTED_VISIBLE), so two Rae runtimes in one process never meet.
  * `extra` holds the guest's defines (the same as a module's). */
-static bool hosted_link_native_library(const char* c_path, const char* out_path, int profile, const char* extra) {
+static bool hosted_link_native_library(const char* c_path, const char* out_path, int profile, const char* extra,
+                                       bool ios) {
   if (!out_path || !*out_path) {
     fprintf(stderr, "error: a native library needs --out <file>\n");
     return false;
   }
   if (!ensure_parent_directory(out_path)) return false;
   const char* opt_flags = profile == BUILD_PROFILE_DEV ? "-O0 -g -ffp-contract=off" : "-O2 -DNDEBUG -ffp-contract=off";
-  char system_flags[PATH_MAX + 128];
+  char system_flags[PATH_MAX + 256];
+  /* the C compiler: this machine's, or (--ios) Xcode's for an iOS device, at the deployment target
+   * tools/ios builds apps for (RAE_IOS_DEPLOYMENT_TARGET, 15.0 by default), with UIKit, which the
+   * runtime's iOS calls use */
+  char compiler[256];
+  snprintf(compiler, sizeof compiler, "cc");
+  const char* homebrew = "-I/opt/homebrew/include";
+  if (ios) {
 #if defined(__APPLE__)
-  /* (the frameworks a native program's runtime links: the image decoders, the platform calls) */
-  const char* base = strrchr(out_path, '/');
-  snprintf(system_flags, sizeof system_flags, "-dynamiclib -Wl,-install_name,@rpath/%s "
-           "-framework Foundation -framework ImageIO -framework CoreGraphics", base ? base + 1 : out_path);
+    const char* deployment = getenv("RAE_IOS_DEPLOYMENT_TARGET");
+    if (!deployment || !*deployment) deployment = "15.0";
+    snprintf(compiler, sizeof compiler, "xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=%s", deployment);
+    homebrew = "";
+    const char* base = strrchr(out_path, '/');
+    snprintf(system_flags, sizeof system_flags, "-dynamiclib -Wl,-install_name,@rpath/%s "
+             "-framework Foundation -framework ImageIO -framework CoreGraphics -framework UIKit",
+             base ? base + 1 : out_path);
 #else
-  snprintf(system_flags, sizeof system_flags, "-shared -lm -lpthread -ldl");
+    fprintf(stderr, "error: --ios needs a Mac with Xcode (its iOS SDK)\n");
+    return false;
 #endif
+  } else {
+#if defined(__APPLE__)
+    /* (the frameworks a native program's runtime links: the image decoders, the platform calls) */
+    const char* base = strrchr(out_path, '/');
+    snprintf(system_flags, sizeof system_flags, "-dynamiclib -Wl,-install_name,@rpath/%s "
+             "-framework Foundation -framework ImageIO -framework CoreGraphics", base ? base + 1 : out_path);
+#else
+    snprintf(system_flags, sizeof system_flags, "-shared -lm -lpthread -ldl");
+#endif
+  }
   char cmd[PATH_MAX * 6];
   snprintf(cmd, sizeof cmd,
-           "cc -std=c11 -fPIC -fvisibility=hidden %s -w -DRAE_HOSTED_NATIVE %s -I\"%s\" -I/opt/homebrew/include "
+           "%s -std=c11 -fPIC -fvisibility=hidden %s -w -DRAE_HOSTED_NATIVE %s -I\"%s\" %s "
            "\"%s\" \"%s/rae_runtime.c\" %s -o \"%s\"",
-           opt_flags, extra, RAE_RUNTIME_SOURCE_DIR, c_path, RAE_RUNTIME_SOURCE_DIR, system_flags, out_path);
+           compiler, opt_flags, extra, RAE_RUNTIME_SOURCE_DIR, homebrew, c_path, RAE_RUNTIME_SOURCE_DIR, system_flags,
+           out_path);
   if (system(cmd) != 0) {
     fprintf(stderr, "error: building the native library failed\n");
     return false;
@@ -5900,7 +5939,8 @@ static int run_command(const char* cmd, int argc, char** argv) {
                    "-DRAE_HOSTED_GUEST -Dmain=rae_hosted_program_main -DRAE_HAS_WEBGPU -I\"%s/include\"", wg);
         }
         if (build_opts.hosted_native) {
-          bool linked = hosted_link_native_library(temp_c, build_opts.out_path, build_opts.profile, hosted_flags);
+          bool linked = hosted_link_native_library(temp_c, build_opts.out_path, build_opts.profile, hosted_flags,
+                                                   build_opts.hosted_native_ios);
           unlink(temp_c);
           return linked ? 0 : 1;
         }

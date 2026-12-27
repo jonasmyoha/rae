@@ -91,6 +91,26 @@ fi
 host "$TMP/guest.$LIB" "the native library"
 AOT="$AOT; the same from its native library"
 
+# --native --ios: the same guest as an iOS device library (arm64, platform iOS), built with Xcode's
+# iOS SDK; a host app bundles it and tools/ios signs it (sign-bundled-code.sh). Built and looked
+# at here, not run (no device). Without the iOS SDK it is said and passed over.
+if [ "$(uname -s)" = Darwin ] && xcrun --sdk iphoneos --show-sdk-path > /dev/null 2>&1; then
+  if ! run "$RAE" build --target hosted --native --ios --out "$TMP/guest.ios-arm64.dylib" tests/hostedGuest/Main.rae > "$TMP/ios-build.log" 2>&1; then
+    echo "FAIL: hosted-check (the guest did not build as an iOS library)"; tail -10 "$TMP/ios-build.log" | sed 's/^/    /'; exit 1
+  fi
+  if ! file "$TMP/guest.ios-arm64.dylib" | grep -q "dynamically linked shared library arm64" || \
+     ! otool -l "$TMP/guest.ios-arm64.dylib" | grep -A3 LC_BUILD_VERSION | grep -q "platform 2"; then
+    echo "FAIL: hosted-check (the --ios library is not an arm64 iOS library)"; file "$TMP/guest.ios-arm64.dylib" | sed 's/^/    /'; exit 1
+  fi
+  if run "$RAE" build --target hosted --ios --out "$TMP/refused.wasm" tests/hostedGuest/Main.rae > "$TMP/ios-refused.log" 2>&1 || \
+     ! grep -q "use it with --target hosted --native" "$TMP/ios-refused.log"; then
+    echo "FAIL: hosted-check (--ios without --native was not refused)"; exit 1
+  fi
+  AOT="$AOT; built as an iOS library (arm64, iOS)"
+else
+  AOT="$AOT; no iOS SDK here: its iOS library not built"
+fi
+
 if ! run "$RAE" run tests/hostedGuest/Main.rae > "$TMP/native.raw" 2>&1; then
   echo "FAIL: hosted-check (the guest's native build failed)"; tail -10 "$TMP/native.raw" | sed 's/^/    /'; exit 1
 fi

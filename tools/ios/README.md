@@ -257,3 +257,11 @@ the band, the hue patch and the background are ICON_* settings.
 - `#521`: multi-example generator (one target per `.raepack featured` example,
   scheme dropdown = launcher).
 - `#523`: WKWebView WASM launcher.
+
+## Native libraries in an app
+
+An app that carries native libraries among its files (a hosted guest built with
+`rae build --target hosted --native --ios`, docs/hosted-target.md "On iOS") gets them signed by its
+build: `sign-bundled-code.sh`, a post-build step of the Xcode target, signs every `.dylib` and `.so`
+in the app with the identity Xcode signs the app with. Nothing to set: iOS loads no unsigned code,
+and only the app's own team's.

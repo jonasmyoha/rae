@@ -514,6 +514,9 @@ set_target_properties(\${APP} PROPERTIES
   XCODE_ATTRIBUTE_SWIFT_VERSION "5.0")
 $(printf "%b" "$icon_properties")
 $(printf "%b" "$wamr_cmake")
+# The native libraries among the app's files (a hosted guest's, --native --ios) are signed with
+# the app's identity before Xcode signs the app (sign-bundled-code.sh)
+add_custom_command(TARGET \${APP} POST_BUILD COMMAND /bin/sh "$here/sign-bundled-code.sh" VERBATIM)
 EOF
 
 # 4. Configure the Xcode project.
