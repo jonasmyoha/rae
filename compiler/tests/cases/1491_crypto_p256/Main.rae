@@ -247,6 +247,15 @@ func appleRoot() {
     log(
       "  valid {root.notBefore} to {root.notAfter}, CA {root.isCa}, path length {root.pathLength}, {root.extensions.length} extensions"
     )
+    log(
+      "  its organization \"{x509NameAttribute(name: root.subject, oid: "2.5.4.10")}\", unit \"{x509NameAttribute(
+        name: root.subject
+        oid: "2.5.4.11"
+      )}\", country \"{x509NameAttribute(name: root.issuer, oid: "2.5.4.6")}\", no locality \"{x509NameAttribute(
+        name: root.subject
+        oid: "2.5.4.7"
+      )}\""
+    )
     let why: String = x509SignedBy(certificate: root, issuer: root)
     log("  signs itself (P-384, SHA-384): {why.length() is 0} {why}")
   } else {

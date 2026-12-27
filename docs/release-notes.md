@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.330, 2026-12-27: an X.509 name's attributes
+
+- `crypto/X509`: `x509NameAttribute(name, oid)` reads any attribute of a Name (a certificate's
+  `subject` or `issuer`): the organization (2.5.4.10), the unit (2.5.4.11), the country (2.5.4.6);
+  `x509CommonName` is it for 2.5.4.3. A WebAuthn server checks an attestation certificate's unit
+  ("Authenticator Attestation") with it. Case 1491 reads Apple Root CA - G3's.
+
 ## 0.4.329, 2026-12-27: lib/cbor, and base64url
 
 - `cbor/Cbor` (docs/cbor.md) decodes CBOR (RFC 8949) in plain Rae, as `crypto/Der` reads DER: a

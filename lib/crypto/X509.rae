@@ -328,9 +328,10 @@ func x509Parse(der: view List(UInt8)) ret opt X509Certificate {
   ret certificate
 }
 
-# The certificate's subject common name (2.5.4.3), or "" (for messages and tests)
-func x509CommonName(certificate: view X509Certificate) ret String {
-  let name: view List(UInt8) = certificate.subject
+# The first value of attribute `oid` in a Name (DER, as `subject` and `issuer` hold it), or "":
+# "2.5.4.3" the common name, "2.5.4.10" the organization, "2.5.4.11" the organizational unit,
+# "2.5.4.6" the country
+func x509NameAttribute(name: view List(UInt8), oid: view String) ret String {
   if let sequence: DerItem = derReadWhole(bytes: name, tag: derSequence) {
     if let sets: List(DerItem) = derChildren(bytes: name, item: sequence) {
       loop let set: view DerItem in sets {
@@ -338,8 +339,8 @@ func x509CommonName(certificate: view X509Certificate) ret String {
           loop let pair: view DerItem in pairs {
             if let parts: List(DerItem) = derChildren(bytes: name, item: pair) {
               if parts.length is 2 {
-                if let oid: String = derOidText(bytes: name, item: parts.copyAtDefault(index: 0)) {
-                  if oid is "2.5.4.3" {
+                if let found: String = derOidText(bytes: name, item: parts.copyAtDefault(index: 0)) {
+                  if found is oid {
                     let value: DerItem = parts.copyAtDefault(index: 1)
                     ret String.fromBytes(
                       bytes: name
@@ -356,6 +357,11 @@ func x509CommonName(certificate: view X509Certificate) ret String {
     }
   }
   ret ""
+}
+
+# The certificate's subject common name (2.5.4.3), or "" (for messages and tests)
+func x509CommonName(certificate: view X509Certificate) ret String {
+  ret x509NameAttribute(name: certificate.subject, oid: "2.5.4.3")
 }
 
 # Why `certificate` is not signed by `issuer`, or "" when it is
