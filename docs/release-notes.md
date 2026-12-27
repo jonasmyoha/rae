@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.334, 2026-12-27: a connection's client address
+
+- lib/net: `socketPeerAddress(socketId)` (getpeername as text; an IPv4 peer of an IPv6 socket as
+  its IPv4 text). lib/net's ECS server keeps each connection's peer address from its accept, and
+  its client address: the peer's, or behind a proxy the server trusts (`HttpServer.trustedProxies`,
+  such as "127.0.0.1" for a reverse proxy on the host) the last address of X-Forwarded-For.
+  `requestClientAddress(server, event)`, `connectionClientAddress(server, entityId)` (a WebSocket's
+  is its upgrade's), `setConnectionPeerAddress` for a detached test connection. Case 1793.
+
 ## 0.4.333, 2026-12-27: lib/Camera, a QR code scanner
 
 - `Camera` (docs/camera.md): the camera's access (`cameraAccess`, `cameraAskAccess`; the answer

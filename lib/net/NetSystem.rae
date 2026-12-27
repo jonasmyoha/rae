@@ -198,6 +198,12 @@ when hasPosixSockets {
 
   func systemLocalPort(handle: Int) unsafe extern("rae_ext_NetSys_localPort") ret Int
 
+  func systemPeerAddress(
+    handle: Int
+    out: Buffer(UInt8)
+    cap: Int
+  ) unsafe extern("rae_ext_NetSys_peerAddress") ret Int
+
   # UDP (lib/net/Udp.rae). An address crosses as five words: family (4, 6, 0),
   # the address's high and low 64 bits, port, IPv6 scope id. `recordAddress`
   # writes a resolved record's words; `receiveFrom` writes the sender's words

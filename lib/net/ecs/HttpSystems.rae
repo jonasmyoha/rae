@@ -376,6 +376,14 @@ func httpParseSystem(
 func dispatchSystem(R: type, router: mod R, server: mod HttpServer) {
   loop var i: Int = 0, i < eventCount(this: server.requests), ++i {
     let event: HttpRequestEvent = eventAt(this: server.requests, i: i)
+    # behind a trusted proxy, each request names its client (no work for any other peer)
+    if server.trustedProxies.length > 0 and componentHas(
+      this: server.sockets
+      entityId: event.connectionEntityId
+    ) {
+      let client: String = requestClientAddress(server: server, event: event)
+      componentMod(this: server.sockets, entityId: event.connectionEntityId).clientAddress = client
+    }
     if requestIsAnswerable(server: server, event: event) {
       if event.badRequest {
         appendBadRequest(

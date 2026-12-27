@@ -1,0 +1,102 @@
+# lib/net/ecs: a connection's client address. A real local connection accepted by the server has
+# its peer's address (getpeername: 127.0.0.1). A detached one given an address: with no trusted
+# proxy a request's X-Forwarded-For is ignored (anyone may send it); from a trusted proxy the
+# last address of X-Forwarded-For is the client (the one the proxy saw), kept on the connection;
+# a request from it without the header is the proxy itself.
+open ecs/Entity
+open ecs/ComponentTable
+open net/Tcp
+open net/ByteBuffer
+open http/Http
+open net/ecs/HttpServer
+open net/ecs/HttpSystems
+
+type AddressRouter {
+  seen: List(String)
+}
+
+func route(router: mod AddressRouter, server: mod HttpServer, event: view HttpRequestEvent) {
+  router.seen.add(value: requestClientAddress(server: server, event: event))
+  respond(
+    server: server
+    event: event
+    status: 200
+    contentType: "text/plain"
+    body: "ok"
+  )
+}
+
+func frame(router: mod AddressRouter, server: mod HttpServer) {
+  httpServerFrame(
+    AddressRouter
+    router: router
+    server: server
+    timeoutMs: 5
+  )
+}
+
+func main() ret Int {
+  var server: HttpServer = createHttpServer(idleTimeoutMs: 0)
+  var router: AddressRouter = { seen: {} }
+  # a real connection on this machine
+  let status: NetStatus = httpServerListen(
+    server: server
+    host: "127.0.0.1"
+    port: 0
+    backlog: 8
+  )
+  var port: Int = 0
+  if let bound: Int = socketLocalPort(socketId: server.listenerSocketId) {
+    port = bound
+  }
+  let clientSocket: SocketId = socketId,
+    let connected: NetStatus = status = tcpConnect(host: "127.0.0.1", port: port, timeoutMs: 2000)
+  var accepted: EntityId = noEntity()
+  loop var i: Int = 0, i < 50 and isNone(this: accepted), ++i {
+    frame(router: router, server: server)
+    loop var k: Int = 0, k < componentCount(this: server.sockets), ++k {
+      accepted = componentEntityAt(this: server.sockets, i: k)
+    }
+  }
+  log(
+    "listening {status}, connected {connected}, the accepted connection's client: \"{connectionClientAddress(
+      server: server
+      entityId: accepted
+    )}\""
+  )
+  socketClose(socketId: clientSocket)
+  # detached, no trusted proxy: the header is ignored
+  let plain: EntityId = openConnection(server: server, socketId: noSocket())
+  setConnectionPeerAddress(server: server, entityId: plain, address: "203.0.113.7")
+  injectInput(
+    server: server
+    entityId: plain
+    text: "GET / HTTP/1.1\r\nX-Forwarded-For: 10.0.0.1\r\n\r\n"
+  )
+  frame(router: router, server: server)
+  log(
+    "no trusted proxy: the request's client {router.seen.copyAtDefault(
+      index: router.seen.length - 1
+    )}, the connection's {connectionClientAddress(server: server, entityId: plain)}"
+  )
+  # behind a trusted proxy: the last forwarded address
+  server.trustedProxies.add(value: "127.0.0.1")
+  let proxied: EntityId = openConnection(server: server, socketId: noSocket())
+  setConnectionPeerAddress(server: server, entityId: proxied, address: "127.0.0.1")
+  injectInput(
+    server: server
+    entityId: proxied
+    text: "GET / HTTP/1.1\r\nX-Forwarded-For: 10.9.9.9, 198.51.100.4\r\n\r\n"
+  )
+  frame(router: router, server: server)
+  log(
+    "behind a trusted proxy: the request's client {router.seen.copyAtDefault(
+      index: router.seen.length - 1
+    )}, the connection's {connectionClientAddress(server: server, entityId: proxied)}"
+  )
+  injectInput(server: server, entityId: proxied, text: "GET / HTTP/1.1\r\n\r\n")
+  frame(router: router, server: server)
+  log("the proxy's own request: {router.seen.copyAtDefault(index: router.seen.length - 1)}")
+  closeHttpServer(server: server)
+  ret 0
+}

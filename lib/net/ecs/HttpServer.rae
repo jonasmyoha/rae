@@ -42,6 +42,11 @@ type Socket {
   socketId: SocketId
   # Registered with the poller for writability (output is waiting)
   watchingWritable: Bool
+  # The peer's address as text, read at accept ("" for a detached connection), and the client's:
+  # the peer's, or, when the peer is a proxy the server trusts (`trustedProxies`), the last
+  # address of the X-Forwarded-For it sent with the connection's latest request
+  peerAddress: String = ""
+  clientAddress: String = ""
 }
 
 # Tags set by pollSystem for this frame only: there are bytes to read / room
@@ -182,6 +187,9 @@ type HttpServer {
   webSocketMessages: EventQueue(WebSocketMessageEvent)
   # The path a WebSocket upgrade is accepted on ("" for an HTTP-only server)
   webSocketPath: String
+  # The proxies whose X-Forwarded-For names the client (a reverse proxy on this host: "127.0.0.1",
+  # "::1"); empty: every peer is the client
+  trustedProxies: List(String) = {}
   # The largest WebSocket message accepted (a bigger one closes with 1009)
   maxWebSocketMessageBytes: Int
   # A frame encoded once for a broadcast, then copied to every session
@@ -319,10 +327,16 @@ func releaseWriteBuffer(
 # WriteBuffer, HttpParse and KeepAlive; `noSocket()` makes a detached one
 func openConnection(server: mod HttpServer, socketId: view SocketId) ret EntityId {
   let entityId: EntityId = allocEntity(this: server.entities)
+  let peer: String = socketPeerAddress(socketId: socketId)
   componentSet(
     this: server.sockets
     entityId: entityId
-    data: Socket { socketId: socketId, watchingWritable: false }
+    data: Socket {
+      socketId: socketId
+      watchingWritable: false
+      peerAddress: peer
+      clientAddress: "{peer}"
+    }
   )
   componentSet(
     this: server.readBuffers
@@ -605,6 +619,62 @@ func requestHeader(
       name: name
     )
   )
+}
+
+# The address of the client that sent `event`: the connection's peer, or, when the peer is a
+# trusted proxy (`trustedProxies`), the last address of the request's X-Forwarded-For (the one the
+# proxy itself saw: a client may send the header too, so only the last entry is the proxy's word)
+func requestClientAddress(server: view HttpServer, event: view HttpRequestEvent) ret String {
+  if not componentHas(this: server.sockets, entityId: event.connectionEntityId) {
+    ret ""
+  }
+  let peer: String = componentView(this: server.sockets, entityId: event.connectionEntityId).peerAddress
+  if not addressTrusted(server: server, address: peer) {
+    ret peer
+  }
+  let forwarded: String = requestHeader(server: server, event: event, name: "X-Forwarded-For")
+  var start: Int = 0
+  loop var i: Int = 0, i < forwarded.length(), ++i {
+    if forwarded.byteAt(index: i) is 44 {
+      start = i + 1
+    }
+  }
+  let last: String = forwarded.sub(start: start, len: forwarded.length() - start).trim()
+  if last.length() is 0 {
+    ret peer
+  }
+  ret last
+}
+
+func addressTrusted(server: view HttpServer, address: view String) ret Bool {
+  loop let proxy: view String in server.trustedProxies {
+    if proxy is address {
+      ret true
+    }
+  }
+  ret false
+}
+
+# The client of the connection `entityId` (requestClientAddress of its latest request, kept: a
+# WebSocket's is its upgrade's); "" when it has none
+func connectionClientAddress(server: view HttpServer, entityId: view EntityId) ret String {
+  if not componentHas(this: server.sockets, entityId: entityId) {
+    ret ""
+  }
+  ret "{componentView(this: server.sockets, entityId: entityId).clientAddress}"
+}
+
+# Give a detached connection (a test's) the peer address a socket would have
+func setConnectionPeerAddress(
+  server: mod HttpServer
+  entityId: view EntityId
+  address: view String
+) {
+  if componentHas(this: server.sockets, entityId: entityId) {
+    let socket: mod Socket = componentMod(this: server.sockets, entityId: entityId)
+    socket.peerAddress = "{address}"
+    socket.clientAddress = "{address}"
+  }
 }
 
 # The request's body (Content-Length's bytes), copied

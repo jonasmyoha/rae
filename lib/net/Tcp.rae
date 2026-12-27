@@ -496,3 +496,20 @@ func textFromBytes(bytes: view List(UInt8), start: view Int, count: view Int) re
     ret systemBytesToText(buffer: bytes.data, offset: start, count: count)
   }
 }
+
+# The connected peer's address as text ("192.168.1.20", "2001:db8::1"; an IPv4 peer of an IPv6
+# socket as its IPv4 text); "" when it has none (not connected, or a detached test connection)
+func socketPeerAddress(socketId: view SocketId) ret String {
+  if socketId.handle < 0 {
+    ret ""
+  }
+  var text: List(UInt8) = List.create(UInt8, cap: 64)
+  text.addDefaults(count: 64)
+  unsafe {
+    let count: Int = systemPeerAddress(handle: socketId.handle, out: text.data, cap: 64)
+    if count > 0 {
+      ret String.fromBytes(bytes: text, count: count)
+    }
+  }
+  ret ""
+}

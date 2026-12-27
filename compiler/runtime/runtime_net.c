@@ -40,6 +40,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <arpa/inet.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -423,6 +424,34 @@ int64_t rae_ext_NetSys_localPort(int64_t fd) {
   if (address.ss_family == AF_INET) return ntohs(((struct sockaddr_in*)&address)->sin_port);
   if (address.ss_family == AF_INET6) return ntohs(((struct sockaddr_in6*)&address)->sin6_port);
   return -EAFNOSUPPORT;
+}
+
+/* getpeername as text into out (at most cap bytes): "192.168.1.20" or "2001:db8::1" (an IPv4
+ * address mapped into IPv6 as its IPv4 text); its length, or -errno */
+int64_t rae_ext_NetSys_peerAddress(int64_t fd, uint8_t* out, int64_t cap) {
+  struct sockaddr_storage address;
+  socklen_t length = sizeof address;
+  if (!out || cap <= 0) return -EINVAL;
+  if (getpeername((int)fd, (struct sockaddr*)&address, &length) != 0) return -errno;
+  char text[INET6_ADDRSTRLEN];
+  const char* written = NULL;
+  if (address.ss_family == AF_INET) {
+    written = inet_ntop(AF_INET, &((struct sockaddr_in*)&address)->sin_addr, text, sizeof text);
+  } else if (address.ss_family == AF_INET6) {
+    struct in6_addr* six = &((struct sockaddr_in6*)&address)->sin6_addr;
+    if (IN6_IS_ADDR_V4MAPPED(six)) {
+      written = inet_ntop(AF_INET, &six->s6_addr[12], text, sizeof text);
+    } else {
+      written = inet_ntop(AF_INET6, six, text, sizeof text);
+    }
+  } else {
+    return -EAFNOSUPPORT;
+  }
+  if (!written) return -errno;
+  size_t count = strlen(text);
+  if ((int64_t)count > cap) count = (size_t)cap;
+  memcpy(out, text, count);
+  return (int64_t)count;
 }
 
 #endif  /* RAE_HAS_POSIX_SOCKETS */
