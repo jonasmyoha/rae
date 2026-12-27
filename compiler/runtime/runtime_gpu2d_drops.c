@@ -35,6 +35,23 @@ static void rae_g2d_drop_poll_begin(void) {
     g_g2d_drop_done = 0;
 }
 
+void rae_app_links_push(const char* url);   /* runtime_applinks.c */
+void rae_ext_EventLoop_wake(void);
+
+/* A dropped "file" that is a link: a scheme (lowercase letters, digits, + - .), then ://, and
+ * not file://. SDL on macOS sends a link that opened the app (its GURL Apple Event handler) as a
+ * file drop; it goes to lib/AppLinks, not to the drop. A real drop is a path. */
+static int rae_g2d_drop_is_link(const char* value) {
+    if (!value) return 0;
+    if (strncmp(value, "file://", 7) == 0) return 0;
+    int i = 0;
+    while ((value[i] >= 'a' && value[i] <= 'z') || (value[i] >= '0' && value[i] <= '9') || value[i] == '+' ||
+           value[i] == '-' || value[i] == '.') {
+        i++;
+    }
+    return i > 0 && strncmp(value + i, "://", 3) == 0;
+}
+
 static void rae_g2d_drop_event(const SDL_Event* e) {
     switch (e->type) {
         case SDL_EVENT_DROP_BEGIN:
@@ -47,6 +64,11 @@ static void rae_g2d_drop_event(const SDL_Event* e) {
             break;
         case SDL_EVENT_DROP_TEXT:
         case SDL_EVENT_DROP_FILE:
+            if (e->type == SDL_EVENT_DROP_FILE && rae_g2d_drop_is_link(e->drop.data)) {
+                rae_app_links_push(e->drop.data);
+                rae_ext_EventLoop_wake();
+                break;
+            }
             g_g2d_drop_text = e->type == SDL_EVENT_DROP_TEXT;
             rae_g2d_drop_add(e->drop.data);
             break;

@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.338, 2026-12-27: a Mac app bundle that opens its links
+
+- `tools/macos/make-app.sh` makes a Mac app bundle from a built program: its Info.plist (bundle id,
+  name, a URL scheme the app opens), a launcher that gives the program its folder and settings
+  (Launch Services starts it from `/` with nothing set) and its log, ad hoc signed, registered
+  with Launch Services (docs/app-links.md, "On the Mac").
+- lib/AppLinks on macOS: a link to such an app (`open myapp://...`, a browser's link) reaches
+  `nextAppLink`, at a cold start and while it runs. The runtime handles the GURL Apple Event
+  itself, and the file drop SDL turns it into once its window runs (a dropped "file" that is a
+  link goes to AppLinks, not to the drop). The header's constructor installs once however many C
+  files include it.
+
 ## 0.4.337, 2026-12-27: a header's condition ends at the block's `{`
 
 - In the condition of an `if`, `else if`, `loop`, `match` or `when`, the first `{` outside

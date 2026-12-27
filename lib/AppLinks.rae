@@ -10,8 +10,10 @@
 # while it runs wakes the frame loop (EventLoop.wake) and comes from the next
 # call. Each link is handed over once, whole, in the order they came.
 #
-# On a desktop nothing opens an app this way. RAE_OPEN_URL=<url> stands in for
-# a link that launched it, so the same code path runs in a test.
+# On the Mac an app bundle that lists its scheme gets links too (tools/macos/make-app.sh makes one
+# from a built program: docs/app-links.md, "On the Mac"). On Linux and Windows nothing opens an
+# app this way. RAE_OPEN_URL=<url> stands in for a link that launched it, so the same code path
+# runs in a test.
 #
 # The other way: `openUrl(url:)` hands a link to the system, which opens it in
 # the browser or the store (a privacy page, a store page, a link in a chat):

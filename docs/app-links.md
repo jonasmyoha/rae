@@ -119,10 +119,24 @@ The file name has no extension.
 - Android checks every host of the app's verified filters, so each host must
   serve this file.
 
+## On the Mac
+
+A Mac app opens a custom scheme's links when it is an app bundle whose Info.plist lists the scheme
+and Launch Services knows it. `tools/macos/make-app.sh` makes one from a built program
+(`RAE_MACOS_PROGRAM`, `RAE_MACOS_APP=<folder>/Name.app`, `RAE_MACOS_BUNDLE_ID`, `RAE_MACOS_SCHEME`;
+`RAE_MACOS_WORKDIR` and `RAE_MACOS_ENV` give the program its folder and settings, since Launch
+Services starts it from `/` with nothing set; `RAE_MACOS_LOG` keeps its output when no terminal
+does) and registers it. Then `open myapp://join/abc` (or a browser's link) starts the app with the
+link, or hands the link to it while it runs; `nextAppLink` reads it as on iOS. The link comes as
+the GURL Apple Event: runtime_applinks_apple.h handles it, and once SDL's window runs SDL's handler
+does, which sends the link as a file drop the runtime gives to the same queue
+(runtime_gpu2d_drops.c). A bundle in `/tmp` is not trusted by Launch Services for schemes: make
+it in a folder of the home directory. Linux and Windows open no app this way.
+
 ## Testing
 
-On a desktop nothing opens an app this way. `RAE_OPEN_URL` stands in for a
-link that launched the app:
+On Linux and Windows nothing opens an app this way, and a Mac program not in a bundle neither.
+`RAE_OPEN_URL` stands in for a link that launched the app:
 
 ```
 RAE_OPEN_URL=https://example.com/join/abc rae run examples/149_open_link/Main.rae
