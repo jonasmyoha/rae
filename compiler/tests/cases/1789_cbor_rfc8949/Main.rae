@@ -1,0 +1,231 @@
+# CBOR (cbor/Cbor) against RFC 8949's appendix A: each example decodes to its diagnostic notation,
+# or is refused with the reason when it is outside what cbor/Cbor reads (floats, indefinite
+# lengths, integers past 63 bits); a bignum (tag 2 or 3) shows as its tag. Then what a decoder
+# must refuse (bytes after the item, a key twice, a string past the end, text that is not UTF-8,
+# too deep), the lookups WebAuthn uses (a map's integer and text keys, an item followed by other
+# bytes), and base64url (RFC 4648 §5 and §10's vectors).
+open crypto/CryptoBytes
+open cbor/Cbor
+open text/Base64
+
+func hex(text: view String) ret List(UInt8) {
+  if let bytes: List(UInt8) = bytesOfHex(hex: text) {
+    ret bytes
+  }
+  ret List(UInt8) {}
+}
+
+func show(text: view String) {
+  let bytes: List(UInt8) = hex(text: text)
+  let decoded: CborDecoded = cborDecodeWhole(bytes: bytes)
+  if decoded.error.length() > 0 {
+    log("{text} refused: {decoded.error}")
+  } else {
+    log("{text} {cborDiagnostic(decoded: decoded, bytes: bytes, index: 0)}")
+  }
+}
+
+func appendixA() {
+  let examples: List(String) = {
+    "00"
+    "01"
+    "0a"
+    "17"
+    "1818"
+    "1819"
+    "1864"
+    "1903e8"
+    "1a000f4240"
+    "1b000000e8d4a51000"
+    "1bffffffffffffffff"
+    "c249010000000000000000"
+    "3bffffffffffffffff"
+    "c349010000000000000000"
+    "20"
+    "29"
+    "3863"
+    "3903e7"
+    "f90000"
+    "f98000"
+    "f93c00"
+    "fb3ff199999999999a"
+    "f93e00"
+    "f97bff"
+    "fa47c35000"
+    "fa7f7fffff"
+    "fb7e37e43c8800759c"
+    "f90001"
+    "f90400"
+    "f9c400"
+    "fbc010666666666666"
+    "f97c00"
+    "f97e00"
+    "f9fc00"
+    "fa7f800000"
+    "fa7fc00000"
+    "faff800000"
+    "fb7ff0000000000000"
+    "fb7ff8000000000000"
+    "fbfff0000000000000"
+    "f4"
+    "f5"
+    "f6"
+    "f7"
+    "f0"
+    "f8ff"
+    "c074323031332d30332d32315432303a30343a30305a"
+    "c11a514b67b0"
+    "c1fb41d452d9ec200000"
+    "d74401020304"
+    "d818456449455446"
+    "d82076687474703a2f2f7777772e6578616d706c652e636f6d"
+    "40"
+    "4401020304"
+    "60"
+    "6161"
+    "6449455446"
+    "62225c"
+    "62c3bc"
+    "63e6b0b4"
+    "64f0908591"
+    "80"
+    "83010203"
+    "8301820203820405"
+    "98190102030405060708090a0b0c0d0e0f101112131415161718181819"
+    "a0"
+    "a201020304"
+    "a26161016162820203"
+    "826161a161626163"
+    "a56161614161626142616361436164614461656145"
+    "5f42010243030405ff"
+    "7f657374726561646d696e67ff"
+    "9fff"
+    "9f018202039f0405ffff"
+    "9f01820203820405ff"
+    "83018202039f0405ff"
+    "83019f0203ff820405"
+    "9f0102030405060708090a0b0c0d0e0f101112131415161718181819ff"
+    "bf61610161629f0203ffff"
+    "826161bf61626163ff"
+    "bf6346756ef563416d7421ff"
+  }
+  loop let example: view String in examples {
+    show(text: example)
+  }
+}
+
+func refusals() {
+  let refused: List(String) = {
+    "0000"
+    "a201020103"
+    "a2616101616102"
+    "4401020304ff"
+    "450102"
+    "62c328"
+    "63eda080"
+    "1c"
+    "f818"
+    "818181818181818181818181818181818181818181818181818181818181818181818100"
+    "9a7fffffff"
+  }
+  loop let example: view String in refused {
+    show(text: example)
+  }
+}
+
+# An attestation-object-like map: {"fmt": "none", "authData": h'..', 1: -7}, then a COSE key
+# followed by two bytes of something else
+func lookups() {
+  let bytes: List(UInt8) = hex(text: "a363666d74646e6f6e65686175746844617461430102030126")
+  let decoded: CborDecoded = cborDecodeWhole(bytes: bytes)
+  log(
+    "lookups' map: {decoded.error is ""} {cborDiagnostic(decoded: decoded, bytes: bytes, index: 0)}"
+  )
+  if let fmt: Int = cborMapText(
+    decoded: decoded
+    bytes: bytes
+    map: 0
+    key: "fmt"
+  ) {
+    log("fmt: {cborText(bytes: bytes, item: cborItem(decoded: decoded, index: fmt))}")
+  }
+  if let data: Int = cborMapText(
+    decoded: decoded
+    bytes: bytes
+    map: 0
+    key: "authData"
+  ) {
+    log(
+      "authData: {hexOfBytes(
+        bytes: cborBytes(bytes: bytes, item: cborItem(decoded: decoded, index: data))
+      )}"
+    )
+  }
+  if let algorithm: Int = cborMapInt(decoded: decoded, map: 0, key: 1) {
+    if let value: Int = cborInt(item: cborItem(decoded: decoded, index: algorithm)) {
+      log("1: {value}")
+    }
+  }
+  log("no key 3: {cborMapInt(decoded: decoded, map: 0, key: 3) is none}, no key \"x\": {cborMapText(
+    decoded: decoded
+    bytes: bytes
+    map: 0
+    key: "x"
+  ) is none}")
+  # a COSE key (EdDSA, kty 1 OKP, crv 6 Ed25519) and then two bytes the item does not hold
+  let key: List(UInt8) = hex(
+    text: "a4010103272006215820" + "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a" + "a1f6"
+  )
+  let first: CborDecoded = cborDecode(bytes: key, at: 0, end: key.length)
+  log(
+    "an item and after it: {first.error is ""}, it ends at {first.end} of {key.length}; whole refused: {cborDecodeWhole(
+      bytes: key
+    ).error}"
+  )
+  log(
+    "its encoding is its bytes: {hexOfBytes(
+      bytes: cborEncoded(bytes: key, item: cborItem(decoded: first, index: 0))
+    ) is hexOfBytes(
+      bytes: hex(
+        text: "a4010103272006215820d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+      )
+    )}"
+  )
+}
+
+func base64Url() {
+  let words: List(String) = {
+    ""
+    "f"
+    "fo"
+    "foo"
+    "foob"
+    "fooba"
+    "foobar"
+  }
+  loop let word: view String in words {
+    let encoded: String = base64UrlEncode(bytes: bytesOfText(text: word))
+    var back: String = "refused"
+    if let bytes: List(UInt8) = base64UrlDecode(text: encoded) {
+      back = String.fromBytes(bytes: bytes, count: bytes.length)
+    }
+    log("base64url \"{word}\": \"{encoded}\", back \"{back}\"")
+  }
+  log(
+    "base64url fbffff: {base64UrlEncode(bytes: hex(text: "fbffff"))}, fbef: {base64UrlEncode(
+      bytes: hex(text: "fbef")
+    )}"
+  )
+  let wrong: List(String) = { "Zg==", "+/8", "Zm9vY", "Zm 9" }
+  loop let text: view String in wrong {
+    log("base64url \"{text}\" refused: {base64UrlDecode(text: text) is none}")
+  }
+}
+
+func main() ret Int {
+  appendixA()
+  refusals()
+  lookups()
+  base64Url()
+  ret 0
+}

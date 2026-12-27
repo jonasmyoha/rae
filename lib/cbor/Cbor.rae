@@ -1,0 +1,567 @@
+# cbor/Cbor — CBOR (RFC 8949) decoding, in Rae: the subset WebAuthn and CTAP2 write (an
+# attestation object, authenticator data's COSE key) and the rest of RFC 8949's data model but
+# floats and indefinite lengths. An item is read into a flat list in pre-order, as crypto/Der
+# reads DER: each item's kind, its number (an integer's value, a string's length, an array's or a
+# map's count, a tag's number, a simple value), where it starts and ends in the bytes, and the
+# index of the item after it and all it holds. Nothing is copied until asked (cborBytes,
+# cborText).
+#
+# Read, with their RFC 8949 names: unsigned and negative integers (major types 0 and 1) that fit
+# in 64-bit Int, byte strings (2), text strings (3, checked to be UTF-8), arrays (4), maps (5,
+# duplicate keys refused, §5.6), tags (6: the number and its one item, not interpreted), and
+# simple values (7: false, true, null, undefined, and simple(n)). Refused, each with its reason:
+# floats (7 with 25, 26, 27), indefinite lengths (31), the reserved values 28 to 30, a two-byte
+# simple value under 32, an integer past 63 bits, an item longer than its bytes, more than 32
+# levels deep, and bytes after the item when the whole input must be one item. Lengths are
+# accepted in any form, not only the shortest (CTAP2's canonical form is the writer's rule; what a
+# signature covers is the bytes as sent, not a value decoded from them).
+open crypto/CryptoBytes
+
+enum CborKind {
+  unsigned
+  negative
+  bytes
+  text
+  array
+  map
+  tag
+  simple
+}
+
+const cborMaxDepth: Int = 32
+
+type CborItem {
+  kind: CborKind
+  # unsigned: the value; negative: the value itself (-1 - n); bytes and text: the length in
+  # bytes; array: its items; map: its pairs; tag: its number; simple: 20 false, 21 true, 22 null,
+  # 23 undefined, or another n
+  number: Int
+  # the head byte; where a string's bytes or a container's first item start; the byte after it all
+  start: Int
+  valueStart: Int
+  end: Int
+  # the index (in the decoded list) of the item after this one and everything inside it
+  next: Int
+}
+
+# A decoded item: `items` in pre-order (its first item, index 0, the whole), `end` the byte after
+# it; `error` says why when it is not CBOR this reads (and `items` is then empty)
+type CborDecoded {
+  items: List(CborItem)
+  end: Int
+  error: String
+}
+
+type CborStep {
+  end: Int
+  error: String
+}
+
+# The argument of the head at `at` (its low five bits, or the 1, 2, 4 or 8 bytes after it), and
+# where what follows it starts
+type CborHead {
+  major: Int
+  info: Int
+  argument: Int
+  after: Int
+  error: String
+}
+
+func cborHead(bytes: view List(UInt8), at: view Int, end: view Int) ret CborHead {
+  if at >= end {
+    ret CborHead {
+      major: 0
+      info: 0
+      argument: 0
+      after: at
+      error: "the bytes end before an item"
+    }
+  }
+  let initial: Int = bytes.copyAtDefault(index: at) as Int
+  let major: Int = initial shr 5
+  let info: Int = initial bitand 31
+  if info < 24 {
+    ret CborHead {
+      major: major
+      info: info
+      argument: info
+      after: at + 1
+      error: ""
+    }
+  }
+  if info is 31 {
+    ret CborHead {
+      major: major
+      info: info
+      argument: 0
+      after: at + 1
+      error: "an indefinite length (not in the subset this reads) at byte {at}"
+    }
+  }
+  if info > 27 {
+    ret CborHead {
+      major: major
+      info: info
+      argument: 0
+      after: at + 1
+      error: "a reserved additional information {info} at byte {at}"
+    }
+  }
+  var count: Int = 1
+  if info is 25 {
+    count = 2
+  } else if info is 26 {
+    count = 4
+  } else if info is 27 {
+    count = 8
+  }
+  if at + 1 + count > end {
+    ret CborHead {
+      major: major
+      info: info
+      argument: 0
+      after: at + 1
+      error: "the bytes end inside the head at byte {at}"
+    }
+  }
+  # floats keep their bits as they are; the caller refuses them
+  if count is 8 and (bytes.copyAtDefault(index: at + 1) as Int) >= 128 and major is not 7 {
+    ret CborHead {
+      major: major
+      info: info
+      argument: 0
+      after: at + 1
+      error: "an integer past 63 bits at byte {at}"
+    }
+  }
+  var argument: Int = 0
+  loop var i: Int = 0, i < count, ++i {
+    argument = (argument shl 8) bitor (bytes.copyAtDefault(index: at + 1 + i) as Int)
+  }
+  ret CborHead {
+    major: major
+    info: info
+    argument: argument
+    after: at + 1 + count
+    error: ""
+  }
+}
+
+# Whether bytes `start` .. `end` are UTF-8 (RFC 3629: no overlong forms, no surrogates, nothing
+# past U+10FFFF)
+func cborUtf8(bytes: view List(UInt8), start: view Int, end: view Int) ret Bool {
+  var i: Int = start
+  loop i < end {
+    let first: Int = bytes.copyAtDefault(index: i) as Int
+    var more: Int = 0
+    var code: Int = 0
+    var least: Int = 0
+    if first < 128 {
+      i = i + 1
+      continue
+    } else if first >= 194 and first <= 223 {
+      more = 1
+      code = first bitand 31
+      least = 128
+    } else if first >= 224 and first <= 239 {
+      more = 2
+      code = first bitand 15
+      least = 2048
+    } else if first >= 240 and first <= 244 {
+      more = 3
+      code = first bitand 7
+      least = 65536
+    } else {
+      ret false
+    }
+    if i + more >= end {
+      ret false
+    }
+    loop var k: Int = 1, k <= more, ++k {
+      let next: Int = bytes.copyAtDefault(index: i + k) as Int
+      if (next bitand 192) is not 128 {
+        ret false
+      }
+      code = (code shl 6) bitor (next bitand 63)
+    }
+    if code < least or code > 1114111 or (code >= 55296 and code <= 57343) {
+      ret false
+    }
+    i = i + 1 + more
+  }
+  ret true
+}
+
+# Read the item at `at` (inside `end`) and all it holds onto `items`
+func cborReadItem(
+  bytes: view List(UInt8)
+  at: view Int
+  end: view Int
+  depth: view Int
+  items: mod List(CborItem)
+) ret CborStep {
+  if depth > cborMaxDepth {
+    ret CborStep { end: at, error: "more than {cborMaxDepth} levels deep at byte {at}" }
+  }
+  let head: CborHead = cborHead(bytes: bytes, at: at, end: end)
+  if head.error.length() > 0 {
+    ret CborStep { end: at, error: head.error }
+  }
+  let index: Int = items.length
+  var item: CborItem = {
+    kind: CborKind.unsigned
+    number: head.argument
+    start: at
+    valueStart: head.after
+    end: head.after
+    next: index + 1
+  }
+  items.add(value: item)
+  if head.major is 0 {
+    ret CborStep { end: head.after, error: "" }
+  }
+  if head.major is 1 {
+    item.kind = CborKind.negative
+    item.number = -1 - head.argument
+    items.set(index: index, value: item)
+    ret CborStep { end: head.after, error: "" }
+  }
+  if head.major is 2 or head.major is 3 {
+    if head.argument > end - head.after {
+      ret CborStep { end: at, error: "a string longer than its bytes at byte {at}" }
+    }
+    item.kind = CborKind.bytes
+    item.end = head.after + head.argument
+    if head.major is 3 {
+      item.kind = CborKind.text
+      if cborUtf8(bytes: bytes, start: item.valueStart, end: item.end) is false {
+        ret CborStep { end: at, error: "a text string that is not UTF-8 at byte {at}" }
+      }
+    }
+    items.set(index: index, value: item)
+    ret CborStep { end: item.end, error: "" }
+  }
+  if head.major is 4 or head.major is 5 {
+    var children: Int = head.argument
+    item.kind = CborKind.array
+    if head.major is 5 {
+      item.kind = CborKind.map
+      # each pair is at least two bytes
+      if children > (end - head.after) / 2 {
+        ret CborStep { end: at, error: "a map longer than its bytes at byte {at}" }
+      }
+      children = children * 2
+    } else if children > end - head.after {
+      ret CborStep { end: at, error: "an array longer than its bytes at byte {at}" }
+    }
+    var position: Int = head.after
+    loop var k: Int = 0, k < children, ++k {
+      let step: CborStep = cborReadItem(
+        bytes: bytes
+        at: position
+        end: end
+        depth: depth + 1
+        items: items
+      )
+      if step.error.length() > 0 {
+        ret step
+      }
+      position = step.end
+    }
+    item.end = position
+    item.next = items.length
+    items.set(index: index, value: item)
+    if head.major is 5 {
+      let duplicate: Int = cborDuplicateKey(bytes: bytes, items: items, map: index)
+      if duplicate >= 0 {
+        ret CborStep { end: at, error: "a map with the key at byte {duplicate} twice" }
+      }
+    }
+    ret CborStep { end: position, error: "" }
+  }
+  if head.major is 6 {
+    let step: CborStep = cborReadItem(
+      bytes: bytes
+      at: head.after
+      end: end
+      depth: depth + 1
+      items: items
+    )
+    if step.error.length() > 0 {
+      ret step
+    }
+    item.kind = CborKind.tag
+    item.end = step.end
+    item.next = items.length
+    items.set(index: index, value: item)
+    ret CborStep { end: step.end, error: "" }
+  }
+  # major type 7
+  if head.info >= 25 and head.info <= 27 {
+    ret CborStep { end: at, error: "a float (not in the subset this reads) at byte {at}" }
+  }
+  if head.info is 24 and head.argument < 32 {
+    ret CborStep { end: at, error: "a two-byte simple value under 32 at byte {at}" }
+  }
+  item.kind = CborKind.simple
+  items.set(index: index, value: item)
+  ret CborStep { end: head.after, error: "" }
+}
+
+# The byte where a key of map `map` starts that an earlier key of it equals byte for byte, or -1
+func cborDuplicateKey(bytes: view List(UInt8), items: view List(CborItem), map: view Int) ret Int {
+  var keys: List(Int) = {}
+  var child: Int = map + 1
+  if let held: view CborItem = items.viewAt(index: map) {
+    loop var k: Int = 0, k < held.number, ++k {
+      keys.add(value: child)
+      # past the key, then past its value
+      if let key: view CborItem = items.viewAt(index: child) {
+        child = key.next
+      }
+      if let value: view CborItem = items.viewAt(index: child) {
+        child = value.next
+      }
+    }
+  }
+  loop var a: Int = 1, a < keys.length, ++a {
+    loop var b: Int = 0, b < a, ++b {
+      if let first: view CborItem = items.viewAt(index: keys.copyAtDefault(index: b)) {
+        if let second: view CborItem = items.viewAt(index: keys.copyAtDefault(index: a)) {
+          if cborSameBytes(bytes: bytes, a: first, b: second) {
+            ret second.start
+          }
+        }
+      }
+    }
+  }
+  ret -1
+}
+
+func cborSameBytes(bytes: view List(UInt8), a: view CborItem, b: view CborItem) ret Bool {
+  if a.end - a.start is not b.end - b.start {
+    ret false
+  }
+  loop var i: Int = 0, i < a.end - a.start, ++i {
+    if bytes.copyAtDefault(index: a.start + i) is not bytes.copyAtDefault(index: b.start + i) {
+      ret false
+    }
+  }
+  ret true
+}
+
+# The one item at `at` (inside `end`), and where it ends: what follows it may be something else
+# (authenticator data's COSE key is followed by its extensions)
+func cborDecode(bytes: view List(UInt8), at: view Int, end: view Int) ret CborDecoded {
+  var items: List(CborItem) = List.create(CborItem, cap: 16)
+  if end > bytes.length or at < 0 {
+    ret CborDecoded { items: List(CborItem) {}, end: at, error: "the range is outside the bytes" }
+  }
+  let step: CborStep = cborReadItem(
+    bytes: bytes
+    at: at
+    end: end
+    depth: 0
+    items: items
+  )
+  if step.error.length() > 0 {
+    ret CborDecoded { items: List(CborItem) {}, end: at, error: step.error }
+  }
+  ret CborDecoded { items: items, end: step.end, error: "" }
+}
+
+# All of `bytes` as one item: bytes after it are an error
+func cborDecodeWhole(bytes: view List(UInt8)) ret CborDecoded {
+  let decoded: CborDecoded = cborDecode(bytes: bytes, at: 0, end: bytes.length)
+  if decoded.error.length() is 0 and decoded.end is not bytes.length {
+    ret CborDecoded {
+      items: List(CborItem) {}
+      end: decoded.end
+      error: "{bytes.length - decoded.end} bytes after the item"
+    }
+  }
+  ret decoded
+}
+
+# The item at `index`, or an unsigned 0 at 0..0 when there is none
+func cborItem(decoded: view CborDecoded, index: view Int) ret CborItem {
+  if let item: view CborItem = decoded.items.viewAt(index: index) {
+    ret item
+  }
+  ret CborItem {
+    kind: CborKind.simple
+    number: 23
+    start: 0
+    valueStart: 0
+    end: 0
+    next: index + 1
+  }
+}
+
+# The indexes of the items an array holds, or a map's keys and values in turn
+func cborChildren(decoded: view CborDecoded, index: view Int) ret List(Int) {
+  let item: CborItem = cborItem(decoded: decoded, index: index)
+  var children: List(Int) = {}
+  var child: Int = index + 1
+  loop child < item.next {
+    children.add(value: child)
+    child = cborItem(decoded: decoded, index: child).next
+  }
+  ret children
+}
+
+# The value of map `map`'s integer key `key`, as an item index; none when it has no such key or is
+# not a map
+func cborMapInt(decoded: view CborDecoded, map: view Int, key: view Int) ret opt Int {
+  let item: CborItem = cborItem(decoded: decoded, index: map)
+  if item.kind is not CborKind.map {
+    ret none
+  }
+  var child: Int = map + 1
+  loop child < item.next {
+    let held: CborItem = cborItem(decoded: decoded, index: child)
+    if (held.kind is CborKind.unsigned or held.kind is CborKind.negative) and held.number is key {
+      ret held.next
+    }
+    child = cborItem(decoded: decoded, index: held.next).next
+  }
+  ret none
+}
+
+# The value of map `map`'s text key `key`
+func cborMapText(
+  decoded: view CborDecoded
+  bytes: view List(UInt8)
+  map: view Int
+  key: view String
+) ret opt Int {
+  let item: CborItem = cborItem(decoded: decoded, index: map)
+  if item.kind is not CborKind.map {
+    ret none
+  }
+  var child: Int = map + 1
+  loop child < item.next {
+    let held: CborItem = cborItem(decoded: decoded, index: child)
+    if held.kind is CborKind.text and cborTextIs(bytes: bytes, item: held, text: key) {
+      ret held.next
+    }
+    child = cborItem(decoded: decoded, index: held.next).next
+  }
+  ret none
+}
+
+func cborTextIs(bytes: view List(UInt8), item: view CborItem, text: view String) ret Bool {
+  if text.length() is not item.end - item.valueStart {
+    ret false
+  }
+  loop var i: Int = 0, i < text.length(), ++i {
+    if (bytes.copyAtDefault(index: item.valueStart + i) as Int) is not text.byteAt(index: i) {
+      ret false
+    }
+  }
+  ret true
+}
+
+# A byte string's bytes, a text string's as a String (empty for other kinds)
+func cborBytes(bytes: view List(UInt8), item: view CborItem) ret List(UInt8) {
+  var value: List(UInt8) = List.create(UInt8, cap: item.end - item.valueStart)
+  if item.kind is CborKind.bytes or item.kind is CborKind.text {
+    loop var i: Int = item.valueStart, i < item.end, ++i {
+      value.add(value: bytes.copyAtDefault(index: i))
+    }
+  }
+  ret value
+}
+
+func cborText(bytes: view List(UInt8), item: view CborItem) ret String {
+  if item.kind is not CborKind.text {
+    ret ""
+  }
+  ret String.fromBytes(bytes: bytes, start: item.valueStart, count: item.end - item.valueStart)
+}
+
+# An integer item's value; none for any other kind
+func cborInt(item: view CborItem) ret opt Int {
+  if item.kind is CborKind.unsigned or item.kind is CborKind.negative {
+    ret item.number
+  }
+  ret none
+}
+
+# The whole encoded item (head included), as a signature covers it
+func cborEncoded(bytes: view List(UInt8), item: view CborItem) ret List(UInt8) {
+  var value: List(UInt8) = List.create(UInt8, cap: item.end - item.start)
+  loop var i: Int = item.start, i < item.end, ++i {
+    value.add(value: bytes.copyAtDefault(index: i))
+  }
+  ret value
+}
+
+# RFC 8949 §8's diagnostic notation of the item at `index`: 1, -10, h'0102', "text", [1, 2],
+# {1: 2}, 1(…), false, true, null, undefined, simple(16)
+func cborDiagnostic(
+  decoded: view CborDecoded
+  bytes: view List(UInt8)
+  index: view Int
+) ret String {
+  let item: CborItem = cborItem(decoded: decoded, index: index)
+  if item.kind is CborKind.unsigned or item.kind is CborKind.negative {
+    ret "{item.number}"
+  }
+  if item.kind is CborKind.bytes {
+    ret "h'{hexOfBytes(bytes: cborBytes(bytes: bytes, item: item))}'"
+  }
+  if item.kind is CborKind.text {
+    let text: String = cborText(bytes: bytes, item: item)
+    var quoted: List(UInt8) = List.create(UInt8, cap: text.length() + 2)
+    quoted.add(value: 34)
+    loop var i: Int = 0, i < text.length(), ++i {
+      let character: Int = text.byteAt(index: i)
+      if character is 34 or character is 92 {
+        quoted.add(value: 92)
+      }
+      quoted.add(value: character as UInt8)
+    }
+    quoted.add(value: 34)
+    ret String.fromBytes(bytes: quoted, count: quoted.length)
+  }
+  if item.kind is CborKind.array or item.kind is CborKind.map {
+    let children: List(Int) = cborChildren(decoded: decoded, index: index)
+    var text: String = "["
+    if item.kind is CborKind.map {
+      text = "\{"
+    }
+    loop var k: Int = 0, k < children.length, ++k {
+      if k > 0 and item.kind is CborKind.map and k % 2 is 1 {
+        text = "{text}: "
+      } else if k > 0 {
+        text = "{text}, "
+      }
+      text = "{text}{cborDiagnostic(
+        decoded: decoded
+        bytes: bytes
+        index: children.copyAtDefault(index: k)
+      )}"
+    }
+    if item.kind is CborKind.map {
+      ret "{text}\}"
+    }
+    ret "{text}]"
+  }
+  if item.kind is CborKind.tag {
+    ret "{item.number}({cborDiagnostic(decoded: decoded, bytes: bytes, index: index + 1)})"
+  }
+  if item.number is 20 {
+    ret "false"
+  }
+  if item.number is 21 {
+    ret "true"
+  }
+  if item.number is 22 {
+    ret "null"
+  }
+  if item.number is 23 {
+    ret "undefined"
+  }
+  ret "simple({item.number})"
+}

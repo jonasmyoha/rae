@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.329, 2026-12-27: lib/cbor, and base64url
+
+- `cbor/Cbor` (docs/cbor.md) decodes CBOR (RFC 8949) in plain Rae, as `crypto/Der` reads DER: a
+  flat list of items in pre-order with where each starts and ends, map lookups by an integer or a
+  text key, an item followed by other bytes (`cborDecode` gives its end), and the diagnostic
+  notation. Integers, byte and text strings (UTF-8 checked), arrays, maps (a key twice is refused),
+  tags and simple values; floats and indefinite lengths are refused with the reason. What WebAuthn
+  needs (an attestation object, a COSE key). Case 1789: every example of RFC 8949's appendix A.
+- `text/Base64`: `base64UrlEncode` and `base64UrlDecode` (RFC 4648 §5, no padding), as WebAuthn,
+  JWS and JWT write it; case 1789 checks RFC 4648's vectors.
+
 ## 0.4.328, 2026-12-27: a TLS connection may trust a CA of its own
 
 - lib/net: `networkConnectTlsTrusting(host, port, anchorDer)` and

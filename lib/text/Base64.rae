@@ -195,3 +195,50 @@ func base64Decode(text: view String) ret opt List(UInt8) {
   }
   ret none
 }
+
+# Base64url (RFC 4648 §5) with no padding, as WebAuthn, JWS and JWT write it: `-` for `+`, `_`
+# for `/`, and no `=` at the end
+func base64UrlEncode(bytes: view List(UInt8)) ret String {
+  let standard: String = base64Encode(bytes: bytes)
+  let count: Int = standard.length()
+  var output: List(UInt8) = List.create(UInt8, cap: count)
+  loop var i: Int = 0, i < count, ++i {
+    let character: Int = standard.byteAt(index: i)
+    if character is 43 {
+      output.add(value: 45)
+    } else if character is 47 {
+      output.add(value: 95)
+    } else if character is not 61 {
+      output.add(value: character as UInt8)
+    }
+  }
+  ret fromBytes(bytes: output, count: output.length)
+}
+
+# The bytes base64url `text` (no padding) encodes, or none when it is not valid base64url: a
+# character of the standard alphabet's own (`+`, `/`) or padding is refused, as is a length no
+# encoding has (one more than a multiple of 4)
+func base64UrlDecode(text: view String) ret opt List(UInt8) {
+  let count: Int = text.length()
+  if count % 4 is 1 {
+    ret none
+  }
+  var standard: List(UInt8) = List.create(UInt8, cap: count + 3)
+  loop var i: Int = 0, i < count, ++i {
+    let character: Int = text.byteAt(index: i)
+    if character is 43 or character is 47 or character is 61 {
+      ret none
+    }
+    if character is 45 {
+      standard.add(value: 43)
+    } else if character is 95 {
+      standard.add(value: 47)
+    } else {
+      standard.add(value: character as UInt8)
+    }
+  }
+  loop standard.length % 4 is not 0 {
+    standard.add(value: 61)
+  }
+  ret base64Decode(text: fromBytes(bytes: standard, count: standard.length))
+}
