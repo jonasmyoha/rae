@@ -1208,7 +1208,7 @@ static void flow_report_gone(LifecycleFlow* flow, Str name, GoneKind how, size_t
             snprintf(buf, sizeof buf,
                      "use of moved value '%.*s': it was passed to a parameter declared 'own' on a path "
                      "reaching here, so the callee owns it now; assign '%.*s' a new value before using it "
-                     "again, or pass a copy (`\"{%.*s}\"`, or a `copy T` parameter) if the caller needs it",
+                     "again, or pass a copy (`copy %.*s`) if the caller needs it",
                      (int)name.len, name.data, (int)name.len, name.data, (int)name.len, name.data);
         } else {
             snprintf(buf, sizeof buf,

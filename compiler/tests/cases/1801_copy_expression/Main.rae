@@ -1,0 +1,116 @@
+# `copy x` is a duplicate of the place `x`, and `x` stays as it was: the twin of `own x`, the same
+# for every type. It works as an argument (also to an `own` parameter, which would otherwise take
+# the name over), on the right of `=`, in a struct or list literal's field and in `ret`.
+import Sys
+
+type Vec {
+  x: Float
+  y: Float
+}
+
+type Item {
+  name: String
+  tags: List(String)
+  place: Vec
+  width: Int
+}
+
+type Holder {
+  item: Item
+  label: String
+  count: Int
+}
+
+func keepText(list: mod List(String), value: own String) {
+  list.add(value: own value)
+}
+
+func keepItem(list: mod List(Item), value: own Item) {
+  list.add(value: own value)
+}
+
+func keepTags(list: mod List(List(String)), value: own List(String)) {
+  list.add(value: own value)
+}
+
+func nameOf(item: view Item) ret String {
+  ret copy item.name
+}
+
+func tagsOf(item: view Item) ret List(String) {
+  ret copy item.tags
+}
+
+func made() ret String {
+  ret "made {1}"
+}
+
+# a parameter may still be called `copy`; a bare `copy` is the name
+func doubled(copy: view Int) ret Int {
+  ret copy * 2
+}
+
+func main() {
+  var tags: List(String) = {}
+  tags.add(value: "tag {1}")
+  tags.add(value: "tag {2}")
+  let item: Item = { name: "first {3}", tags: own tags, place: { x: 1.0, y: 2.0 }, width: 3 }
+  let path: String = "lib/{2}"
+  let count: Int = 7
+  var texts: List(String) = List.create(String, cap: 4)
+  var items: List(Item) = List.create(Item, cap: 4)
+  var lists: List(List(String)) = List.create(List(String), cap: 4)
+
+  # as an argument to an `own` parameter: the name stays usable
+  var start: Int = Sys.allocationCount()
+  keepText(list: texts, value: copy path)
+  log("own argument, a String: {Sys.allocationCount() - start} allocation")
+  start = Sys.allocationCount()
+  keepItem(list: items, value: copy item)
+  log("own argument, a struct: {Sys.allocationCount() - start} allocations")
+  start = Sys.allocationCount()
+  keepTags(list: lists, value: copy item.tags)
+  log("own argument, a List: {Sys.allocationCount() - start} allocations")
+
+  # on the right of `=`
+  start = Sys.allocationCount()
+  let number: Int = copy count
+  let place: Vec = copy item.place
+  log("binding, an Int and a Vec: {Sys.allocationCount() - start} allocations")
+  start = Sys.allocationCount()
+  var twin: Item = copy item
+  log("binding, a struct: {Sys.allocationCount() - start} allocations")
+  start = Sys.allocationCount()
+  twin.name = copy path
+  log("assignment, a String: {Sys.allocationCount() - start} allocation")
+
+  # in a struct literal and a list literal
+  start = Sys.allocationCount()
+  let holder: Holder = { item: copy item, label: copy path, count: copy count }
+  log("struct literal: {Sys.allocationCount() - start} allocations")
+  start = Sys.allocationCount()
+  let names: List(String) = List(String) { copy path, copy item.name }
+  log("list literal: {Sys.allocationCount() - start} allocations")
+
+  # in `ret`
+  start = Sys.allocationCount()
+  let name: String = nameOf(item: item)
+  let copiedTags: List(String) = tagsOf(item: item)
+  log("ret, a String and a List: {Sys.allocationCount() - start} allocations")
+
+  # a fresh value is accepted, as `own` of one is
+  let fresh: String = copy made()
+
+  # the copies are their own: changing one leaves the place as it was
+  twin.tags.add(value: "tag {9}")
+  log("item {item.name} with {item.tags.length} tags; twin {twin.name} with {twin.tags.length}")
+  log("path {path}, count {count}, number {number}, place {place.x} {place.y}")
+  log(
+    "texts {texts.length}, items {items.length}, lists {lists.length}, holder {holder.label} {holder.count} {holder.item.tags.length}"
+  )
+  log(
+    "names {names.length}, name {name}, tags {copiedTags.length}, fresh {fresh}, doubled {doubled(
+      copy: 4
+    )}"
+  )
+}

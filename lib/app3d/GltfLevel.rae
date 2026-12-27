@@ -180,8 +180,7 @@ func readLevelNode(
       levelReaderFail(reader: reader, reason: "duplicate marker {markerName}")
       ret
     }
-    # add() takes its value over; the item below still names the marker
-    reader.markerNames.add(value: "{markerName}")
+    reader.markerNames.add(value: copy markerName)
     reader.items.add(value: LevelItem {
       kind: LevelItemKind.marker
       nodeName: markerName

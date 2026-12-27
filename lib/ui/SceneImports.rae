@@ -384,9 +384,8 @@ func followSceneImports(
         registerScene(reg: registry, key: own key, scene: own loaded)
       }
       if let registryIdx: Int = sceneRegistryIndex(reg: registry, key: importId) {
-        assets.importedIds.add(value: "{importId}")
-        # add() takes its value over; `path` is still used below
-        assets.importedPaths.add(value: "{path}")
+        assets.importedIds.add(value: copy importId)
+        assets.importedPaths.add(value: copy path)
         let imported: view Scene = sceneRegistryGet(reg: registry, idx: registryIdx)
         collectSceneAssetsBlock(
           assets: assets

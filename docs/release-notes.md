@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.341, 2026-12-28: `copy x`, the twin of `own x`
+
+- `copy x` is a duplicate of the place `x`, and `x` stays as it was. It works wherever a value does
+  (an argument, including one to an `own` parameter, the right of `=`, a struct or list literal's
+  field, `ret`) and means the same for every type. It is never required. It replaces the
+  `"{path}"` trick for passing a String to a parameter that takes its value over
+  (`list.add(value: copy path)`), and the use-after-move error now suggests it. `copy` is still
+  a parameter name when nothing follows it. Written as the prelude's `Core.copyOf(value:)`. Case
+  1801.
+
 ## 0.4.340, 2026-12-27: iOS keeps its orientations after a screenshot
 
 - On iOS the runtime tells SDL the orientations the app turns to (`SDL_HINT_ORIENTATIONS`, from

@@ -506,6 +506,12 @@ static void pp_expr_inner(PrettyPrinter* pp, const AstExpr* expr, int parent_pre
       break;
     }
     case AST_EXPR_METHOD_CALL: {
+      if (expr->is_copy_expression && expr->as.method_call.args) {
+        /* `copy x`, parsed as Core.copyOf(value: x): printed as written, like `own x` */
+        pp_write(pp, "copy ");
+        pp_expr_prec(pp, expr->as.method_call.args->value, PREC_UNARY);
+        break;
+      }
       bool need_paren = PREC_CALL < parent_prec;
       if (need_paren) pp_write_char(pp, '(');
       pp_expr_prec(pp, expr->as.method_call.object, PREC_CALL);

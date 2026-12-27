@@ -29,6 +29,10 @@ binding's mode, written on the same line, decides what the name denotes:
 - `view T` / `mod T` (`let x: view T = place`): the name is an **alias** of
   the place on the right;
 - `own x` on the right (`let x: T = own y`): a **move**, `y` ends.
+- `copy x` on the right (`let x: T = copy y`): a **copy**, `y` stays (since
+  0.4.341). It works wherever `own x` does, the same for every type, and is
+  never required: it is how to pass a duplicate to an `own` parameter, which
+  would otherwise take a name over (`list.add(value: copy path)`).
 
 `=` initializes a binding of the declared type; `view T` and `mod T` are
 types whose values are aliases, exactly as they already are for parameters
@@ -158,7 +162,7 @@ use the name again (cases 1229 and 1230).
 Every place a value lands is a **receiver**, and every value that lands is a
 **source**. What happens is read off one table.
 
-Sources: an owned name `x`; `own x`; an alias or a field (`v`, `a.b`,
+Sources: an owned name `x`; `own x`; `copy x`; an alias or a field (`v`, `a.b`,
 `items[i]`, a `const`); a new value (a call result, a literal, an operator
 expression). A call that returns `view T` / `mod T` / `opt view T` yields an
 alias, never a new value.
@@ -167,6 +171,7 @@ alias, never a new value.
 |---|---|---|---|---|
 | owned name `x` | **move**, x ends | copy | alias (`mod`: x must be `var`) | copy |
 | `own x` | move, asserted | error | error | **move**, x ends |
+| `copy x` | **copy**, x stays | copy | error | copy, x stays |
 | alias or field | **copy** | copy | alias (`mod`: source must be `mod` or owned) | copy |
 | new value | taken | taken | `view`: alias to the end of the statement; `mod`: error | taken |
 

@@ -207,9 +207,8 @@ func addResource(
   lifetime: view Int
 ) pub ret Int {
   let id: Int = renderGraph.resources.length
-  # A COPY: the graph owns resourceNames and drops it, and `name` is a
-  # view we do not own. Storing the borrow would free the caller's buffer.
-  renderGraph.resourceNames.add(value: "{name}")
+  # A copy: the graph owns resourceNames, and `name` is a view
+  renderGraph.resourceNames.add(value: copy name)
   renderGraph.resources.add(
     value: ResourceDesc { kind: kind, format: format, sizing: sizing, lifetime: lifetime }
   )
@@ -223,8 +222,7 @@ func addPass(
   tag: view Int
 ) pub ret Int {
   let id: Int = renderGraph.passes.length
-  # Copy for the same reason as addResource above.
-  renderGraph.passNames.add(value: "{name}")
+  renderGraph.passNames.add(value: copy name)
   renderGraph.passes.add(value: PassDesc { kind: kind, tag: tag })
   ret id
 }

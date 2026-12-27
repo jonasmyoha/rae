@@ -245,6 +245,9 @@ struct AstExpr {
   // type it is there (`T.default()`, `enumName(T, ...)`), an identifier or a call
   // (`List(Int)`) that names a type (ast_clone.c)
   bool is_written_out;
+  // `copy x`, which the parser writes as the call `Core.copyOf(value: x)` (one deep copy, the same
+  // for every type); the formatter prints it back as `copy x`
+  bool is_copy_expression;
   union {
     Str ident;
     Str integer;

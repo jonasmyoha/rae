@@ -213,9 +213,8 @@ func selectionRectField(
     if seen is false {
       seen = true
       common = value
-      # An owned copy: `entityDriver` drops at the end of this iteration, and a
-      # plain assignment would leave `driver` aliasing freed memory.
-      driver = "{entityDriver}"
+      # An owned copy: `entityDriver` drops at the end of this iteration
+      driver = copy entityDriver
       continue
     }
     if value is not common {

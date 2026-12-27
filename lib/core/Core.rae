@@ -202,3 +202,11 @@ func rae_str_eq(a: String, b: String) unsafe extern ret Bool
 # keys without relying on lib/string.rae (which itself imports
 # core). Maps to the same runtime helper as `String.stringCopy`.
 func rae_ext_rae_string_copy(string: view String) unsafe extern ret String
+
+# `copy x`: a duplicate of the place `x`, which stays as it was (docs/binding-modes-design.md). The
+# parser writes `copy x` as this call, so it works wherever a value does, the same for every type:
+# a deep copy of a String, a List or a struct, a plain copy of a number. `own x` is its twin, the
+# move.
+func copyOf(T: type, value: view T) ret T {
+  ret value
+}

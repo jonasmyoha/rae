@@ -1,4 +1,4 @@
-tests/cases/1616_moves_before_break_rejected/Main.rae:21:6: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`"{text}"`, or a `copy T` parameter) if the caller needs it
+tests/cases/1616_moves_before_break_rejected/Main.rae:21:6: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`copy text`) if the caller needs it
     21 |   log(text)  # ERROR: moved before the break
        |      ^~~~
 tests/cases/1616_moves_before_break_rejected/Main.rae:26:8: use of moved value 'text': 'own text' moved it on a path reaching here; assign 'text' a new value before using it again, or leave out that 'own' to copy it

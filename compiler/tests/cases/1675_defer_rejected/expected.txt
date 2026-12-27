@@ -22,13 +22,13 @@ tests/cases/1675_defer_rejected/Main.rae:43:5: 'ret' cannot leave a defer block:
 tests/cases/1675_defer_rejected/Main.rae:50:9: unknown value 'laterName': no local, parameter, const, or global by that name is in scope here
     50 |     log(laterName)
        |         ^~~~
-tests/cases/1675_defer_rejected/Main.rae:59:8: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`"{text}"`, or a `copy T` parameter) if the caller needs it
+tests/cases/1675_defer_rejected/Main.rae:59:8: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`copy text`) if the caller needs it
     59 |     log(text)
        |        ^~~~
-tests/cases/1675_defer_rejected/Main.rae:70:8: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`"{text}"`, or a `copy T` parameter) if the caller needs it
+tests/cases/1675_defer_rejected/Main.rae:70:8: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`copy text`) if the caller needs it
     70 |     log(text)
        |        ^~~~
-tests/cases/1675_defer_rejected/Main.rae:78:8: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`"{text}"`, or a `copy T` parameter) if the caller needs it
+tests/cases/1675_defer_rejected/Main.rae:78:8: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`copy text`) if the caller needs it
     78 |     log("{take(text: own text)}")
        |        ^~~~
 tests/cases/1675_defer_rejected/Main.rae:88:32: use of moved value 'words': 'own words' moved it on a path reaching here; assign 'words' a new value before using it again, or leave out that 'own' to copy it

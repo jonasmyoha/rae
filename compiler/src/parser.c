@@ -1757,7 +1757,37 @@ static AstExpr* parse_postfix(Parser* parser) {
   return expr;
 }
 
+/* Can `kind` start the operand of `copy x`? A name, a literal, `(`, `true`/`false`, `copy` and `own`
+ * do; an operator, `.`, `:` and the end of a list do not, so `copy` alone stays a name (a parameter
+ * may be called `copy`). */
+static bool starts_copy_operand(TokenKind kind) {
+  return kind == TOK_IDENT || kind == TOK_KW_VAL || kind == TOK_KW_COPY || kind == TOK_STRING
+      || kind == TOK_STRING_START || kind == TOK_RAW_STRING || kind == TOK_INTEGER || kind == TOK_FLOAT
+      || kind == TOK_CHAR || kind == TOK_LPAREN || kind == TOK_KW_TRUE || kind == TOK_KW_FALSE;
+}
+
 static AstExpr* parse_unary(Parser* parser) {
+  /* `copy x`: a duplicate of the place `x`, which stays as it was. Written as the call
+   * `Core.copyOf(value: x)`, so it works wherever a value does (an argument, `=`, a literal's
+   * field, `ret`) with the copy every type already has. The operand starts on the same line. */
+  if (parser_check(parser, TOK_KW_COPY) && parser_peek_at(parser, 1)->line == parser_peek(parser)->line
+      && starts_copy_operand(parser_peek_at(parser, 1)->kind)) {
+    const Token* copy_token = parser_advance(parser);
+    AstExpr* operand = parse_unary(parser);
+    AstExpr* core = new_expr(parser, AST_EXPR_IDENT, copy_token);
+    core->as.ident = str_from_cstr("Core");
+    AstCallArg* arg = parser_alloc(parser, sizeof(AstCallArg));
+    arg->name = str_from_cstr("value");
+    arg->value = operand;
+    arg->next = NULL;
+    AstExpr* call = new_expr(parser, AST_EXPR_METHOD_CALL, copy_token);
+    call->as.method_call.object = core;
+    call->as.method_call.method_name = str_from_cstr("copyOf");
+    call->as.method_call.args = arg;
+    call->as.method_call.generic_args = NULL;
+    call->is_copy_expression = true;
+    return call;
+  }
   if (is_unary_operator(parser_peek(parser)->kind)) {
     const Token* op_token = parser_advance(parser);
     TokenKind operand_kind = parser_peek(parser)->kind;

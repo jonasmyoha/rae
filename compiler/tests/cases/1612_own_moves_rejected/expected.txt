@@ -31,16 +31,16 @@ tests/cases/1612_own_moves_rejected/Main.rae:71:12: use of moved value 'text': '
 tests/cases/1612_own_moves_rejected/Main.rae:77:51: use of moved value 'text': 'own text' moved it on a path reaching here; assign 'text' a new value before using it again, or leave out that 'own' to copy it
     77 |   let both: Both = { first: own text, second: own text }  # ERROR
        |                                                   ^~~~
-tests/cases/1612_own_moves_rejected/Main.rae:82:47: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`"{text}"`, or a `copy T` parameter) if the caller needs it
+tests/cases/1612_own_moves_rejected/Main.rae:82:47: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`copy text`) if the caller needs it
     82 |   log("{takeBoth(first: own text, second: own text)}")  # ERROR
        |                                               ^~~~
-tests/cases/1612_own_moves_rejected/Main.rae:87:8: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`"{text}"`, or a `copy T` parameter) if the caller needs it
+tests/cases/1612_own_moves_rejected/Main.rae:87:8: use of moved value 'text': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'text' a new value before using it again, or pass a copy (`copy text`) if the caller needs it
     87 |     log(text)  # ERROR
        |        ^~~~
 tests/cases/1612_own_moves_rejected/Main.rae:93:6: use of moved value 'text': 'own text' moved it on a path reaching here; assign 'text' a new value before using it again, or leave out that 'own' to copy it
     93 |   log("{takeText(text: own text)} {kept}")  # ERROR
        |      ^~~~
-tests/cases/1612_own_moves_rejected/Main.rae:99:6: use of moved value 'names': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'names' a new value before using it again, or pass a copy (`"{names}"`, or a `copy T` parameter) if the caller needs it
+tests/cases/1612_own_moves_rejected/Main.rae:99:6: use of moved value 'names': it was passed to a parameter declared 'own' on a path reaching here, so the callee owns it now; assign 'names' a new value before using it again, or pass a copy (`copy names`) if the caller needs it
     99 |   log("{names.length}")  # ERROR
        |      ^~~~
 tests/cases/1612_own_moves_rejected/Main.rae:104:6: use of moved value 'numbers': 'own numbers' moved it on a path reaching here; assign 'numbers' a new value before using it again, or leave out that 'own' to copy it

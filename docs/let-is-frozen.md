@@ -16,6 +16,10 @@ Rae takes Nim's model:
 | `let` | a runtime value, **frozen as a whole** | nothing in it, at any depth |
 | `var` | a runtime value | yes: rebinding, members, elements, `mod` arguments |
 
+A value binding's right side may say how the value arrives: `own y` moves `y` (it ends), `copy y`
+duplicates it (`y` stays, since 0.4.341), and a plain `y` copies a name, a field or an alias and
+takes a new value (a call's result, a literal). `copy` and `own` mean the same for every type.
+
 A `let` is frozen the way Rust's `let` and a Swift struct `let` are: Rae
 structs are values (copied or moved, never shared by reference), so the
 binding *is* the value, and freezing the binding freezes everything inside

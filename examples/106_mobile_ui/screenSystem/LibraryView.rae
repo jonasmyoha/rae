@@ -29,12 +29,8 @@ func collectLibraryCoverKeys(
     loop i < albums.length {
       let a: Album = rae_ext_rae_buf_get(buf: albums.data, index: i)
       if isInLibrary(library: library, stem: a.stem) {
-        # Fresh String allocation — `a.stem` is owned by `albums`,
-        # which outlives this list, but downstream consumers (the
-        # cover-tile builder) need their own copy to avoid sharing
-        # the per-Album heap.
-        let copied: String = "{a.stem}"
-        result.add(value: copied)
+        # Its own copy: `a.stem` belongs to `albums`, and the cover-tile builder keeps the list
+        result.add(value: copy a.stem)
       }
       i = i + 1
     }

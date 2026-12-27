@@ -249,7 +249,8 @@ These instructions define **how Codex should work**, communicate progress, and i
   whose values are aliases, exactly as they already are for parameters and
   `loop let`. Aliasing is marked by the mode keyword everywhere, and nowhere
   else: `let x: T = v` is a fresh deep copy, `let x: view T = place` /
-  `let x: mod T = place` an alias, `own y` on the right a move. `=>` is a
+  `let x: mod T = place` an alias, `own y` on the right a move, `copy y` a duplicate that leaves `y` (also
+  as an argument to an `own` parameter: `list.add(value: copy path)`, never `"{path}"`). `=>` is a
   compile error since 0.2.96 ("alias bindings use `=`"; `rae format`
   rewrites an old file).
 - **`=` on any line after the declaration WRITES into the place the name
