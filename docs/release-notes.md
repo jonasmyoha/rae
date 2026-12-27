@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.326, 2026-12-27: a hosted guest's native library on an iOS device
+
+- `rae build --target hosted --native --ios` builds a hosted guest's native library for an iOS
+  device (arm64, Xcode's iOS SDK, `RAE_IOS_DEPLOYMENT_TARGET`), and tools/ios signs every `.dylib`
+  and `.so` an app carries with the app's own identity (`tools/ios/sign-bundled-code.sh`, a
+  post-build step of the Xcode target), so a host app on iOS can open a guest's library from its
+  own files (docs/hosted-target.md "On iOS"). Checked by hosted-check (the build) and on an
+  iPhone 15 Pro (a host running Tetris's library, 424 us a frame).
+
 ## 0.4.325, 2026-12-26: foliage cards' bounds fixed; the Hi-Z culling off by default
 
 - A mesh's sphere (`MeshStore meshBoundsOf`) now holds its foliage cards as they are drawn: a
