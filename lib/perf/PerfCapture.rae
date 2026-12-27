@@ -110,7 +110,7 @@ func perfLaneEvents(file: view PerfFile, lane: view Int) ret List(PerfEvent) {
 func perfSortSpans(spans: mod List(PerfSpan)) {
   loop var i: Int = 1, i < spans.length, ++i {
     var j: Int = i
-    loop j > 0 and spans.copyAtDefault(index: j - 1).start > spans.copyAtDefault(index: j).start {
+    loop j > 0 and spans.viewAtDefault(index: j - 1).start > spans.viewAtDefault(index: j).start {
       let earlier: PerfSpan = spans.copyAtDefault(index: j - 1)
       spans.set(index: j - 1, value: spans.copyAtDefault(index: j))
       spans.set(index: j, value: earlier)
@@ -121,7 +121,7 @@ func perfSortSpans(spans: mod List(PerfSpan)) {
 
 func perfCounterIndex(capture: mod PerfCapture, nameId: view Int) ret Int {
   loop var i: Int = 0, i < capture.counters.length, ++i {
-    if capture.counters.copyAtDefault(index: i).nameId is nameId {
+    if capture.counters.viewAtDefault(index: i).nameId is nameId {
       ret i
     }
   }
@@ -176,7 +176,7 @@ func perfReadLane(capture: mod PerfCapture, events: view List(PerfEvent), lane: 
     } else if event.kind is PerfKind.zoneEnd {
       # the innermost open zone of this name (one left open inside it is closed with it)
       var at: Int = open.length - 1
-      loop at >= 0 and open.copyAtDefault(index: at).nameId is not nameId {
+      loop at >= 0 and open.viewAtDefault(index: at).nameId is not nameId {
         at = at - 1
       }
       if at >= 0 {

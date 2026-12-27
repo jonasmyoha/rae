@@ -210,3 +210,22 @@ func rae_ext_rae_string_copy(string: view String) unsafe extern ret String
 func copyOf(T: type, value: view T) ret T {
   ret value
 }
+
+# The zero value of every type (what `T.default()` is: every field zero, false, an empty String or
+# List, the first enum case), for the read that has no element to lend (List.viewAtDefault,
+# componentView of a missing entity): `ret view rae_ext_rae_buf_get(buf: zeroValues(T), index: 0)`.
+# It is one block of zero bytes the program keeps, shared by every type and never written or freed
+# (a `view` cannot write it, and a zero String or List owns nothing). A type larger than the block
+# (zeroValueBytes) is a runtime error.
+const zeroValueBytes: Int = 65536
+
+func rae_ext_rae_zero_value() realtime unsafe extern ret Buffer(Any)
+
+func zeroValues(T: type) ret Buffer(T) {
+  unsafe {
+    if sizeof(T) > zeroValueBytes {
+      runtimeError(message: "zeroValues: the type is larger than the zero value's 65536 bytes")
+    }
+    ret rae_ext_rae_zero_value()
+  }
+}

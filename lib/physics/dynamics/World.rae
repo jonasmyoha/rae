@@ -522,6 +522,6 @@ func makeShapeId(world: view PhysicsWorld, shapeIndex: view Int) ret ShapeId {
   ret ShapeId {
     index1: shapeIndex + 1
     world0: world.worldId
-    generation: world.shapes.copyAtDefault(index: shapeIndex).generation
+    generation: world.shapes.viewAtDefault(index: shapeIndex).generation
   }
 }

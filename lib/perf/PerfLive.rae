@@ -81,7 +81,7 @@ func perfLiveTarget(text: view String) ret opt PerfLiveTarget {
   if parts.length is not 2 {
     ret none
   }
-  let port: Int = parts.copyAtDefault(index: 1).toInt()
+  let port: Int = parts.viewAtDefault(index: 1).toInt()
   if port <= 0 or port > 65535 {
     ret none
   }

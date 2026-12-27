@@ -139,6 +139,17 @@ static inline int64_t rae_mem_buf_bytes(void* ptr, int64_t hint) {
   return g_mem_stats_enabled ? rae_mem_block_bytes(ptr, hint) : 0;
 }
 
+/* The zero value a view read lends when there is no element (List.viewAtDefault, componentView of
+ * a missing entity): one block of zero bytes in the program's BSS, which is the zero value of every
+ * type up to its size (T.default() is all zero bytes). Never written: a `view` cannot write it, and
+ * a zero String or List owns nothing, so it is never freed. lib/core checks the size
+ * (zeroValueBytes) before lending it. */
+static _Alignas(64) unsigned char rae_zero_value_block[65536];
+
+void* rae_ext_rae_zero_value(void) {
+  return rae_zero_value_block;
+}
+
 void* rae_ext_rae_buf_alloc(int64_t count, int64_t elem_size) {
   RAE_REALTIME_GUARD("rae_ext_rae_buf_alloc", "a Buffer allocation");
   if (count <= 0) return NULL;

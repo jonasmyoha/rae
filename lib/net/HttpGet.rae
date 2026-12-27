@@ -191,7 +191,7 @@ func parseHttpResponse(bytes: view List(UInt8)) ret HttpGetResult {
   if parts.length < 2 or statusLine.startsWith(prefix: "HTTP/") is false {
     ret httpGetFailed(error: "not an HTTP response: {statusLine}")
   }
-  let status: Int = parts.copyAtDefault(index: 1).toInt()
+  let status: Int = parts.viewAtDefault(index: 1).toInt()
   let bodyStart: Int = end + 4
   var body: List(UInt8) = List.create(UInt8, cap: 0)
   if headerValue(headers: headers, name: "transfer-encoding").toLower().contains(sub: "chunked") {

@@ -86,8 +86,8 @@ func perfCompareZones(
   # largest |inErrors| first (an insertion sort: a few hundred zones at most)
   loop var i: Int = 1, i < changes.length, ++i {
     var j: Int = i
-    loop j > 0 and Math.abs(value: changes.copyAtDefault(index: j - 1).inErrors) < Math.abs(
-      value: changes.copyAtDefault(index: j).inErrors
+    loop j > 0 and Math.abs(value: changes.viewAtDefault(index: j - 1).inErrors) < Math.abs(
+      value: changes.viewAtDefault(index: j).inErrors
     ) {
       let earlier: PerfZoneChange = changes.copyAtDefault(index: j - 1)
       changes.set(index: j - 1, value: changes.copyAtDefault(index: j))

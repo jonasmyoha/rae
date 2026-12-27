@@ -186,7 +186,7 @@ func levelDbRead(folder: view String) ret LevelDbContents {
     let change: LevelDbChange = changes.copyAtDefault(index: i)
     let text: String = levelDbKeyText(key: change.key)
     if let known: Int = newest.get(k: text) {
-      if changes.copyAtDefault(index: known).sequence < change.sequence {
+      if changes.viewAtDefault(index: known).sequence < change.sequence {
         newest.set(k: text, value: i)
       }
     } else {
@@ -200,7 +200,7 @@ func levelDbRead(folder: view String) ret LevelDbContents {
       # in key order: insert where it belongs
       var place: Int = records.length
       loop place > 0 and levelDbCompare(
-        a: records.copyAtDefault(index: place - 1).key
+        a: records.viewAtDefault(index: place - 1).key
         b: change.key
       ) > 0 {
         place = place - 1

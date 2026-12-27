@@ -303,7 +303,7 @@ func minimapTap(
       this: minimaps.pressed
       value: MinimapButtonTapped {
         entityId: entityId
-        buttonId: minimap.buttons.copyAtDefault(index: button).id
+        buttonId: minimap.buttons.viewAtDefault(index: button).id
       }
     )
     ret false
@@ -477,7 +477,7 @@ func drawMinimapButtons(
       radius: settings.closeSize * 0.25
       color: 4280955974
     )
-    let label: String = buttons.copyAtDefault(index: i).label
+    let label: String = buttons.viewAtDefault(index: i).label
     let width: Float = Gpu2dText.measureText(font: font, text: label, sizePx: labelSize)
     let unusedAdvance: Float = Gpu2dText.drawText(
       canvas: canvas

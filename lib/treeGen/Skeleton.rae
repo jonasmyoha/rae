@@ -245,7 +245,7 @@ func growSkeleton(params: view TreeParams) ret TreeSkeleton {
     var parentIndex: Int = 1
     if z < forkPoint.z - 0.3 {
       parentIndex = 0
-    } else if secondSide and z < limbs.copyAtDefault(index: 2).points.copyAtDefault(index: 14).z {
+    } else if secondSide and z < limbs.viewAtDefault(index: 2).points.copyAtDefault(index: 14).z {
       parentIndex = 2
     }
     let angle: Float = nextBetween(

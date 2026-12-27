@@ -52,7 +52,7 @@ func createComponentTable(T: type) ret ComponentTable(T)
 func componentSet(this: mod ComponentTable(T), entityId: view EntityId, data: own T)
 func componentHas(this: view ComponentTable(T), entityId: view EntityId) ret Bool
 func componentCopy(this: view ComponentTable(T), entityId: view EntityId) ret opt T    # owned deep copy; none if missing
-func componentView(this: view ComponentTable(T), entityId: view EntityId) ret view T    # read-only alias
+func componentView(this: view ComponentTable(T), entityId: view EntityId) ret view T    # read-only alias; the zero value if missing
 func componentMod(this: mod ComponentTable(T), entityId: view EntityId) ret mod T        # write-through alias
 func componentRemove(this: mod ComponentTable(T), entityId: view EntityId)               # ordered? no — swap-remove
 func componentCount(this: view ComponentTable(T)) ret Int
@@ -73,7 +73,11 @@ first non-tail `componentRemove` — see the iteration-order contract below.
 **Read with `componentView`, change with `componentMod`; copy only when a value
 must be independent of the table.** `componentView` is a read-only reference into
 the table's storage (no copy), `componentMod` a writable one (writes land in the
-row; no `componentSet` write-back). By dense index the same pair is
+row; no `componentSet` write-back). For an entity without the component,
+`componentView` lends the type's zero value (`T.default()`, from storage the
+program keeps; since 0.4.342), never another entity's row; `componentMod` has no
+such answer (a shared zero value must not be written), so check `componentHas`
+first. By dense index the same pair is
 `queryViewAt` / `queryModAt` (ecs/Query). To change one field of a component,
 write it through `componentMod` — never copy it out, edit, and `componentSet` it
 back.

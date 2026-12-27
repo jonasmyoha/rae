@@ -1,0 +1,79 @@
+# The view reads have the copy reads' family: viewAtFallback lends the element or the caller's
+# fallback, viewAtDefault the element or the type's zero value (what copyAtDefault returns), both in
+# one line and with no copy. componentView of an entity without the component lends the same zero
+# value, never another entity's row.
+import Sys
+open ecs/Entity
+open ecs/World
+open ecs/ComponentTable
+
+type Image {
+  path: String
+  pixels: List(Int)
+  width: Int
+  height: Float
+  ready: Bool
+}
+
+func makeImage(name: view String, width: view Int) ret Image {
+  var pixels: List(Int) = {}
+  pixels.add(value: width)
+  pixels.add(value: width * 2)
+  ret Image {
+    path: "images/{name}"
+    pixels: own pixels
+    width: width
+    height: 1.5
+    ready: true
+  }
+}
+
+func describe(image: view Image) ret String {
+  ret "width {image.width}, height {image.height}, ready {image.ready}, path '{image.path}', {image.pixels.length} pixels"
+}
+
+func main() {
+  var images: List(Image) = {}
+  images.add(value: makeImage(name: "a", width: 10))
+  images.add(value: makeImage(name: "b", width: 20))
+  let empty: List(Image) = {}
+  let noImage: Image = makeImage(name: "none", width: -1)
+  let counts: List(Int) = List(Int) { 4, 5 }
+
+  # one field, read in place: no allocation
+  let start: Int = Sys.allocationCount()
+  let second: Int = images.viewAtDefault(index: 1).width
+  let past: Int = images.viewAtDefault(index: 2).width
+  let negative: Int = images.viewAtDefault(index: -1).width
+  let fromEmpty: Int = empty.viewAtDefault(index: 0).width
+  let pixelCount: Int = images.viewAtDefault(index: 0).pixels.length
+  let missingPixels: Int = images.viewAtDefault(index: 9).pixels.length
+  let pathLength: Int = images.viewAtDefault(index: 9).path.length()
+  let fallbackWidth: Int = images.viewAtFallback(index: 7, fallback: noImage).width
+  let foundWidth: Int = images.viewAtFallback(index: 0, fallback: noImage).width
+  let count: view Int = counts.viewAtDefault(index: 1)
+  let noCount: view Int = counts.viewAtDefault(index: 5)
+  log("allocations: {Sys.allocationCount() - start}")
+  log("in range {second}, past the end {past}, negative {negative}, an empty list {fromEmpty}")
+  log("pixels {pixelCount}, out of range {missingPixels} pixels and a path of {pathLength}")
+  log("fallback {fallbackWidth}, found {foundWidth}; Int {count}, out of range {noCount}")
+  log("the zero value: {describe(image: images.viewAtDefault(index: 3))}")
+  log("an element: {describe(image: images.viewAtDefault(index: 0))}")
+
+  # componentView of a missing entity, in an empty and in a full table
+  var allocator: EntityAllocator = createEntityAllocator()
+  let firstId: EntityId = allocator.allocEntity()
+  let secondId: EntityId = allocator.allocEntity()
+  let missingId: EntityId = allocator.allocEntity()
+  let emptyTable: ComponentTable(Image) = createComponentTable(Image)
+  log("an empty table: {describe(image: componentView(this: emptyTable, entityId: firstId))}")
+  var table: ComponentTable(Image) = createComponentTable(Image)
+  componentSet(this: table, entityId: firstId, data: makeImage(name: "first", width: 30))
+  componentSet(this: table, entityId: secondId, data: makeImage(name: "second", width: 40))
+  let viewStart: Int = Sys.allocationCount()
+  let present: Int = componentView(this: table, entityId: secondId).width
+  let missing: Int = componentView(this: table, entityId: missingId).width
+  let viewAllocations: Int = Sys.allocationCount() - viewStart
+  log("a full table: present {present}, missing {missing}, {viewAllocations} allocations")
+  log("a missing entity: {describe(image: componentView(this: table, entityId: missingId))}")
+}

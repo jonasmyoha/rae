@@ -4,6 +4,20 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.342, 2026-12-28: viewAtDefault and viewAtFallback; componentView of a missing entity
+
+- `List.viewAtDefault(index:)` and `List.viewAtFallback(index:, fallback:)`, the view twins of
+  copyAtDefault and copyAtFallback: the element lent, or out of range the type's zero value
+  (`T.default()`) or the caller's fallback. One line and no copy:
+  `canvas.images.viewAtDefault(index: handle - 1).width`. The zero value is one block of zero bytes
+  the program keeps (`Core.zeroValues(T)`, the runtime's `rae_ext_rae_zero_value`), shared by every
+  type up to 65536 bytes and never written or freed.
+- `componentView` of an entity without the component lends that zero value. It lent the table's
+  first row before, which is another entity's data, or memory past the end of an empty table.
+  `componentMod` is unchanged.
+- The 34 places in lib/ that read one field through copyAtDefault of an element that holds a String
+  or a List read it through viewAtDefault. Case 1802.
+
 ## 0.4.341, 2026-12-28: `copy x`, the twin of `own x`
 
 - `copy x` is a duplicate of the place `x`, and `x` stays as it was. It works wherever a value does

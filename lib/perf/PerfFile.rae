@@ -127,7 +127,7 @@ func perfBlocksIn(hub: view PerfHub, first: view Int, end: view Int) ret List(Pe
     let event: PerfEvent = hub.perfEventAt(number: number)
     let ring: Int = hub.perfEventRing(number: number)
     var at: Int = open.copyAtDefault(index: ring)
-    if at < 0 or blocks.copyAtDefault(index: at).events.length >= perfBlockEvents {
+    if at < 0 or blocks.viewAtDefault(index: at).events.length >= perfBlockEvents {
       blocks.add(
         value: PerfFileBlock {
           info: PerfBlockInfo { thread: ring, firstNs: event.time, lastNs: event.time, count: 0 }

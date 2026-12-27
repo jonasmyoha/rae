@@ -376,7 +376,7 @@ func setBodyAwake(world: mod PhysicsWorld, bodyId: view BodyId, awake: view Bool
   if awake and body.setIndex >= firstSleepingSet {
     wakeBody(world: world, bodyId: bodyIndex)
   } else if awake is false and body.setIndex is awakeSet {
-    let removed: Int = world.islands.copyAtDefault(index: body.islandId).constraintRemoveCount
+    let removed: Int = world.islands.viewAtDefault(index: body.islandId).constraintRemoveCount
     if removed > 0 {
       # The island must split before it can sleep. This is expensive.
       splitIsland(world: world, baseId: body.islandId)

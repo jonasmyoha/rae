@@ -456,7 +456,7 @@ func planeViewSyncEntity(
       }
     }
     loop var w: Int = 0, w < wanted.length, ++w {
-      state.liveOf.set(index: wanted.copyAtDefault(index: w).item, value: -2 - w)
+      state.liveOf.set(index: wanted.viewAtDefault(index: w).item, value: -2 - w)
     }
     loop var l: Int = 0, l < state.live.length, ++l {
       let live: PlaneLive = state.live.copyAtDefault(index: l)
@@ -503,12 +503,12 @@ func planeViewSyncEntity(
         if isNone(this: want.entityId) {
           var found: Int = -1
           loop var p: Int = state.pool.length - 1, p >= 0 and found < 0, --p {
-            if state.pool.copyAtDefault(index: p).sceneId is want.sceneId {
+            if state.pool.viewAtDefault(index: p).sceneId is want.sceneId {
               found = p
             }
           }
           if found >= 0 {
-            want.entityId = state.pool.copyAtDefault(index: found).entityId
+            want.entityId = state.pool.viewAtDefault(index: found).entityId
             state.pool.swapRemove(index: found)
           }
         }

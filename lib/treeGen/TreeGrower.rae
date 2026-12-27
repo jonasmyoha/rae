@@ -149,7 +149,7 @@ func measureTracedTree(
   var mainIndex: Int = -1
   var secondIndex: Int = -1
   loop var i: Int = 1, i < limbs.length, ++i {
-    if limbs.copyAtDefault(index: i).order is 1 {
+    if limbs.viewAtDefault(index: i).order is 1 {
       if mainIndex < 0 {
         mainIndex = i
       } else if secondIndex < 0 {

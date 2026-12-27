@@ -179,6 +179,38 @@ func viewAt(T: type, this: view List(T), index: view Int) ret opt view T {
   }
 }
 
+# The element at `index`, lent, or `fallback` when the index is out of range: the view twin of
+# copyAtFallback, one line and no copy (`list.viewAtFallback(index: i, fallback: noImage).width`).
+# The fallback is a place of the caller's that lives as long as the view is used.
+func viewAtFallback(
+  T: type
+  this: view List(T)
+  index: view Int
+  fallback: view T
+) ret view T {
+  if index < 0 or index >= this.length {
+    ret fallback
+  }
+  unsafe {
+    ret view rae_ext_rae_buf_get(buf: this.data, index: index)
+  }
+}
+
+# The element at `index`, lent, or the type's zero value when the index is out of range (0, 0.0,
+# false, "", an empty List, a zero struct: what copyAtDefault returns, lent from storage the program
+# keeps, so nothing is allocated). The view twin of copyAtDefault:
+# `canvas.images.viewAtDefault(index: handle - 1).width` reads one field with no copy.
+func viewAtDefault(T: type, this: view List(T), index: view Int) ret view T {
+  if index < 0 or index >= this.length {
+    unsafe {
+      ret view rae_ext_rae_buf_get(buf: zeroValues(T), index: 0)
+    }
+  }
+  unsafe {
+    ret view rae_ext_rae_buf_get(buf: this.data, index: index)
+  }
+}
+
 # Mutable window into the list's storage. Writing through the returned
 # reference writes the element in place — no read-modify-`set` round trip,
 # and no drop/re-add of the element's owned fields.

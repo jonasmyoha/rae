@@ -548,7 +548,7 @@ func trySleepIsland(world: mod PhysicsWorld, islandId: view Int) {
 
   # Move the touching contacts to the sleeping set (this shuffles the graph)
   loop var i: Int = 0, i < island.contacts.length, ++i {
-    let contactId: Int = island.contacts.copyAtDefault(index: i).contactId
+    let contactId: Int = island.contacts.viewAtDefault(index: i).contactId
     let contact: ContactLinks = contactLinksAt(contacts: world.contacts, contactId: contactId)
     let colorIndex: Int = contact.colorIndex
     var movedId: Int = -1

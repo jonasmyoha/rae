@@ -377,7 +377,7 @@ func collide(world: mod PhysicsWorld) {
       contactIndices.add(value: color.convexContacts.copyAtDefault(index: j))
     }
     loop var j: Int = 0, j < color.contacts.length, ++j {
-      contactIndices.add(value: color.contacts.copyAtDefault(index: j).contactId)
+      contactIndices.add(value: color.contacts.viewAtDefault(index: j).contactId)
     }
   }
   if let set: view SolverSet = world.solverSets.viewAt(index: awakeSet) {

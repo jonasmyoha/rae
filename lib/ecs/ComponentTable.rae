@@ -143,14 +143,18 @@ func componentCopy(T: type, this: view ComponentTable(T), entityId: view EntityI
 # Borrow a read-only reference into the table's storage. Use this instead of
 # `componentCopy` in hot paths or whenever an independent owned value is not
 # needed. The `view T` return makes Rae treat the binding as a borrow: no
-# auto-drop, no ownership claim, just a window into the world's memory.
+# auto-drop, no ownership claim, just a window into the world's memory. An
+# entity without the component reads the type's zero value (what
+# `T.default()` is, lent from storage the program keeps), never another
+# entity's row.
 func componentView(T: type, this: view ComponentTable(T), entityId: view EntityId) ret view T {
-  unsafe {
-    var safeIdx: Int = 0
-    if let idx: Int = componentIndexOf(this, entityId: entityId) {
-      safeIdx = idx
+  if let idx: Int = componentIndexOf(this, entityId: entityId) {
+    unsafe {
+      ret view rae_ext_rae_buf_get(buf: this.denseData.data, index: idx)
     }
-    ret view rae_ext_rae_buf_get(buf: this.denseData.data, index: safeIdx)
+  }
+  unsafe {
+    ret view rae_ext_rae_buf_get(buf: zeroValues(T), index: 0)
   }
 }
 
@@ -166,7 +170,8 @@ func componentView(T: type, this: view ComponentTable(T), entityId: view EntityI
 # the primitive/struct ref-binding fixes (#654/#656/#662/#663) that make
 # `let x: mod T => call()` alias the callee's returned storage rather than a
 # temporary. Returns a ref to dense slot 0 for a MISSING entity (check
-# componentHas first), the same compromise as componentView.
+# componentHas first): unlike componentView it cannot lend the shared zero
+# value, which a write through the alias would change for every reader.
 func componentMod(T: type, this: mod ComponentTable(T), entityId: view EntityId) ret mod T {
   unsafe {
     # Eager bump: we can't observe whether the caller actually mutates

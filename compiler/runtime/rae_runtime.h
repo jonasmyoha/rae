@@ -430,6 +430,8 @@ static inline void rae_ext_rae_buf_zero(void* buf, int64_t start, int64_t count,
 }
 void rae_ext_rae_buf_set(void* buf, int64_t index, int64_t elem_size, const void* value);
 void rae_ext_rae_buf_get(void* buf, int64_t index, int64_t elem_size, void* out_val);
+/* zero bytes, the zero value of every type up to 65536 bytes (runtime_buffers_math.c) */
+void* rae_ext_rae_zero_value(void) RAE_NONBLOCKING;
 
 /* Legacy buffer primitives for VM (where everything is still boxed in RaeAny/Value) */
 void rae_ext_rae_buf_set_any(void* buf, int64_t index, RaeAny value);

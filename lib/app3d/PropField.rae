@@ -811,7 +811,7 @@ func propSphereInView(propView: view PropView, center: view Vec3, radius: view F
 # none past the last level's distance.
 func propLodAt(kind: view PropKind, distance: view Float) ret opt Int {
   loop var l: Int = 0, l < kind.lods.length, ++l {
-    if distance <= kind.lods.copyAtDefault(index: l).maxDistance {
+    if distance <= kind.lods.viewAtDefault(index: l).maxDistance {
       ret l
     }
   }

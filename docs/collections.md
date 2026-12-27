@@ -166,6 +166,9 @@ same answer on purpose:
 |---|---|
 | `copyAt(index:)`, `viewAt`, `modAt` | return `none` — a read may miss, and the caller says what happens with `if let` |
 | `copyAtFallback(index:, fallback:)` | return the fallback |
+| `copyAtDefault(index:)` | return the type's zero value (`T.default()`: 0, false, "", an empty List, a zero struct) |
+| `viewAtFallback(index:, fallback:)` | lend the fallback (a place of the caller's) |
+| `viewAtDefault(index:)` | lend the type's zero value, from storage the program keeps: nothing is allocated, and `list.viewAtDefault(index: i).width` reads one field with no copy |
 | `set(index:, value:)`, `insert(index:, value:)`, `remove(index:)`, `swapRemove(index:)` | bounds-checked, **ignored** (the list is unchanged), and reported: `warning: List.set: index 10 is out of range for length 3` on stderr; the program continues |
 | `prefetch(index:)` | does nothing (it is only a cache hint: in range it prefetches the element's cache lines for a read soon, so a loop over scattered elements can ask for the one a few iterations ahead; it changes no result) |
 
@@ -199,7 +202,12 @@ runs a copy without per-element checks when it fits
 (`compiler/src/c_loop_versioning.c`). Anything else, including a range that
 does not fit, runs the checked loop, with the same answers.
 
-**`Array(T, cap: N)` has the same API and the same answers** — `copyAt` /
+The view reads are the copy reads' twins: `viewAt` / `copyAt`, `viewAtFallback` / `copyAtFallback`,
+`viewAtDefault` / `copyAtDefault`. Read one field with a view read: a copy read copies the whole
+element first, with every String and List in it.
+
+**`Array(T, cap: N)` has the same API and the same answers** (except `viewAtFallback` and
+`viewAtDefault`, which are List's only for now) — `copyAt` /
 `viewAt` / `modAt` return `none`, `copyAtFallback` returns the fallback,
 `set` past the cap is ignored with `warning: Array.set: index 20 is out of
 range for length 16`, `length()` is the cap, and a collection loop iterates
