@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.333, 2026-12-27: lib/Camera, a QR code scanner
+
+- `Camera` (docs/camera.md): the camera's access (`cameraAccess`, `cameraAskAccess`; the answer
+  wakes the frame loop) and a scanner that reads QR codes with AVFoundation's metadata output on
+  iOS and macOS, its picture a layer over the window at a rectangle the program gives
+  (`cameraScanStart`, `cameraScanMove`, `cameraScanStop`, `cameraScanTake`). The runtime gives the
+  window's layer to such a native layer (`rae_gpu2d_host_layer`; none without a window). macOS
+  programs link AVFoundation when they use it; there it starts only with
+  NSCameraUsageDescription in the program's Info.plist (it refuses and says so otherwise). Case
+  1792.
+
 ## 0.4.332, 2026-12-27: a QR code as SVG (qr 2.1.0)
 
 - `packages/qr` 2.1.0: `qrSvg(symbol, quietZone)` writes a QR symbol as an SVG document for a web

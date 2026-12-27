@@ -1,0 +1,29 @@
+# lib/Camera with no window, as a command-line program: the access reads (its value is the
+# machine's), nothing has changed, the scanner refuses to start and says why (on macOS: this
+# program's Info.plist has no NSCameraUsageDescription, so it may not ask), takes no code and
+# stops; every answer is the same on every machine, and nothing asks for the camera.
+open Camera
+
+func main() ret Int {
+  let access: CameraAccess = cameraAccess()
+  log(
+    "the access reads: {access is CameraAccess.notAsked or access is CameraAccess.restricted or access is CameraAccess.denied or access is CameraAccess.allowed or access is CameraAccess.unavailable}"
+  )
+  var watch: CameraWatch = createCameraWatch()
+  log("changed with no answer: {cameraChanged(watch: watch)}")
+  let started: CameraScanResult = cameraScanStart(
+    x: 10.0
+    y: 20.0
+    width: 200.0
+    height: 200.0
+  )
+  log(
+    "the scanner here: {started is not CameraScanResult.started}, \"{cameraScanResultText(
+      result: started
+    )}\""
+  )
+  log("running: {cameraScanRunning()}, a code: \"{cameraScanTake()}\"")
+  cameraScanStop()
+  log("stopped: {cameraScanRunning() is false}")
+  ret 0
+}

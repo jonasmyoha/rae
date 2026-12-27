@@ -187,6 +187,17 @@ static void rae_g2d_cap_pixels(int* pw, int* ph) {
 /* macOS: the surface's own CAMetalLayer inside SDL's view layer
  * (rae_presentation_layer), NULL when it presents into SDL's layer */
 static void* g_g2d_presentation_layer = NULL;
+
+/* The layer the window's frames are shown in, for a native layer over them (lib/Camera's
+ * preview, runtime_camera_apple.h): the presentation layer on macOS, else the Metal view's
+ * layer; NULL before the window */
+void* rae_gpu2d_host_layer(void) {
+#ifdef RAE_G2D_METAL
+    if (g_g2d_presentation_layer) return g_g2d_presentation_layer;
+    if (g_g2d_metal_view) return SDL_Metal_GetLayer(g_g2d_metal_view);
+#endif
+    return NULL;
+}
 static int g_g2d_at_frame_boundary = 0;
 static int g_g2d_live_frame_depth = 0;
 static bool SDLCALL rae_g2d_live_resize_watch(void* userdata, SDL_Event* e) {

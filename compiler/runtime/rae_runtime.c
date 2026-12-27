@@ -165,6 +165,11 @@ void rae_set_live_frame(rae_Bool (*frame)(void*), void* state) {
  * no wait to interrupt, so it is a no-op. */
 void rae_ext_EventLoop_wake(void) {}
 #endif
+/* A program with no SDL window has no layer for a native one over its frames (lib/Camera's
+ * preview: runtime_gpu2d_platform.c has the real one) */
+#if !defined(RAE_HAS_WEBGPU) || !defined(RAE_HAS_SDL3)
+void* rae_gpu2d_host_layer(void) { return 0; }
+#endif
 #ifdef RAE_HOSTED_GUEST
 #include "runtime_hosted.c"
 #endif

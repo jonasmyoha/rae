@@ -1,0 +1,272 @@
+cheader "runtime_camera_apple.h"
+
+# Camera — the camera's access, and a scanner that reads QR codes with it (docs/camera.md).
+#
+#     var watch: CameraWatch = createCameraWatch()
+#     if cameraAccess() is CameraAccess.notAsked { cameraAskAccess() }    # the person answers
+#     ...                                                                  # each frame:
+#     if cameraChanged(watch: watch) {                                     # an answer or a code
+#       if cameraAccess() is CameraAccess.allowed { cameraScanStart(...) }
+#       let code: String = cameraScanTake()                                # "" when none is new
+#     }
+#     cameraScanStop()
+#
+# The scanner shows the camera's picture over the window, in a rectangle (points from the
+# window's top left) that the program leaves for it in its layout, and reads every QR code in
+# view; `cameraScanTake` gives the newest one read since the last take, once (the camera sees a
+# code many times a second: a code read again is no new answer). A program draws nothing it
+# needs to show inside the rectangle. `cameraChanged` is true once for every answer since it was
+# last asked (the access answered, a new code); each also wakes the frame loop (EventLoop.wake),
+# so an idle loop runs no frames while it waits.
+#
+# On iOS and macOS this is AVFoundation (runtime_camera_apple.h): the default video camera (the
+# back camera on an iPhone), AVCaptureMetadataOutput's QR codes, its preview layer. iOS asks the
+# person once, with the app's NSCameraUsageDescription (tools/ios: RAE_IOS_CAMERA_USAGE); macOS
+# ends a program that asks without one in its Info.plist, so there `cameraScanStart` refuses
+# (CameraScanResult.notDeclared) unless the program declares it. Elsewhere the camera is
+# `unavailable`.
+const hasAvCapture: Bool = Target.os is Os.ios or Target.os is Os.macos
+
+when hasAvCapture {
+  func rae_ext_Camera_access() unsafe extern("rae_ext_Camera_access") ret Int
+
+  func rae_ext_Camera_askAccess() unsafe extern("rae_ext_Camera_askAccess") ret Int
+
+  func rae_ext_Camera_events() unsafe extern("rae_ext_Camera_events") ret Int
+
+  func rae_ext_Camera_start(
+    x: Float64
+    y: Float64
+    width: Float64
+    height: Float64
+  ) unsafe extern("rae_ext_Camera_start") ret Int
+
+  func rae_ext_Camera_move(
+    x: Float64
+    y: Float64
+    width: Float64
+    height: Float64
+  ) unsafe extern("rae_ext_Camera_move") ret Int
+
+  func rae_ext_Camera_stop() unsafe extern("rae_ext_Camera_stop") ret Int
+
+  func rae_ext_Camera_running() unsafe extern("rae_ext_Camera_running") ret Int
+
+  func rae_ext_Camera_codeLength() unsafe extern("rae_ext_Camera_codeLength") ret Int
+
+  func rae_ext_Camera_codeByte(index: Int) unsafe extern("rae_ext_Camera_codeByte") ret Int
+
+  func rae_ext_Camera_codeTaken() unsafe extern("rae_ext_Camera_codeTaken")
+}
+
+enum CameraAccess {
+  # not asked yet: cameraAskAccess asks the person
+  notAsked
+  # not allowed by a policy (parental controls, a profile): the person cannot change it
+  restricted
+  # the person said no: only the system's Settings change it
+  denied
+  allowed
+  # no camera API here
+  unavailable
+}
+
+enum CameraScanResult {
+  started
+  unavailable
+  notAllowed
+  noCamera
+  cameraFailed
+  # macOS: the program's Info.plist has no NSCameraUsageDescription
+  notDeclared
+  noQrReading
+  noWindow
+}
+
+func cameraAccess() ret CameraAccess {
+  var raw: Int = -1
+  when hasAvCapture {
+    unsafe {
+      raw = rae_ext_Camera_access()
+    }
+  }
+  if raw is 0 {
+    ret CameraAccess.notAsked
+  }
+  if raw is 1 {
+    ret CameraAccess.restricted
+  }
+  if raw is 2 {
+    ret CameraAccess.denied
+  }
+  if raw is 3 {
+    ret CameraAccess.allowed
+  }
+  ret CameraAccess.unavailable
+}
+
+# Ask the person for the camera; the answer comes as a change (cameraChanged). False when it
+# cannot be asked here
+func cameraAskAccess() ret Bool {
+  when hasAvCapture {
+    unsafe {
+      ret rae_ext_Camera_askAccess() is 1
+    }
+  }
+  ret false
+}
+
+type CameraWatch {
+  seen: Int
+}
+
+func createCameraWatch() ret CameraWatch {
+  ret CameraWatch { seen: cameraEvents() }
+}
+
+func cameraEvents() ret Int {
+  when hasAvCapture {
+    unsafe {
+      ret rae_ext_Camera_events()
+    }
+  }
+  ret 0
+}
+
+# True once for every answer since the last call: the access answered, a new code read
+func cameraChanged(watch: mod CameraWatch) ret Bool {
+  let now: Int = cameraEvents()
+  if now is watch.seen {
+    ret false
+  }
+  watch.seen = now
+  ret true
+}
+
+# Start reading QR codes, the camera's picture at the rectangle (points from the window's top
+# left); it may be started again to move it
+func cameraScanStart(
+  x: view Float
+  y: view Float
+  width: view Float
+  height: view Float
+) ret CameraScanResult {
+  var raw: Int = 1
+  when hasAvCapture {
+    unsafe {
+      raw = rae_ext_Camera_start(
+        x: x as Float64
+        y: y as Float64
+        width: width as Float64
+        height: height as Float64
+      )
+    }
+  }
+  if raw is 0 {
+    ret CameraScanResult.started
+  }
+  if raw is 2 {
+    ret CameraScanResult.notAllowed
+  }
+  if raw is 3 {
+    ret CameraScanResult.noCamera
+  }
+  if raw is 4 {
+    ret CameraScanResult.cameraFailed
+  }
+  if raw is 5 {
+    ret CameraScanResult.notDeclared
+  }
+  if raw is 6 {
+    ret CameraScanResult.noQrReading
+  }
+  if raw is 7 {
+    ret CameraScanResult.noWindow
+  }
+  ret CameraScanResult.unavailable
+}
+
+# Move the camera's picture (the layout changed)
+func cameraScanMove(
+  x: view Float
+  y: view Float
+  width: view Float
+  height: view Float
+) {
+  when hasAvCapture {
+    unsafe {
+      let moved: Int = rae_ext_Camera_move(
+        x: x as Float64
+        y: y as Float64
+        width: width as Float64
+        height: height as Float64
+      )
+    }
+  }
+}
+
+func cameraScanStop() {
+  when hasAvCapture {
+    unsafe {
+      let stopped: Int = rae_ext_Camera_stop()
+    }
+  }
+}
+
+func cameraScanRunning() ret Bool {
+  when hasAvCapture {
+    unsafe {
+      ret rae_ext_Camera_running() is 1
+    }
+  }
+  ret false
+}
+
+# The newest code read since the last take ("" when none is new)
+func cameraScanTake() ret String {
+  var length: Int = 0
+  when hasAvCapture {
+    unsafe {
+      length = rae_ext_Camera_codeLength()
+    }
+  }
+  if length is 0 {
+    ret ""
+  }
+  var bytes: List(UInt8) = List.create(UInt8, cap: length)
+  when hasAvCapture {
+    unsafe {
+      loop var i: Int = 0, i < length, ++i {
+        bytes.add(value: rae_ext_Camera_codeByte(index: i) as UInt8)
+      }
+      rae_ext_Camera_codeTaken()
+    }
+  }
+  ret String.fromBytes(bytes: bytes, count: bytes.length)
+}
+
+# What a result means, for a person
+func cameraScanResultText(result: view CameraScanResult) ret String {
+  if result is CameraScanResult.started {
+    ret "The camera is on"
+  }
+  if result is CameraScanResult.notAllowed {
+    ret "The camera is not allowed: allow it in Settings"
+  }
+  if result is CameraScanResult.noCamera {
+    ret "This device has no camera"
+  }
+  if result is CameraScanResult.cameraFailed {
+    ret "The camera could not be opened (another app may be using it)"
+  }
+  if result is CameraScanResult.notDeclared {
+    ret "This program does not say why it uses the camera, so it may not ask for it here"
+  }
+  if result is CameraScanResult.noQrReading {
+    ret "The camera cannot read QR codes here"
+  }
+  if result is CameraScanResult.noWindow {
+    ret "There is no window to show the camera in"
+  }
+  ret "There is no camera here"
+}

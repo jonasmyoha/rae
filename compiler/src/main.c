@@ -3548,10 +3548,13 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
    * shim (runtime_location_apple.h) */
   /* lib/Battery: IOKit.framework (the power sources), for a program whose C
    * includes its shim (runtime_battery_apple.h) */
-  char network_flags[200];
-  snprintf(network_flags, sizeof network_flags, "%s%s%s", network_only_flags,
+  /* lib/Camera: AVFoundation (the capture session, its preview layer) and QuartzCore, for a
+   * program whose C includes its shim (runtime_camera_apple.h) */
+  char network_flags[260];
+  snprintf(network_flags, sizeof network_flags, "%s%s%s%s", network_only_flags,
            c_output_includes(c_path, "runtime_location_apple.h") ? " -framework CoreLocation" : "",
-           c_output_includes(c_path, "runtime_battery_apple.h") ? " -framework IOKit" : "");
+           c_output_includes(c_path, "runtime_battery_apple.h") ? " -framework IOKit" : "",
+           c_output_includes(c_path, "runtime_camera_apple.h") ? " -framework AVFoundation -framework CoreMedia -framework QuartzCore" : "");
 #else
   const char* network_flags = "";
 #endif
