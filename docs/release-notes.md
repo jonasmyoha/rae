@@ -4,6 +4,12 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.335, 2026-12-27: lib/net builds without sockets again
+
+- 0.4.334's `socketPeerAddress` called the socket layer in every build; a build without POSIX
+  sockets (a WASM guest that uses lib/net's ECS server types) failed. Its stub answers "no address"
+  there, as the other calls' do.
+
 ## 0.4.334, 2026-12-27: a connection's client address
 
 - lib/net: `socketPeerAddress(socketId)` (getpeername as text; an IPv4 peer of an IPv6 socket as
