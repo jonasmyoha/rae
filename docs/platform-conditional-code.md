@@ -249,7 +249,10 @@ So the combinations in the question are each one line:
 ### 3.2 `when`
 
 `when` takes a compile-time `Bool` (a `const` expression: the `Target` values,
-other `const`s, `is`, `and`, `or`, `not`). Its blocks look like `if`'s:
+other `const`s, `is`, `and`, `or`, `not`, and since 0.4.336 numbers with
+arithmetic and the comparisons `<`, `<=`, `>`, `>=`, so a capability can come
+from a number: `const wideAtlas: Bool = atlasSide >= 2048`, then
+`when wideAtlas`). Its blocks look like `if`'s:
 
 ```rae
 when Target.os is Os.macos or Target.os is Os.ios {

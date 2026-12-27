@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.336, 2026-12-27: comparisons of numbers in a const and in a `when`
+
+- A const folds `<`, `<=`, `>` and `>=` of two numbers to a Bool
+  (`const wideAtlas: Bool = atlasSide >= 2048`): Floats when either side is one, whole numbers
+  exactly, a UInt64 above the Int range more than every signed value. A Bool or a String on one
+  side is an error that says the comparison needs two numbers.
+- A `when` condition reads numbers: literals, number consts, unary minus, arithmetic, the four
+  comparisons and `is` of two numbers. So `when wideAtlas` and `when atlasSide >= 2048` both work.
+  Cases 1799, 1794 and 1795.
+
 ## 0.4.335, 2026-12-27: lib/net builds without sockets again
 
 - 0.4.334's `socketPeerAddress` called the socket layer in every build; a build without POSIX

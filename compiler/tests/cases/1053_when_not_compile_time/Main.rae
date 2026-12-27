@@ -1,5 +1,5 @@
 # A `when` condition must be a compile-time Bool. Each error names the part
-# that is not: a `let`, a call, a comparison other than `is`, a bare Target
+# that is not: a `let`, a call, an operator that is not allowed (`shl`), a bare Target
 # name (Target is imported, not opened).
 func ready() ret Bool {
   ret true
@@ -13,8 +13,8 @@ func main() {
   when ready() {
     log("call")
   }
-  when level < 4 {
-    log("comparison")
+  when 1 shl 2 is 4 {
+    log("operator")
   }
   when isApple {
     log("bare")

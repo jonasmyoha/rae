@@ -4000,6 +4000,9 @@ static ConstResult const_eval(SymbolTable* symbols, AstExpr* e);
 static int s_const_eval_depth = 0;
 static AstDecl* s_const_eval_stack[64];
 static char s_const_cycle[512];
+/* Why the last const_eval failed, when it knows more than "not a compile-time value" (a comparison
+ * of a number with a Bool or a String); "" otherwise. sema_fold_const reports it. */
+static char s_const_reason[160];
 
 static ConstResult const_eval_decl(SymbolTable* symbols, AstDecl* decl) {
     ConstResult fail = {0};
@@ -4146,6 +4149,33 @@ static ConstResult const_eval(SymbolTable* symbols, AstExpr* e) {
             if (l.numeric && r.numeric && (bool_op == AST_BIN_IS || bool_op == AST_BIN_NEQ)) {
                 bool equal = (l.is_float || r.is_float) ? cr_num(l) == cr_num(r) : l.i == r.i;
                 return (ConstResult){ .ok = true, .is_bool = true, .b = bool_op == AST_BIN_IS ? equal : !equal };
+            }
+            /* `<`, `<=`, `>`, `>=` of two numbers: a Bool. A Float on either side compares as
+             * Floats (as arithmetic mixes them); two whole numbers compare exactly, a UInt64 above
+             * INT64_MAX (#817) being more than every negative number. */
+            if (bool_op == AST_BIN_LT || bool_op == AST_BIN_LE || bool_op == AST_BIN_GT || bool_op == AST_BIN_GE) {
+                if (!l.numeric || !r.numeric) {
+                    snprintf(s_const_reason, sizeof s_const_reason,
+                             "`%s` compares two numbers, and one side here is not a number",
+                             bool_op == AST_BIN_LT ? "<" : bool_op == AST_BIN_LE ? "<=" : bool_op == AST_BIN_GT ? ">" : ">=");
+                    return fail;
+                }
+                int order;  /* -1 less, 0 equal, 1 more */
+                if (l.is_float || r.is_float) {
+                    double a = cr_num(l), b = cr_num(r);
+                    order = a < b ? -1 : (a > b ? 1 : 0);
+                } else if (l.is_unsigned != r.is_unsigned) {
+                    /* one is above INT64_MAX and the other a signed value: the unsigned one is more */
+                    order = l.is_unsigned ? 1 : -1;
+                } else if (l.is_unsigned) {
+                    unsigned long long a = (unsigned long long)l.i, b = (unsigned long long)r.i;
+                    order = a < b ? -1 : (a > b ? 1 : 0);
+                } else {
+                    order = l.i < r.i ? -1 : (l.i > r.i ? 1 : 0);
+                }
+                bool holds = bool_op == AST_BIN_LT ? order < 0 : bool_op == AST_BIN_LE ? order <= 0
+                           : bool_op == AST_BIN_GT ? order > 0 : order >= 0;
+                return (ConstResult){ .ok = true, .is_bool = true, .b = holds };
             }
             if (!l.numeric || !r.numeric) return fail;
             bool isf = l.is_float || r.is_float;
@@ -4308,6 +4338,7 @@ static void sema_fold_const(CompilerContext* ctx, AstModule* module, SymbolTable
                             AstExpr* init, Symbol* sym, size_t line, size_t col) {
     if (!init) return;
     s_const_cycle[0] = '\0';
+    s_const_reason[0] = '\0';
     /* through its own decl when it is a module-level const, so a cycle back to it is seen */
     ConstResult r = (sym && sym->decl && sym->decl->kind == AST_DECL_GLOBAL_LET
                      && sym->decl->as.let_decl.value == init)
@@ -4325,7 +4356,7 @@ static void sema_fold_const(CompilerContext* ctx, AstModule* module, SymbolTable
         char msg[256];
         snprintf(msg, sizeof(msg),
                  "'const' initializer must be evaluable at compile time: field '%.*s' (written here or its "
-                 "default in the type) is not a literal, a constant, an enum case or arithmetic on them",
+                 "default in the type) is not a literal, a constant, an enum case, or arithmetic or a comparison of them",
                  (int)bad->name.len, bad->name.data);
         diag_error(sema_diag_file(module), (int)line, (int)col, msg);
         module->had_error = true;
@@ -4339,9 +4370,17 @@ static void sema_fold_const(CompilerContext* ctx, AstModule* module, SymbolTable
         module->had_error = true;
         return;
     }
+    if (!r.ok && s_const_reason[0]) {
+        char msg[256];
+        snprintf(msg, sizeof msg, "'const' initializer: %s", s_const_reason);
+        s_const_reason[0] = '\0';
+        diag_error(sema_diag_file(module), (int)line, (int)col, msg);
+        module->had_error = true;
+        return;
+    }
     if (!r.ok) {
         diag_error(sema_diag_file(module), (int)line, (int)col,
-                   "'const' initializer must be evaluable at compile time (only literals, constants, enum cases, arithmetic on them, and struct literals of them are allowed)");
+                   "'const' initializer must be evaluable at compile time (only literals, constants, enum cases, arithmetic and comparisons of them, and struct literals of them are allowed)");
         module->had_error = true;
         return;
     }

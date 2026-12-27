@@ -230,7 +230,7 @@ These instructions define **how Codex should work**, communicate progress, and i
 ### `const` / `let` / `var` — and a `let` is FROZEN (docs/let-is-frozen.md):
 - Rae has Nim's three bindings (decision 2026-10-07):
   `const` is a compile-time value (literals, other consts, enum cases and
-  arithmetic on them); `let` is a runtime value that is **frozen as a whole**
+  arithmetic and comparisons of them); `let` is a runtime value that is **frozen as a whole**
   — like Rust's `let` or a Swift struct `let`, nothing in it changes after
   that line: no `x.field = ...`, no `x.list.add(...)`, no `x` or `x.part`
   passed to a `mod` parameter, at any depth; `var` is the only mutable one.
@@ -276,8 +276,8 @@ These instructions define **how Codex should work**, communicate progress, and i
   enum, const). Every branch is parsed and formatted; only the selected one
   is checked and compiled. A declaration in another branch does not exist,
   so naming it is the ordinary unknown-name error. `when` is never a value,
-  and its condition is only consts, enum cases, `true`/`false`, `is`,
-  `is not`, `and`, `or`, `not`.
+  and its condition is only consts, enum cases, `true`/`false`, numbers,
+  `is`, `is not`, `and`, `or`, `not`, arithmetic and `<` `<=` `>` `>=`.
 - The target is the prelude module `Target`, always written qualified
   (`Target.os`). Test the narrowest thing that is true:
   - **a capability** you define next to the code that needs it, the
@@ -306,7 +306,7 @@ These instructions define **how Codex should work**, communicate progress, and i
   not a `let`"). There is no hidden, program-wide, mutable channel between
   functions.
 - **A `const` is a compile-time value, not state**: literals, other consts,
-  enum cases, arithmetic on them, and a **struct literal of them**
+  enum cases, arithmetic and comparisons of them, and a **struct literal of them**
   (`const maxRetries: Int = 5`, `const title: String = "Rae"`,
   `const walkerClock: Clock = { daySeconds: 1800.0, startHour: 9.0 }`). A
   `const` may not own heap (a `List`, a `Map`, a struct carrying one); a

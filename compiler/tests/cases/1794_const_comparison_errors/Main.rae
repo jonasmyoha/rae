@@ -1,0 +1,21 @@
+# A comparison in a const compares two numbers: a Bool or a String on one side is an error that
+# says so (case 1791: the same in a `when` condition). A call is still not a compile-time value.
+const side: Int = 2048
+
+const ready: Bool = true
+
+const title: String = "Rae"
+
+const boolSide: Bool = ready > side
+
+const textSide: Bool = title <= side
+
+func count() ret Int {
+  ret 3
+}
+
+const called: Bool = count() < 5
+
+func main() {
+  log("{boolSide} {textSide} {called}")
+}

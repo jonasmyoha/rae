@@ -1,0 +1,105 @@
+# A const may hold a comparison of two numbers (`<`, `<=`, `>`, `>=`), folded to a Bool at compile
+# time: Int with Int, Float with Float, an Int with a Float as arithmetic mixes them, and a UInt64
+# above the Int range. A `when` can test such a const, or compare numbers itself, and a struct
+# const's Bool field can be one. Each comparison is shown true and false.
+type Limits {
+  wide: Bool
+  deep: Bool
+  side: Int
+}
+
+const atlasSide: Int = 2048
+
+const width: Float = 300.0
+
+const huge: UInt64 = 18446744073709551615
+
+const lessInt: Bool = atlasSide < 4096
+
+const notLessInt: Bool = atlasSide < 2048
+
+const lessEqualInt: Bool = atlasSide <= 2048
+
+const notLessEqualInt: Bool = atlasSide <= 2047
+
+const moreInt: Bool = atlasSide > 1024
+
+const notMoreInt: Bool = atlasSide > 2048
+
+const moreEqualInt: Bool = atlasSide >= 2048
+
+const notMoreEqualInt: Bool = atlasSide >= 2049
+
+const lessFloat: Bool = width < 300.5
+
+const notLessFloat: Bool = width < 300.0
+
+const lessEqualFloat: Bool = width <= 300.0
+
+const notLessEqualFloat: Bool = width <= 299.5
+
+const moreFloat: Bool = width > 200.0
+
+const notMoreFloat: Bool = width > 300.0
+
+const moreEqualFloat: Bool = width >= 300.0
+
+const notMoreEqualFloat: Bool = width >= 300.5
+
+# mixed, arithmetic on both sides, a negative number, and a UInt64 above the Int range
+const mixed: Bool = width > atlasSide - 1800
+
+const negative: Bool = -5 < atlasSide - 2048
+
+const hugeIsMore: Bool = huge > atlasSide
+
+const hugeIsNotLess: Bool = huge < -1
+
+# a const declared later, and a comparison joined with `and`
+const wideAtlas: Bool = atlasSide >= minimumSide and width > 100.0
+
+const minimumSide: Int = 1024 * 2
+
+const limits: Limits = { wide: atlasSide >= 2048, deep: width * 2.0 < 500.0, side: atlasSide }
+
+when wideAtlas {
+  func atlasKind() ret String {
+    ret "wide"
+  }
+} else {
+  func atlasKind() ret String {
+    ret "narrow"
+  }
+}
+
+when atlasSide < 1024 or width >= 1000.0 {
+  func pageKind() ret String {
+    ret "small or very wide"
+  }
+} else when atlasSide / 2 is minimumSide / 2 and width * 2.0 > 599.0 {
+  func pageKind() ret String {
+    ret "the middle branch"
+  }
+} else {
+  func pageKind() ret String {
+    ret "the last branch"
+  }
+}
+
+func main() {
+  log(
+    "Int   <  {lessInt} {notLessInt}   <= {lessEqualInt} {notLessEqualInt}   > {moreInt} {notMoreInt}   >= {moreEqualInt} {notMoreEqualInt}"
+  )
+  log(
+    "Float <  {lessFloat} {notLessFloat}   <= {lessEqualFloat} {notLessEqualFloat}   > {moreFloat} {notMoreFloat}   >= {moreEqualFloat} {notMoreEqualFloat}"
+  )
+  log(
+    "mixed {mixed}, negative {negative}, a UInt64 above the Int range: more {hugeIsMore}, less than -1 {hugeIsNotLess}"
+  )
+  log("wideAtlas {wideAtlas}; limits wide {limits.wide}, deep {limits.deep}, side {limits.side}")
+  log("when on the const: {atlasKind()}; when comparing itself: {pageKind()}")
+  # a local const
+  const localLimit: Int = 10
+  const underLimit: Bool = localLimit - 3 < 8
+  log("a local const: {underLimit}")
+}

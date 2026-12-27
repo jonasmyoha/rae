@@ -21,7 +21,8 @@ There is no fourth category. A module-level `var` is a **compiler error**, and
 so is a module-level `let` (since 2026-10-22: a module-level value is a
 `const`). A module-level `const` is allowed: literals, other consts (declared
 anywhere: later in the file, in another file or a module; a cycle is an error), enum
-cases, arithmetic on them and struct literals of them, with no heap (no
+cases, arithmetic and comparisons of them (`const wideAtlas: Bool = atlasSide >= 2048`) and
+struct literals of them, with no heap (no
 `List`/`Map` or struct carrying one; a String literal is static, so it is fine).
 
 The `App` is the root of that tree: `main` builds it, everything hangs off it,

@@ -23,17 +23,24 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 
 #include "diag.h"
 
-typedef enum { VALUE_UNKNOWN, VALUE_BOOL, VALUE_ENUM, VALUE_ERROR, VALUE_MISSING } ValueKind;
+typedef enum { VALUE_UNKNOWN, VALUE_BOOL, VALUE_ENUM, VALUE_NUMBER, VALUE_ERROR, VALUE_MISSING } ValueKind;
 
 typedef struct {
   ValueKind kind;
   bool b;
   Str enum_type;
   Str enum_member;
+  /* VALUE_NUMBER (a const a condition compares): a Float in `number`, else a whole number in
+   * `whole`, which holds a UInt64's bits when `is_unsigned` (above INT64_MAX) */
+  bool is_float;
+  bool is_unsigned;
+  double number;
+  long long whole;
   /* VALUE_ERROR / VALUE_MISSING: what is wrong, and where */
   char message[320];
   const char* file;          /* the file of `line`: a const's own, else the `when`'s (NULL) */
@@ -188,8 +195,62 @@ static const char* binary_spelling(AstBinaryOp op) {
     case AST_BIN_GT: return ">";
     case AST_BIN_LE: return "<=";
     case AST_BIN_GE: return ">=";
+    case AST_BIN_BITAND: return "bitand";
+    case AST_BIN_BITOR: return "bitor";
+    case AST_BIN_BITXOR: return "bitxor";
+    case AST_BIN_SHL: return "shl";
+    case AST_BIN_SHR: return "shr";
     default: return "this operator";
   }
+}
+
+static double number_of(const WhenValue* value) {
+  if (value->is_float) return value->number;
+  return value->is_unsigned ? (double)(unsigned long long)value->whole : (double)value->whole;
+}
+
+/* -1, 0 or 1: how two numbers order (a Float on either side compares as Floats; a UInt64 above
+ * INT64_MAX is more than every signed value) */
+static int number_order(const WhenValue* left, const WhenValue* right) {
+  if (left->is_float || right->is_float) {
+    double a = number_of(left), b = number_of(right);
+    return a < b ? -1 : (a > b ? 1 : 0);
+  }
+  if (left->is_unsigned != right->is_unsigned) return left->is_unsigned ? 1 : -1;
+  if (left->is_unsigned) {
+    unsigned long long a = (unsigned long long)left->whole, b = (unsigned long long)right->whole;
+    return a < b ? -1 : (a > b ? 1 : 0);
+  }
+  return left->whole < right->whole ? -1 : (left->whole > right->whole ? 1 : 0);
+}
+
+/* `+ - * / %` of two numbers, as a const folds them (compiler/src/sema.c const_eval) */
+static WhenValue number_arithmetic(const AstExpr* expr, AstBinaryOp op, const WhenValue* left, const WhenValue* right) {
+  WhenValue out = { .kind = VALUE_NUMBER };
+  if (left->is_float || right->is_float) {
+    double a = number_of(left), b = number_of(right);
+    out.is_float = true;
+    if (op == AST_BIN_ADD) out.number = a + b;
+    else if (op == AST_BIN_SUB) out.number = a - b;
+    else if (op == AST_BIN_MUL) out.number = a * b;
+    else if (op == AST_BIN_DIV) out.number = a / b;
+    else return value_error(expr, VALUE_ERROR, "`%%` needs whole numbers%.*s", (Str){ "", 0 });
+    return out;
+  }
+  unsigned long long a = (unsigned long long)left->whole, b = (unsigned long long)right->whole;
+  bool is_unsigned = left->is_unsigned || right->is_unsigned;
+  if ((op == AST_BIN_DIV || op == AST_BIN_MOD) && b == 0) {
+    return value_error(expr, VALUE_ERROR, "a division by zero%.*s", (Str){ "", 0 });
+  }
+  unsigned long long result = 0;
+  if (op == AST_BIN_ADD) result = a + b;
+  else if (op == AST_BIN_SUB) result = a - b;
+  else if (op == AST_BIN_MUL) result = a * b;
+  else if (op == AST_BIN_DIV) result = is_unsigned ? a / b : (unsigned long long)(left->whole / right->whole);
+  else result = is_unsigned ? a % b : (unsigned long long)(left->whole % right->whole);
+  out.whole = (long long)result;
+  out.is_unsigned = is_unsigned;
+  return out;
 }
 
 static WhenValue evaluate(WhenResolver* resolver, const AstExpr* expr) {
@@ -197,11 +258,37 @@ static WhenValue evaluate(WhenResolver* resolver, const AstExpr* expr) {
   switch (expr->kind) {
     case AST_EXPR_BOOL:
       return (WhenValue){ .kind = VALUE_BOOL, .b = expr->as.boolean };
+    case AST_EXPR_INTEGER: {
+      char text[64];
+      size_t length = expr->as.integer.len < 63 ? expr->as.integer.len : 63;
+      memcpy(text, expr->as.integer.data, length);
+      text[length] = '\0';
+      unsigned long long parsed = strtoull(text, NULL, 0);
+      return (WhenValue){ .kind = VALUE_NUMBER, .whole = (long long)parsed, .is_unsigned = parsed > (unsigned long long)LLONG_MAX };
+    }
+    case AST_EXPR_FLOAT: {
+      char text[64];
+      size_t length = expr->as.floating.len < 63 ? expr->as.floating.len : 63;
+      memcpy(text, expr->as.floating.data, length);
+      text[length] = '\0';
+      return (WhenValue){ .kind = VALUE_NUMBER, .is_float = true, .number = strtod(text, NULL) };
+    }
     case AST_EXPR_IDENT:
       return evaluate_name(resolver, expr);
     case AST_EXPR_MEMBER:
       return evaluate_member(resolver, expr);
     case AST_EXPR_UNARY: {
+      if (expr->as.unary.op == AST_UNARY_NEG) {
+        WhenValue negated = evaluate(resolver, expr->as.unary.operand);
+        if (negated.kind != VALUE_NUMBER) {
+          if (negated.kind == VALUE_ERROR || negated.kind == VALUE_MISSING) return negated;
+          return value_error(expr, VALUE_ERROR, "`-` needs a number%.*s", (Str){ "", 0 });
+        }
+        if (negated.is_float) negated.number = -negated.number;
+        else negated.whole = -negated.whole;
+        negated.is_unsigned = false;
+        return negated;
+      }
       if (expr->as.unary.op != AST_UNARY_NOT) break;
       WhenValue operand = evaluate(resolver, expr->as.unary.operand);
       if (operand.kind != VALUE_BOOL) {
@@ -212,10 +299,30 @@ static WhenValue evaluate(WhenResolver* resolver, const AstExpr* expr) {
     }
     case AST_EXPR_BINARY: {
       AstBinaryOp op = expr->as.binary.op;
+      bool compares = op == AST_BIN_LT || op == AST_BIN_LE || op == AST_BIN_GT || op == AST_BIN_GE;
+      bool computes = op == AST_BIN_ADD || op == AST_BIN_SUB || op == AST_BIN_MUL || op == AST_BIN_DIV || op == AST_BIN_MOD;
+      if (compares || computes) {
+        /* numbers: a comparison is a Bool, arithmetic a number (what a const may hold) */
+        WhenValue left = evaluate(resolver, expr->as.binary.lhs);
+        if (left.kind == VALUE_ERROR || left.kind == VALUE_MISSING) return left;
+        WhenValue right = evaluate(resolver, expr->as.binary.rhs);
+        if (right.kind == VALUE_ERROR || right.kind == VALUE_MISSING) return right;
+        if (left.kind != VALUE_NUMBER || right.kind != VALUE_NUMBER) {
+          char message[320];
+          snprintf(message, sizeof message, "`%s` needs a number on both sides", binary_spelling(op));
+          WhenValue value = { .kind = VALUE_ERROR, .line = expr->line, .column = expr->column };
+          memcpy(value.message, message, sizeof message);
+          return value;
+        }
+        if (computes) return number_arithmetic(expr, op, &left, &right);
+        int order = number_order(&left, &right);
+        bool holds = op == AST_BIN_LT ? order < 0 : op == AST_BIN_LE ? order <= 0 : op == AST_BIN_GT ? order > 0 : order >= 0;
+        return (WhenValue){ .kind = VALUE_BOOL, .b = holds };
+      }
       if (op != AST_BIN_IS && op != AST_BIN_NEQ && op != AST_BIN_AND && op != AST_BIN_OR) {
         char message[320];
         snprintf(message, sizeof message,
-                 "`%s` is not allowed in a `when` condition (use `is`, `is not`, `and`, `or`, `not`)", binary_spelling(op));
+                 "`%s` is not allowed in a `when` condition (use `is`, `is not`, `and`, `or`, `not` and comparisons of numbers)", binary_spelling(op));
         WhenValue value = { .kind = VALUE_ERROR, .line = expr->line, .column = expr->column };
         memcpy(value.message, message, sizeof message);
         return value;
@@ -238,8 +345,10 @@ static WhenValue evaluate(WhenResolver* resolver, const AstExpr* expr) {
           return value_error(expr, VALUE_ERROR, "`is` compares two different enum types%.*s", (Str){ "", 0 });
         }
         equal = str_eq(left.enum_member, right.enum_member);
+      } else if (left.kind == VALUE_NUMBER && right.kind == VALUE_NUMBER) {
+        equal = number_order(&left, &right) == 0;
       } else {
-        return value_error(expr, VALUE_ERROR, "`is` needs two Bools or two cases of one enum%.*s", (Str){ "", 0 });
+        return value_error(expr, VALUE_ERROR, "`is` needs two Bools, two numbers or two cases of one enum%.*s", (Str){ "", 0 });
       }
       return (WhenValue){ .kind = VALUE_BOOL, .b = op == AST_BIN_IS ? equal : !equal };
     }
@@ -251,9 +360,6 @@ static WhenValue evaluate(WhenResolver* resolver, const AstExpr* expr) {
     case AST_EXPR_METHOD_CALL:
       return value_error(expr, VALUE_ERROR, "a call ('.%.*s(...)') is not known at compile time",
                          expr->as.method_call.method_name);
-    case AST_EXPR_INTEGER:
-    case AST_EXPR_FLOAT:
-      return value_error(expr, VALUE_ERROR, "a number is not a Bool%.*s", (Str){ "", 0 });
     case AST_EXPR_STRING:
     case AST_EXPR_INTERP:
       return value_error(expr, VALUE_ERROR, "a String is not a Bool%.*s", (Str){ "", 0 });
@@ -287,7 +393,11 @@ static int select_branch(WhenResolver* resolver, const AstWhenBranch* branches, 
     }
     if (value.kind != VALUE_BOOL) {
       WhenValue wrong = { .kind = VALUE_ERROR, .line = branch->condition->line, .column = branch->condition->column };
-      snprintf(wrong.message, sizeof wrong.message, "this condition is an enum case, not a Bool (compare it with `is`)");
+      if (value.kind == VALUE_NUMBER) {
+        snprintf(wrong.message, sizeof wrong.message, "a number is not a Bool (compare it: `is`, `<`, `>=`, ...)");
+      } else {
+        snprintf(wrong.message, sizeof wrong.message, "this condition is an enum case, not a Bool (compare it with `is`)");
+      }
       report(resolver, file, &wrong);
       return -3;
     }
