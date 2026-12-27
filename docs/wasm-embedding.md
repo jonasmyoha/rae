@@ -257,7 +257,9 @@ reason: WAMR is a C library used as a library. `tools/wamr/pin` pins
 WAMR-2.4.5; `tools/wamr/build.sh` clones it into `~/.cache/rae/wamr` and builds
 `librae_wamr.a` (fast interpreter, no JIT, no libc of its own, the thread
 manager for terminate) for this machine with the AOT loader, and for iPhone
-and the iOS simulator without it.
+and the iOS simulator without it, with software bound checks there (since 0.4.327: WAMR's
+hardware bound check reserves 8 GB of address space for every module memory, which iOS refuses,
+so no module could be instantiated on a device).
 `make setup` builds it. The compiler links it only into a program whose C
 includes the glue header; `tools/ios/gen-ios.sh` links the iOS build into an
 app that does (the device's or the simulator's library by SDK).
@@ -314,4 +316,6 @@ patch makes a new build). Each says at its top what it fixes; offer it upstream.
   the cost: a crossing in and a crossing out each under 0.5 µs, a direct
   call under a fifth of `wasmCall`'s.
 - An iPhone build of case 1292's program (gen-ios, xcodebuild for iphoneos
-  without signing) links WAMR's iOS library.
+  without signing) links WAMR's iOS library, and checks/wasmInstantiate instantiates its module
+  and calls it on a device (`run-ios.sh checks/wasmInstantiate`; an iPhone 15 Pro, iOS 27.2.1,
+  0.4.327).

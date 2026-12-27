@@ -29,6 +29,13 @@ set(WAMR_BUILD_SIMD 0)
 set(WAMR_BUILD_MINI_LOADER 0)
 set(WAMR_BUILD_DUMP_CALL_STACK 0)
 
+# On iOS, software bound checks: WAMR's hardware bound check reserves 8 GB of address space for
+# every module memory, and iOS refuses the reservation ("allocate linear memory failed" for any
+# module). checks/wasmInstantiate instantiates and calls a module on a device
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(WAMR_DISABLE_HW_BOUND_CHECK 1)
+endif()
+
 include(${WAMR_ROOT_DIR}/build-scripts/runtime_lib.cmake)
 
 add_library(rae_wamr STATIC ${WAMR_RUNTIME_LIB_SOURCE} ${CMAKE_CURRENT_LIST_DIR}/rae_wasm_glue.c)

@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.327, 2026-12-27: WASM modules instantiate on an iPhone
+
+- WAMR's iOS and iOS simulator libraries use software bound checks (tools/wamr/CMakeLists.txt):
+  the hardware bound check reserves 8 GB of address space for every module memory, and iOS
+  refused it, so `wasmInstantiate` failed on a device for any module ("allocate linear memory
+  failed"). The new check checks/wasmInstantiate instantiates and calls a module on a device
+  (iPhone 15 Pro, iOS 27.2.1). A WAMR library built before this is rebuilt
+  (`tools/wamr/build.sh`: its CMakeLists.txt changed). Measured with SUMU's Tetris on that iPhone:
+  2.7 ms a frame interpreted, against 0.43 ms for its native library.
+
 ## 0.4.326, 2026-12-27: a hosted guest's native library on an iOS device
 
 - `rae build --target hosted --native --ios` builds a hosted guest's native library for an iOS

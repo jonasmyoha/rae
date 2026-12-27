@@ -1,0 +1,118 @@
+# lib/wasm on a device (docs/wasm-embedding.md): a module instantiated with a memory cap and its
+# functions called, one with an import a host function in Rae answers and one that writes the
+# instance's memory. On an iPhone this failed until 0.4.327 ("allocate linear memory failed":
+# WAMR's hardware bound check reserved 8 GB of address space, which iOS refuses); since then iOS's
+# WAMR uses software bound checks (tools/wamr/CMakeLists.txt). The module is case 1292's
+# (its ModuleSource.txt). Exits 0 when every test passed. On an iPhone:
+# RAE_IOS_TEAM=<team> sh tools/ios/run-ios.sh checks/wasmInstantiate, then Documents/rae.log.
+import String
+import Sys
+open wasm/Wasm
+open crypto/CryptoBytes
+
+const moduleHex: String = "0061736d0100000001210660017f017f60027f7f0060027e7e017e60027c7d017c60027f7f017f6000017f021a0204686f7374057477696365000004686f7374046e6f746500010309080200030400050000040501700101010504010102400608017f01418080040b074909066d656d6f7279020003616464000206747269706c650003057363616c650004066469766964650005047370696e00060662756666657200070573686f757400080467726f7700090ad001080700200120007c0b0d00200010808080800020006a0b080020002001bba20b0700200020016d0b2601017f23808080800041106b2201200036020c037f2001200128020c41016a36020c0c000b0b08004180808480000b7001047f4100210120004100200041004a1b220241c000200241c000481b21030240034020032001460d01024020014180808480006a22022d00002204419f7f6a41ff017141194b0d002002200441606a3a00000b200141016a21010c000b0b418080848000200010818080800020000b0600200040000b"
+
+type Host {
+  twiceCalls: Int
+}
+
+func wasmHostCall(
+  host: mod Host
+  instance: mod WasmInstance
+  call: view WasmHostCall
+) ret WasmHostAnswer {
+  if call.name is "twice" {
+    host.twiceCalls = host.twiceCalls + 1
+    let value: Int = call.args.copyAtFallback(index: 0, fallback: wasmI32(value: 0)).integer
+    let results: List(WasmValue) = { wasmI32(value: value * 2) }
+    ret wasmAnswer(results: results)
+  }
+  if call.name is "note" {
+    ret wasmAnswerNothing()
+  }
+  ret wasmTrap(message: "no host function {call.module}.{call.name}")
+}
+
+func first(values: view List(WasmValue)) ret WasmValue {
+  ret values.copyAtFallback(index: 0, fallback: wasmI32(value: 0))
+}
+
+func main() ret Int {
+  var failures: Int = 0
+  var bytes: List(UInt8) = List.create(UInt8, cap: 0)
+  if let decoded: List(UInt8) = bytesOfHex(hex: moduleHex) {
+    bytes = own decoded
+  }
+  var module: WasmModule = wasmLoad(bytes: bytes)
+  log("[wasmInstantiate] loaded: {module.error.kind} {module.error.message}")
+  let twice: WasmCapability = { name: "twice", imports: { "host.twice" } }
+  let note: WasmCapability = { name: "note", imports: { "host.note" } }
+  let exposed: List(WasmCapability) = { twice, note }
+  let limits: WasmLimits = { stackBytes: 65536, heapBytes: 0, maxMemoryPages: 4 }
+  var instance: WasmInstance = wasmInstantiate(
+    module: module
+    exposed: exposed
+    granted: { "twice", "note" }
+    limits: limits
+  )
+  log(
+    "[wasmInstantiate] instance: {instance.error.kind} {instance.error.message}, memory {wasmMemorySize(
+      instance: instance
+    )} bytes"
+  )
+  if wasmFailed(error: instance.error) {
+    log("[wasmInstantiate] FAIL the module was not instantiated")
+    Sys.exit(code: 1)
+  }
+  var host: Host = { twiceCalls: 0 }
+  let addValues: List(WasmValue) = values,
+    let addError: WasmError = error = wasmCall(
+      Host
+      host: host
+      instance: instance
+      name: "add"
+      args: { wasmI64(value: 40), wasmI64(value: 2) }
+      timeoutMs: 1000
+    )
+  if first(values: addValues).integer is not 42 {
+    log("[wasmInstantiate] FAIL add gave {first(values: addValues).integer} ({addError.kind})")
+    failures = failures + 1
+  }
+  let tripleValues: List(WasmValue) = values,
+    let tripleError: WasmError = error = wasmCall(
+      Host
+      host: host
+      instance: instance
+      name: "triple"
+      args: { wasmI32(value: 7) }
+      timeoutMs: 1000
+    )
+  if first(values: tripleValues).integer is not 21 or host.twiceCalls is not 1 {
+    log(
+      "[wasmInstantiate] FAIL triple gave {first(values: tripleValues).integer} with {host.twiceCalls} host calls ({tripleError.kind})"
+    )
+    failures = failures + 1
+  }
+  # the instance's memory, written and read back
+  let written: Bool = wasmMemoryWrite(
+    instance: instance
+    address: 1024
+    bytes: bytesOfText(text: "rae")
+  )
+  var back: String = ""
+  if let read: List(UInt8) = wasmMemoryRead(instance: instance, address: 1024, count: 3) {
+    back = String.fromBytes(bytes: read, count: 3)
+  }
+  if not written or back is not "rae" {
+    log("[wasmInstantiate] FAIL the memory read back '{back}' (written {written})")
+    failures = failures + 1
+  }
+  if failures > 0 {
+    log("[wasmInstantiate] FAIL {failures} tests")
+    Sys.exit(code: 1)
+  }
+  log(
+    "[wasmInstantiate] ok: instantiated with a 4-page cap, add 42, triple 21 through a host function, memory written and read back"
+  )
+  ret 0
+}
