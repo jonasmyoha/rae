@@ -200,6 +200,93 @@ void* rae_gpu2d_host_layer(void) {
 }
 static int g_g2d_at_frame_boundary = 0;
 static int g_g2d_live_frame_depth = 0;
+/* The surface kept at the window's size, each frame, after the events: when the window's pixels
+ * (under the render scale cap) or, on iOS, the Metal layer's drawable differ from the size the
+ * surface was configured at (a size change with no event for its final size, or UIKit setting the
+ * drawable size itself), the surface is made again at the window's size, and the app sees
+ * windowResized(). At most once a second when it comes back at once (a layer that will not take
+ * the size), and said in the log. A safety net beside the orientations hint
+ * (rae_g2d_ios_orientations_hint), which fixed the screen half black after a screenshot. Platform
+ * reason: the window and the layer are SDL's and UIKit's, and the surface configuration is C. */
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(RAE_G2D_METAL)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
+/* Every size the window has, said in the log when SDL's changes: SDL's (points and pixels), its
+ * view's, its UIWindow's, its scene's and the Metal layer's drawable, and the scene's orientation
+ * (1 portrait, 2 upside down, 3 landscape right, 4 landscape left), so a window that turns wrong
+ * says which of them did */
+static int g_g2d_said_w = 0, g_g2d_said_h = 0;
+static void rae_g2d_say_window_sizes(int pixelsW, int pixelsH) {
+    if (pixelsW == g_g2d_said_w && pixelsH == g_g2d_said_h) return;
+    g_g2d_said_w = pixelsW; g_g2d_said_h = pixelsH;
+    typedef struct { double x, y, width, height; } RaeSizeRect;
+    typedef struct { double width, height; } RaeSizeSize;
+    int pointsW = 0, pointsH = 0;
+    SDL_GetWindowSize(g_sdl_win, &pointsW, &pointsH);
+    RaeSizeRect view = {0}, window = {0}, scene = {0};
+    RaeSizeSize drawable = {0};
+    long orientation = 0;
+    void* metal = (void*)g_g2d_metal_view;
+    if (metal) {
+        void* layer = SDL_Metal_GetLayer(g_g2d_metal_view);
+        if (layer) drawable = ((RaeSizeSize (*)(void*, SEL))objc_msgSend)(layer, sel_registerName("drawableSize"));
+        void* sdlView = ((void* (*)(void*, SEL))objc_msgSend)(metal, sel_registerName("superview"));
+        if (sdlView) {
+            view = ((RaeSizeRect (*)(void*, SEL))objc_msgSend)(sdlView, sel_registerName("frame"));
+            void* uiWindow = ((void* (*)(void*, SEL))objc_msgSend)(sdlView, sel_registerName("window"));
+            if (uiWindow) {
+                window = ((RaeSizeRect (*)(void*, SEL))objc_msgSend)(uiWindow, sel_registerName("frame"));
+                void* windowScene = ((void* (*)(void*, SEL))objc_msgSend)(uiWindow, sel_registerName("windowScene"));
+                if (windowScene) {
+                    void* space = ((void* (*)(void*, SEL))objc_msgSend)(windowScene, sel_registerName("coordinateSpace"));
+                    if (space) scene = ((RaeSizeRect (*)(void*, SEL))objc_msgSend)(space, sel_registerName("bounds"));
+                    orientation = ((long (*)(void*, SEL))objc_msgSend)(windowScene, sel_registerName("interfaceOrientation"));
+                }
+            }
+        }
+    }
+    fprintf(stderr, "[gpu2d] the window's sizes: SDL %d x %d pt, %d x %d px; view %.0f x %.0f; window %.0f x %.0f; scene %.0f x %.0f, orientation %ld; drawable %.0f x %.0f; surface %d x %d\n",
+            pointsW, pointsH, pixelsW, pixelsH, view.width, view.height, window.width, window.height,
+            scene.width, scene.height, orientation, drawable.width, drawable.height, g_sdl_w, g_sdl_h);
+}
+#endif
+static uint64_t g_g2d_size_heal_ms = 0;
+static int g_g2d_size_heals = 0;
+static void rae_g2d_keep_surface_size(void) {
+#ifndef __ANDROID__
+    if (!g_sdl_win || !g_g2d_surface || g_sdl_headless_ms > 0 || g_sdl_headless_frames > 0) return;
+    int pw = 0, ph = 0;
+    SDL_GetWindowSizeInPixels(g_sdl_win, &pw, &ph);
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
+    rae_g2d_say_window_sizes(pw, ph);
+#endif
+    rae_g2d_cap_pixels(&pw, &ph);
+    if (pw <= 0 || ph <= 0) return;
+    int drawableW = pw, drawableH = ph;
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(RAE_G2D_METAL)
+    if (g_g2d_metal_view) {
+        void* layer = SDL_Metal_GetLayer(g_g2d_metal_view);
+        if (layer) {
+            typedef struct { double width, height; } RaeDrawableSize;
+            RaeDrawableSize size = ((RaeDrawableSize (*)(void*, SEL))objc_msgSend)(layer, sel_registerName("drawableSize"));
+            drawableW = (int)(size.width + 0.5);
+            drawableH = (int)(size.height + 0.5);
+        }
+    }
+#endif
+    if (pw == g_sdl_w && ph == g_sdl_h && drawableW == g_sdl_w && drawableH == g_sdl_h) return;
+    uint64_t now = SDL_GetTicks();
+    if (g_g2d_size_heals > 0 && now - g_g2d_size_heal_ms < 1000) return;
+    g_g2d_size_heal_ms = now;
+    g_g2d_size_heals++;
+    fprintf(stderr, "[gpu2d] the window is %dx%d px and its drawable %dx%d, but the surface was %dx%d: made again at the window's size (%d so far)\n",
+            pw, ph, drawableW, drawableH, g_sdl_w, g_sdl_h, g_g2d_size_heals);
+    rae_g2d_configure(pw, ph);
+    g_g2d_win_resized = 1;
+#endif
+}
 static bool SDLCALL rae_g2d_live_resize_watch(void* userdata, SDL_Event* e) {
     (void)userdata;
     if (e->type != SDL_EVENT_WINDOW_EXPOSED || e->window.data1 != 1 || !g_sdl_win) return true;
@@ -454,6 +541,41 @@ rae_Bool rae_ext_Gpu2d_headlessRequested(void) {
     return rae_g2d_headless_requested() ? 1 : 0;
 }
 
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
+/* SDL told the orientations the app turns to, its Info.plist's (UISupportedInterfaceOrientations,
+ * tools/ios/gen-ios.sh RAE_IOS_ORIENTATIONS), before the window. With no hint SDL lets a resizable
+ * window take every orientation, so in a landscape-only app held in portrait a screenshot (its
+ * preview swiped away) had SDL take the portrait size as its window's while the app stayed
+ * landscape: the app laid itself out in portrait and the landscape screen showed the top of that
+ * frame in its left part, the rest black (an iPhone 15 Pro, iOS 27). Platform reason: the
+ * Info.plist is read through NSBundle and the hint is SDL's. */
+static void rae_g2d_ios_orientations_hint(void) {
+    void* bundle = ((void* (*)(void*, SEL))objc_msgSend)((void*)objc_getClass("NSBundle"), sel_registerName("mainBundle"));
+    if (!bundle) return;
+    void* key = ((void* (*)(void*, SEL, const char*))objc_msgSend)((void*)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "UISupportedInterfaceOrientations");
+    void* list = ((void* (*)(void*, SEL, void*))objc_msgSend)(bundle, sel_registerName("objectForInfoDictionaryKey:"), key);
+    if (!list) return;
+    unsigned long count = ((unsigned long (*)(void*, SEL))objc_msgSend)(list, sel_registerName("count"));
+    char hint[128] = {0};
+    for (unsigned long i = 0; i < count; i++) {
+        void* item = ((void* (*)(void*, SEL, unsigned long))objc_msgSend)(list, sel_registerName("objectAtIndex:"), i);
+        const char* name = item ? ((const char* (*)(void*, SEL))objc_msgSend)(item, sel_registerName("UTF8String")) : NULL;
+        if (!name) continue;
+        const char* word = NULL;
+        if (strcmp(name, "UIInterfaceOrientationLandscapeLeft") == 0) word = "LandscapeLeft";
+        else if (strcmp(name, "UIInterfaceOrientationLandscapeRight") == 0) word = "LandscapeRight";
+        else if (strcmp(name, "UIInterfaceOrientationPortrait") == 0) word = "Portrait";
+        else if (strcmp(name, "UIInterfaceOrientationPortraitUpsideDown") == 0) word = "PortraitUpsideDown";
+        if (!word || strlen(hint) + strlen(word) + 2 > sizeof(hint)) continue;
+        if (hint[0]) strcat(hint, " ");
+        strcat(hint, word);
+    }
+    if (!hint[0]) return;
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, hint);
+    fprintf(stderr, "[gpu2d] the orientations the app turns to: %s\n", hint);
+}
+#endif
+
 void rae_ext_Gpu2d_initWindow(int64_t width, int64_t height, rae_String title) {
 #ifdef __ANDROID__
     /* The app's thread keeps running while Android has it paused, so a frame reads
@@ -461,6 +583,9 @@ void rae_ext_Gpu2d_initWindow(int64_t width, int64_t height, rae_String title) {
      * background there is no surface (rae_g2d_window_visible says so), the SDL audio device is
      * paused (rae_audio_set_background) and pollClose parks (rae_g2d_android_background_park). */
     SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");
+#endif
+#if defined(__APPLE__) && TARGET_OS_IOS && defined(__arm64__)
+    rae_g2d_ios_orientations_hint();
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "[gpu2d] SDL init failed: %s\n", SDL_GetError());
@@ -890,6 +1015,7 @@ rae_Bool rae_ext_Gpu2d_pollClose(void) {
             default: break;
         }
     }
+    rae_g2d_keep_surface_size();
     g_g2d_at_frame_boundary = 0;
     if (quit) return 1;
     if (g_sdl_headless_frames > 0) {

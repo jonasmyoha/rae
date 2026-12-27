@@ -4,6 +4,19 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.340, 2026-12-27: iOS keeps its orientations after a screenshot
+
+- On iOS the runtime tells SDL the orientations the app turns to (`SDL_HINT_ORIENTATIONS`, from
+  the Info.plist's `UISupportedInterfaceOrientations`) before the window. Without it a resizable
+  window could take any orientation: in a landscape-only app on an iPhone held in portrait, a
+  screenshot (its preview swiped away) had SDL take the portrait size as its window's while the
+  screen stayed landscape, and half the screen stayed black until the app was restarted
+  (docs/app-lifecycle.md).
+- After each frame's events the surface is kept at the window's size: when the window's pixels
+  or, on iOS, the Metal layer's drawable differ from the configured size, the surface is made
+  again and `Gpu2d.windowResized()` says so. On iOS each change of the window's size is logged
+  with every size it has.
+
 ## 0.4.339, 2026-12-27: lib/Process, start a program and talk to it
 
 - lib/Process (docs/process.md) starts a program with its arguments, a folder and an environment,

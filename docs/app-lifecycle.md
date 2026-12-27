@@ -60,6 +60,26 @@ it was back). In the background:
 
 106 draws its page again on `didEnterForeground` (it used to stay black until touched).
 
+**The orientations, from the Info.plist (iOS).** Before the window, the runtime tells SDL the
+orientations the app turns to (`SDL_HINT_ORIENTATIONS`, read from the Info.plist's
+`UISupportedInterfaceOrientations`, which tools/ios/gen-ios.sh writes from `RAE_IOS_ORIENTATIONS`),
+and says them in the log (`[gpu2d] the orientations the app turns to: LandscapeLeft
+LandscapeRight`). Without it SDL lets a resizable window take every orientation: in a
+landscape-only app on an iPhone held in portrait, a screenshot (its preview swiped away) had SDL
+take the portrait size as its window's while the screen stayed landscape, so the app laid itself
+out in portrait and the screen showed the top of that frame in its left part, the rest black, until
+the app was restarted (an iPhone 15 Pro, iOS 27).
+
+**The surface keeps the window's size, every frame.** After the frame's events, `Gpu2d.pollClose`
+compares the window's pixels (under the render scale cap) and, on iOS, the Metal layer's drawable
+size with the size the surface was configured at, and makes the surface again at the window's size
+when they differ; `Gpu2d.windowResized()` says so, as after a resize, and the log says `[gpu2d] the
+window is ... but the surface was ...: made again`. When the layer does not take the size, it is
+tried at most once a second. On iOS each change of the window's size is said in the log with every
+size it has (`[gpu2d] the window's sizes: SDL ...; view ...; window ...; scene ..., orientation
+...; drawable ...; surface ...`), so a window that turns wrong says which of them did. Headless
+runs skip it.
+
 ## Simulated
 
 `Gpu2dSimulatedInput.simulateEnterBackground()` pushes `willEnterBackground` and
