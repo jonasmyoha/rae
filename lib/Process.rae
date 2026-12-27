@@ -1,0 +1,361 @@
+cheader "runtime_process_posix.h"
+
+# Process — start another program and talk to it through its stdin, stdout and stderr
+# (docs/process.md): a CLI agent a server keeps, a tool it runs.
+#
+#     var started: ProcessStart = processStart(
+#       program: "claude", arguments: { "-p", "--output-format", "stream-json" },
+#       folder: "/Users/me/project", environment: { "NO_COLOR=1" }
+#     )
+#     if started.ok is false { log(started.error) }
+#     var process: Process = started.process
+#     let sent: Int = processWrite(process: process, text: "hello\n")
+#     ...                                              # each frame, or when the poller says so:
+#     loop let line: view String in processReadLines(process: process, stream:
+#     ProcessStream.output) {
+#       ...
+#     }
+#     if processExited(process: process) { log("exit {process.exitCode}") }
+#     processInterrupt(process: process)               # SIGINT to its group; processKill: SIGKILL
+#     processClose(process: process)                   # its pipes closed
+#
+# The program runs in a process group of its own (a signal reaches it and what it started), found
+# on PATH, in `folder` ("" keeps the caller's), with the caller's environment and `environment`'s
+# NAME=value entries over it (or only those, `inheritEnvironment: false`). Its pipes do not block:
+# a read gives what has come, a write what fits, so a frame never waits on a child. The pipes are
+# file descriptors a lib/net Poller can watch (`SocketId { handle: process.output }`), so a server
+# reads an agent's output the frame it comes, with no thread per child. macOS and Linux; an iOS
+# app may not start processes, and there (and on Windows and the web) processStart says so.
+const hasProcesses: Bool = Target.os is Os.macos or Target.os is Os.linux
+
+when hasProcesses {
+  func rae_ext_Process_spawn(
+    blob: Buffer(UInt8)
+    blobLength: Int
+    argCount: Int
+    envCount: Int
+    inherit: Int
+    out: Buffer(Int)
+  ) unsafe extern("rae_ext_Process_spawn") ret Int
+
+  func rae_ext_Process_read(
+    fd: Int
+    buffer: Buffer(UInt8)
+    capacity: Int
+  ) unsafe extern("rae_ext_Process_read") ret Int
+
+  func rae_ext_Process_write(
+    fd: Int
+    buffer: Buffer(UInt8)
+    offset: Int
+    count: Int
+  ) unsafe extern("rae_ext_Process_write") ret Int
+
+  func rae_ext_Process_close(fd: Int) unsafe extern("rae_ext_Process_close") ret Int
+
+  func rae_ext_Process_signal(pid: Int, which: Int) unsafe extern("rae_ext_Process_signal") ret Int
+
+  func rae_ext_Process_exit(pid: Int, block: Int) unsafe extern("rae_ext_Process_exit") ret Int
+}
+
+# What a read or a write answers when nothing can move now (runtime_process_posix.h)
+const processWouldBlock: Int = -1000
+
+const processReadBytes: Int = 16384
+
+# A started program: its id, its pipes (-1 once closed), what was read of each stream but not yet
+# a whole line, whether each stream ended, and its exit once known (`exited`, `exitCode`: its code,
+# or 128 + the signal that ended it)
+type Process {
+  pid: Int = 0
+  input: Int = -1
+  output: Int = -1
+  errors: Int = -1
+  outputLeft: List(UInt8) = {}
+  errorsLeft: List(UInt8) = {}
+  outputEnded: Bool = false
+  errorsEnded: Bool = false
+  exited: Bool = false
+  exitCode: Int = 0
+  # a read buffer, kept
+  scratch: List(UInt8) = {}
+}
+
+type ProcessStart {
+  ok: Bool = false
+  # why not: the system's error (no such program, no such folder, …)
+  error: String = ""
+  process: Process = {}
+}
+
+enum ProcessStream { output, errors }
+
+func processAddText(blob: mod List(UInt8), text: view String) {
+  loop var i: Int = 0, i < text.length(), ++i {
+    blob.add(value: text.byteAt(index: i) as UInt8)
+  }
+  blob.add(value: 0)
+}
+
+func processErrorText(code: view Int) ret String {
+  if code is -2 {
+    ret "no such program or folder"
+  }
+  if code is -13 {
+    ret "not allowed (no permission to run it)"
+  }
+  ret "the system said {0 - code}"
+}
+
+# Start `program` (on PATH, or a path) with `arguments`
+func processStart(
+  program: view String
+  arguments: view List(String)
+  folder: view String = ""
+  environment: view List(String) = {}
+  inheritEnvironment: view Bool = true
+) ret ProcessStart {
+  if program.length() is 0 {
+    ret ProcessStart { error: "no program named" }
+  }
+  var blob: List(UInt8) = List.create(UInt8, cap: 256)
+  processAddText(blob: blob, text: program)
+  processAddText(blob: blob, text: folder)
+  loop let argument: view String in arguments {
+    processAddText(blob: blob, text: argument)
+  }
+  loop let entry: view String in environment {
+    if entry.contains(sub: "=") is false {
+      ret ProcessStart { error: "an environment entry is NAME=value: {entry}" }
+    }
+    processAddText(blob: blob, text: entry)
+  }
+  var out: List(Int) = { 0, -1, -1, -1 }
+  var inherit: Int = 0
+  if inheritEnvironment {
+    inherit = 1
+  }
+  var result: Int = -38
+  when hasProcesses {
+    unsafe {
+      result = rae_ext_Process_spawn(
+        blob: blob.data
+        blobLength: blob.length
+        argCount: arguments.length
+        envCount: environment.length
+        inherit: inherit
+        out: out.data
+      )
+    }
+  }
+  if result is -38 {
+    ret ProcessStart { error: "this system starts no processes" }
+  }
+  if result < 0 {
+    ret ProcessStart { error: "{program} did not start: {processErrorText(code: result)}" }
+  }
+  ret ProcessStart {
+    ok: true
+    process: Process {
+      pid: out.copyAtDefault(index: 0)
+      input: out.copyAtDefault(index: 1)
+      output: out.copyAtDefault(index: 2)
+      errors: out.copyAtDefault(index: 3)
+    }
+  }
+}
+
+# Write `text` to its stdin: the bytes it took (fewer when the pipe is full: write the rest later),
+# 0 when none fit now, -1 when its stdin is closed or the program has gone
+func processWrite(process: view Process, text: view String) ret Int {
+  var bytes: List(UInt8) = List.create(UInt8, cap: text.length())
+  loop var i: Int = 0, i < text.length(), ++i {
+    bytes.add(value: text.byteAt(index: i) as UInt8)
+  }
+  ret processWriteBytes(process: process, bytes: bytes, offset: 0)
+}
+
+func processWriteBytes(process: view Process, bytes: view List(UInt8), offset: view Int) ret Int {
+  if process.input < 0 or offset >= bytes.length {
+    ret -1
+  }
+  var put: Int = -1
+  when hasProcesses {
+    unsafe {
+      put = rae_ext_Process_write(
+        fd: process.input
+        buffer: bytes.data
+        offset: offset
+        count: bytes.length - offset
+      )
+    }
+  }
+  if put is processWouldBlock {
+    ret 0
+  }
+  if put < 0 {
+    ret -1
+  }
+  ret put
+}
+
+# Its stdin closed: the program reads the end of its input
+func processCloseInput(process: mod Process) {
+  if process.input >= 0 {
+    when hasProcesses {
+      unsafe {
+        let closed: Int = rae_ext_Process_close(fd: process.input)
+      }
+    }
+    process.input = -1
+  }
+}
+
+# Read what one stream has now and give its whole lines (without their line break); what is left
+# waits for the rest. When the stream ends, what is left is its last line.
+func processReadLines(process: mod Process, stream: view ProcessStream) ret List(String) {
+  var lines: List(String) = {}
+  var fd: Int = process.output
+  if stream is ProcessStream.errors {
+    fd = process.errors
+  }
+  if fd < 0 {
+    ret lines
+  }
+  if process.scratch.length < processReadBytes {
+    process.scratch = List.create(UInt8, cap: processReadBytes)
+    process.scratch.addDefaults(count: processReadBytes)
+  }
+  var ended: Bool = false
+  loop {
+    var got: Int = 0
+    when hasProcesses {
+      unsafe {
+        got = rae_ext_Process_read(fd: fd, buffer: process.scratch.data, capacity: processReadBytes)
+      }
+    }
+    if got is processWouldBlock {
+      break
+    }
+    if got <= 0 {
+      ended = true
+      break
+    }
+    loop var i: Int = 0, i < got, ++i {
+      let byte: UInt8 = process.scratch.copyAtDefault(index: i)
+      if stream is ProcessStream.errors {
+        process.errorsLeft.add(value: byte)
+      } else {
+        process.outputLeft.add(value: byte)
+      }
+    }
+  }
+  if stream is ProcessStream.errors {
+    lines = processTakeLines(left: process.errorsLeft, ended: ended)
+    if ended {
+      process.errorsEnded = true
+      processCloseFd(fd: process.errors)
+      process.errors = -1
+    }
+  } else {
+    lines = processTakeLines(left: process.outputLeft, ended: ended)
+    if ended {
+      process.outputEnded = true
+      processCloseFd(fd: process.output)
+      process.output = -1
+    }
+  }
+  ret lines
+}
+
+# The whole lines of `left`, taken out of it; with `ended`, what remains as a last line
+func processTakeLines(left: mod List(UInt8), ended: view Bool) ret List(String) {
+  var lines: List(String) = {}
+  var start: Int = 0
+  loop var i: Int = 0, i < left.length, ++i {
+    if left.copyAtDefault(index: i) is 10 {
+      var end: Int = i
+      if end > start and left.copyAtDefault(index: end - 1) is 13 {
+        end = end - 1
+      }
+      lines.add(value: String.fromBytes(bytes: left, start: start, count: end - start))
+      start = i + 1
+    }
+  }
+  if ended and start < left.length {
+    lines.add(value: String.fromBytes(bytes: left, start: start, count: left.length - start))
+    start = left.length
+  }
+  if start > 0 {
+    var rest: List(UInt8) = List.create(UInt8, cap: left.length - start)
+    loop var i: Int = start, i < left.length, ++i {
+      rest.add(value: left.copyAtDefault(index: i))
+    }
+    left = rest
+  }
+  ret lines
+}
+
+func processCloseFd(fd: view Int) {
+  if fd >= 0 {
+    when hasProcesses {
+      unsafe {
+        let closed: Int = rae_ext_Process_close(fd: fd)
+      }
+    }
+  }
+}
+
+func processSignal(process: view Process, which: view Int) ret Bool {
+  if process.pid <= 0 or process.exited {
+    ret false
+  }
+  var sent: Int = -1
+  when hasProcesses {
+    unsafe {
+      sent = rae_ext_Process_signal(pid: process.pid, which: which)
+    }
+  }
+  ret sent is 0
+}
+
+# SIGINT to its group (what Ctrl-C does), SIGTERM, SIGKILL; false when it has gone
+func processInterrupt(process: view Process) ret Bool {
+  ret processSignal(process: process, which: 0)
+}
+
+func processTerminate(process: view Process) ret Bool {
+  ret processSignal(process: process, which: 1)
+}
+
+func processKill(process: view Process) ret Bool {
+  ret processSignal(process: process, which: 2)
+}
+
+# Whether it has exited (its exitCode then known); asks without waiting
+func processExited(process: mod Process) ret Bool {
+  if process.exited or process.pid <= 0 {
+    ret process.exited
+  }
+  var code: Int = -1
+  when hasProcesses {
+    unsafe {
+      code = rae_ext_Process_exit(pid: process.pid, block: 0)
+    }
+  }
+  if code is -1 {
+    ret false
+  }
+  process.exited = true
+  process.exitCode = code
+  ret true
+}
+
+# Its pipes closed (it is not stopped: interrupt or kill it first when it must end)
+func processClose(process: mod Process) {
+  processCloseInput(process: process)
+  processCloseFd(fd: process.output)
+  processCloseFd(fd: process.errors)
+  process.output = -1
+  process.errors = -1
+}

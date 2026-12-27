@@ -1,0 +1,94 @@
+# lib/Process: a small shell script started with arguments, a folder and an environment, in a
+# process group of its own. Lines written to its stdin come back on its stdout (read when a
+# lib/net Poller says its pipe is readable), a line on stderr, its exit code once its stdin is
+# closed; a second one that waits is stopped with SIGINT (130), a third with SIGKILL (137). A
+# program that does not exist does not start, and says so.
+open Process
+open net/Poller
+open net/Tcp
+
+const script: String = "echo \"in $(basename \"$PWD\") as $1 with $SUMU_TEST\"; while read line; do echo \"got $line\"; done; echo done >&2; exit 3"
+
+func readUntil(process: mod Process, poller: mod Poller, want: view Int) ret List(String) {
+  var lines: List(String) = {}
+  var ready: List(Readiness) = {}
+  loop var round: Int = 0, round < 50 and lines.length < want, ++round {
+    let waited: NetStatus = pollWait(poller: poller, ready: ready, timeoutMs: 200)
+    loop let line: view String in processReadLines(process: process, stream: ProcessStream.output) {
+      lines.add(value: line)
+    }
+    if process.outputEnded {
+      break
+    }
+  }
+  ret lines
+}
+
+func waitExit(process: mod Process) ret Bool {
+  loop var round: Int = 0, round < 200, ++round {
+    if processExited(process: process) {
+      ret true
+    }
+    sleep(ms: 10)
+  }
+  ret false
+}
+
+func main() {
+  let started: ProcessStart = processStart(
+    program: "sh"
+    arguments: { "-c", script, "sh", "echoer" }
+    folder: "/tmp"
+    environment: { "SUMU_TEST=yes" }
+  )
+  log("started: {started.ok} {started.error}")
+  var process: Process = started.process
+  var poller: Poller = createPoller()
+  let watched: NetStatus = pollerWatch(
+    poller: poller
+    socketId: SocketId { handle: process.output }
+    readable: true
+    writable: false
+  )
+  log("watched: {watched is NetStatus.ok}")
+  log("wrote: {processWrite(process: process, text: "one\ntwo\n")}")
+  loop let line: view String in readUntil(process: process, poller: poller, want: 3) {
+    log(line)
+  }
+  processCloseInput(process: process)
+  log("write after close: {processWrite(process: process, text: "x\n")}")
+  loop let line: view String in readUntil(process: process, poller: poller, want: 1) {
+    log("late: {line}")
+  }
+  log("output ended: {process.outputEnded}")
+  log("exited: {waitExit(process: process)} code {process.exitCode}")
+  var errors: List(String) = {}
+  loop var round: Int = 0, round < 50 and process.errorsEnded is false, ++round {
+    loop let line: view String in processReadLines(process: process, stream: ProcessStream.errors) {
+      errors.add(value: line)
+    }
+    sleep(ms: 10)
+  }
+  log("stderr: {errors.length} {errors.copyAtDefault(index: 0)}")
+  processClose(process: process)
+  closePoller(poller: poller)
+
+  var sleeper: Process = processStart(
+    program: "sh"
+    arguments: { "-c", "trap 'exit 130' INT; sleep 30 & wait" }
+  ).process
+  sleep(ms: 100)
+  log("interrupt: {processInterrupt(process: sleeper)}")
+  log("interrupted: {waitExit(process: sleeper)} code {sleeper.exitCode}")
+  processClose(process: sleeper)
+
+  var stubborn: Process = processStart(program: "sh", arguments: { "-c", "trap '' INT; sleep 30" }).process
+  sleep(ms: 100)
+  log("kill: {processKill(process: stubborn)}")
+  log("killed: {waitExit(process: stubborn)} code {stubborn.exitCode}")
+  log("signal after exit: {processInterrupt(process: stubborn)}")
+  processClose(process: stubborn)
+
+  let missing: ProcessStart = processStart(program: "no-such-program-here", arguments: {})
+  log("missing: {missing.ok} {missing.error}")
+}

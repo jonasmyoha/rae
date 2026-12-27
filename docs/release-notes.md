@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.339, 2026-12-27: lib/Process, start a program and talk to it
+
+- lib/Process (docs/process.md) starts a program with its arguments, a folder and an environment,
+  in a process group of its own, on macOS and Linux. Its stdin, stdout and stderr are
+  non-blocking pipes a lib/net Poller can watch; `processReadLines` gives their whole lines.
+  SIGINT, SIGTERM and SIGKILL go to its group, and `processExited` gives its exit code (128 + the
+  signal when one ended it). None on iOS, Windows or WASM: `processStart` says so. Case 1800.
+
 ## 0.4.338, 2026-12-27: a Mac app bundle that opens its links
 
 - `tools/macos/make-app.sh` makes a Mac app bundle from a built program: its Info.plist (bundle id,

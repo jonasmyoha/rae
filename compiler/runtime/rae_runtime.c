@@ -175,4 +175,5 @@ void* rae_gpu2d_host_layer(void) { return 0; }
 #endif
 #include "runtime_app_lifecycle.c"
 #include "runtime_applinks.c"
+#include "runtime_process.c"
 #include "runtime_spotify_apple.c"
