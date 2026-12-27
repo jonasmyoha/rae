@@ -75,6 +75,7 @@ func httpServerFrameBegin(
     readBuffers: server.readBuffers
     httpParses: server.httpParses
     awaitingResults: server.awaitingResults
+    heldRequests: server.heldRequests
     webSocketPath: server.webSocketPath
   )
   dispatchSystem(R, router: router, server: server)
@@ -245,24 +246,6 @@ func awaitedRequest(
   ret awaiting.request
 }
 
-# Drop the bytes up to the end of the answered request; the requests after it
-# are parsed again, numbered from after it
-func resumeAfter(
-  httpParses: mod ComponentTable(HttpParse)
-  readBuffers: mod ComponentTable(ReadBuffer)
-  event: view HttpRequestEvent
-) {
-  let parse: mod HttpParse = componentMod(this: httpParses, entityId: event.connectionEntityId)
-  let readBuffer: mod ReadBuffer = componentMod(
-    this: readBuffers
-    entityId: event.connectionEntityId
-  )
-  parse.state.position = event.request.whole.start + event.request.whole.count
-  httpParseConsumed(state: parse.state, buffer: readBuffer.buffer)
-  parse.nextSequence = event.sequence + 1
-  parse.finished = not event.request.keepAlive
-}
-
 # Answer every promoted request whose task has finished, then let its
 # connection's next requests be parsed (it is tagged Readable)
 func awaitingResultSystem(server: mod HttpServer) {
@@ -274,12 +257,10 @@ func awaitingResultSystem(server: mod HttpServer) {
         awaitingResults: server.awaitingResults
         entityId: entityId
       )
-      appendResponse(
+      appendReply(
         writeBuffers: server.writeBuffers
         entityId: entityId
-        status: reply.status
-        contentType: reply.contentType
-        body: reply.body
+        reply: reply
         date: server.date.text
         keepAlive: event.request.keepAlive
       )
@@ -359,13 +340,14 @@ func parseConnection(
 }
 
 # Readable: an HttpRequestEvent per complete request, in arrival order. A
-# connection waiting on a promoted request reads no further requests yet.
+# connection waiting on a promoted or held request reads no further requests yet.
 func httpParseSystem(
   requests: mod EventQueue(HttpRequestEvent)
   readables: view ComponentTable(Readable)
   readBuffers: view ComponentTable(ReadBuffer)
   httpParses: mod ComponentTable(HttpParse)
   awaitingResults: view ComponentTable(AwaitingResult)
+  heldRequests: view ComponentTable(HeldRequest)
   webSocketPath: view String
 ) {
   loop var i: Int = 0, i < componentCount(this: readables), ++i {
@@ -373,7 +355,7 @@ func httpParseSystem(
     if componentHas(this: httpParses, entityId: entityId) and not componentHas(
       this: awaitingResults
       entityId: entityId
-    ) {
+    ) and not componentHas(this: heldRequests, entityId: entityId) {
       parseConnection(
         requests: requests
         readBuffers: readBuffers
@@ -521,7 +503,7 @@ func writeSystem(server: mod HttpServer) {
 # ----- 8. timeouts ----------------------------------------------------------
 
 # Once a second: tag Closing every connection idle for `idleTimeoutNs` that
-# owes nothing (no promoted request, nothing left to send)
+# owes nothing (no promoted or held request, nothing left to send)
 func timeoutSystem(server: mod HttpServer) {
   if not server.secondChanged or server.idleTimeoutNs <= 0 {
     ret
@@ -529,8 +511,8 @@ func timeoutSystem(server: mod HttpServer) {
   loop var i: Int = 0, i < componentCount(this: server.keepAlives), ++i {
     let entityId: EntityId = componentEntityAt(this: server.keepAlives, i: i)
     let keepAlive: view KeepAlive = queryViewAt(table: server.keepAlives, denseIndex: i)
-    if server.frameNs - keepAlive.idleSinceNs >= server.idleTimeoutNs and not componentHas(
-      this: server.awaitingResults
+    if server.frameNs - keepAlive.idleSinceNs >= server.idleTimeoutNs and not requestOwed(
+      server: server
       entityId: entityId
     ) and not hasTag(table: server.sendings, entityId: entityId) {
       addTag(table: server.closings, entityId: entityId)
@@ -545,8 +527,8 @@ func closeSystem(server: mod HttpServer) {
   var i: Int = componentCount(this: server.closings) - 1
   loop i >= 0 {
     let entityId: EntityId = componentEntityAt(this: server.closings, i: i)
-    if not hasTag(table: server.sendings, entityId: entityId) and not componentHas(
-      this: server.awaitingResults
+    if not hasTag(table: server.sendings, entityId: entityId) and not requestOwed(
+      server: server
       entityId: entityId
     ) {
       destroyConnection(server: server, entityId: entityId)
@@ -576,13 +558,13 @@ func clearTagTable(T: type, table: mod ComponentTable(T)) {
 }
 
 # The frame's events are handled: drop the bytes they pointed into (a
-# connection waiting on a promoted request keeps them), clear the readiness
+# connection waiting on a promoted or held request keeps them), clear the readiness
 # tags and advance the event queue
 func endOfFrameSystem(server: mod HttpServer) {
   loop var i: Int = 0, i < componentCount(this: server.readables), ++i {
     let entityId: EntityId = componentEntityAt(this: server.readables, i: i)
-    if componentHas(this: server.httpParses, entityId: entityId) and not componentHas(
-      this: server.awaitingResults
+    if componentHas(this: server.httpParses, entityId: entityId) and not requestOwed(
+      server: server
       entityId: entityId
     ) {
       consumeParsed(

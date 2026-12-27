@@ -1,0 +1,54 @@
+--- before the held one (119 bytes)
+HTTP/1.1 200 OK
+Server: Rae
+Date: <date>
+Content-Type: text/plain
+Content-Length: 5
+
+plain
+held: 1, its body {"a": true}
+--- while it is held (0 bytes)
+answered: true, again: false
+--- the held one and the one after (279 bytes)
+HTTP/1.1 200 OK
+Server: Rae
+Date: <date>
+Content-Type: application/json
+Content-Length: 14
+Cache-Control: no-store
+
+{"answer": 42}HTTP/1.1 200 OK
+Server: Rae
+Date: <date>
+Content-Type: text/plain
+Content-Length: 5
+
+plain
+held and asked to close, still open: true
+--- its answer (141 bytes)
+HTTP/1.1 204 No Content
+Server: Rae
+Date: <date>
+Content-Type: text/plain
+Content-Length: 0
+Connection: close
+
+
+closed once answered: true
+--- a reply's fields, and one smuggling a header (448 bytes)
+HTTP/1.1 303 See Other
+Server: Rae
+Date: <date>
+Content-Type: text/plain
+Content-Length: 41
+Set-Cookie: session=abc; HttpOnly; Secure; SameSite=Strict; Path=/
+Location: /account
+
+cookie was session=xyz, no such header ""HTTP/1.1 500 Internal Server Error
+Server: Rae
+Date: <date>
+Content-Type: text/plain
+Content-Length: 63
+
+Internal Server Error: the value of Location holds a line break
+a field's problems: "the header field name "Bad Name" is not a token", ""

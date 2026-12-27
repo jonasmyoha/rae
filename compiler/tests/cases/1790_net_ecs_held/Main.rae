@@ -1,0 +1,208 @@
+# lib/net/ecs: a request held by the app and answered in a later frame from another system's
+# result (holdRequest, answerHeld), the connection's later requests answered after it, in order,
+# and a held connection that asked to close kept until it is answered; a reply's header fields
+# (respondWith: Set-Cookie and others), and one whose value holds a line break answered 500 that
+# says why; a request's headers (any case) and body read (requestHeader, requestBodyBytes).
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/Tag
+open ecs/World
+open net/Tcp
+open net/ByteBuffer
+open http/Http
+open net/ecs/HttpServer
+open net/ecs/HttpSystems
+
+type HoldRouter {
+  held: List(EntityId)
+  bodies: List(String)
+}
+
+func route(router: mod HoldRouter, server: mod HttpServer, event: view HttpRequestEvent) {
+  if requestPathIs(server: server, event: event, path: "/held") {
+    let body: List(UInt8) = requestBodyBytes(server: server, event: event)
+    router.bodies.add(value: String.fromBytes(bytes: body, count: body.length))
+    router.held.add(value: event.connectionEntityId)
+    holdRequest(server: server, event: event)
+  } else if requestPathIs(server: server, event: event, path: "/cookie") {
+    respondWith(
+      server: server
+      event: event
+      reply: HttpReply {
+        status: 303
+        contentType: "text/plain"
+        body: "cookie was {requestHeader(server: server, event: event, name: "cookie")}, no such header \"{requestHeader(
+          server: server
+          event: event
+          name: "X-None"
+        )}\""
+        fields: {
+          HttpField {
+            name: "Set-Cookie"
+            value: "session=abc; HttpOnly; Secure; SameSite=Strict; Path=/"
+          }
+          HttpField { name: "Location", value: "/account" }
+        }
+      }
+    )
+  } else if requestPathIs(server: server, event: event, path: "/smuggle") {
+    respondWith(
+      server: server
+      event: event
+      reply: HttpReply {
+        status: 200
+        contentType: "text/plain"
+        body: "never sent"
+        fields: { HttpField { name: "Location", value: "/a\r\nSet-Cookie: x=1" } }
+      }
+    )
+  } else {
+    respond(
+      server: server
+      event: event
+      status: 200
+      contentType: "text/plain"
+      body: "plain"
+    )
+  }
+}
+
+# The output with each Date header's value masked (the clock is real)
+func masked(text: view String) ret String {
+  var buffer: ByteBuffer = createByteBuffer(capacity: 256)
+  appendText(buffer: buffer, text: text)
+  var out: ByteBuffer = createByteBuffer(capacity: 256)
+  var position: Int = 0
+  loop {
+    if let found: Int = byteBufferIndexOf(buffer: buffer, pattern: "Date: ", from: position) {
+      appendText(
+        buffer: out
+        text: byteBufferText(buffer: buffer, start: position, count: found + 6 - position)
+      )
+      appendText(buffer: out, text: "<date>")
+      if let lineEnd: Int = byteBufferIndexOf(buffer: buffer, pattern: "\r\n", from: found) {
+        position = lineEnd
+      } else {
+        break
+      }
+    } else {
+      break
+    }
+  }
+  appendText(
+    buffer: out
+    text: byteBufferText(
+      buffer: buffer
+      start: position
+      count: byteBufferLength(buffer: buffer) - position
+    )
+  )
+  ret byteBufferText(buffer: out, start: 0, count: byteBufferLength(buffer: out))
+}
+
+func show(label: view String, server: mod HttpServer, entityId: view EntityId) {
+  let text: String = takeOutput(server: server, entityId: entityId)
+  log("--- {label} ({text.length()} bytes)")
+  if text.length() > 0 {
+    log(masked(text: text))
+  }
+}
+
+# Forget a detached connection's output without making a String
+func dropOutput(server: mod HttpServer, entityId: view EntityId) {
+  clearWriteBuffer(writeBuffers: server.writeBuffers, entityId: entityId)
+  removeTag(table: server.sendings, entityId: entityId)
+}
+
+func clearWriteBuffer(writeBuffers: mod ComponentTable(WriteBuffer), entityId: view EntityId) {
+  let writeBuffer: mod WriteBuffer = componentMod(this: writeBuffers, entityId: entityId)
+  byteBufferClear(buffer: writeBuffer.buffer)
+}
+
+func frame(router: mod HoldRouter, server: mod HttpServer) {
+  httpServerFrame(
+    HoldRouter
+    router: router
+    server: server
+    timeoutMs: 0
+  )
+}
+
+func main() ret Int {
+  var server: HttpServer = createHttpServer(idleTimeoutMs: 0)
+  var router: HoldRouter = { held: {}, bodies: {} }
+  # A held request between two others: the first is answered now, the held one and the one after
+  # it only once the app answers it, in order
+  let connection: EntityId = openConnection(server: server, socketId: noSocket())
+  injectInput(
+    server: server
+    entityId: connection
+    text: "GET /first HTTP/1.1\r\n\r\nPOST /held HTTP/1.1\r\nContent-Length: 11\r\n\r\n\{\"a\": true\}GET /after HTTP/1.1\r\n\r\n"
+  )
+  frame(router: router, server: server)
+  show(label: "before the held one", server: server, entityId: connection)
+  log("held: {router.held.length}, its body {router.bodies.copyAtDefault(index: 0)}")
+  loop var i: Int = 0, i < 5, ++i {
+    frame(router: router, server: server)
+  }
+  show(label: "while it is held", server: server, entityId: connection)
+  let answered: Bool = answerHeld(
+    server: server
+    entityId: connection
+    reply: HttpReply {
+      status: 200
+      contentType: "application/json"
+      body: "\{\"answer\": 42\}"
+      fields: { HttpField { name: "Cache-Control", value: "no-store" } }
+    }
+  )
+  log(
+    "answered: {answered}, again: {answerHeld(
+      server: server
+      entityId: connection
+      reply: HttpReply { status: 200, contentType: "text/plain", body: "" }
+    )}"
+  )
+  frame(router: router, server: server)
+  show(label: "the held one and the one after", server: server, entityId: connection)
+  # A held request that asked to close: kept while it is held, closed once answered
+  let closing: EntityId = openConnection(server: server, socketId: noSocket())
+  injectInput(
+    server: server
+    entityId: closing
+    text: "POST /held HTTP/1.1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+  )
+  loop var i: Int = 0, i < 3, ++i {
+    frame(router: router, server: server)
+  }
+  log(
+    "held and asked to close, still open: {allocatorIsAlive(
+      this: server.entities
+      entityId: closing
+    )}"
+  )
+  let closed: Bool = answerHeld(
+    server: server
+    entityId: closing
+    reply: HttpReply { status: 204, contentType: "text/plain", body: "" }
+  )
+  show(label: "its answer", server: server, entityId: closing)
+  frame(router: router, server: server)
+  log("closed once answered: {not allocatorIsAlive(this: server.entities, entityId: closing)}")
+  # Header fields, and a request's headers
+  let fields: EntityId = openConnection(server: server, socketId: noSocket())
+  injectInput(
+    server: server
+    entityId: fields
+    text: "GET /cookie HTTP/1.1\r\nCOOKIE: session=xyz\r\n\r\nGET /smuggle HTTP/1.1\r\n\r\n"
+  )
+  frame(router: router, server: server)
+  show(label: "a reply's fields, and one smuggling a header", server: server, entityId: fields)
+  log(
+    "a field's problems: \"{httpFieldProblem(field: HttpField { name: "Bad Name", value: "x" })}\", \"{httpFieldProblem(
+      field: HttpField { name: "X-Ok", value: "fine" }
+    )}\""
+  )
+  closeHttpServer(server: server)
+  ret 0
+}

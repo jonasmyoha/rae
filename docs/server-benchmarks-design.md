@@ -376,6 +376,7 @@ table storage.
 | `HttpParse` | incremental parser state (a request split across reads) | 1, 2 (upgrade) |
 | `KeepAlive {idleSinceNs}` | idle timeout bookkeeping | 1, 2 |
 | `AwaitingResult` | a request promoted out of its frame (above) | real servers |
+| `HeldRequest` | a request the app holds (`holdRequest`) until another system's result answers it (`answerHeld`: a database worker's answer); its connection waits as for `AwaitingResult` | real servers |
 | `Closing` | tag: flush, then destroy | all |
 | `WebSocketSession` | handshake done; frame decoder state (a frame split across reads) | 2, 3 |
 | `RoomMember {roomId}`, `PlayerState` | game state | 3 |
@@ -411,7 +412,10 @@ rare per-request heap that does outlive a frame (G8).
    `lib/net/ecs` the app's routes are a router type `R` with a
    `route(router: mod R, server:, event:)` function; the generic
    `dispatchSystem(R, ...)` calls it for each event, and it answers with
-   `respond` (now) or `promote` (later). One system
+   `respond` or `respondWith` (now; a reply with header fields such as
+   Set-Cookie), `promote` (later, a task's reply) or `holdRequest` (later,
+   answered by `answerHeld` from another system); `requestHeader` and
+   `requestBodyBytes` read the request. One system
    in event order is what keeps a mixed pipeline (`/json` then `/plaintext`
    on one connection) answered in request order: a system per route would
    answer in system order instead.

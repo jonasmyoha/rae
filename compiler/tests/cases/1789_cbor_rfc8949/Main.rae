@@ -3,7 +3,7 @@
 # lengths, integers past 63 bits); a bignum (tag 2 or 3) shows as its tag. Then what a decoder
 # must refuse (bytes after the item, a key twice, a string past the end, text that is not UTF-8,
 # too deep), the lookups WebAuthn uses (a map's integer and text keys, an item followed by other
-# bytes), and base64url (RFC 4648 §5 and §10's vectors).
+# bytes), base64url (RFC 4648 §5 and §10's vectors), and writing CBOR.
 open crypto/CryptoBytes
 open cbor/Cbor
 open text/Base64
@@ -222,10 +222,76 @@ func base64Url() {
   }
 }
 
+# Writing: RFC 8949 appendix A's examples written back (each the same bytes), and a COSE key
+func writing() {
+  var out: List(UInt8) = {}
+  let numbers: List(Int) = {
+    0
+    1
+    10
+    23
+    24
+    25
+    100
+    1000
+    1000000
+    1000000000000
+    -1
+    -10
+    -100
+    -1000
+  }
+  loop let number: view Int in numbers {
+    out = List(UInt8) {}
+    cborWriteInt(output: out, value: number)
+    log("wrote {number}: {hexOfBytes(bytes: out)}")
+  }
+  out = List(UInt8) {}
+  cborWriteBytes(output: out, bytes: hex(text: "01020304"))
+  cborWriteText(output: out, text: "IETF")
+  cborWriteText(output: out, text: "ü")
+  cborWriteBool(output: out, value: false)
+  cborWriteBool(output: out, value: true)
+  cborWriteNull(output: out)
+  log("wrote h'01020304' \"IETF\" \"ü\" false true null: {hexOfBytes(bytes: out)}")
+  # {"a": 1, "b": [2, 3]}
+  out = List(UInt8) {}
+  cborWriteMap(output: out, count: 2)
+  cborWriteText(output: out, text: "a")
+  cborWriteInt(output: out, value: 1)
+  cborWriteText(output: out, text: "b")
+  cborWriteArray(output: out, count: 2)
+  cborWriteInt(output: out, value: 2)
+  cborWriteInt(output: out, value: 3)
+  let decoded: CborDecoded = cborDecodeWhole(bytes: out)
+  log(
+    "wrote {cborDiagnostic(decoded: decoded, bytes: out, index: 0)}: {hexOfBytes(bytes: out) is "a26161016162820203"}"
+  )
+  # 25 items, then a 300-byte string: the one- and two-byte lengths
+  out = List(UInt8) {}
+  cborWriteArray(output: out, count: 25)
+  var long: List(UInt8) = {}
+  loop var i: Int = 0, i < 300, ++i {
+    long.add(value: 7)
+  }
+  var head: List(UInt8) = {}
+  cborWriteBytes(output: head, bytes: long)
+  log(
+    "an array of 25: {hexOfBytes(bytes: out)}, 300 bytes' head {hexOfBytes(
+      bytes: List(UInt8) {
+        head.copyAtDefault(index: 0)
+        head.copyAtDefault(index: 1)
+        head.copyAtDefault(index: 2)
+      }
+    )}"
+  )
+}
+
 func main() ret Int {
   appendixA()
   refusals()
   lookups()
   base64Url()
+  writing()
   ret 0
 }

@@ -89,6 +89,8 @@ type HttpReply {
   status: Int
   contentType: String
   body: String
+  # header fields beyond Content-Type and Content-Length (lib/http's HttpField)
+  fields: List(HttpField) = {}
 }
 
 # A WebSocket connection (an upgraded HTTP one, which no longer has HttpParse):
@@ -105,6 +107,13 @@ type WebSocketSession {
 type AwaitingResult {
   request: HttpRequestEvent
   task: Task(HttpReply)
+}
+
+# A request held out of its frame by the app (holdRequest): like a promoted one, its bytes stay
+# and the connection reads no further request, but no task answers it: another system does, in a
+# later frame, with answerHeld (a database's answer, say)
+type HeldRequest {
+  request: HttpRequestEvent
 }
 
 # ----- the event ------------------------------------------------------------
@@ -148,6 +157,7 @@ type HttpServer {
   httpParses: ComponentTable(HttpParse)
   keepAlives: ComponentTable(KeepAlive)
   awaitingResults: ComponentTable(AwaitingResult)
+  heldRequests: ComponentTable(HeldRequest)
   webSocketSessions: ComponentTable(WebSocketSession)
   readables: ComponentTable(Readable)
   writables: ComponentTable(Writable)
@@ -197,6 +207,7 @@ func createHttpServer(idleTimeoutMs: view Int) ret HttpServer {
     httpParses: create()
     keepAlives: create()
     awaitingResults: create()
+    heldRequests: create()
     webSocketSessions: create()
     readables: create()
     writables: create()
@@ -411,6 +422,26 @@ func appendResponse(
   )
 }
 
+# appendResponse of a whole reply, its header fields too
+func appendReply(
+  writeBuffers: mod ComponentTable(WriteBuffer)
+  entityId: view EntityId
+  reply: view HttpReply
+  date: view String
+  keepAlive: view Bool
+) {
+  let writeBuffer: mod WriteBuffer = componentMod(this: writeBuffers, entityId: entityId)
+  httpAppendResponseWith(
+    output: writeBuffer.buffer
+    status: reply.status
+    contentType: reply.contentType
+    fields: reply.fields
+    body: reply.body
+    date: date
+    keepAlive: keepAlive
+  )
+}
+
 func appendBadRequest(
   writeBuffers: mod ComponentTable(WriteBuffer)
   entityId: view EntityId
@@ -444,6 +475,21 @@ func respond(
   markSending(server: server, event: event)
 }
 
+# Answer `event` now with a whole reply: its status, type, header fields and body
+func respondWith(server: mod HttpServer, event: view HttpRequestEvent, reply: view HttpReply) {
+  if not componentHas(this: server.writeBuffers, entityId: event.connectionEntityId) {
+    ret
+  }
+  appendReply(
+    writeBuffers: server.writeBuffers
+    entityId: event.connectionEntityId
+    reply: reply
+    date: server.date.text
+    keepAlive: event.request.keepAlive
+  )
+  markSending(server: server, event: event)
+}
+
 func markSending(server: mod HttpServer, event: view HttpRequestEvent) {
   addTag(table: server.sendings, entityId: event.connectionEntityId)
   if not event.request.keepAlive or event.badRequest {
@@ -464,10 +510,116 @@ func promote(server: mod HttpServer, event: view HttpRequestEvent, task: own Tas
   )
 }
 
+# Answer `event` in a later frame, from another system's result (a database worker's answer):
+# the connection reads no further request until answerHeld answers it, so its answers stay in
+# request order, and it is neither timed out nor closed while it owes one. The app must answer
+# every request it holds (a connection that went away meanwhile is closed once answered).
+func holdRequest(server: mod HttpServer, event: view HttpRequestEvent) {
+  componentSet(
+    this: server.heldRequests
+    entityId: event.connectionEntityId
+    data: HeldRequest { request: event }
+  )
+}
+
+# Answer the request held on the connection `entityId` with `reply`; false when it holds none
+# (it was never held, or answered already)
+func answerHeld(server: mod HttpServer, entityId: view EntityId, reply: view HttpReply) ret Bool {
+  if not componentHas(this: server.heldRequests, entityId: entityId) {
+    ret false
+  }
+  if let held: HeldRequest = componentCopy(this: server.heldRequests, entityId: entityId) {
+    componentRemove(this: server.heldRequests, entityId: entityId)
+    if componentHas(this: server.writeBuffers, entityId: entityId) {
+      appendReply(
+        writeBuffers: server.writeBuffers
+        entityId: entityId
+        reply: reply
+        date: server.date.text
+        keepAlive: held.request.request.keepAlive
+      )
+      markSending(server: server, event: held.request)
+    }
+    resumeAfter(httpParses: server.httpParses, readBuffers: server.readBuffers, event: held.request)
+    addTag(table: server.readables, entityId: entityId)
+    ret true
+  }
+  ret false
+}
+
+# Drop the bytes up to the end of the answered request; the requests after it
+# are parsed again, numbered from after it
+func resumeAfter(
+  httpParses: mod ComponentTable(HttpParse)
+  readBuffers: mod ComponentTable(ReadBuffer)
+  event: view HttpRequestEvent
+) {
+  let parse: mod HttpParse = componentMod(this: httpParses, entityId: event.connectionEntityId)
+  let readBuffer: mod ReadBuffer = componentMod(
+    this: readBuffers
+    entityId: event.connectionEntityId
+  )
+  parse.state.position = event.request.whole.start + event.request.whole.count
+  httpParseConsumed(state: parse.state, buffer: readBuffer.buffer)
+  parse.nextSequence = event.sequence + 1
+  parse.finished = not event.request.keepAlive
+}
+
+# Whether the connection owes an answer to a promoted or a held request
+func requestOwed(server: view HttpServer, entityId: view EntityId) ret Bool {
+  ret componentHas(this: server.awaitingResults, entityId: entityId) or componentHas(
+    this: server.heldRequests
+    entityId: entityId
+  )
+}
+
 # Whether `event` can be answered now: false once an earlier request of its
-# connection was promoted (it is read again after that one is answered)
+# connection was promoted or held (it is read again after that one is answered)
 func requestIsAnswerable(server: view HttpServer, event: view HttpRequestEvent) ret Bool {
-  ret not componentHas(this: server.awaitingResults, entityId: event.connectionEntityId)
+  ret not requestOwed(server: server, entityId: event.connectionEntityId)
+}
+
+# The value of the request's first header called `name` (any case), "" when it has none
+func requestHeader(
+  server: view HttpServer
+  event: view HttpRequestEvent
+  name: view String
+) ret String {
+  if not componentHas(this: server.httpParses, entityId: event.connectionEntityId) {
+    ret ""
+  }
+  let parse: view HttpParse = componentView(
+    this: server.httpParses
+    entityId: event.connectionEntityId
+  )
+  let readBuffer: view ReadBuffer = componentView(
+    this: server.readBuffers
+    entityId: event.connectionEntityId
+  )
+  ret httpRangeText(
+    buffer: readBuffer.buffer
+    range: httpHeaderValue(
+      state: parse.state
+      buffer: readBuffer.buffer
+      request: event.request
+      name: name
+    )
+  )
+}
+
+# The request's body (Content-Length's bytes), copied
+func requestBodyBytes(server: view HttpServer, event: view HttpRequestEvent) ret List(UInt8) {
+  let readBuffer: view ReadBuffer = componentView(
+    this: server.readBuffers
+    entityId: event.connectionEntityId
+  )
+  var body: List(UInt8) = List.create(UInt8, cap: event.request.body.count)
+  loop var i: Int = 0, i < event.request.body.count, ++i {
+    body.add(
+      value: byteBufferAt(buffer: readBuffer.buffer, index: event.request.body.start + i) as UInt8
+    )
+  }
+  ret body
 }
 
 # The bytes of a request range, for a handler (this allocates)

@@ -4,6 +4,23 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.331, 2026-12-27: HTTP replies with header fields, held requests, CBOR writing
+
+- lib/http: `HttpField` and `httpAppendResponseWith` write a response's header fields beyond
+  Content-Type and Content-Length (Set-Cookie, Location, Cache-Control, Content-Disposition, a
+  security policy). A field whose name is not a token or whose value holds CR, LF or NUL
+  (`httpFieldProblem`) turns the response into a 500 that says why, never a response with a
+  smuggled header. More status reasons (201, 301 to 304, 401, 403, 409, 413, 415, 429, 503).
+- lib/net's ECS server: `HttpReply.fields`, and `respondWith(server, event, reply)`. A request the
+  app holds (`holdRequest`) is answered in a later frame by another system's result
+  (`answerHeld(server, entityId, reply)`: a database worker's answer), its connection's later
+  requests after it in order, never timed out or closed while it owes the answer (the
+  `HeldRequest` table, beside `AwaitingResult`). `requestHeader(server, event, name)` and
+  `requestBodyBytes(server, event)` read a request. Case 1790.
+- `cbor/Cbor` writes CBOR too (`cborWriteHead`, `cborWriteInt`, `cborWriteBytes`, `cborWriteText`,
+  `cborWriteArray`, `cborWriteMap`, `cborWriteBool`, `cborWriteNull`; shortest heads); case 1789
+  writes appendix A's examples back byte for byte.
+
 ## 0.4.330, 2026-12-27: an X.509 name's attributes
 
 - `crypto/X509`: `x509NameAttribute(name, oid)` reads any attribute of a Name (a certificate's

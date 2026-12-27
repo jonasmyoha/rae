@@ -16,6 +16,11 @@ index of the item after it and everything inside it. Nothing is copied until ask
 | `cborInt(item)`, `cborBytes(bytes, item)`, `cborText(bytes, item)`, `cborEncoded(bytes, item)` | an integer, a string's bytes or text, the item's own encoding |
 | `cborDiagnostic(decoded, bytes, index)` | RFC 8949 §8's diagnostic notation, for tests and logs |
 
+Writing (0.4.331): `cborWriteHead`, `cborWriteInt`, `cborWriteBytes`, `cborWriteText`,
+`cborWriteArray` and `cborWriteMap` (a head; the items follow), `cborWriteBool`, `cborWriteNull`,
+each head in its shortest form (RFC 8949 §4.2.1), onto a `List(UInt8)`: a test's software
+authenticator writes an attestation object with them.
+
 `error` on the result says why an input was refused. Refused: floats, indefinite lengths, the
 reserved values 28 to 30, a two-byte simple value under 32, integers past 63 bits (a 64-bit
 `Int`), a string or container longer than its bytes, text that is not UTF-8, a map with a key

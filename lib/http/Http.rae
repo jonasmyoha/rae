@@ -515,11 +515,32 @@ func httpReason(status: view Int) ret String {
   if status is 200 {
     ret "OK"
   }
+  if status is 201 {
+    ret "Created"
+  }
   if status is 204 {
     ret "No Content"
   }
+  if status is 301 {
+    ret "Moved Permanently"
+  }
+  if status is 302 {
+    ret "Found"
+  }
+  if status is 303 {
+    ret "See Other"
+  }
+  if status is 304 {
+    ret "Not Modified"
+  }
   if status is 400 {
     ret "Bad Request"
+  }
+  if status is 401 {
+    ret "Unauthorized"
+  }
+  if status is 403 {
+    ret "Forbidden"
   }
   if status is 404 {
     ret "Not Found"
@@ -527,8 +548,23 @@ func httpReason(status: view Int) ret String {
   if status is 405 {
     ret "Method Not Allowed"
   }
+  if status is 409 {
+    ret "Conflict"
+  }
+  if status is 413 {
+    ret "Content Too Large"
+  }
+  if status is 415 {
+    ret "Unsupported Media Type"
+  }
+  if status is 429 {
+    ret "Too Many Requests"
+  }
   if status is 500 {
     ret "Internal Server Error"
+  }
+  if status is 503 {
+    ret "Service Unavailable"
   }
   ret "Unknown"
 }
@@ -555,6 +591,84 @@ func httpAppendResponse(
   appendText(buffer: output, text: contentType)
   appendText(buffer: output, text: "\r\nContent-Length: ")
   appendDecimal(buffer: output, value: body.length())
+  if keepAlive {
+    appendText(buffer: output, text: "\r\n\r\n")
+  } else {
+    appendText(buffer: output, text: "\r\nConnection: close\r\n\r\n")
+  }
+  appendText(buffer: output, text: body)
+}
+
+# A response header field beyond the ones httpAppendResponse writes (Set-Cookie, Location,
+# Cache-Control, Content-Disposition, a security policy)
+type HttpField {
+  name: String
+  value: String
+}
+
+# Why `field` cannot be written, or "": its name must be a token (RFC 9110 §5.1) and its value
+# must hold no CR, LF or NUL (a value with a line break would let it write a header of its own)
+func httpFieldProblem(field: view HttpField) ret String {
+  let count: Int = field.name.length()
+  if count is 0 {
+    ret "a header field with no name"
+  }
+  loop var i: Int = 0, i < count, ++i {
+    if not isTokenByte(byte: field.name.byteAt(index: i)) {
+      ret "the header field name \"{field.name}\" is not a token"
+    }
+  }
+  loop var i: Int = 0, i < field.value.length(), ++i {
+    let byte: Int = field.value.byteAt(index: i)
+    if byte is 13 or byte is 10 or byte is 0 {
+      ret "the value of {field.name} holds a line break"
+    }
+  }
+  ret ""
+}
+
+# httpAppendResponse with `fields` after Content-Length. A field that cannot be written
+# (httpFieldProblem) turns the whole response into a 500 that says why: never a response with a
+# header a value smuggled in, nor one silently without the field it needed
+func httpAppendResponseWith(
+  output: mod ByteBuffer
+  status: view Int
+  contentType: view String
+  fields: view List(HttpField)
+  body: view String
+  date: view String
+  keepAlive: view Bool
+) {
+  loop let field: view HttpField in fields {
+    let problem: String = httpFieldProblem(field: field)
+    if problem.length() > 0 {
+      httpAppendResponse(
+        output: output
+        status: 500
+        contentType: "text/plain"
+        body: "Internal Server Error: {problem}"
+        date: date
+        keepAlive: keepAlive
+      )
+      ret
+    }
+  }
+  appendText(buffer: output, text: "HTTP/1.1 ")
+  appendDecimal(buffer: output, value: status)
+  appendText(buffer: output, text: " ")
+  appendText(buffer: output, text: httpReason(status: status))
+  appendText(buffer: output, text: "\r\nServer: Rae\r\nDate: ")
+  appendText(buffer: output, text: date)
+  appendText(buffer: output, text: "\r\nContent-Type: ")
+  appendText(buffer: output, text: contentType)
+  appendText(buffer: output, text: "\r\nContent-Length: ")
+  appendDecimal(buffer: output, value: body.length())
+  loop let field: view HttpField in fields {
+    appendText(buffer: output, text: "\r\n")
+    appendText(buffer: output, text: field.name)
+    appendText(buffer: output, text: ": ")
+    appendText(buffer: output, text: field.value)
+  }
   if keepAlive {
     appendText(buffer: output, text: "\r\n\r\n")
   } else {

@@ -565,3 +565,78 @@ func cborDiagnostic(
   }
   ret "simple({item.number})"
 }
+
+# ---- writing (RFC 8949 §4.2.1's preferred form: each head in its shortest form) ----------------
+
+# A head: major type `major` (0 to 7) and its argument (0 or more), onto `output`
+func cborWriteHead(output: mod List(UInt8), major: view Int, argument: view Int) {
+  let first: Int = major shl 5
+  if argument < 24 {
+    output.add(value: (first bitor argument) as UInt8)
+    ret
+  }
+  var count: Int = 8
+  var info: Int = 27
+  if argument < 256 {
+    count = 1
+    info = 24
+  } else if argument < 65536 {
+    count = 2
+    info = 25
+  } else if argument < 4294967296 {
+    count = 4
+    info = 26
+  }
+  output.add(value: (first bitor info) as UInt8)
+  loop var i: Int = count - 1, i >= 0, --i {
+    output.add(value: ((argument shr (i * 8)) bitand 255) as UInt8)
+  }
+}
+
+# An integer: unsigned (major type 0) or negative (1)
+func cborWriteInt(output: mod List(UInt8), value: view Int) {
+  if value >= 0 {
+    cborWriteHead(output: output, major: 0, argument: value)
+  } else {
+    cborWriteHead(output: output, major: 1, argument: -1 - value)
+  }
+}
+
+# A byte string
+func cborWriteBytes(output: mod List(UInt8), bytes: view List(UInt8)) {
+  cborWriteHead(output: output, major: 2, argument: bytes.length)
+  loop let byte: view UInt8 in bytes {
+    output.add(value: byte)
+  }
+}
+
+# A text string (its UTF-8)
+func cborWriteText(output: mod List(UInt8), text: view String) {
+  cborWriteHead(output: output, major: 3, argument: text.length())
+  loop var i: Int = 0, i < text.length(), ++i {
+    output.add(value: text.byteAt(index: i) as UInt8)
+  }
+}
+
+# The head of an array of `count` items, or of a map of `count` pairs: the items (each key, then
+# its value) follow
+func cborWriteArray(output: mod List(UInt8), count: view Int) {
+  cborWriteHead(output: output, major: 4, argument: count)
+}
+
+func cborWriteMap(output: mod List(UInt8), count: view Int) {
+  cborWriteHead(output: output, major: 5, argument: count)
+}
+
+# false, true, null
+func cborWriteBool(output: mod List(UInt8), value: view Bool) {
+  if value {
+    output.add(value: 245)
+  } else {
+    output.add(value: 244)
+  }
+}
+
+func cborWriteNull(output: mod List(UInt8)) {
+  output.add(value: 246)
+}
