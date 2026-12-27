@@ -1,0 +1,55 @@
+# A header's condition ends at the block's `{`, also when it ends in a name that starts with a
+# capital letter (a generated C constant): `if a is WGPUName {` is a comparison and a block, never
+# the struct literal `WGPUName { ... }`. A struct literal in a condition goes in parentheses.
+open Formats
+
+type Point {
+  x: Int
+  y: Int
+}
+
+func sum(point: view Point) ret Int {
+  ret point.x + point.y
+}
+
+func describe(format: view Int) ret String {
+  if format is WGPUFormatFirst {
+    ret "first"
+  } else if format is not WGPUFormatSecond {
+    ret "other"
+  }
+  ret "second"
+}
+
+func main() {
+  log("{describe(format: 1)} {describe(format: 2)} {describe(format: 3)}")
+  var format: Int = 0
+  loop format is not WGPUFormatSecond {
+    format = format + 1
+  }
+  log("loop ended at {format}")
+  loop var i: Int = 0, i < WGPUFormatSecond, ++i {
+    log("step {i}")
+  }
+  match WGPUFormatSecond {
+    case 1 {
+      log("match first")
+    }
+    case 2 {
+      log("match second")
+    }
+    default {
+      log("match other")
+    }
+  }
+  when WGPUFormatFirst < WGPUFormatSecond {
+    log("when")
+  }
+  # a struct literal in parentheses, and as a call's argument
+  if (Point { x: 1, y: 2 }).x is 1 {
+    log("literal in parentheses")
+  }
+  if sum(point: Point { x: 1, y: 2 }) is 3 {
+    log("literal as an argument")
+  }
+}

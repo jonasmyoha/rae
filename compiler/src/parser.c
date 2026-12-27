@@ -25,6 +25,10 @@ typedef struct {
   // starts at, or SIZE_MAX. An operator that begins a line at the element's
   // own bracket depth ends it there (docs/SYNTAX_RULES.md, literals).
   size_t literal_element_start;
+  // Inside the condition of an `if`, `loop`, `match` or `when` header: the index of the `{` that
+  // starts the header's block, or SIZE_MAX. `Name {` at that brace is the end of the condition and
+  // the block, not a struct literal (parse_header_condition).
+  size_t header_block_brace;
 } Parser;
 
 typedef struct {
@@ -253,6 +257,7 @@ static AstTypeRef* append_type_ref_list(AstTypeRef* head, AstTypeRef* node) {
 }
 
 static AstExpr* parse_expression(Parser* parser);
+static AstExpr* parse_header_condition(Parser* parser);
 
 static AstTypeRef* parse_type_ref(Parser* parser) {
   const Token* start_token = parser_peek(parser);
@@ -1409,6 +1414,24 @@ static bool is_type_name(Str name) {
   return c >= 'A' && c <= 'Z';
 }
 
+// Is the `{` at `offset` tokens ahead the block of the header whose condition is being parsed
+// (parse_header_condition)? Then a capitalized name before it is not a struct literal's type. When
+// what follows the brace is a field (`name:`), the source did write a struct literal: say where
+// it goes, and read it as one so there is one error.
+static bool header_brace_starts_block(Parser* parser, size_t offset) {
+  if (parser->index + offset != parser->header_block_brace) return false;
+  if (is_ident_like(parser_peek_at(parser, offset + 1)->kind)
+      && parser_peek_at(parser, offset + 2)->kind == TOK_COLON) {
+    parser_error(parser, parser_peek(parser),
+                 "a struct literal in a header's condition goes in parentheses: `(%.*s { ... })`; "
+                 "a `{` here starts the block",
+                 (int)parser_peek(parser)->lexeme.len, parser_peek(parser)->lexeme.data);
+    parser->header_block_brace = SIZE_MAX;
+    return false;
+  }
+  return true;
+}
+
 static AstExpr* parse_primary(Parser* parser) {
   const Token* token = parser_peek(parser);
 
@@ -1418,7 +1441,8 @@ static AstExpr* parse_primary(Parser* parser) {
 
         if (is_ident_like(k0) && is_type_name(token->lexeme)) {
 
-          if (parser_peek_at(parser, 1)->kind == TOK_LBRACE) {
+          if (parser_peek_at(parser, 1)->kind == TOK_LBRACE
+              && !header_brace_starts_block(parser, 1)) {
 
   
       const Token* ident_token = parser_advance(parser); // Consume the identifier
@@ -1437,7 +1461,8 @@ static AstExpr* parse_primary(Parser* parser) {
            else if (k == TOK_EOF) break;
            i++;
        }
-       if (depth == 0 && parser_peek_at(parser, i)->kind == TOK_LBRACE) {
+       if (depth == 0 && parser_peek_at(parser, i)->kind == TOK_LBRACE
+           && !header_brace_starts_block(parser, i)) {
            AstTypeRef* type_ref = parse_type_ref(parser);
            const Token* start_token = parser_advance(parser); // {
            return parse_typed_literal(parser, start_token, type_ref);
@@ -1983,7 +2008,7 @@ static AstStmt* parse_match_statement(Parser* parser, const Token* match_token) 
     }
     stmt->as.match_stmt.subject = NULL;
   } else {
-    stmt->as.match_stmt.subject = parse_expression(parser);
+    stmt->as.match_stmt.subject = parse_header_condition(parser);
   }
   parser_consume(parser, TOK_LBRACE, "expected '{' after match subject");
   AstMatchCase* cases = NULL;
@@ -2034,7 +2059,7 @@ static AstStmt* parse_match_statement(Parser* parser, const Token* match_token) 
 
 static AstExpr* parse_match_expression(Parser* parser, const Token* match_token) {
   AstExpr* expr = new_expr(parser, AST_EXPR_MATCH, match_token);
-  expr->as.match_expr.subject = parse_expression(parser);
+  expr->as.match_expr.subject = parse_header_condition(parser);
   parser_consume(parser, TOK_LBRACE, "expected '{' after match subject");
   AstMatchArm* arms = NULL;
   bool saw_default = false;
@@ -2313,6 +2338,28 @@ static AstStmt* parse_return_statement(Parser* parser, const Token* ret_token) {
   return stmt;
 }
 
+// The condition of a header that a block follows (`if`, `else if`, `loop`, `match`, `when`). The
+// first `{` outside parentheses and brackets starts the block, so a condition that ends in a
+// capitalized name (`if format is not WGPUTextureFormat_RG11B10Ufloat {`) does not read the block
+// as that name's struct literal. A struct literal in a condition goes in parentheses.
+static AstExpr* parse_header_condition(Parser* parser) {
+  size_t saved = parser->header_block_brace;
+  size_t brace = SIZE_MAX;
+  int depth = 0;
+  for (size_t i = parser->index; i < parser->count; i++) {
+    TokenKind kind = parser->tokens[i].kind;
+    if (kind == TOK_EOF) break;
+    if (kind == TOK_LPAREN || kind == TOK_LBRACKET) depth++;
+    else if (kind == TOK_RPAREN || kind == TOK_RBRACKET) depth--;
+    else if (kind == TOK_LBRACE && depth == 0) { brace = i; break; }
+    if (depth < 0) break;
+  }
+  parser->header_block_brace = brace;
+  AstExpr* expr = parse_expression(parser);
+  parser->header_block_brace = saved;
+  return expr;
+}
+
 static AstStmt* parse_if_statement(Parser* parser, const Token* if_token) {
   AstStmt* stmt = new_stmt(parser, AST_STMT_IF, if_token);
 
@@ -2374,7 +2421,7 @@ static AstStmt* parse_if_statement(Parser* parser, const Token* if_token) {
     }
     stmt->as.if_stmt.then_block = parse_block(parser);
   } else {
-    stmt->as.if_stmt.condition = parse_expression(parser);
+    stmt->as.if_stmt.condition = parse_header_condition(parser);
     stmt->as.if_stmt.then_block = parse_block(parser);
   }
   /* `else` / `else if` — the same for a plain `if` and an `if let` (#916:
@@ -3026,7 +3073,7 @@ static AstStmt* parse_loop_statement(Parser* parser, const Token* loop_token) {
                      "expected ',' or newline after loop initializer");
       }
     }
-    stmt->as.loop_stmt.condition = parse_expression(parser);
+    stmt->as.loop_stmt.condition = parse_header_condition(parser);
 
     if (!parser_match(parser, TOK_COMMA)) {
       const Token* previous = parser_previous(parser);
@@ -3090,13 +3137,13 @@ static AstStmt* parse_loop_statement(Parser* parser, const Token* loop_token) {
       init->as.let_stmt.is_bind = is_bind;
       stmt->as.loop_stmt.init = init;
       parser_consume(parser, TOK_COMMA, "expected ',' after loop initializer");
-      stmt->as.loop_stmt.condition = parse_expression(parser);
+      stmt->as.loop_stmt.condition = parse_header_condition(parser);
       parser_consume(parser, TOK_COMMA, "expected ',' after loop condition");
       parse_loop_step(parser, stmt);
     }
   } else {
     const Token* expression_token = parser_peek(parser);
-    AstExpr* expr = parse_expression(parser);
+    AstExpr* expr = parse_header_condition(parser);
 
     if (parser_match(parser, TOK_KW_IN)) {
       if (expr->kind != AST_EXPR_IDENT) {
@@ -3124,7 +3171,7 @@ static AstStmt* parse_loop_statement(Parser* parser, const Token* loop_token) {
       AstStmt* init = new_stmt(parser, AST_STMT_EXPR, NULL);
       init->as.expr_stmt = expr;
       stmt->as.loop_stmt.init = init;
-      stmt->as.loop_stmt.condition = parse_expression(parser);
+      stmt->as.loop_stmt.condition = parse_header_condition(parser);
       parser_consume(parser, TOK_COMMA, "expected ',' after loop condition");
       parse_loop_step(parser, stmt);
     } else {
@@ -3793,7 +3840,7 @@ static AstWhenBranch* parse_when_branches(Parser* parser, const Token* when_toke
     AstWhenBranch* branch = parser_alloc(parser, sizeof(AstWhenBranch));
     branch->line = branch_token->line;
     branch->column = branch_token->column;
-    if (has_condition) branch->condition = parse_expression(parser);
+    if (has_condition) branch->condition = parse_header_condition(parser);
     if (declarations) {
       parser_consume(parser, TOK_LBRACE, "expected '{' after the `when` condition");
       while (!parser_check(parser, TOK_RBRACE) && !parser_check(parser, TOK_EOF)) {
@@ -3933,6 +3980,7 @@ AstModule* parse_module(Arena* arena, const char* file_path, TokenList tokens) {
       .count = filtered_count,
       .index = 0,
       .literal_element_start = SIZE_MAX,
+      .header_block_brace = SIZE_MAX,
   };
 
   // `rae bindgen` writes its marker in the first lines (after `# raefmt: off`)

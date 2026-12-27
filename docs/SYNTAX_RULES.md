@@ -113,3 +113,20 @@ a number:
 
 Anything else as the step is an error. To walk a chain, use the condition loop:
 `loop node >= 0 { ... node = nextNode(node: node) }`.
+
+## 5. A header's condition ends at the block's `{`
+
+Rule: **in the condition of an `if`, `else if`, `loop`, `match` or `when`, the first `{` outside
+parentheses and brackets starts the block** (Rae 0.4.337). So a condition may end in a name that
+starts with a capital letter, as the generated C constants do:
+
+*   `if targets.litFormat is not WGPUTextureFormat_RG11B10Ufloat { }`
+*   `loop format is not WGPUTextureFormat_Undefined { }`
+
+A struct literal in such a condition goes in parentheses, or is an argument of a call:
+
+*   `if (Point { x: 1, y: 2 }).x is 1 { }`
+*   `if sum(point: Point { x: 1, y: 2 }) is 3 { }`
+
+Without the parentheses it is an error that says so. `if let`, `if var`, `match let` and a
+collection loop's `in` expression are not conditions and are not changed.

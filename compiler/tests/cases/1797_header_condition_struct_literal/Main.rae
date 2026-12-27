@@ -1,0 +1,17 @@
+# A struct literal straight in a header's condition is not read as one: the `{` starts the block.
+# The error says to put the literal in parentheses.
+type Point {
+  x: Int
+  y: Int
+}
+
+func isOrigin(point: view Point) ret Bool {
+  if point is Point { x: 0, y: 0 } {
+    ret true
+  }
+  ret false
+}
+
+func main() {
+  log(isOrigin(point: Point { x: 0, y: 0 }))
+}

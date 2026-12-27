@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.337, 2026-12-27: a header's condition ends at the block's `{`
+
+- In the condition of an `if`, `else if`, `loop`, `match` or `when`, the first `{` outside
+  parentheses and brackets starts the block. A condition that ends in a capitalized name
+  (`if format is not WGPUTextureFormat_RG11B10Ufloat {`) was read as the start of a struct literal,
+  with the error lines later at the block's closing brace.
+- **Breaking:** a struct literal straight in such a condition now needs parentheses
+  (`if (Point { x: 1, y: 2 }).x is 1 {`); without them the error says so. A literal as a call's
+  argument is unchanged. Cases 1796 and 1797; docs/SYNTAX_RULES.md section 5.
+
 ## 0.4.336, 2026-12-27: comparisons of numbers in a const and in a `when`
 
 - A const folds `<`, `<=`, `>` and `>=` of two numbers to a Bool
