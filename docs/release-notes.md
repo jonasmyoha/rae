@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.350, 2026-12-28: a struct from a call returned straight as `opt T`
+
+- `func f(doc: view JsonDoc, index: view Int) ret opt JsonValue { ret jsonValueAt(doc: doc, idx:
+  index) }` gave C that did not compile ("cannot take the address of an rvalue"): the optional
+  copied what the call lends from `&(call(...))`. The call's result is now held in a temporary of
+  the statement and copied from there. Case 1814.
+
 ## 0.4.349, 2026-12-28: a generic call that returns nothing is refused as a value
 
 - `let dropped: UInt8 = list.removeLast()` (List.removeLast returns nothing) reached the C compiler

@@ -1,0 +1,45 @@
+# A call that gives a struct, returned straight from a function that returns `opt T`: the optional
+# holds a copy of what the call lends (Json.jsonValueAt reads a value out of the document) or the
+# new value a call makes. The run is leak-checked.
+import Json
+
+type Point {
+  x: Int
+  name: String
+}
+
+func makePoint(x: view Int) ret Point {
+  ret Point { x: x, name: "point {x}" }
+}
+
+func valueAt(doc: view JsonDoc, index: view Int) ret opt JsonValue {
+  if index < 0 {
+    ret none
+  }
+  ret Json.jsonValueAt(doc: doc, idx: index)
+}
+
+func pointOf(x: view Int) ret opt Point {
+  ret makePoint(x: x)
+}
+
+func main() {
+  let doc: JsonDoc = Json.parseJson(source: "[\"some text\", 2]")
+  # the document's values by their index: the String, then the number
+  let first: Int = 0
+  let second: Int = 1
+  if let value: JsonValue = valueAt(doc: doc, index: first) {
+    log("a String element: {value.kind} '{value.asString}'")
+  }
+  if let value: JsonValue = valueAt(doc: doc, index: second) {
+    log("a number element: {value.kind} {value.asInt}")
+  }
+  if let value: JsonValue = valueAt(doc: doc, index: -1) {
+    log("not expected: {value.kind}")
+  } else {
+    log("none for a negative index")
+  }
+  if let point: Point = pointOf(x: 3) {
+    log("a new value: {point.name}")
+  }
+}

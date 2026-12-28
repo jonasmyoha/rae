@@ -642,9 +642,19 @@ void emit_optional_boxed_expr(CFuncContext* ctx, const AstTypeRef* opt_type,
                                              || c_opt_source_aliases(ctx, value))) {
         const char* copy_name = rae_mangle_type_specialized(
             ctx->compiler_ctx, NULL, NULL, &payload);
-        fprintf(out, "rae_deep_copy_%s(&__opt%d.value, ", copy_name, optn);
-        emit_deep_copy_source(ctx, value, out);
-        fprintf(out, "); ");
+        if (value->kind == AST_EXPR_CALL || value->kind == AST_EXPR_METHOD_CALL) {
+          /* A call's result is not a place C can take the address of: it is held in a
+           * temporary of this statement and copied from there (it lends what it aliases, so
+           * the temporary is never dropped) */
+          int srcn = (int)ctx->temp_counter++;
+          fprintf(out, "__typeof__(__opt%d.value) __optsrc%d = ", optn, srcn);
+          emit_expr(ctx, value, out, PREC_LOWEST, false, false);
+          fprintf(out, "; rae_deep_copy_%s(&__opt%d.value, &__optsrc%d); ", copy_name, optn, srcn);
+        } else {
+          fprintf(out, "rae_deep_copy_%s(&__opt%d.value, ", copy_name, optn);
+          emit_deep_copy_source(ctx, value, out);
+          fprintf(out, "); ");
+        }
       } else {
         fprintf(out, "__opt%d.value = ", optn);
         emit_expr(ctx, value, out, PREC_LOWEST, false, false);
