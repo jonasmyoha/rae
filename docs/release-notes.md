@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.351, 2026-12-28: a method called on another instance of its type is refused
+
+- `numbers.join(sep: ",")` on a `List(Float)` passed the checker and stopped in the C compiler
+  ("assigning to rae_List_rae_String from incompatible type rae_List_float"): `join` takes
+  `this: view List(String)`, and a method call was matched by its type's template (List) only. A
+  method that is not generic and is written for another instance of the receiver's type, with none
+  for this one, is now an error that names both: "`join` takes a `List(String)`, and this is a
+  `List(Float)`". The same for a program's own types (`Shelf(String)` and `Shelf(Int)`). Case 1815.
+
 ## 0.4.350, 2026-12-28: a struct from a call returned straight as `opt T`
 
 - `func f(doc: view JsonDoc, index: view Int) ret opt JsonValue { ret jsonValueAt(doc: doc, idx:

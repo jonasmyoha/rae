@@ -1,0 +1,22 @@
+# A method of a generic type written for one of its instances (`join(this: view List(String))`)
+# called on another instance is an error that names both, where it reached the C compiler before
+# ("assigning to rae_List_rae_String from incompatible type rae_List_float"). The same method on its
+# own instance is fine.
+type Shelf(T: type) {
+  items: List(T)
+}
+
+func labels(this: view Shelf(String)) ret Int {
+  ret this.items.length
+}
+
+func main() {
+  let numbers: List(Float) = { 0.5, 0.0 }
+  let counts: List(Int) = { 1, 2 }
+  let names: List(String) = { "a", "b" }
+  let shelf: Shelf(Int) = { items: { 1 } }
+  log("{numbers.join(sep: ",")}")
+  log("{counts.join(sep: ",")}")
+  log("{names.join(sep: ",")}")
+  log("{shelf.labels()}")
+}

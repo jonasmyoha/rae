@@ -10656,7 +10656,49 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                     // absent, so defer to the backend rather than false-positive.
                     bool erec_concrete = erec && erec->kind != TYPE_VOID
                         && erec->kind != TYPE_UNKNOWN && erec->kind != TYPE_ANY;
+                    /* A non-generic method of this template for another of its instances
+                     * (`join(this: view List(String))` called on a List(Float)): the template
+                     * matches, the instance does not, and nothing else takes this one */
+                    bool wrong_instance_reported = false;
                     if (erec_concrete && erec_base.len > 0) {
+                        AstModule* inst_mods[64]; size_t inst_n = 0;
+                        inst_mods[inst_n++] = module;
+                        for (const AstImport* imp = module->imports; imp && inst_n < 64; imp = imp->next)
+                            if (imp->module) inst_mods[inst_n++] = imp->module;
+                        bool takes_this = false;
+                        AstDecl* other_instance = NULL;
+                        for (size_t si = 0; si < inst_n && !takes_this; si++) {
+                            size_t named_count = module_index_function_count(inst_mods[si], mname);
+                            for (size_t k = 0; k < named_count; k++) {
+                                AstDecl* dd = (AstDecl*)module_index_function_at(inst_mods[si], mname, named_count, k);
+                                const AstFuncDecl* fd = &dd->as.func_decl;
+                                if (fd->specialization_args || !fd->params) continue;
+                                if (!str_eq_cstr(fd->params->name, "this")) continue;
+                                if (!str_eq(get_base_type_name(fd->params->type), erec_base)) continue;
+                                if (fd->generic_params) { takes_this = true; break; }
+                                TypeInfo* pt = sema_resolve_decl_type(ctx, module, symbols, dd, fd->params->type);
+                                if (pt && pt->kind == TYPE_REF) pt = pt->as.ref.base;
+                                if (!pt || pt == erec || (pt->kind == erec->kind && str_eq(pt->name, erec->name))) {
+                                    takes_this = true; break;
+                                }
+                                if (!other_instance) other_instance = dd;
+                            }
+                        }
+                        if (!takes_this && other_instance) {
+                            TypeInfo* pt = sema_resolve_decl_type(ctx, module, symbols, other_instance,
+                                                                  other_instance->as.func_decl.params->type);
+                            if (pt && pt->kind == TYPE_REF) pt = pt->as.ref.base;
+                            char takes[128], given[128], buf[384];
+                            sema_receiver_display(pt, takes, sizeof takes);
+                            sema_receiver_display(erec, given, sizeof given);
+                            snprintf(buf, sizeof buf, "`%.*s` takes a `%s`, and this is a `%s`",
+                                     (int)mname.len, mname.data, takes, given);
+                            diag_error(sema_diag_file(module), (int)expr->line, (int)expr->column, buf);
+                            module->had_error = true;
+                            wrong_instance_reported = true;
+                        }
+                    }
+                    if (erec_concrete && erec_base.len > 0 && !wrong_instance_reported) {
                         bool same_name_other_receiver = false; // method mname on a DIFFERENT template
                         bool same_name_this_receiver = false;  // method mname on THIS template
                         Str suggestion = {0};                  // near-miss name on THIS template
