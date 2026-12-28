@@ -92,6 +92,7 @@ SRCS = $(SRC_DIR)/main.c \
        $(SRC_DIR)/realtime_check.c \
        $(SRC_DIR)/when_resolve.c \
        $(SRC_DIR)/rae_deps.c \
+       $(SRC_DIR)/pack_target.c \
        $(SRC_DIR)/rae_pack_edit.c \
        $(SRC_DIR)/rae_toolchain.c \
        $(SRC_DIR)/rae_package_native.c \

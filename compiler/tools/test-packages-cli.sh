@@ -439,5 +439,64 @@ OUT=$("$BIN" add util --path ../vendor/util 2>&1); [ $? -eq 0 ] && grep -q 'dep 
 OUT=$("$BIN" add util --path x 2>&1); [ $? -ne 0 ] && echo "$OUT" | grep -q 'already declared' && ok package_pack_add_dup || bad package_pack_add_dup "[$OUT]"
 OUT=$("$BIN" tree 2>&1); echo "$OUT" | grep -q 'gr  git:.*2.0.0' && ok package_pack_tree || bad package_pack_tree "[$OUT]"
 
+# --- a pack target's sources are the compiled set (docs/raepack-targets-proposal.md): two products
+# outside the root, each a target with the shared engine and its own folder; a broken file in the
+# root is in neither, so it is never compiled
+T="$WORK/targets"
+mkdir -p "$T/root/engine" "$T/products/car/src" "$T/products/boat/src"
+printf 'func engineName() ret String {\n  ret "engine"\n}\n' > "$T/root/engine/Engine.rae"
+printf 'func stray() ret Int {\n  ret "not an Int"\n}\n' > "$T/root/Stray.rae"
+for product in car boat; do
+  printf 'func main() {\n  log("{engineName()} runs {productName()}")\n}\n' > "$T/products/$product/src/Main.rae"
+  printf 'func productName() ret String {\n  ret "the %s"\n}\n' "$product" > "$T/products/$product/src/Product.rae"
+done
+cat > "$T/root/Game.raepack" <<'EOF2'
+pack Game {
+  format: "raepack"
+  version: 1
+  defaultTarget: car
+  targets: {
+    target car: {
+      label: "Car"
+      entry: "../products/car/src/Main.rae"
+      sources: {
+        source: { path: "engine", emit: compiled }
+        source: { path: "../products/car/src", emit: compiled }
+      }
+    }
+    target boat: {
+      label: "Boat"
+      entry: "../products/boat/src/Main.rae"
+      sources: {
+        source: { path: "engine", emit: compiled }
+        source: { path: "../products/boat/src", emit: compiled }
+      }
+    }
+    target missing: {
+      label: "Missing"
+      entry: "../products/car/src/Main.rae"
+      sources: {
+        source: { path: "../products/car/src", emit: compiled }
+        source: { path: "nowhere", emit: compiled }
+      }
+    }
+  }
+}
+EOF2
+cd "$T/root"
+OUT=$(RAE_FORMAT=off "$BIN" run --target car 2>&1); echo "$OUT" | grep -q '^engine runs the car$' && ok target_sources_car || bad target_sources_car "[$OUT]"
+OUT=$(RAE_FORMAT=off "$BIN" run --target boat 2>&1); echo "$OUT" | grep -q '^engine runs the boat$' && ok target_sources_boat || bad target_sources_boat "[$OUT]"
+OUT=$(RAE_FORMAT=off "$BIN" run 2>&1); echo "$OUT" | grep -q '^engine runs the car$' && ok target_sources_default || bad target_sources_default "[$OUT]"
+OUT=$(RAE_FORMAT=off "$BIN" build --target boat --emit-c --out "$T/boat.c" 2>&1); [ $? -eq 0 ] && grep -q '"the boat"' "$T/boat.c" && ! grep -q '"the car"' "$T/boat.c" && ok target_sources_build || bad target_sources_build "[$OUT]"
+OUT=$(RAE_FORMAT=off "$BIN" run --target plane 2>&1); [ $? -ne 0 ] && echo "$OUT" | grep -q "has no target 'plane' (its targets: car, boat, missing)" && ok target_sources_unknown || bad target_sources_unknown "[$OUT]"
+OUT=$(RAE_FORMAT=off "$BIN" run --target missing 2>&1); [ $? -ne 0 ] && echo "$OUT" | grep -q "source 'nowhere' of target 'missing'" && ok target_sources_missing_source || bad target_sources_missing_source "[$OUT]"
+# one source `.`: every file under the folder compiles, as before (the broken file is an error)
+mkdir -p "$T/whole" && cd "$T/whole"
+write_pack Whole.raepack Whole "" ""
+printf 'func main() {\n  log("whole")\n}\n' > Main.rae
+OUT=$(run_app); echo "$OUT" | grep -q '^whole$' && ok target_sources_dot || bad target_sources_dot "[$OUT]"
+cp "$T/root/Stray.rae" Stray.rae
+OUT=$(run_app); [ $? -ne 0 ] && ok target_sources_dot_compiles_all || bad target_sources_dot_compiles_all "[$OUT]"
+
 echo "packages-cli: $PASS passed, $FAIL failed"
 [ $FAIL -eq 0 ]

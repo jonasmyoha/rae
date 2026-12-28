@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.353, 2026-12-28: a pack target's sources are what compiles
+
+- `rae run`, `build` and `watch` build a pack target: the one `--target <name>` names (any target
+  of the pack, not only compiled, wasm or hosted), else the pack's `defaultTarget`, and with a named
+  target the file may be left out (the target's `entry`). The target's `sources` are the compiled
+  set: folders with everything under them, files, and paths outside the root
+  (`../products/car/src`), a module there taking its path from its source folder. So one pack
+  builds several products from one engine root, each with code of its own, without linking a
+  product's folder into the root first. A target whose only source is `.` (every pack until now)
+  builds as before. docs/raepack-targets-proposal.md "What is built today";
+  compiler/tools/test-packages-cli.sh `target_sources_*`.
+
 ## 0.4.353, 2026-12-28: levels of detail for any .glb model (tools/meshLod)
 
 - `./rae run --release tools/meshLod/Main.rae -- --goals 40%,10% model.glb` writes

@@ -65,6 +65,27 @@ pack MyApp: {
 - Unknown fields are allowed and preserved for forward compatibility.
 - Repeated keys represent lists (e.g., multiple `source:` entries).
 
+## What is built today (since Rae 0.4.353)
+
+The Live target is gone (#957), so of the plan below only this part is built:
+
+- **The target a build takes** is the one `rae run`, `rae build` or `rae watch` names with
+  `--target <name>`, else the pack's `defaultTarget`. `--target compiled`, `wasm` and `hosted` still
+  name the backend when the pack has no target of that name. With a named target the command may
+  leave out the file: the target's `entry` is the program.
+- **Its `sources` are the compiled set:** a folder and everything under it (with the scan's usual
+  rules: no `lib/`, no dot folders, a dependency's folder only through its name), a `.rae` file as it
+  is, and a path outside the pack's folder allowed (`../products/car/src`). A module outside the
+  root takes its module path from the source folder that holds it. A source that does not exist is
+  an error that names it, and so is a target the pack does not have (the error lists its targets).
+- **A target whose only source is `.`** builds as a build did before targets were read: the entry's
+  folder, or the `--project` root and everything under it. Every pack in this repository is such a
+  pack.
+- So one pack builds several products from one engine root, each with code of its own that never
+  compiles into the others: `target car` lists `engine` and `../products/car/src`, `target boat`
+  lists `engine` and `../products/boat/src`, and `rae run --target boat` runs the boat.
+  compiler/tools/test-packages-cli.sh (`target_sources_*`) checks it.
+
 ## Build semantics
 For a given target:
 1. Resolve the source set from `sources`.

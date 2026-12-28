@@ -33,6 +33,7 @@
  * 512 MiB -> 2 GiB when the walker kit's networking, QR and seasons met in
  * one program (143 emits with 515 MiB). */
 #define RAE_C_BACKEND_ARENA_CAPACITY (2048ULL * 1024ULL * 1024ULL)
+#include "pack_target.h"
 #include "arena.h"
 #include "str.h"
 #include "diag.h"
@@ -82,6 +83,10 @@ typedef struct {
   int app_argc;
   char** app_argv;
 } RunOptions;
+/* `--target <name>` naming a target of the project's pack rather than a backend (compiled, wasm,
+ * hosted): the target whose sources and entry the build takes (pack_target.c) */
+static const char* g_pack_target_name = NULL;
+static bool dir_has_raepack(const char* dir, char* out);
 
 typedef struct {
   const char* entry_path;
@@ -612,9 +617,13 @@ static bool parse_run_args(int argc, char** argv, RunOptions* opts) {
       }
       if (strcmp(argv[i+1], "compiled") == 0) {
         opts->target = BUILD_TARGET_COMPILED;
-      } else {
-        fprintf(stderr, "error: unknown target '%s' for run (only 'compiled' is supported)\n", argv[i+1]);
+      } else if (strcmp(argv[i+1], "wasm") == 0 || strcmp(argv[i+1], "hosted") == 0) {
+        fprintf(stderr, "error: run builds the compiled target; build a '%s' target with rae build\n", argv[i+1]);
         return false;
+      } else {
+        /* a target of the project's pack (its sources and entry) */
+        opts->target = BUILD_TARGET_COMPILED;
+        g_pack_target_name = argv[i+1];
       }
       i += 2;
       continue;
@@ -631,6 +640,10 @@ static bool parse_run_args(int argc, char** argv, RunOptions* opts) {
     i += 1;
   }
 
+  if (!opts->input_path && g_pack_target_name) {
+    /* the named target's entry, chosen with its pack (pack_target_select) */
+    return true;
+  }
   if (!opts->input_path) {
     // Zero-config: infer the entry from the current directory so `rae run` /
     // `rae watch` work from inside a project/example folder (cargo-style). Use
@@ -665,6 +678,9 @@ static bool parse_run_args(int argc, char** argv, RunOptions* opts) {
   }
 
   if (!opts->input_path) {
+    /* a pack here: its default target's entry (apply_pack_target), or the error says so there */
+    char pack_here[PATH_MAX];
+    if (dir_has_raepack(".", pack_here)) return true;
     fprintf(stderr, "error: run requires a file argument, or a Main.rae / "
                     "devtools.json in the current directory\n");
     return false;
@@ -791,8 +807,9 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
         opts->target = BUILD_TARGET_HOSTED;
         g_hosted_guest = true;
       } else {
-        fprintf(stderr, "error: unknown target '%s' (expected compiled|wasm|hosted)\n", value);
-        return false;
+        /* a target of the project's pack (its sources and entry) */
+        opts->target = BUILD_TARGET_COMPILED;
+        g_pack_target_name = value;
       }
       i += 2;
       continue;
@@ -885,7 +902,7 @@ static bool parse_build_args(int argc, char** argv, BuildOptions* opts) {
     return false;
   }
   opts->entry_path = entry_from_flag ? entry_from_flag : entry_positional;
-  if (!opts->entry_path) {
+  if (!opts->entry_path && !g_pack_target_name) {
     fprintf(stderr, "error: build command requires an entry file argument\n");
     return false;
   }
@@ -1494,6 +1511,10 @@ static char* derive_module_path(const char* root, const char* file_path) {
     root_len -= 1;
   }
   if (strncmp(file_path, root, root_len) != 0) {
+    /* a source of the pack target outside the root (../products/x/src): its module path is the
+     * file's path under that source folder */
+    const char* source_root = pack_target_source_root_of(file_path);
+    if (source_root) return derive_module_path(source_root, file_path);
     fprintf(stderr, "error: file '%s' is outside project root '%s'\n", file_path, root);
     return NULL;
   }
@@ -2536,7 +2557,31 @@ static bool module_graph_build(ModuleGraph* graph, const char* entry_file, uint6
   // ascending to a `lib/core.rae` (often a repo root far above the project), so
   // scanning it would pull in unrelated files — fall back to the entry file's
   // own directory, exactly as before. (docs/module-namespacing.md)
-  if (entry_node && !no_implicit) {
+  if (entry_node && !no_implicit && g_pack_target.narrow) {
+    /* the pack target's sources are the compiled set: each folder scanned as the root is, each
+     * file loaded */
+    for (size_t i = 0; i < g_pack_target.source_count; i++) {
+      const char* source = g_pack_target.sources[i];
+      bool ok = true;
+      if (g_pack_target.source_is_dir[i]) {
+        ok = scan_directory_for_modules(graph, source, entry_node->file_path, hash_out, no_implicit);
+      } else if (strcmp(source, entry_node->file_path) != 0) {
+        size_t n = strlen(source);
+        if (n > 4 && strcmp(source + n - 4, ".rae") == 0) {
+          char* source_module = derive_module_path(graph->root_path, source);
+          ok = source_module != NULL;
+          if (ok && !module_graph_has_module(graph, source_module))
+            ok = module_graph_load_module(graph, source_module, source, NULL, hash_out, no_implicit);
+          free(source_module);
+        }
+      }
+      if (!ok) {
+        free(module_path);
+        free(resolved_entry);
+        return false;
+      }
+    }
+  } else if (entry_node && !no_implicit) {
     bool scanned = (graph->explicit_root && graph->root_path)
       ? scan_directory_for_modules(graph, graph->root_path, entry_node->file_path, hash_out, no_implicit)
       : auto_import_directory(graph, entry_node->file_path, hash_out, no_implicit);
@@ -2707,7 +2752,10 @@ static void print_usage(const char* prog) {
   fprintf(stderr, "                           --check-toolchain (strict: require a tagged Rae\n");
   fprintf(stderr, "                           matching the project's rae.raepack requirement;\n");
   fprintf(stderr, "                           RAE_TOOLCHAIN_CHECK=off skips the non-strict check),\n");
-  fprintf(stderr, "                           --target compiled,\n");
+  fprintf(stderr, "                           --target compiled, or --target <name>: a target of the\n");
+  fprintf(stderr, "                           project's pack, its sources the compiled set and its\n");
+  fprintf(stderr, "                           entry the program when no file is given (with no\n");
+  fprintf(stderr, "                           --target, the pack's defaultTarget),\n");
   fprintf(stderr, "                           --profile <dev|release> (or --debug/--release;\n");
   fprintf(stderr, "                           compiled target: dev=-O0 -g, release=-O2 -DNDEBUG),\n");
   fprintf(stderr, "                           --sanitize realtime (LLVM clang with RealtimeSanitizer, and\n"
@@ -2721,7 +2769,8 @@ static void print_usage(const char* prog) {
   fprintf(stderr,
           "                  Options: --entry <file>, --project <dir>, --out <file>\n");
   fprintf(stderr,
-          "                           --target <compiled|wasm|hosted>, --profile <dev|release>\n"
+          "                           --target <compiled|wasm|hosted|name>, --profile <dev|release>\n"
+          "                           (a name: a target of the project's pack, docs/raepack-targets-proposal.md)\n"
           "                           (hosted: a mainLoop program as a WASM module a host runs\n"
           "                           frame by frame, docs/hosted-target.md)\n"
           "                           --aot <arm64|x86_64> (a wasm module also compiled\n"
@@ -4871,9 +4920,12 @@ static bool watch_subprocess_emit_c(const char* entry, const char* project_root,
     return false;
   }
   char cmd[PATH_MAX * 4];
+  /* the pack target this watch builds (its sources), else the compiled backend */
+  const char* target = g_pack_target.selected && g_pack_target.backend == PACK_TARGET_BACKEND_COMPILED
+                       ? g_pack_target.id : "compiled";
   snprintf(cmd, sizeof(cmd),
-           "%s build --target compiled --emit-c --out %s --project %s %s",
-           g_rae_executable_path, out_c, project_root, entry);
+           "%s build --target '%s' --emit-c --out %s --project %s %s",
+           g_rae_executable_path, target, out_c, project_root, entry);
   int rc = system(cmd);
   return rc == 0;
 }
@@ -5477,6 +5529,30 @@ static bool find_project_pack(const char* entry_path, const char* project_root,
 }
 
 
+/* The pack target this build takes (pack_target_select): its entry when the command gave none,
+ * and the pack's folder as the project root when the target's sources narrow the build and no
+ * --project was given */
+static bool apply_pack_target(const char** entry, const char** root, const char* project_flag) {
+  char pack_path[PATH_MAX];
+  const char* search_root = (*root && (*root)[0]) ? *root : ".";
+  bool found = find_project_pack(*entry, search_root, pack_path);
+  if (!found && !*entry) found = dir_has_raepack(".", pack_path);
+  if (!pack_target_select(found ? pack_path : NULL, g_pack_target_name)) return false;
+  if (!*entry) {
+    if (!g_pack_target.has_entry) {
+      fprintf(stderr, "error: target '%s' has no entry, and the command names no file\n",
+              g_pack_target_name ? g_pack_target_name : g_pack_target.id);
+      return false;
+    }
+    *entry = g_pack_target.entry;
+  }
+  if (g_pack_target.narrow && !project_flag) {
+    *root = g_pack_target.pack_dir;
+    s_explicit_project_root = true;
+  }
+  return true;
+}
+
 /* The project pack's meta into g_pack_name / g_pack_version (both "" when
  * there is no pack or it has no meta): the same pack the toolchain check
  * reads, parsed quietly */
@@ -5713,6 +5789,9 @@ static int run_command(const char* cmd, int argc, char** argv) {
                       s_explicit_project_root = (run_opts.project_path != NULL);
                       const char* final_root = run_opts.project_path ? run_opts.project_path : project_root;
                       if (!final_root) final_root = ".";
+                      if (!apply_pack_target(&run_opts.input_path, &final_root, run_opts.project_path)) {
+                        return 1;
+                      }
 
                       load_pack_meta(run_opts.input_path, final_root);
                       if (!toolchain_check(run_opts.input_path, final_root, argc, argv)) {
@@ -5730,6 +5809,9 @@ static int run_command(const char* cmd, int argc, char** argv) {
                       s_explicit_project_root = (run_opts.project_path != NULL);
                       const char* final_root = run_opts.project_path ? run_opts.project_path : project_root;
                       if (!final_root) final_root = ".";
+                      if (!apply_pack_target(&run_opts.input_path, &final_root, run_opts.project_path)) {
+                        return 1;
+                      }
                       load_pack_meta(run_opts.input_path, final_root);
                       if (!toolchain_check(run_opts.input_path, final_root, argc, argv)) {
                         return 1;
@@ -5747,13 +5829,16 @@ static int run_command(const char* cmd, int argc, char** argv) {
       print_usage(cmd);
       return 1;
     }
+    s_explicit_project_root = (build_opts.project_path != NULL);
+    const char* final_root = build_opts.project_path ? build_opts.project_path : project_root;
+    if (!apply_pack_target(&build_opts.entry_path, &final_root, build_opts.project_path)) {
+      return 1;
+    }
     if (!file_exists(build_opts.entry_path)) {
       fprintf(stderr, "error: entry file '%s' not found\n", build_opts.entry_path);
       return 1;
     }
-    
-    s_explicit_project_root = (build_opts.project_path != NULL);
-    const char* final_root = build_opts.project_path ? build_opts.project_path : project_root;
+
     if (final_root && !directory_exists(final_root)) {
       fprintf(stderr, "error: project path '%s' not found or not a directory\n", final_root);
       return 1;
