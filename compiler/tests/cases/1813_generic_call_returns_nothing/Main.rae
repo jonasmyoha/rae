@@ -1,0 +1,23 @@
+# A call that returns nothing has no value to bind, assign or pass, also when it is a generic call
+# (List.removeLast, a generic function of the program's own), which sema does not resolve itself:
+# the error says so, instead of the C compiler's "incompatible type void".
+func clearAll(T: type, items: mod List(T)) {
+  items.clear()
+}
+
+func show(value: view UInt8) {
+  log("{value}")
+}
+
+func main() {
+  var list: List(UInt8) = {}
+  list.add(value: 3)
+  list.add(value: 4)
+  list.removeLast()
+  let dropped: UInt8 = list.removeLast()
+  var again: UInt8 = 0
+  again = list.removeLast()
+  show(value: list.removeLast())
+  let cleared: Int = clearAll(items: list)
+  log("{dropped} {again} {cleared}")
+}

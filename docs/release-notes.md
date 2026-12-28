@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.349, 2026-12-28: a generic call that returns nothing is refused as a value
+
+- `let dropped: UInt8 = list.removeLast()` (List.removeLast returns nothing) reached the C compiler
+  as "initializing uint8_t with an expression of incompatible type void". A generic call is not
+  resolved by sema, so the check that refuses a call with no value in a binding, an assignment or
+  an argument now also asks the functions of the call's name and arity: when every one returns
+  nothing, it says "'removeLast' returns nothing, so its call has no value to use here; call it as
+  a statement of its own", as a plain call already got. Case 1813.
+
 ## 0.4.348, 2026-12-28: `while` is `loop`
 
 - A loop on a condition is `loop <condition> { }` (it always was). A guessed `loop while x {` or

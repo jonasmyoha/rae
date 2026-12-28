@@ -8666,6 +8666,41 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
  * in arithmetic, a binding, an argument — and has none to give (#61963793:
  * `2.0 * Math.log(x: 3.0)` reached clang as `double * void`). */
 
+/* Does every function named like the call `call`, with its arity (a method-style call counts its
+ * receiver), return nothing? A call through a module (`Math.log(...)`) is not asked: the lookup is by
+ * name across every module, so it would answer for another module's function of that name. */
+static bool sema_call_returns_nothing_by_name(const AstModule* module, const AstExpr* call) {
+    if (!module) return false;
+    Str name = {0};
+    size_t argCount = 0;
+    if (call->kind == AST_EXPR_METHOD_CALL) {
+        name = call->as.method_call.method_name;
+        for (const AstCallArg* a = call->as.method_call.args; a; a = a->next) argCount++;
+        const AstExpr* object = call->as.method_call.object;
+        bool module_qualified = object && object->kind == AST_EXPR_IDENT && object->as.ident.len > 0
+                                && object->as.ident.data[0] >= 'A' && object->as.ident.data[0] <= 'Z';
+        if (module_qualified) return false;
+        argCount++;
+    } else {
+        const AstExpr* callee = call->as.call.callee;
+        if (!callee || callee->kind != AST_EXPR_IDENT) return false;
+        name = callee->as.ident;
+        for (const AstCallArg* a = call->as.call.args; a; a = a->next) argCount++;
+    }
+    const SemaNamedFunctions* named = sema_named_functions(module, name);
+    size_t candidates = 0;
+    for (size_t k = 0; named && k < named->count; k++) {
+        const AstFuncDecl* fd = &named->decls[k]->as.func_decl;
+        size_t paramCount = 0;
+        for (const AstParam* p = fd->params; p; p = p->next) paramCount++;
+        bool hasTypeParam = fd->generic_params != NULL;
+        if (paramCount != argCount && !hasTypeParam) continue;
+        if (fd->returns) return false;
+        candidates++;
+    }
+    return candidates > 0;
+}
+
 static void sema_check_void_value(AstModule* module, const AstExpr* expr) {
     if (expr == s_void_ok_expr) return;
     if (expr->kind != AST_EXPR_CALL && expr->kind != AST_EXPR_METHOD_CALL) return;
@@ -8674,6 +8709,11 @@ static void sema_check_void_value(AstModule* module, const AstExpr* expr) {
     bool returns_nothing = expr->decl_link && expr->decl_link->kind == AST_DECL_FUNC
         && !expr->decl_link->as.func_decl.returns
         && (!expr->resolved_type || expr->resolved_type->kind == TYPE_VOID);
+    /* A generic call (`list.removeLast()`) is not resolved here, the backend specializes it: it
+     * returns nothing when every function of its name and arity does */
+    if (!returns_nothing && !expr->decl_link
+        && (!expr->resolved_type || expr->resolved_type->kind == TYPE_VOID))
+        returns_nothing = sema_call_returns_nothing_by_name(module, expr);
     if (!returns_nothing) return;
     Str name = {0};
     if (expr->kind == AST_EXPR_METHOD_CALL) name = expr->as.method_call.method_name;
