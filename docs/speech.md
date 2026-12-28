@@ -2,7 +2,8 @@
 
 `Speech` turns the microphone's words into text for a Rae program: its access (speech recognition
 and the microphone, asked once, answered later) and a listening session whose text grows as the
-person speaks, then ends with a final result.
+person speaks, then ends with a final result. It also speaks text in the device's own voices
+(see "Speaking" below).
 
 | function | what |
 |---|---|
@@ -39,3 +40,38 @@ On iOS and macOS this is Speech.framework (SFSpeechRecognizer, an
 SFSpeechAudioBufferRecognitionRequest) fed by AVAudioEngine's input (runtime_speech_apple.h);
 elsewhere speech recognition is `unavailable`. Case 1801 checks the answers of a program that may
 not ask.
+
+## Speaking
+
+`speak` says a text in one of the device's voices (AVSpeechSynthesizer): offline, with no
+permission, in the voices the device has.
+
+| function | what |
+|---|---|
+| `speakAvailable()` | whether there is speech synthesis here |
+| `speak(text, options)` | queue a text: `SpeakOptions { voice, rate, pitch, volume }`; a `SpeakStart` with the utterance's number (0 and an `error` when it is not spoken: no synthesis, no such voice) |
+| `speakTakeEvents()` | the `SpeakEvent`s since the last call, in order: `started`, `range` (the bytes `start`, `length` of the text about to be spoken, a word at a time), `done` or `stopped`, each with its utterance's number |
+| `speakStop()` | stop at once: what speaks and what waits are each answered `stopped` |
+| `speaking()` | something speaks or waits |
+| `speakVoices()` | the device's `SpeakVoice`s: `identifier`, `name`, `language`, `quality` (1 default, 2 enhanced, 3 premium) |
+| `speechRunLoop(ms)` | for a program with no frame loop: run the main run loop until an answer comes or `ms` pass |
+| `speakEventsLost()` | events dropped because nothing took them (over 512 waiting) |
+
+- **The voice.** `voice` is an identifier from `speakVoices` (`com.apple.voice.compact.en-GB.Daniel`)
+  or a language (`en-GB`, the device's voice for it); "" is the device's own. A voice that is not
+  there is refused, not replaced.
+- **The rate** is AVSpeechUtterance's: 0 slowest, 1 fastest, 0.5 the voice's own. `volume` 0 is
+  silent but its events still come (case 1820 speaks so).
+- **Ranges are bytes** of the UTF-8 text (converted from the NSString's UTF-16 range), so
+  `text.sub(start:, len:)` is the word being spoken: a program can light it up.
+- **Answers come on the main run loop**, which a frame loop runs (Gpu2d's wait); each also wakes the
+  frame loop (`EventLoop.wake`). A command-line program waits with `speechRunLoop`.
+- **iOS audio.** It speaks in the app's audio session, set as Rae's audio package's `spokenText`
+  intent sets it (playback, the spoken-audio mode, other audio ducked), unless it is listening (play
+  and record stays). After the last utterance the session is let go with others told; iOS refuses
+  that while other audio of the program still runs, so it never cuts the audio package's sound.
+
+On iOS and macOS this is AVSpeechSynthesizer with a delegate made at run time
+(runtime_speech_apple.h); elsewhere `speakAvailable` is false and `speak` says there is no speech
+synthesis here. Case 1820 speaks a sentence on macOS and checks its events (and on Linux that
+nothing speaks).

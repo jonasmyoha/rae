@@ -28,10 +28,12 @@ func main() ret Int {
   let started: SpeechStartResult = speechStart(
     options: SpeechOptions { locale: "en-US", hints: { "Clo", "Stop all" } }
   )
+  # macOS: this program may not ask (no Info.plist); Linux: no recognition at all
+  let reason: String = speechStartResultText(result: started)
   log(
-    "listening here: {started is SpeechStartResult.started}, \"{speechStartResultText(
-      result: started
-    )}\""
+    "listening here: {started is SpeechStartResult.started}, refused for a reason: {(started is SpeechStartResult.notDeclared and reason.startsWith(
+      prefix: "This program does not say why"
+    )) or (started is SpeechStartResult.unavailable and reason is "There is no speech recognition here")}"
   )
   let heard: SpeechResult = speechResult()
   log(

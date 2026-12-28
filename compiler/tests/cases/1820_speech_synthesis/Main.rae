@@ -1,0 +1,107 @@
+# lib/Speech speaks, as a command-line program with no frame loop: where there is speech synthesis
+# (macOS) a sentence is spoken offline in an English voice at volume 0 (silent; its events still
+# come), and its events are checked: started, then a range for each word in order (bytes of the
+# text, ending at its end), then done, all for its utterance; a voice that does not exist is
+# refused; a second text stopped at once is answered stopped, not done; the device's voices are
+# listed. Each line prints the same on a machine without synthesis (Linux), where nothing speaks
+# and the API says so; RAE_CASE_DETAIL=1 writes what happened to stderr.
+import Sys
+open Speech
+
+# Wait for utterance `utterance` to end (done or stopped), at most `ms`; its events in order
+func waitFor(utterance: view Int, ms: view Int) ret List(SpeakEvent) {
+  var events: List(SpeakEvent) = {}
+  var waited: Int = 0
+  loop waited < ms {
+    let came: Bool = speechRunLoop(ms: 100)
+    waited = waited + 100
+    loop let event: view SpeakEvent in speakTakeEvents() {
+      if event.utterance is utterance {
+        events.add(value: event)
+      }
+    }
+    if let last: view SpeakEvent = events.viewAt(index: events.length - 1) {
+      if last.kind is SpeakEventKind.done or last.kind is SpeakEventKind.stopped {
+        ret events
+      }
+    }
+  }
+  ret events
+}
+
+# What happened, with RAE_CASE_DETAIL=1
+func detail(text: view String) {
+  if Sys.getEnv(name: "RAE_CASE_DETAIL") is not "1" {
+    ret
+  }
+  unsafe {
+    Sys.rae_io_write_error(text: "{text}\n")
+  }
+}
+
+func main() ret Int {
+  let here: Bool = speakAvailable()
+  detail(text: "speech synthesis here: {here}")
+  let text: String = "Hello from Rae, the agents are done."
+  let said: SpeakStart = speak(text: text, options: SpeakOptions { voice: "en-US", volume: 0.0 })
+  var spokenOk: Bool = false
+  var words: Int = 0
+  if here {
+    let events: List(SpeakEvent) = waitFor(utterance: said.utterance, ms: 20000)
+    var order: Bool = events.length >= 3
+    var lastEnd: Int = 0
+    loop var i: Int = 0, i < events.length, ++i {
+      let event: SpeakEvent = events.copyAtDefault(index: i)
+      if i is 0 {
+        order = order and event.kind is SpeakEventKind.started
+      } else if i is events.length - 1 {
+        order = order and event.kind is SpeakEventKind.done
+      } else {
+        order = order and event.kind is SpeakEventKind.range and event.start >= lastEnd and event.length > 0
+        lastEnd = event.start + event.length
+        words = words + 1
+        detail(text: "range '{text.sub(start: event.start, len: event.length)}'")
+      }
+    }
+    spokenOk = order and words >= 5 and lastEnd >= text.length() - 1 and said.utterance > 0
+    detail(text: "{events.length} events, {words} words, utterance {said.utterance}: {spokenOk}")
+  } else {
+    spokenOk = said.utterance is 0 and said.error is "there is no speech synthesis here"
+  }
+  log("a sentence spoken where it can be, its events in order: {spokenOk}")
+
+  let missing: SpeakStart = speak(text: "Never.", options: SpeakOptions { voice: "xx-NOPE" })
+  log(
+    "a voice that is not there refused: {missing.utterance is 0 and (missing.error is "no voice 'xx-NOPE' on this device" or here is false)}"
+  )
+
+  var stoppedOk: Bool = true
+  if here {
+    let long: SpeakStart = speak(
+      text: "This sentence is long enough that it is still speaking when it is stopped."
+      options: SpeakOptions { voice: "en-US", volume: 0.0 }
+    )
+    let started: Bool = speechRunLoop(ms: 3000)
+    speakStop()
+    let events: List(SpeakEvent) = waitFor(utterance: long.utterance, ms: 5000)
+    var done: Bool = false
+    var stopped: Bool = false
+    loop let event: view SpeakEvent in events {
+      done = done or event.kind is SpeakEventKind.done
+      stopped = stopped or event.kind is SpeakEventKind.stopped
+    }
+    stoppedOk = stopped and done is false and speaking() is false
+    detail(text: "stopped {stopped}, done {done}")
+  }
+  log("a text stopped is answered stopped, not done: {stoppedOk}")
+
+  let voices: List(SpeakVoice) = speakVoices()
+  var english: Bool = false
+  loop let voice: view SpeakVoice in voices {
+    english = english or (voice.language.startsWith(prefix: "en") and voice.identifier.length() > 0 and voice.quality >= 1)
+  }
+  detail(text: "{voices.length} voices")
+  log("the device's voices listed, an English one among them: {english or here is false}")
+  log("events lost: {speakEventsLost()}")
+  ret 0
+}

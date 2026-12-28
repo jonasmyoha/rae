@@ -1,6 +1,6 @@
 cheader "runtime_speech_apple.h"
 
-# Speech — the microphone's words as text (docs/speech.md).
+# Speech — the microphone's words as text, and text spoken in the device's voices (docs/speech.md).
 #
 #     var watch: SpeechWatch = createSpeechWatch()
 #     if speechAccess() is SpeechAccess.notAsked { speechAskAccess() }    # the person answers
@@ -68,6 +68,45 @@ when hasSpeech {
   func rae_ext_Speech_errorLength() unsafe extern("rae_ext_Speech_errorLength") ret Int
 
   func rae_ext_Speech_errorByte(index: Int) unsafe extern("rae_ext_Speech_errorByte") ret Int
+
+  func rae_ext_Speech_speakAvailable() unsafe extern("rae_ext_Speech_speakAvailable") ret Int
+
+  func rae_ext_Speech_speak(
+    text: Buffer(UInt8)
+    textLength: Int
+    voice: Buffer(UInt8)
+    voiceLength: Int
+    rate: Float64
+    pitch: Float64
+    volume: Float64
+  ) unsafe extern("rae_ext_Speech_speak") ret Int
+
+  func rae_ext_Speech_speakStop() unsafe extern("rae_ext_Speech_speakStop") ret Int
+
+  func rae_ext_Speech_speaking() unsafe extern("rae_ext_Speech_speaking") ret Int
+
+  func rae_ext_Speech_speakEventNext() unsafe extern("rae_ext_Speech_speakEventNext") ret Int
+
+  func rae_ext_Speech_speakEventKind() unsafe extern("rae_ext_Speech_speakEventKind") ret Int
+
+  func rae_ext_Speech_speakEventUtterance() unsafe extern("rae_ext_Speech_speakEventUtterance") ret
+    Int
+
+  func rae_ext_Speech_speakEventStart() unsafe extern("rae_ext_Speech_speakEventStart") ret Int
+
+  func rae_ext_Speech_speakEventLength() unsafe extern("rae_ext_Speech_speakEventLength") ret Int
+
+  func rae_ext_Speech_speakEventsLost() unsafe extern("rae_ext_Speech_speakEventsLost") ret Int
+
+  func rae_ext_Speech_voicesRead() unsafe extern("rae_ext_Speech_voicesRead") ret Int
+
+  func rae_ext_Speech_voicesTextLength() unsafe extern("rae_ext_Speech_voicesTextLength") ret Int
+
+  func rae_ext_Speech_voicesTextByte(
+    index: Int
+  ) unsafe extern("rae_ext_Speech_voicesTextByte") ret Int
+
+  func rae_ext_Speech_runLoop(ms: Int) unsafe extern("rae_ext_Speech_runLoop") ret Int
 }
 
 # Whether the program may recognize speech: both speech recognition and the microphone
@@ -318,4 +357,204 @@ func speechStartResultText(result: view SpeechStartResult) ret String {
     ret "The microphone could not be opened"
   }
   ret "There is no speech recognition here"
+}
+
+# ---- Speaking: text in one of the device's voices (AVSpeechSynthesizer) ----------------------
+#
+#     let said: SpeakStart = speak(text: "The agents are done.", options: SpeakOptions { voice:
+#     "en-GB" })
+#     ...                                                                    # each frame:
+#     loop let event: view SpeakEvent in speakTakeEvents() {                 # started, range...
+#       if event.kind is SpeakEventKind.done and event.utterance is said.utterance { ... }
+#     }
+#     speakStop()                                                            # stopped, at once
+#
+# Texts queue: each `speak` is an utterance with its own number, spoken after the ones before it.
+# Its events: started, `range` (the bytes of the text about to be spoken, a word at a time), then
+# done, or stopped (speakStop). Each also wakes the frame loop (EventLoop.wake). The answers come
+# on the main thread's run loop, which a frame loop runs; a program with none waits with
+# speechRunLoop. On iOS it speaks in the app's audio session as Rae's audio package's spokenText
+# intent does (playback, spoken audio, other audio ducked), or keeps play and record while it
+# listens, and lets the session go after the last utterance. It needs no permission and works
+# offline with the voices the device has. Elsewhere `speakAvailable` is false.
+
+# A voice ("" the device's own for its language): an AVSpeechSynthesisVoice identifier
+# (speakVoices' `identifier`, "com.apple.voice.compact.en-GB.Daniel") or a language ("en-GB"); the
+# rate from 0 (slowest) to 1 (fastest), 0.5 the voice's own; the pitch 0.5 to 2; the volume 0
+# (silent: its events still come) to 1
+type SpeakOptions {
+  voice: String = ""
+  rate: Float = 0.5
+  pitch: Float = 1.0
+  volume: Float = 1.0
+}
+
+enum SpeakEventKind { started, range, done, stopped }
+
+# What happened to utterance `utterance`; for `range`, the bytes of its text from `start` for
+# `length` about to be spoken
+type SpeakEvent {
+  kind: SpeakEventKind = SpeakEventKind.started
+  utterance: Int = 0
+  start: Int = 0
+  length: Int = 0
+}
+
+# `utterance` its number (0: not spoken), else why not
+type SpeakStart {
+  utterance: Int = 0
+  error: String = ""
+}
+
+# One of the device's voices: its quality 1 default, 2 enhanced, 3 premium
+type SpeakVoice {
+  identifier: String = ""
+  name: String = ""
+  language: String = ""
+  quality: Int = 0
+}
+
+func speakAvailable() ret Bool {
+  when hasSpeech {
+    unsafe {
+      ret rae_ext_Speech_speakAvailable() is 1
+    }
+  }
+  ret false
+}
+
+# Speak `text` after what is queued
+func speak(text: view String, options: view SpeakOptions) ret SpeakStart {
+  var raw: Int = 0
+  when hasSpeech {
+    var textBytes: List(UInt8) = speechBytes(text: text)
+    textBytes.add(value: 0)
+    var voiceBytes: List(UInt8) = speechBytes(text: options.voice)
+    voiceBytes.add(value: 0)
+    unsafe {
+      raw = rae_ext_Speech_speak(
+        text: textBytes.data
+        textLength: text.length()
+        voice: voiceBytes.data
+        voiceLength: options.voice.length()
+        rate: options.rate as Float64
+        pitch: options.pitch as Float64
+        volume: options.volume as Float64
+      )
+    }
+  }
+  if raw > 0 {
+    ret SpeakStart { utterance: raw }
+  }
+  if raw is -1 {
+    ret SpeakStart { error: "no voice '{options.voice}' on this device" }
+  }
+  if raw is -2 {
+    ret SpeakStart { error: "too many texts are waiting to be spoken" }
+  }
+  if raw is -3 {
+    ret SpeakStart { error: "the text is not UTF-8" }
+  }
+  ret SpeakStart { error: "there is no speech synthesis here" }
+}
+
+# Stop at once: what speaks and what waits are each answered stopped
+func speakStop() {
+  when hasSpeech {
+    unsafe {
+      let stopped: Int = rae_ext_Speech_speakStop()
+    }
+  }
+}
+
+# Something speaks or waits to be spoken
+func speaking() ret Bool {
+  when hasSpeech {
+    unsafe {
+      ret rae_ext_Speech_speaking() is 1
+    }
+  }
+  ret false
+}
+
+func speakEventKindOf(raw: view Int) ret SpeakEventKind {
+  if raw is 1 {
+    ret SpeakEventKind.range
+  }
+  if raw is 2 {
+    ret SpeakEventKind.done
+  }
+  if raw is 3 {
+    ret SpeakEventKind.stopped
+  }
+  ret SpeakEventKind.started
+}
+
+# The events since the last call, in order
+func speakTakeEvents() ret List(SpeakEvent) {
+  var events: List(SpeakEvent) = {}
+  when hasSpeech {
+    unsafe {
+      loop rae_ext_Speech_speakEventNext() is 1 {
+        events.add(
+          value: SpeakEvent {
+            kind: speakEventKindOf(raw: rae_ext_Speech_speakEventKind())
+            utterance: rae_ext_Speech_speakEventUtterance()
+            start: rae_ext_Speech_speakEventStart()
+            length: rae_ext_Speech_speakEventLength()
+          }
+        )
+      }
+    }
+  }
+  ret events
+}
+
+# Events dropped because nothing took them (more than 512 waited)
+func speakEventsLost() ret Int {
+  when hasSpeech {
+    unsafe {
+      ret rae_ext_Speech_speakEventsLost()
+    }
+  }
+  ret 0
+}
+
+# The device's voices
+func speakVoices() ret List(SpeakVoice) {
+  var voices: List(SpeakVoice) = {}
+  when hasSpeech {
+    var bytes: List(UInt8) = {}
+    unsafe {
+      let count: Int = rae_ext_Speech_voicesRead()
+      let length: Int = rae_ext_Speech_voicesTextLength()
+      loop var i: Int = 0, i < length, ++i {
+        bytes.add(value: rae_ext_Speech_voicesTextByte(index: i) as UInt8)
+      }
+    }
+    let fields: List(String) = String.fromBytes(bytes: bytes, count: bytes.length).split(sep: "\n")
+    loop var row: Int = 0, row * 4 + 3 < fields.length, ++row {
+      let i: Int = row * 4
+      voices.add(
+        value: SpeakVoice {
+          identifier: fields.copyAtDefault(index: i)
+          name: fields.copyAtDefault(index: i + 1)
+          language: fields.copyAtDefault(index: i + 2)
+          quality: fields.copyAtDefault(index: i + 3).toInt()
+        }
+      )
+    }
+  }
+  ret voices
+}
+
+# For a program with no frame loop: run the main run loop for at most `ms` milliseconds, or until
+# an answer came (the synthesizer's or the recognizer's): true when one came
+func speechRunLoop(ms: view Int) ret Bool {
+  when hasSpeech {
+    unsafe {
+      ret rae_ext_Speech_runLoop(ms: ms) is 1
+    }
+  }
+  ret false
 }
