@@ -2234,6 +2234,31 @@ Case 1752 (1000 rows of 40, 90 and 150 points at the top, the middle and the end
 chat that grows; the field read from a scene and written back), checks/uiListRowHeights (the rows
 laid out and painted at their own heights, `RAE_ROW_HEIGHTS_STAGE=top|middle|end` for a picture).
 
+### Row kinds with their own heights
+
+A virtual list also takes `rowKindField` and `rowScenes` (since 0.4.347; before, only a flow list
+did), so a chat thread mixes a message, a tool card and a summary card, each as tall as its text:
+
+```json
+"ListView": {
+  "itemSceneId": "ChatMessage", "itemHeight": 44, "itemGap": 8, "itemHeightField": "rowHeight",
+  "rowKindField": "kind",
+  "rowScenes": { "message": "ChatMessage", "tool": "ToolCard", "summary": "SummaryCard" }
+}
+```
+
+- Each row mounts its kind's scene; a row with no kind, or a kind `rowScenes` does not name, mounts
+  `itemSceneId`.
+- A pooled row is reused only for a data row of its own kind: a row that already shows the right
+  kind in its place stays, a row of the right kind moves to where it is needed, a kind that is
+  missing is built, and a pooled row no visible row needs is destroyed. So only the rows in view
+  and the overscan are mounted, as for one kind.
+- The bindings are the list's: a binding whose node a kind's scene lacks (a badge only the tool card
+  has) writes nothing on that kind's rows.
+
+Case 1807 (200 rows of three kinds and mixed heights scrolled from the top to the end: at most 10
+rows mounted, each with its own kind's scene, text, top and height).
+
 ## 67. `Sprite` source rect: one cell of an image
 
 A Sprite can show one cell of its image (a sheet of pieces, an atlas page) instead of the whole

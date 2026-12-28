@@ -266,11 +266,19 @@ type ListRowTargets {
   targets: List(EntityId) = {}
 }
 
+# The scene a virtual list's pooled row mounted, when the list has row kinds (`rowKindField`): a row
+# is reused only for a data row of its own kind
+type ListRowScene {
+  sceneId: String = ""
+}
+
 # listViewSystem's memory: each pooled row's binding and binding targets, each list's last reconcile
 # and each list's placeholder
 type ListRowSystem {
   rowsBound: ComponentTable(ListRowBound)
   rowTargets: ComponentTable(ListRowTargets)
+  # the scene of each pooled row of a virtual list with row kinds
+  rowScenes: ComponentTable(ListRowScene)
   listsSeen: ComponentTable(ListSyncSeen)
   placeholders: ComponentTable(ListPlaceholder)
   # the row tops of each virtual list whose rows have their own heights (ui/ListRowHeights)
@@ -468,6 +476,7 @@ func createUiSystems() ret UiSystems {
     listRows: ListRowSystem {
       rowsBound: ComponentTable.create(ListRowBound)
       rowTargets: ComponentTable.create(ListRowTargets)
+      rowScenes: ComponentTable.create(ListRowScene)
       listsSeen: ComponentTable.create(ListSyncSeen)
       placeholders: ComponentTable.create(ListPlaceholder)
       rowTops: ComponentTable.create(ListRowTops)
@@ -525,6 +534,7 @@ func clearUiSystemsEntity(uiSystems: mod UiSystems, entityId: view EntityId) {
   componentRemove(this: uiSystems.button.hoverFades, entityId: entityId)
   componentRemove(this: uiSystems.listRows.rowsBound, entityId: entityId)
   componentRemove(this: uiSystems.listRows.rowTargets, entityId: entityId)
+  componentRemove(this: uiSystems.listRows.rowScenes, entityId: entityId)
   componentRemove(this: uiSystems.listSelection.seen, entityId: entityId)
   componentRemove(this: uiSystems.scrollBars.states, entityId: entityId)
   componentRemove(this: uiSystems.thumbnails.nodes, entityId: entityId)

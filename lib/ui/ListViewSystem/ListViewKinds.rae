@@ -1,0 +1,158 @@
+# Row kinds in a virtual list: each data row mounts its kind's scene
+# (`rowScenes[row[rowKindField]]`,
+# else `itemSceneId`), and a pooled row is reused only for a data row of its own kind. With
+# `itemHeightField` each row is also as tall as its own height (ui/ListRowHeights), so a chat thread
+# mixes a message, a tool card and a summary card, each as tall as its text, and still mounts rows
+# only for what shows.
+open ui/Ecs
+import ui/Components
+open ui/SceneInstance
+open ecs/Entity
+open ecs/ComponentTable
+open ecs/hierarchySystem/HierarchySystem
+open ui/RegistryGeneric
+open ui/UiSystems
+open ui/ListMotionSystem
+
+# Does the list pick a scene per row?
+func listViewHasRowKinds(lv: view ListView) ret Bool {
+  ret lv.rowKindField.length() > 0 and lv.rowScenes.length > 0
+}
+
+# The scene of the list's data row at `dataIndex` (an index into its ListViewData rows)
+func listViewDataRowSceneId(
+  world: view UiWorld
+  listEntityId: view EntityId
+  lv: view ListView
+  dataIndex: view Int
+) ret String {
+  if componentHas(this: world.listViewDatas, entityId: listEntityId) is false {
+    ret copy lv.itemSceneId
+  }
+  let data: view ListViewData = componentView(this: world.listViewDatas, entityId: listEntityId)
+  if dataIndex < 0 or dataIndex >= data.rows.length {
+    ret copy lv.itemSceneId
+  }
+  ret listViewRowSceneId(lv: lv, row: data.rows.viewAtDefault(index: dataIndex))
+}
+
+# Is `sceneId` the scene pooled row `rowRoot` mounted (the list's `itemSceneId` for a row built
+# before rows kept their scene)?
+func listViewRowIsScene(
+  uiSystems: view UiSystems
+  rowRoot: view EntityId
+  lv: view ListView
+  sceneId: view String
+) ret Bool {
+  if componentHas(this: uiSystems.listRows.rowScenes, entityId: rowRoot) {
+    ret componentView(this: uiSystems.listRows.rowScenes, entityId: rowRoot).sceneId is sceneId
+  }
+  ret lv.itemSceneId is sceneId
+}
+
+# Did pooled row `rowRoot` mount a registered scene (its bindings then write the scene's nodes)?
+func listViewRowMountsScene(
+  uiSystems: view UiSystems
+  rowRoot: view EntityId
+  scenes: view SceneRegistry
+) ret Bool {
+  if componentHas(this: uiSystems.listRows.rowScenes, entityId: rowRoot) is false {
+    ret false
+  }
+  let sceneId: view String = componentView(this: uiSystems.listRows.rowScenes, entityId: rowRoot).sceneId
+  ret sceneId.length() > 0 and sceneRegistryHas(reg: scenes, key: sceneId)
+}
+
+# Give each of the `target` slots (data rows `first` on, as indexes into the ListViewData rows) a
+# pooled row of its own kind: a row already in its slot with the right scene stays, a row of the
+# right kind from another slot moves there, a missing kind is built, and the rows no slot wants are
+# destroyed. The list's children are then in slot order, as listViewSyncRows binds them.
+func listViewMatchRowKinds(
+  world: mod UiWorld
+  uiSystems: mod UiSystems
+  listEntityId: view EntityId
+  lv: view ListView
+  distinct: view List(String)
+  scenes: view SceneRegistry
+  first: view Int
+  target: view Int
+) {
+  # each slot's scene, read before any row is built (building rows can move the tables' storage)
+  var needed: List(String) = List.create(String, cap: target)
+  loop var s: Int = 0, s < target, ++s {
+    needed.add(value: listViewDataRowSceneId(
+      world: world
+      listEntityId: listEntityId
+      lv: lv
+      dataIndex: first + s
+    ))
+  }
+  let pool: List(EntityId) = listMotionPool(world: world, listEntityId: listEntityId)
+  var order: List(EntityId) = List.create(EntityId, cap: target)
+  var spare: List(EntityId) = List.create(EntityId, cap: 4)
+  var changed: Bool = false
+  loop var s: Int = 0, s < target, ++s {
+    let rowRoot: EntityId = pool.copyAtFallback(index: s, fallback: noEntity())
+    if rowRoot is not noEntity() and listViewRowIsScene(
+      uiSystems: uiSystems
+      rowRoot: rowRoot
+      lv: lv
+      sceneId: needed.viewAtDefault(index: s)
+    ) {
+      order.add(value: rowRoot)
+    } else {
+      order.add(value: noEntity())
+      if rowRoot is not noEntity() {
+        spare.add(value: rowRoot)
+      }
+    }
+  }
+  loop var s: Int = target, s < pool.length, ++s {
+    spare.add(value: pool.copyAtFallback(index: s, fallback: noEntity()))
+  }
+  loop var s: Int = 0, s < target, ++s {
+    if order.copyAtFallback(index: s, fallback: noEntity()) is not noEntity() {
+      continue
+    }
+    changed = true
+    let sceneId: view String = needed.viewAtDefault(index: s)
+    var found: Int = -1
+    loop var j: Int = 0, j < spare.length, ++j {
+      if found < 0 and listViewRowIsScene(
+        uiSystems: uiSystems
+        rowRoot: spare.copyAtFallback(index: j, fallback: noEntity())
+        lv: lv
+        sceneId: sceneId
+      ) {
+        found = j
+      }
+    }
+    if found >= 0 {
+      order.set(index: s, value: spare.copyAtFallback(index: found, fallback: noEntity()))
+      spare.swapRemove(index: found)
+    } else {
+      let rowRoot: EntityId = listViewBuildRow(
+        world: world
+        uiSystems: uiSystems
+        listEntityId: listEntityId
+        lv: lv
+        distinct: distinct
+        scenes: scenes
+        sceneId: sceneId
+      )
+      setParent(
+        parents: uiSystems.hierarchy.parents
+        childrens: world.childrens
+        child: rowRoot
+        parent: listEntityId
+      )
+      order.set(index: s, value: rowRoot)
+    }
+  }
+  loop let unused: view EntityId in spare {
+    destroyEntitySubtree(world: world, uiSystems: uiSystems, root: unused)
+  }
+  if changed {
+    listMotionWriteOrder(world: world, listEntityId: listEntityId, order: order)
+  }
+}

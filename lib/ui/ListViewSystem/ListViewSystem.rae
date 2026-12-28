@@ -27,7 +27,9 @@
 # Scrolling: `ScrollState.y` on the ListView entity is the source of truth. The
 # system applies it as the entity's `RuntimeOffset` (a transform-time
 # translation, so a scroll step never reruns layout) and positions the pooled
-# rows at their content offset (`dataIndex * pitch`) via `Offset`.
+# rows at their content offset (`dataIndex * pitch`) via `Offset`. With `rowKindField` a virtual
+# row mounts its kind's scene from `rowScenes` and is reused only for a row of its own kind
+# (ListViewKinds.rae).
 #
 # FLOW mode (#996, `ListView.mode: "Flow"`): every data row is a live child
 # and the container's own authored `Layout` places them — a `Grid` with
@@ -121,8 +123,15 @@ func listViewBuildRow(
   lv: view ListView
   distinct: view List(String)
   scenes: view SceneRegistry
+  sceneId: view String
 ) ret EntityId {
   let rowRoot: EntityId = createEntity(world: world)
+  # the scene it mounts, so a list with row kinds reuses it only for a row of the same kind
+  componentSet(
+    this: uiSystems.listRows.rowScenes
+    entityId: rowRoot
+    data: ListRowScene { sceneId: copy sceneId }
+  )
   # The row's placement is the list's: it FILLS the list's computed content
   # width (so a `Size: Fill` list, a resize or a panel toggle re-widths the
   # rows through layout, #71098456) and is one item high. (A sub-scene's
@@ -139,7 +148,7 @@ func listViewBuildRow(
     h: SizeAxis { mode: SizeMode.fixed, min: -1, max: -1 }
   }
   componentSet(this: world.sizes, entityId: rowRoot, data: size)
-  if let idx: Int = sceneRegistryIndex(reg: scenes, key: lv.itemSceneId) {
+  if let idx: Int = sceneRegistryIndex(reg: scenes, key: sceneId) {
     let scene: view Scene = sceneRegistryGet(reg: scenes, idx: idx)
     let overrides: List(SceneOverride) = emptyOverrides()
     mountSceneInstanceIntoPage(
@@ -494,8 +503,19 @@ func listViewSyncRows(
       destroyEntitySubtree(world: world, uiSystems: uiSystems, root: victim)
       poolCount = poolCount - 1
     }
-    # Grow: build fresh rows and parent them under the ListView.
+    # Grow: build fresh rows and parent them under the ListView (with row kinds, of the kind of the
+    # row the slot is likely to show; listViewMatchRowKinds settles it below).
+    let kinds: Bool = listViewHasRowKinds(lv: lv)
     loop poolCount < target {
+      var growScene: String = copy lv.itemSceneId
+      if kinds and count > 0 {
+        growScene = listViewDataRowSceneId(
+          world: world
+          listEntityId: entityId
+          lv: lv
+          dataIndex: first + poolCount - dataFirst
+        )
+      }
       let rowRoot: EntityId = listViewBuildRow(
         world: world
         uiSystems: uiSystems
@@ -503,6 +523,7 @@ func listViewSyncRows(
         lv: lv
         distinct: distinct
         scenes: scenes
+        sceneId: growScene
       )
       setParent(
         parents: uiSystems.hierarchy.parents
@@ -519,6 +540,18 @@ func listViewSyncRows(
       plan: plan
       target: target
     )
+    if kinds and count > 0 {
+      listViewMatchRowKinds(
+        world: world
+        uiSystems: uiSystems
+        listEntityId: entityId
+        lv: lv
+        distinct: distinct
+        scenes: scenes
+        first: first - dataFirst
+        target: target
+      )
+    }
 
     # Re-snapshot the pool (post grow/shrink) in stable child order, then
     # re-point each slot at its data row.
@@ -565,6 +598,10 @@ func listViewSyncRows(
           height: listRowHeight(world: world, list: entityId, index: dataIdx)
         )
       }
+      var rowSceneRow: Bool = sceneRow
+      if kinds {
+        rowSceneRow = listViewRowMountsScene(uiSystems: uiSystems, rowRoot: rowRoot, scenes: scenes)
+      }
       listViewApplyRow(
         world: world
         uiSystems: uiSystems
@@ -575,7 +612,7 @@ func listViewSyncRows(
         row: row
         dataIndex: dataIdx
         topY: topY
-        sceneRow: sceneRow
+        sceneRow: rowSceneRow
       )
       s = s + 1
     }

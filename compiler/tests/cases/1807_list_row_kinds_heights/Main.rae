@@ -1,0 +1,267 @@
+# A virtual ListView with row kinds AND per-row heights, headless: 200 rows of three kinds (a
+# message, a tool card, a summary card, from the row cell "kind"; every eleventh row has no kind and
+# mounts `itemSceneId`, the message), each as tall as its "rowHeight" cell, scrolled from the top to
+# the end. At each stop only the rows in view and the overscan are mounted, each pooled row mounts
+# its own data row's scene, its Label shows its own text, and it sits at its summed top with its own
+# height. A binding to a node a kind lacks (the tool card's Badge) writes nothing there.
+import ui/Components
+open ui/Ecs
+open ui/UiSystems
+open ui/ListViewSystem
+open ui/ListRowHeights
+open ui/ScrollRootSystem
+open ui/Scene
+open ui/SceneLoader
+open ui/SceneInstance
+open ecs/Entity
+open ecs/ComponentTable
+
+const rowGap: Float = 4.0
+
+const rowCount: Int = 200
+
+func kindOf(index: view Int) ret String {
+  if index % 11 is 10 {
+    ret ""
+  }
+  if index % 3 is 0 {
+    ret "message"
+  }
+  if index % 3 is 1 {
+    ret "tool"
+  }
+  ret "summary"
+}
+
+func sceneOf(index: view Int) ret String {
+  let kind: String = kindOf(index: index)
+  if kind is "tool" {
+    ret "ToolCard"
+  }
+  if kind is "summary" {
+    ret "SummaryCard"
+  }
+  ret "Message"
+}
+
+# A message is as tall as its text (40 to 120), a tool card 60, a summary 150
+func heightOf(index: view Int) ret Float {
+  let kind: String = kindOf(index: index)
+  if kind is "tool" {
+    ret 60.0
+  }
+  if kind is "summary" {
+    ret 150.0
+  }
+  ret 40.0 + (index % 5 * 20) as Float
+}
+
+func rowOf(index: view Int) ret ListViewRow {
+  var keys: List(String) = { "label", "rowHeight", "tool" }
+  var values: List(String) = { "Row {index}", "{heightOf(index: index).toInt()}", "tool {index}" }
+  let kind: String = kindOf(index: index)
+  if kind.length() > 0 {
+    keys.add(value: "kind")
+    values.add(value: kind)
+  }
+  ret ListViewRow { keys: own keys, values: own values }
+}
+
+func makeData() ret ListViewData {
+  var rows: List(ListViewRow) = List.create(ListViewRow, cap: rowCount)
+  loop var i: Int = 0, i < rowCount, ++i {
+    rows.add(value: rowOf(index: i))
+  }
+  ret ListViewData { rows: own rows }
+}
+
+func rowScene(root: view String, height: view Int, badge: view Bool) ret String {
+  var children: String = "[\"Label\"]"
+  var badgeNode: String = ""
+  if badge {
+    children = "[\"Label\",\"Badge\"]"
+    badgeNode = ",\"Badge\":\{\"Rect\":\{\"x\":200,\"y\":0,\"w\":80,\"h\":20\},\"Text\":\{\"text\":\"-\"\}\}"
+  }
+  ret "\{\"type\":\"Scene\",\"version\":2,\"root\":\"{root}\",\"nodes\":\{\"{root}\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":300,\"h\":{height}\},\"Children\":{children}\},\"Label\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":200,\"h\":20\},\"Text\":\{\"text\":\"x\"\}\}{badgeNode}\}\}"
+}
+
+func register(scenes: mod SceneRegistry, sceneId: view String, badge: view Bool) {
+  var scene: Scene = parseScene(source: rowScene(root: sceneId, height: 40, badge: badge))
+  scene.sceneId = copy sceneId
+  registerScene(reg: scenes, key: sceneId, scene: own scene)
+}
+
+func makeListView() ret ListView {
+  var rowScenes: List(ListViewRowScene) = {}
+  rowScenes.add(value: ListViewRowScene { kind: "message", sceneId: "Message" })
+  rowScenes.add(value: ListViewRowScene { kind: "tool", sceneId: "ToolCard" })
+  rowScenes.add(value: ListViewRowScene { kind: "summary", sceneId: "SummaryCard" })
+  var bindings: List(ListViewBinding) = {}
+  bindings.add(value: ListViewBinding {
+    nodeId: "Label"
+    componentName: "Text"
+    fieldName: "text"
+    itemField: "label"
+    prefix: ""
+    suffix: ""
+  })
+  bindings.add(value: ListViewBinding {
+    nodeId: "Badge"
+    componentName: "Text"
+    fieldName: "text"
+    itemField: "tool"
+    prefix: ""
+    suffix: ""
+  })
+  ret ListView {
+    itemSceneId: "Message"
+    itemKeyField: ""
+    itemHeight: 40.0
+    itemGap: rowGap
+    itemHeightField: "rowHeight"
+    visibleItemCount: 0
+    overscanRows: 2
+    bindings: own bindings
+    loadingSceneId: ""
+    emptySceneId: ""
+    errorSceneId: ""
+    mode: ListViewMode.virtual
+    rowKindField: "kind"
+    rowScenes: own rowScenes
+    itemWidth: 0.0
+    fitToColumns: false
+  }
+}
+
+func expectedTop(index: view Int) ret Float {
+  var top: Float = 0.0
+  loop var i: Int = 0, i < index, ++i {
+    top = top + heightOf(index: i) + rowGap
+  }
+  ret top
+}
+
+# The text a row's node shows: the first child of the row named `nodeId` in its scene (the row
+# root's
+# children are the scene's nodes in order: Label, then Badge)
+func childText(world: view UiWorld, rowEntityId: view EntityId, slot: view Int) ret String {
+  if componentHas(this: world.childrens, entityId: rowEntityId) is false {
+    ret "(none)"
+  }
+  let children: view Children = componentView(this: world.childrens, entityId: rowEntityId)
+  let child: EntityId = children.ids.copyAtFallback(index: slot, fallback: noEntity())
+  if child is noEntity() or componentHas(this: world.texts, entityId: child) is false {
+    ret "(none)"
+  }
+  ret copy componentView(this: world.texts, entityId: child).text
+}
+
+type Check {
+  mounted: Int = 0
+  first: Int = 999999
+  last: Int = -1
+  wrongScene: Int = 0
+  wrongText: Int = 0
+  wrongPlace: Int = 0
+  wrongBadge: Int = 0
+}
+
+func check(world: view UiWorld, uiSystems: view UiSystems, listEntityId: view EntityId) ret Check {
+  var result: Check = {}
+  loop let rowEntityId: view EntityId in componentView(
+    this: world.childrens
+    entityId: listEntityId
+  ).ids {
+    if componentHas(this: uiSystems.listRows.rowsBound, entityId: rowEntityId) is false {
+      continue
+    }
+    let index: Int = componentView(this: uiSystems.listRows.rowsBound, entityId: rowEntityId).dataIndex
+    result.mounted = result.mounted + 1
+    if index < result.first {
+      result.first = index
+    }
+    if index > result.last {
+      result.last = index
+    }
+    if componentView(this: uiSystems.listRows.rowScenes, entityId: rowEntityId).sceneId is not sceneOf(
+      index: index
+    ) {
+      result.wrongScene = result.wrongScene + 1
+    }
+    if childText(world: world, rowEntityId: rowEntityId, slot: 0) is not "Row {index}" {
+      result.wrongText = result.wrongText + 1
+    }
+    let hasBadge: Bool = sceneOf(index: index) is "ToolCard"
+    let badge: String = childText(world: world, rowEntityId: rowEntityId, slot: 1)
+    if (hasBadge and badge is not "tool {index}") or (not hasBadge and badge is not "(none)") {
+      result.wrongBadge = result.wrongBadge + 1
+    }
+    let top: Float = componentView(this: world.offsets, entityId: rowEntityId).delta.y
+    let height: Float = componentView(this: world.rects, entityId: rowEntityId).size.y
+    if top is not expectedTop(index: index) or height is not heightOf(index: index) {
+      result.wrongPlace = result.wrongPlace + 1
+    }
+  }
+  ret result
+}
+
+func main() {
+  var scenes: SceneRegistry = createSceneRegistry()
+  register(scenes: scenes, sceneId: "Message", badge: false)
+  register(scenes: scenes, sceneId: "ToolCard", badge: true)
+  register(scenes: scenes, sceneId: "SummaryCard", badge: false)
+  var world: UiWorld = createUiWorld()
+  var uiSystems: UiSystems = createUiSystems()
+  let list: EntityId = createEntity(world: world)
+  componentSet(this: world.listViews, entityId: list, data: makeListView())
+  componentSet(this: world.listViewDatas, entityId: list, data: makeData())
+  componentSet(
+    this: world.scrollRoots
+    entityId: list
+    data: ScrollRoot {
+      axis: ScrollAxis.y
+      floor: ScrollFloorMode.content
+      fixedFloor: 0.0
+      endInset: 0.0
+      anchor: ScrollAnchor.start
+    }
+  )
+  componentSet(
+    this: uiSystems.layout.computedRects
+    entityId: list
+    data: ComputedRect { position: Vec2 { x: 0.0, y: 0.0 }, size: Vec2 { x: 300.0, y: 400.0 } }
+  )
+  componentSet(
+    this: world.scrollStates
+    entityId: list
+    data: ScrollState { y: 0.0, velocity: 0.0 }
+  )
+  listViewSystem(world: world, uiSystems: uiSystems, scenes: scenes)
+  let floor: Float = scrollRootRange(world: world, uiSystems: uiSystems, entityId: list).floor
+  log("content {expectedTop(index: rowCount) - rowGap}, the scroll's floor {floor}")
+  var mostMounted: Int = 0
+  var stops: Int = 0
+  var wrong: Int = 0
+  var lastShown: Int = -1
+  loop var step: Int = 0, step <= 40, ++step {
+    let scrollY: Float = floor * (step as Float) / 40.0
+    let state: mod ScrollState = componentMod(this: world.scrollStates, entityId: list)
+    state.y = scrollY
+    listViewSystem(world: world, uiSystems: uiSystems, scenes: scenes)
+    let result: Check = check(world: world, uiSystems: uiSystems, listEntityId: list)
+    if result.mounted > mostMounted {
+      mostMounted = result.mounted
+    }
+    wrong = wrong + result.wrongScene + result.wrongText + result.wrongPlace + result.wrongBadge
+    if step is 0 or step is 20 or step is 40 {
+      log(
+        "at {scrollY}: {result.mounted} rows mounted ({result.first} to {result.last}); wrong scene {result.wrongScene}, text {result.wrongText}, place or height {result.wrongPlace}, badge {result.wrongBadge}"
+      )
+    }
+    lastShown = result.last
+    stops = stops + 1
+  }
+  log(
+    "{stops} stops: at most {mostMounted} rows mounted at once, {wrong} rows wrong, the last row shown {lastShown}"
+  )
+}

@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.347, 2026-12-28: a virtual ListView with row kinds and per-row heights
+
+- A virtual `ListView` takes `rowKindField` and `rowScenes` (a flow list's until now) together with
+  `itemHeightField`: each row mounts its kind's scene and is as tall as its own height, and a pooled
+  row is reused only for a data row of its own kind (lib/ui/ListViewSystem/ListViewKinds.rae, the
+  row's scene kept in `uiSystems.listRows.rowScenes`). Only the rows in view are mounted, as for one
+  kind. docs/ui-scene-format.md section 66; case 1807.
+
 ## 0.4.346, 2026-12-28: Array gets copyAtDefault, viewAtFallback and viewAtDefault
 
 - `Array(T, cap: N)` has List's whole read family now: `copyAtDefault(index:)` (the element copied,
