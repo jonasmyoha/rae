@@ -163,7 +163,7 @@ func main() ret Int {
       let wanted: EntriesRequested = eventAt(EntriesRequested, this: files.entriesRequested, i: i)
       var entries: List(FileEntry) = {}
       loop let name: view String in List(String) { "Archive", "Film", "Sounds" } {
-        entries.add(value: FileEntry { name: "{name}", kind: EntryKind.folder })
+        entries.add(value: FileEntry { name: copy name, kind: EntryKind.folder })
       }
       entries.add(value: FileEntry { name: "cover.png", kind: EntryKind.file })
       entries.add(value: FileEntry { name: "the notes of it.txt", kind: EntryKind.file })

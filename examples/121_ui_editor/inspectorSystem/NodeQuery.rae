@@ -65,7 +65,7 @@ func nodeIdOf(world: view UiWorld, entityId: view EntityId) ret String {
     ret ""
   }
   if componentHas(this: world.nodeIdComponents, entityId: entityId) {
-    ret "{componentView(this: world.nodeIdComponents, entityId: entityId).id}"
+    ret copy componentView(this: world.nodeIdComponents, entityId: entityId).id
   }
   ret "entity {entityId.index}"
 }
@@ -220,7 +220,7 @@ func pendingComponentNames(world: view UiWorld, entityId: view EntityId) ret Str
       if names.length() > 0 {
         names = "{names}, {pending.name}"
       } else {
-        names = "{pending.name}"
+        names = pending.name
       }
     }
   }
@@ -231,7 +231,7 @@ func pendingComponentNames(world: view UiWorld, entityId: view EntityId) ret Str
 func nodePrimaryType(world: view UiWorld, entityId: view EntityId) ret String {
   if componentHas(this: world.primaryTypes, entityId: entityId) {
     let primary: view PrimaryType = componentView(this: world.primaryTypes, entityId: entityId)
-    ret "{primary.typeName}"
+    ret copy primary.typeName
   }
   ret ""
 }
@@ -243,12 +243,12 @@ func nodeTypeLine(world: view UiWorld, entityId: view EntityId) ret String {
   var primaryType: String = ""
   if componentHas(this: world.primaryTypes, entityId: entityId) {
     let primary: view PrimaryType = componentView(this: world.primaryTypes, entityId: entityId)
-    primaryType = "{primary.typeName}"
+    primaryType = primary.typeName
   }
   var label: String = ""
   if componentHas(this: world.names, entityId: entityId) {
     let name: view Name = componentView(this: world.names, entityId: entityId)
-    label = "{name.label}"
+    label = name.label
   }
   if primaryType.length() is 0 {
     ret label
@@ -353,7 +353,7 @@ func childIdsOf(world: view UiWorld, entityId: view EntityId) ret String {
     }
     let text: String = "{nodeIdOf(world: world, entityId: child)} #{child.index}"
     if line.length() is 0 {
-      line = "{text}"
+      line = text
     } else {
       line = "{line}, {text}"
     }
@@ -427,13 +427,13 @@ func nodePreviewOf(world: view UiWorld, entityId: view EntityId) ret String {
   if componentHas(this: world.sceneSources, entityId: entityId) {
     let source: view SceneSource = componentView(this: world.sceneSources, entityId: entityId)
     if source.root and source.sceneId.length() > 0 {
-      ret "{source.sceneId}"
+      ret copy source.sceneId
     }
   }
   if componentHas(this: world.sceneInstances, entityId: entityId) {
     let instance: view SceneInstance = componentView(this: world.sceneInstances, entityId: entityId)
     if instance.sceneId.length() > 0 {
-      ret "{instance.sceneId}"
+      ret copy instance.sceneId
     }
   }
   if componentHas(this: world.texts, entityId: entityId) {

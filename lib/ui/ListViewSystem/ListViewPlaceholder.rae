@@ -47,13 +47,13 @@ func listViewPlaceholderSceneId(
   count: view Int
 ) ret String {
   if state is ListLoadState.loading {
-    ret "{lv.loadingSceneId}"
+    ret copy lv.loadingSceneId
   }
   if state is ListLoadState.failed {
-    ret "{lv.errorSceneId}"
+    ret copy lv.errorSceneId
   }
   if count is 0 {
-    ret "{lv.emptySceneId}"
+    ret copy lv.emptySceneId
   }
   ret ""
 }
@@ -222,7 +222,7 @@ func listViewBuildPlaceholder(
       }
       componentSet(this: world.sizes, entityId: root, data: size)
     }
-    let marker: ListPlaceholder = { sceneId: "{sceneId}", index: index }
+    let marker: ListPlaceholder = { sceneId: copy sceneId, index: index }
     componentSet(this: uiSystems.listRows.placeholders, entityId: root, data: marker)
     setParent(
       parents: uiSystems.hierarchy.parents

@@ -125,7 +125,7 @@ func logLine(ov: mod LogOverlay, level: view Int, text: view String) pub {
   # given. Handing it this borrowed `view String` directly would make the
   # ring buffer alias the caller's string and free it on overwrite/teardown
   # — a double free. Interpolation gives the buffer a string of its own.
-  let owned: String = "{text}"
+  let owned: String = text
   ov.texts.set(index: ov.head, value: owned)
   ov.levels.set(index: ov.head, value: level)
   ov.head = ov.head + 1

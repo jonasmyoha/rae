@@ -176,7 +176,7 @@ func readFrameNodeBag(
   nodeId: view String
 ) ret FrameNodeBag {
   var bag: FrameNodeBag = {
-    nodeId: "{nodeId}"
+    nodeId: copy nodeId
     members: List.create(BagMember, cap: 4)
     removes: List.create(String, cap: 1)
   }
@@ -287,7 +287,7 @@ func applyNodeEdits(
         bag.members.removeAt(index: at)
       }
       if baseJson.length() > 0 and removeAt < 0 {
-        bag.removes.add(value: "{name}")
+        bag.removes.add(value: copy name)
       }
       continue
     }
@@ -359,7 +359,7 @@ func writeFrameEdits(
   }
   loop let nodeId: view String in editedNodeIds(edits: edits) {
     if stringIndex(items: nodeIds, item: nodeId) < 0 {
-      nodeIds.add(value: "{nodeId}")
+      nodeIds.add(value: copy nodeId)
     }
   }
   var nodesSpan: JsonSpan = { start: -1, end: -1 }

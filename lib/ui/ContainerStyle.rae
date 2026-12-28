@@ -37,7 +37,7 @@ func applyContainerStyle(world: mod UiWorld, entityId: view EntityId, name: view
     sh.kind = ShapeKind.roundedRect
     if bgSlot.length() > 0 {
       sh.fill = uiThemeColor(theme: world.theme, name: bgSlot)
-      sh.fillSlot = "{bgSlot}"
+      sh.fillSlot = bgSlot
     }
     if radTok.length() > 0 {
       sh.radius = themeRadiusValue(theme: world.theme.resolved, name: radTok, fallback: 0.0)

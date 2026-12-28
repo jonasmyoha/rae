@@ -85,7 +85,7 @@ func u32(data: view String, at: view Int) ret Int {
 
 # The font at `path` with its tables read; `ok` false when it is not a CBDT color font
 func loadColorEmojiFont(path: view String) ret ColorEmojiFont {
-  var font: ColorEmojiFont = { path: "{path}" }
+  var font: ColorEmojiFont = { path: copy path }
   if path.length() is 0 {
     ret font
   }

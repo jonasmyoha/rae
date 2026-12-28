@@ -20,7 +20,7 @@ import Sys
 # the same album across renames. Centralised so the grid, the hero
 # rebind path, and the loader all agree.
 func albumCoverKey(stem: view String) pub ret String {
-  ret "{stem}"
+  ret copy stem
 }
 
 # Registry key for the circular profile avatar. Lives under a
@@ -72,8 +72,8 @@ func loadAvatar(reg: mod TextureRegistry, albums: view List(Album)) pub {
     }
     let avatarKey: String = profileAvatarKey()
     let avatarPath: String = a.coverPath
-    let copiedKey: String = "{avatarKey}"
-    let copiedPath: String = "{avatarPath}"
+    let copiedKey: String = avatarKey
+    let copiedPath: String = avatarPath
     let h: Int = textureLoad(reg: reg, key: copiedKey, path: copiedPath)
   }
 }
@@ -221,7 +221,7 @@ func ensureAlbumCover(
   album: view Album
   fetches: mod ArtworkFetchQueue
 ) ret Int {
-  let path: String = "{album.coverPath}"
+  let path: String = album.coverPath
   if Sys.exists(path: path) {
     let h: Int = textureLoad(reg: reg, key: albumCoverKey(stem: album.stem), path: path)
     if h > 0 {

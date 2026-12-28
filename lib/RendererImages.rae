@@ -109,7 +109,7 @@ func rendererQueueSurfaceImagePixels(
     log("a made material image must have 512 x 512 RGBA pixels: {name}")
     ret -1
   }
-  images.madeNames.add(value: "{path}")
+  images.madeNames.add(value: copy path)
   images.madePixels.add(value: surfaceBytesOf(pixels: pixels))
   images.paths.add(value: path)
   images.stale = true
@@ -185,7 +185,7 @@ func rendererQueueSurfaceImagePixelsLarge(
     )
     ret -1
   }
-  images.madeNames.add(value: "{path}")
+  images.madeNames.add(value: copy path)
   images.madePixels.add(value: surfaceBytesOf(pixels: pixels))
   images.paths.add(value: path)
   images.stale = true
@@ -213,7 +213,7 @@ func rendererAddSurfaceImagePixels(
     log("a made material image must have 512 x 512 RGBA pixels: {name}")
     ret -1
   }
-  images.madeNames.add(value: "{path}")
+  images.madeNames.add(value: copy path)
   images.madePixels.add(value: surfaceBytesOf(pixels: pixels))
   var paths: List(String) = images.paths
   paths.add(value: path)

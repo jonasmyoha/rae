@@ -153,7 +153,7 @@ func rowOfEntry(
   }
   var picture: String = ""
   if kind.picture {
-    picture = "{path}"
+    picture = path
   }
   var bytes: Int = 0
   if entry.size > 0 {
@@ -179,8 +179,8 @@ func rowOfEntry(
       "checked"
     }
     values: List(String) {
-      "{entry.name}"
-      "{kind.icon}"
+      copy entry.name
+      copy kind.icon
       own picture
       "{bytes}"
       "{changedMs}"

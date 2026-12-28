@@ -90,7 +90,7 @@ func orderEntries(fold: view NameFold, order: view EntryOrder, entries: mod List
   var numbers: List(Float64) = {}
   var ranks: List(Int) = {}
   loop let entry: view FileEntry in entries {
-    names.add(value: "{entry.name}")
+    names.add(value: copy entry.name)
     keys.add(value: nameKey(fold: fold, name: entry.name))
     if order.by is EntryOrderBy.size {
       numbers.add(value: entry.size as Float64)

@@ -11,7 +11,7 @@ type SnappyResult {
 }
 
 func snappyFailed(error: view String) ret SnappyResult {
-  ret SnappyResult { bytes: List.create(UInt8, cap: 0), ok: false, error: "{error}" }
+  ret SnappyResult { bytes: List.create(UInt8, cap: 0), ok: false, error: copy error }
 }
 
 func snappyByte(input: view List(UInt8), at: view Int) ret Int {

@@ -46,7 +46,7 @@ func actionCommandSystem(
         let command: AppCommand = {
           kind: lookup.command.kind
           screen: lookup.command.screen
-          text: "{lookup.command.text}"
+          text: copy lookup.command.text
           index: lookup.command.index
         }
         eventSend(this: commands, value: own command)
@@ -68,7 +68,7 @@ func startTrack(
 ) {
   # The playing song's album becomes the browsed stem so the mini-player /
   # now-playing / history all resolve against it.
-  state.currentAlbumStem = "{stem}"
+  state.currentAlbumStem = stem
   state.currentTrackIndex = trackIndex
   # Ask PlaybackSystem to start this track (applied in Apply(A) by
   # `processCommands`, the same frame): it becomes the highlighted row, and
@@ -84,13 +84,13 @@ func startTrack(
   let album: Album = activeAlbum(state: state)
   let track: Track = trackAt(album: album, idx: trackIndex)
   let entry: PlayHistoryEntry = {
-    trackName: "{track.title}"
-    artistName: "{album.artist}"
-    albumName: "{album.album}"
-    albumStem: "{stem}"
+    trackName: copy track.title
+    artistName: copy album.artist
+    albumName: copy album.album
+    albumStem: copy stem
     artworkUrl: ""
     # Local entries reuse the boot-loaded album-stem texture.
-    textureKey: "{stem}"
+    textureKey: copy stem
     durationSeconds: track.durationMs.toFloat() / 1000.0
     playedAt: uiNowSeconds()
   }
@@ -125,7 +125,7 @@ func replayHistoryEntry(
       index: index
     )
     if entry.albumStem.length() > 0 {
-      state.currentAlbumStem = "{entry.albumStem}"
+      state.currentAlbumStem = entry.albumStem
       let albumIndex: Int = findAlbumIndex(albums: state.mediaLibrary.albums, stem: entry.albumStem)
       if albumIndex >= 0 {
         let album: Album = rae_ext_rae_buf_get(
@@ -233,9 +233,9 @@ func playbackCommandSystem(
     if command.kind is ActionKind.playTrack {
       # Track-row tap: real music players just start playing the song — no
       # view change. A row without a stem plays the browsed album's track.
-      var stem: String = "{state.currentAlbumStem}"
+      var stem: String = state.currentAlbumStem
       if command.text.length() > 0 {
-        stem = "{command.text}"
+        stem = command.text
       }
       var trackIndex: Int = command.index
       if trackIndex < 0 {
@@ -325,7 +325,7 @@ func navigationSystem(commands: view EventQueue(AppCommand), state: mod AppState
       # play action; the user picks the song from there. A cover always
       # shows the album, never a playlist.
       if command.text.length() > 0 {
-        state.currentAlbumStem = "{command.text}"
+        state.currentAlbumStem = command.text
         state.currentTrackIndex = 0
       }
       state.viewingPlaylist = false
@@ -336,7 +336,7 @@ func navigationSystem(commands: view EventQueue(AppCommand), state: mod AppState
       # flips the collection resolution. The hero cover points at the
       # playlist's first cover so the shared header shows something
       # representative.
-      state.currentPlaylistId = "{command.text}"
+      state.currentPlaylistId = command.text
       state.viewingPlaylist = true
       let coverStems: List(String) = playlistCoverStems(playlist: state.liked, max: 1)
       if coverStems.length > 0 {

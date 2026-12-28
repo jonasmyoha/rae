@@ -24,7 +24,7 @@ func librarySeedFromCatalog(albums: view List(Album)) pub ret List(String) {
     var i: Int = 0
     loop i < albums.length {
       let a: Album = rae_ext_rae_buf_get(buf: albums.data, index: i)
-      let copied: String = "{a.stem}"
+      let copied: String = a.stem
       lib.add(value: own copied)
       i = i + 1
     }
@@ -63,7 +63,7 @@ func addToLibrary(library: mod List(String), stem: view String) pub {
   if isInLibrary(library: library, stem: stem) {
     ret
   }
-  let copied: String = "{stem}"
+  let copied: String = stem
   library.add(value: own copied)
 }
 

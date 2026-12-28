@@ -74,7 +74,7 @@ func linesOfText(raw: view String, whole: view Bool) ret String {
 func firstLines(text: view String, count: view Int) ret String {
   let lines: List(String) = text.split(sep: "\n")
   if lines.length <= count {
-    ret "{text}"
+    ret copy text
   }
   var kept: List(String) = {}
   loop var i: Int = 0, i < count, ++i {

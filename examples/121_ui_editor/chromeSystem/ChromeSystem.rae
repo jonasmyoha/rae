@@ -93,7 +93,7 @@ func chromeVisible(world: view UiWorld, chromeSystem: view ChromeSystem) ret Boo
 
 func editorTextFor(chromeSystem: view ChromeSystem, key: view String) ret String {
   if key is "editor.fileName" {
-    ret "{chromeSystem.fileName}"
+    ret copy chromeSystem.fileName
   }
   if key is "editor.nodeCount" {
     ret "{chromeSystem.nodeCount} nodes"
@@ -108,43 +108,43 @@ func editorTextFor(chromeSystem: view ChromeSystem, key: view String) ret String
     ret "{chromeSystem.diagnosticsCount} diagnostics"
   }
   if key is "editor.designSize" {
-    ret "{chromeSystem.designSize}"
+    ret copy chromeSystem.designSize
   }
   if key is "editor.statusLine" {
-    ret "{chromeSystem.statusLine}"
+    ret copy chromeSystem.statusLine
   }
   if key is "editor.zoomLabel" {
-    ret "{chromeSystem.zoomLabel}"
+    ret copy chromeSystem.zoomLabel
   }
   if key is "editor.projectTitle" {
-    ret "{chromeSystem.projectTitle}"
+    ret copy chromeSystem.projectTitle
   }
   if key is "editor.frameLabel" {
-    ret "{chromeSystem.frameLabel}"
+    ret copy chromeSystem.frameLabel
   }
   if key is "editor.frameChoice" {
-    ret "{chromeSystem.frameChoice}"
+    ret copy chromeSystem.frameChoice
   }
   if key is "editor.safeAreaLabel" {
-    ret "{chromeSystem.safeAreaLabel}"
+    ret copy chromeSystem.safeAreaLabel
   }
   if key is "editor.tree.header" {
-    ret "{chromeSystem.treeHeader}"
+    ret copy chromeSystem.treeHeader
   }
   if key is "editor.inspector.nodeId" {
-    ret "{chromeSystem.inspectorNodeId}"
+    ret copy chromeSystem.inspectorNodeId
   }
   if key is "editor.inspector.type" {
-    ret "{chromeSystem.inspectorType}"
+    ret copy chromeSystem.inspectorType
   }
   if key is "editor.inspector.components" {
-    ret "{chromeSystem.inspectorComponents}"
+    ret copy chromeSystem.inspectorComponents
   }
   if key is "editor.inspector.appComponents" {
-    ret "{chromeSystem.inspectorAppComponents}"
+    ret copy chromeSystem.inspectorAppComponents
   }
   if key is "editor.inspector.parents" {
-    ret "{chromeSystem.inspectorParents}"
+    ret copy chromeSystem.inspectorParents
   }
   ret ""
 }

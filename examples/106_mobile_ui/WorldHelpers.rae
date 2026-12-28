@@ -61,7 +61,7 @@ func setOnClick(world: mod UiWorld, entityId: view EntityId, actionId: view Stri
 }
 
 func setPointerCursor(world: mod UiWorld, entityId: view EntityId, cursor: view String) pub {
-  let cursorName: String = "{cursor}"
+  let cursorName: String = cursor
   let pe: PointerEvents = { enabled: true, cursor: own cursorName, blockChildren: false }
   componentSet(this: world.pointerEvents, entityId: entityId, data: own pe)
 }
@@ -72,8 +72,8 @@ func setWidgetIdentity(
   id: view String
   kind: view String
 ) pub {
-  let wid: String = "{id}"
-  let wkind: String = "{kind}"
+  let wid: String = id
+  let wkind: String = kind
   let meta: WidgetId = { id: own wid, kind: own wkind }
   componentSet(this: world.widgetIds, entityId: entityId, data: own meta)
 }
@@ -207,7 +207,7 @@ func setRefreshRegion(
   observedRevision: view Int
   dirty: view Bool
 ) pub {
-  let regionCopy: String = "{regionKey}"
+  let regionCopy: String = regionKey
   let rr: RefreshRegion = {
     regionKey: own regionCopy
     resource: resource

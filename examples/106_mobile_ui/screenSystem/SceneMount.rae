@@ -110,7 +110,7 @@ func mountSubSceneOrError(
 ) ret EntityId {
   addRectSizeOverride(
     list: overrides
-    nodeId: "{scene.rootNodeId}"
+    nodeId: copy scene.rootNodeId
     w: w
     h: h
   )
@@ -231,7 +231,7 @@ func mountPageOrError(
   sceneLabel: view String
   subScenes: view SceneRegistry
 ) pub ret EntityId {
-  let pageIdForNested: String = "{pageId}"
+  let pageIdForNested: String = pageId
   let root: EntityId = mountPage(
     world: world
     uiSystems: uiSystems

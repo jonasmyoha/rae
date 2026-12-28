@@ -116,7 +116,7 @@ func createAppState(albums: own List(Album), theme: own UiTheme) pub ret AppStat
     var firstStem: String = ""
     if albums.length > 0 {
       let a: Album = rae_ext_rae_buf_get(buf: albums.data, index: 0)
-      firstStem = "{a.stem}"
+      firstStem = a.stem
     }
     # Start with an empty library — main.rae's restoreLibrary call
     # seeds it from the catalog on first launch or rebuilds from disk

@@ -90,5 +90,5 @@ func addTextureUse(uses: mod List(SceneTextureUse), key: view String, owner: vie
   if key.length() is 0 or key.startsWith(prefix: "mat:") {
     ret
   }
-  uses.add(value: SceneTextureUse { key: "{key}", owner: owner })
+  uses.add(value: SceneTextureUse { key: copy key, owner: owner })
 }

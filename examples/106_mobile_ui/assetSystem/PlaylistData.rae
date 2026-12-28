@@ -77,8 +77,8 @@ func createPlaylist(id: own String, title: own String) pub ret Playlist {
 # Construct a `track` reference item (the only kind the heart button
 # creates today).
 func makeTrackItem(stem: view String, trackIndex: view Int) ret PlaylistItem {
-  let copiedStem: String = "{stem}"
-  let kind: String = "{playlistKindTrack}"
+  let copiedStem: String = stem
+  let kind: String = playlistKindTrack
   let noPlaylist: String = ""
   ret PlaylistItem {
     kind: own kind
@@ -166,7 +166,7 @@ func playlistCoverStems(playlist: view Playlist, max: view Int) pub ret List(Str
             }
           }
           if already is false {
-            let copied: String = "{it.albumStem}"
+            let copied: String = it.albumStem
             result.add(value: own copied)
           }
         }
@@ -193,7 +193,7 @@ func playlistAssetPath(id: view String) pub ret String {
 func parsePlaylistItem(doc: view JsonDoc, entry: view JsonValue) ret PlaylistItem {
   let kindKey: String = "kind"
   let kindIdx: Int = Json.field(doc: doc, this: entry, key: kindKey)
-  let defaultKind: String = "{playlistKindTrack}"
+  let defaultKind: String = playlistKindTrack
   var kind: String = defaultKind
   if kindIdx >= 0 {
     let kindVal: JsonValue = Json.jsonValueAt(doc: doc, idx: kindIdx)
@@ -241,7 +241,7 @@ func parsePlaylist(source: view String, id: view String) pub ret Playlist {
   let fallbackTitle: String = "Playlist"
   if doc.ok is false {
     log("[playlist] parse error in '{id}' at byte {doc.errorPos}")
-    let copiedId: String = "{id}"
+    let copiedId: String = id
     ret createPlaylist(id: own copiedId, title: own fallbackTitle)
   }
   let root: JsonValue = Json.root(doc: doc)
@@ -250,7 +250,7 @@ func parsePlaylist(source: view String, id: view String) pub ret Playlist {
   let titleVal: JsonValue = Json.jsonValueAt(doc: doc, idx: titleIdx)
   let title: String = Json.jsonString(this: titleVal, fallback: fallbackTitle)
 
-  let copiedId: String = "{id}"
+  let copiedId: String = id
   var pl: Playlist = createPlaylist(id: own copiedId, title: own title)
 
   # Prefer the new `items` array; fall back to the legacy `tracks`
@@ -305,8 +305,8 @@ func loadPlaylist(id: view String, defaultTitle: view String) pub ret Playlist {
       ret parsePlaylist(source: assetSource, id: id)
     }
     log("[playlist] no asset or cache for '{id}' — starting empty")
-    let copiedId: String = "{id}"
-    let copiedTitle: String = "{defaultTitle}"
+    let copiedId: String = id
+    let copiedTitle: String = defaultTitle
     ret createPlaylist(id: own copiedId, title: own copiedTitle)
   }
 }

@@ -335,7 +335,7 @@ func openConnection(server: mod HttpServer, socketId: view SocketId) ret EntityI
       socketId: socketId
       watchingWritable: false
       peerAddress: peer
-      clientAddress: "{peer}"
+      clientAddress: copy peer
     }
   )
   componentSet(
@@ -661,7 +661,7 @@ func connectionClientAddress(server: view HttpServer, entityId: view EntityId) r
   if not componentHas(this: server.sockets, entityId: entityId) {
     ret ""
   }
-  ret "{componentView(this: server.sockets, entityId: entityId).clientAddress}"
+  ret copy componentView(this: server.sockets, entityId: entityId).clientAddress
 }
 
 # Give a detached connection (a test's) the peer address a socket would have
@@ -672,8 +672,8 @@ func setConnectionPeerAddress(
 ) {
   if componentHas(this: server.sockets, entityId: entityId) {
     let socket: mod Socket = componentMod(this: server.sockets, entityId: entityId)
-    socket.peerAddress = "{address}"
-    socket.clientAddress = "{address}"
+    socket.peerAddress = address
+    socket.clientAddress = address
   }
 }
 

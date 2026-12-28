@@ -87,7 +87,7 @@ func registerFileBrowserScenes(scenes: mod SceneRegistry) {
   loop let name: view String in names {
     if sceneRegistryHas(reg: scenes, key: name) is false {
       let scene: Scene = loadSceneFile(path: "lib/ui/fileBrowser/scenes/{name}.raescene")
-      registerScene(reg: scenes, key: "{name}", scene: own scene)
+      registerScene(reg: scenes, key: copy name, scene: own scene)
     }
   }
 }
@@ -111,7 +111,7 @@ func openFileBrowser(
   )
   systems.browsersMade = systems.browsersMade + 1
   let folder: String = cleanPath(path: homePath(path: root))
-  var browser: OpenBrowser = { root: "{folder}", options: options }
+  var browser: OpenBrowser = { root: copy folder, options: options }
   browser.scene = scene
   browser.bar = nodeIn(world: world, root: scene, nodeId: "FileBrowserBar")
   browser.back = nodeIn(world: world, root: scene, nodeId: "FileBrowserBack")
@@ -126,7 +126,7 @@ func openFileBrowser(
   browser.main = nodeIn(world: world, root: scene, nodeId: "FileBrowserMain")
   browser.pathAction = "fileBrowser.path.{systems.browsersMade}"
   if componentHas(this: world.textFields, entityId: browser.pathField) {
-    componentMod(this: world.textFields, entityId: browser.pathField).actionId = "{browser.pathAction}"
+    componentMod(this: world.textFields, entityId: browser.pathField).actionId = copy browser.pathAction
   }
   showNode(world: world, entityId: browser.pathBox, shown: false)
   showNode(world: world, entityId: browser.bar, shown: options.showBar)
@@ -569,7 +569,7 @@ func fileBrowserState(
   }
   let mine: view OpenBrowser = componentView(this: systems.browsers, entityId: browser)
   state.widths = mine.widths
-  state.root = "{mine.root}"
+  state.root = mine.root
   if componentHas(this: systems.sidebars, entityId: browser) {
     let sidebar: view BrowserSidebar = componentView(this: systems.sidebars, entityId: browser)
     state.sidebarWidth = sidebar.width

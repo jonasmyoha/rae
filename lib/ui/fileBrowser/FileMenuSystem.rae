@@ -80,7 +80,7 @@ func fileMenuSystem(
       world: world
       uiSystems: uiSystems
       request: MenuRequest {
-        id: "{browserMenuId}"
+        id: copy browserMenuId
         owner: column
         items: own items
         x: input.pointer.x
@@ -269,9 +269,9 @@ func addAppItems(
       }
       items.add(value: MenuItem {
         id: "{appItemPrefix}{item.id}"
-        text: "{item.text}"
-        icon: "{item.icon}"
-        shortcut: "{item.shortcut}"
+        text: copy item.text
+        icon: copy item.icon
+        shortcut: copy item.shortcut
         enabled: item.enabled
       })
     }

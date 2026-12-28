@@ -25,7 +25,7 @@ func selectedTab(world: view UiWorld, group: view String) ret String {
       entityId: componentEntityAt(this: world.tabs, i: i)
     )
     if tab.group is group and tab.selected {
-      ret "{tab.id}"
+      ret copy tab.id
     }
   }
   ret ""
@@ -65,8 +65,8 @@ func selectFirstTabs(world: mod UiWorld) ret Bool {
       this: world.tabs
       entityId: componentEntityAt(this: world.tabs, i: i)
     )
-    let group: String = "{source.group}"
-    let id: String = "{source.id}"
+    let group: String = source.group
+    let id: String = source.id
     if selectedTab(world: world, group: group) is "" {
       let unusedFound: Bool = selectTab(world: world, group: group, id: id)
       changed = true
@@ -81,9 +81,9 @@ func showTabs(world: mod UiWorld) ret Bool {
   loop var i: Int = 0, i < componentCount(this: world.tabs), ++i {
     let entityId: EntityId = componentEntityAt(this: world.tabs, i: i)
     let tab: view Tab = componentView(this: world.tabs, entityId: entityId)
-    var slot: String = "{tab.fill}"
+    var slot: String = tab.fill
     if tab.selected {
-      slot = "{tab.selectedFill}"
+      slot = tab.selectedFill
     }
     if componentHas(this: world.shapes, entityId: entityId) and componentView(
       this: world.shapes
@@ -120,8 +120,8 @@ func tabSystem(world: mod UiWorld, actions: view EventQueue(UiAction)) ret Bool 
       entityId: action.entityId
     ) {
       let source: view Tab = componentView(this: world.tabs, entityId: action.entityId)
-      let group: String = "{source.group}"
-      let id: String = "{source.id}"
+      let group: String = source.group
+      let id: String = source.id
       if not source.selected {
         let unusedFound: Bool = selectTab(world: world, group: group, id: id)
         changed = true

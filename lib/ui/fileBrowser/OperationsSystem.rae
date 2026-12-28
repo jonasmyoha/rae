@@ -42,7 +42,7 @@ func rulesOf(systems: view FileBrowserSystems, browser: view EntityId) ret Opera
   if componentHas(this: systems.browsers, entityId: browser) {
     let mine: view OpenBrowser = componentView(this: systems.browsers, entityId: browser)
     if mine.options.allowAboveRoot is false {
-      rules.placeIn = "{mine.root}"
+      rules.placeIn = mine.root
     }
   }
   ret rules
@@ -64,8 +64,8 @@ func sendRequest(
     browser: browser
     kind: kind
     paths: paths
-    folder: "{folder}"
-    name: "{name}"
+    folder: copy folder
+    name: copy name
   }
   eventSend(this: systems.operationRequested, value: own request)
   ret true
@@ -107,7 +107,7 @@ func addOperation(
     browser: browser
     kind: kind
     count: count
-    folder: "{folder}"
+    folder: copy folder
     operation: own operation
     byVolume: byVolume
     commands: createChannel(OperationCommand)
@@ -159,7 +159,7 @@ func renameIn(
     systems: systems
     browser: browser
     kind: OperationKind.rename
-    paths: List(String) { "{path}" }
+    paths: List(String) { copy path }
     folder: folder
     name: newName
   ) {
@@ -293,7 +293,7 @@ func putFiles(
   }
   var selectedIn: String = ""
   if selected {
-    selectedIn = "{folder}"
+    selectedIn = folder
   }
   let number: Int = addOperation(
     systems: systems
@@ -567,8 +567,8 @@ func takeUpdate(systems: mod FileBrowserSystems, world: mod UiWorld, update: vie
     kind = job.kind
     if update.kind is OperationUpdateKind.asking {
       job.state = OperationJobState.asking
-      job.source = "{update.source}"
-      job.target = "{update.target}"
+      job.source = update.source
+      job.target = update.target
     }
   }
   if update.kind is OperationUpdateKind.asking {
@@ -576,8 +576,8 @@ func takeUpdate(systems: mod FileBrowserSystems, world: mod UiWorld, update: vie
       browser: browser
       number: update.number
       kind: kind
-      source: "{update.source}"
-      target: "{update.target}"
+      source: copy update.source
+      target: copy update.target
     }
     eventSend(this: systems.operationAsked, value: own asked)
   } else if update.kind is OperationUpdateKind.done {
@@ -603,7 +603,7 @@ func finishOperation(
   var redoing: Bool = false
   if let job: view OperationJob = operationAt(systems: systems, index: index) {
     browser = job.browser
-    folder = "{job.folder}"
+    folder = job.folder
     kind = job.kind
     undoing = job.undoing
     redoing = job.redoing
@@ -629,11 +629,11 @@ func finishOperation(
     }
     if result.outcome is ItemOutcome.failed {
       if result.error is OperationError.noTrash {
-        noTrash.add(value: "{result.source}")
+        noTrash.add(value: copy result.source)
       } else {
         failed = failed + 1
         failure = result.error
-        failedPath = "{result.source}"
+        failedPath = result.source
       }
     }
   }
@@ -828,7 +828,7 @@ func followRename(
 
 func movedPath(path: view String, from: view String, to: view String) ret String {
   if path is from {
-    ret "{to}"
+    ret copy to
   }
   ret "{to}{path.sub(start: from.length(), len: path.length() - from.length())}"
 }

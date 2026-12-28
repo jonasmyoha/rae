@@ -156,7 +156,7 @@ func selectInTextField(
   clicks: view Int
   extend: view Bool
 ) {
-  let text: String = "{uiSystems.textField.edit.text}"
+  let text: String = uiSystems.textField.edit.text
   if clicks is 1 {
     placeCaret(edit: uiSystems.textField.edit, at: at, extend: extend)
     uiSystems.textField.press.start = uiSystems.textField.edit.anchor
@@ -308,7 +308,7 @@ func showSelectionMenu(
     lineEntityId: lineEntityId
     res: res
   ) {
-    let text: String = "{uiSystems.textField.edit.text}"
+    let text: String = uiSystems.textField.edit.text
     let from: Float = textFieldOffsetX(
       line: line
       res: res

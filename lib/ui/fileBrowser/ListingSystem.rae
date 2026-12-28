@@ -114,7 +114,7 @@ func takeAnswer(
     # read before what is to be selected was made: the next reading, which is due, has it
     ret
   }
-  mine.realFolder = "{answer.realFolder}"
+  mine.realFolder = answer.realFolder
   mine.modified = answer.modified
   mine.device = answer.device
   if answer.outside or answer.error is not ListError.none {
@@ -175,7 +175,7 @@ func setEntries(
   )
   let browser: EntityId = componentView(this: systems.columns, entityId: column).browser
   let place: Int = componentView(this: systems.columns, entityId: column).place
-  let child: String = "{componentView(this: systems.columns, entityId: column).openChild}"
+  let child: String = copy componentView(this: systems.columns, entityId: column).openChild
   let hadChild: Bool = child.length() > 0 and entryIndex(
     systems: systems
     column: column
@@ -251,7 +251,7 @@ func rowAtTop(
   let index: Int = (position / height).toInt()
   let held: view ColumnEntries = componentView(this: systems.entries, entityId: column)
   if let entry: view FileEntry = held.entries.viewAt(index: index) {
-    ret RowAnchor { name: "{entry.name}", past: position - index.toFloat() * height }
+    ret RowAnchor { name: copy entry.name, past: position - index.toFloat() * height }
   }
   ret RowAnchor {}
 }
@@ -349,7 +349,7 @@ func askForColumn(systems: mod FileBrowserSystems, column: view EntityId) ret Bo
     asking.state = ColumnState.listing
   }
   let browser: EntityId = asking.browser
-  let folder: String = "{asking.folder}"
+  let folder: String = asking.folder
   let options: BrowserOptions = browserOptions(systems: systems, browser: browser)
   if options.source is BrowserSource.app {
     let wanted: EntriesRequested = { browser: browser, folder: own folder }
@@ -377,7 +377,7 @@ func askForColumn(systems: mod FileBrowserSystems, column: view EntityId) ret Bo
 func rootLimit(systems: view FileBrowserSystems, browser: view EntityId) ret String {
   let first: EntityId = columnAt(systems: systems, browser: browser, place: 0)
   if componentHas(this: systems.columns, entityId: first) {
-    ret "{componentView(this: systems.columns, entityId: first).realFolder}"
+    ret copy componentView(this: systems.columns, entityId: first).realFolder
   }
   ret ""
 }

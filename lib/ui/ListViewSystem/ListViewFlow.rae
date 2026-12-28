@@ -79,7 +79,7 @@ func listViewBuildFlowRow(
   scenes: view SceneRegistry
 ) ret EntityId {
   let rowRoot: EntityId = createEntity(world: world)
-  let identity: ListViewRowKey = { key: "{key}", sceneId: "{sceneId}" }
+  let identity: ListViewRowKey = { key: copy key, sceneId: copy sceneId }
   componentSet(this: world.listViewRowKeys, entityId: rowRoot, data: identity)
   if let idx: Int = sceneRegistryIndex(reg: scenes, key: sceneId) {
     let scene: view Scene = sceneRegistryGet(reg: scenes, idx: idx)

@@ -184,7 +184,7 @@ func registerAppObserver(
     writes: List.create(Int, cap: 0)
     skipWhenClean: false
   )
-  observation.observers.add(value: AppObserver { name: "{name}", sources: sources })
+  observation.observers.add(value: AppObserver { name: copy name, sources: sources })
 }
 
 # The app's observation schedule. One `createAppObservation` per app; the

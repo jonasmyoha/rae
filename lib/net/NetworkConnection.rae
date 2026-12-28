@@ -347,7 +347,7 @@ func networkCertificateDer(pem: view String) ret opt List(UInt8) {
 }
 
 func networkNoEvent(kind: view NetworkEventKind, text: view String) ret NetworkEvent {
-  ret NetworkEvent { kind: kind, code: 0, bytes: List.create(UInt8, cap: 0), text: "{text}" }
+  ret NetworkEvent { kind: kind, code: 0, bytes: List.create(UInt8, cap: 0), text: copy text }
 }
 
 # The next event, waiting up to `timeoutMs` for one (0: do not wait; the UI

@@ -49,8 +49,8 @@ func previewContent(
       stamp: "{path}|{entry.size}|{entry.modifiedSeconds}"
       path: own path
       name: lastPart(path: name)
-      kind: "{kind.name}"
-      icon: "{kind.icon}"
+      kind: copy kind.name
+      icon: copy kind.icon
       size: sizeText(bytes: entry.size)
       bytes: entry.size
       picture: kind.picture
@@ -152,7 +152,7 @@ func showPreviewColumn(
     )
     ret true
   }
-  let shown: String = "{componentView(this: systems.previews, entityId: browser).shown}"
+  let shown: String = copy componentView(this: systems.previews, entityId: browser).shown
   if shown is content.stamp {
     ret false
   }
@@ -192,7 +192,7 @@ func showPreviewColumn(
   )
   let preview: mod BrowserPreview = componentMod(this: systems.previews, entityId: browser)
   preview.node = node
-  preview.shown = "{content.stamp}"
+  preview.shown = content.stamp
   ret true
 }
 
@@ -241,19 +241,19 @@ func fillPreview(
   }
   if componentHas(this: world.thumbnails, entityId: picture) {
     let thumbnail: mod Thumbnail = componentMod(this: world.thumbnails, entityId: picture)
-    thumbnail.icon = "{content.icon}"
+    thumbnail.icon = content.icon
     thumbnail.path = ""
     if content.picture {
-      thumbnail.path = "{content.path}"
+      thumbnail.path = content.path
     }
     thumbnail.fileSize = content.bytes
     thumbnail.modifiedMs = content.modifiedMs
     thumbnail.byProgram = content.byProgram
   }
   # the thumbnails show and take back their own picture
-  let key: String = "{componentView(this: world.sprites, entityId: picture).textureKey}"
+  let key: String = copy componentView(this: world.sprites, entityId: picture).textureKey
   if key.startsWith(prefix: "thumbnail|") is false and key is not content.icon {
-    componentMod(this: world.sprites, entityId: picture).textureKey = "{content.icon}"
+    componentMod(this: world.sprites, entityId: picture).textureKey = copy content.icon
   }
 }
 
@@ -330,7 +330,7 @@ func showLargePreview(
     root: node
     prefix: "FileLarge"
     content: content
-    text: "{componentView(this: systems.previews, entityId: browser).text}"
+    text: copy componentView(this: systems.previews, entityId: browser).text
   )
   # the start of a text file in the picture's place
   showNode(
@@ -338,7 +338,7 @@ func showLargePreview(
     entityId: nodeIn(world: world, root: node, nodeId: "FileLargePicture")
     shown: componentView(this: systems.previews, entityId: browser).text.length() is 0
   )
-  componentMod(this: systems.previews, entityId: browser).largeShown = "{content.stamp}"
+  componentMod(this: systems.previews, entityId: browser).largeShown = copy content.stamp
   ret true
 }
 
@@ -369,14 +369,14 @@ func askPeek(
   let number: Int = systems.peeks.nextNumber
   systems.peeks.nextNumber = number + 1
   let asked: mod BrowserPreview = componentMod(this: systems.previews, entityId: browser)
-  asked.textFor = "{content.stamp}"
+  asked.textFor = content.stamp
   asked.textNumber = number
   asked.text = ""
   when Target.isNative {
     let task: Task(Int) = spawn thread textPeekThread(
       answers: systems.peeks.answers
       number: number
-      path: "{content.path}"
+      path: copy content.path
       bytes: content.bytes
     )
     systems.peeks.jobs.add(value: FolderJob { generation: number, task: own task })
@@ -400,7 +400,7 @@ func takePeeks(systems: mod FileBrowserSystems) ret Bool {
       let browser: EntityId = componentEntityAt(this: systems.previews, i: i)
       let preview: mod BrowserPreview = componentMod(this: systems.previews, entityId: browser)
       if preview.textNumber is answer.number {
-        preview.text = "{answer.text}"
+        preview.text = answer.text
         # (filled again with it)
         preview.shown = ""
         preview.largeShown = ""

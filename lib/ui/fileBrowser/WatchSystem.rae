@@ -38,7 +38,7 @@ func fileWatchSystem(systems: mod FileBrowserSystems, windowFocused: view Bool) 
       if due {
         watch.changed = false
         watch.lastSeconds = systems.now
-        folder = "{watch.folder}"
+        folder = watch.folder
       }
     }
     if due {
@@ -142,7 +142,7 @@ func setWatches(systems: mod FileBrowserSystems) {
     let mine: view FileColumn = componentView(this: systems.columns, entityId: column)
     let fromDisk: Bool = browserOptions(systems: systems, browser: mine.browser).source is BrowserSource.disk
     if fromDisk and wanted.contains(value: mine.folder) is false {
-      wanted.add(value: "{mine.folder}")
+      wanted.add(value: copy mine.folder)
     }
   }
   # back to front: a dropped watch's row takes the last one, already looked at
@@ -152,7 +152,7 @@ func setWatches(systems: mod FileBrowserSystems) {
     if true {
       let watch: mod FolderWatch = queryModAt(table: systems.watches, denseIndex: i)
       unwanted = wanted.contains(value: watch.folder) is false
-      folder = "{watch.folder}"
+      folder = watch.folder
       if unwanted {
         FileNotify.closeFileNotify(fileNotify: watch.notify)
       } else if let at: Int = wanted.indexOf(value: watch.folder) {
@@ -178,14 +178,14 @@ func setWatches(systems: mod FileBrowserSystems) {
         componentSet(
           this: systems.watches
           entityId: entityId
-          data: FolderWatch { folder: "{folder}", notify: own notify }
+          data: FolderWatch { folder: copy folder, notify: own notify }
         )
       } else {
         FileNotify.closeFileNotify(fileNotify: notify)
       }
     }
     if watched is false {
-      systems.polling.folders.add(value: "{folder}")
+      systems.polling.folders.add(value: copy folder)
     }
   }
 }

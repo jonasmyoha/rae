@@ -191,7 +191,7 @@ func openFilesBrowser(panel: mod FilesPanel, root: view String) {
       previewWidth: 220.0
     }
   )
-  panel.root = "{root}"
+  panel.root = root
   panel.shownDocument = ""
 }
 
@@ -241,7 +241,7 @@ func markOpenDocument(panel: mod FilesPanel, documentPath: view String) {
   if documentPath is panel.shownDocument or isNone(this: panel.browser) or panel.testOpen.length() > 0 {
     ret
   }
-  panel.shownDocument = "{documentPath}"
+  panel.shownDocument = documentPath
   let path: String = cleanPath(path: documentPath)
   if pathInside(folder: panel.root, path: path) is false {
     ret
@@ -353,7 +353,7 @@ func filesPanelFrame(
     let event: FileActivated = eventAt(FileActivated, this: panel.files.fileActivated, i: i)
     loop let path: view String in event.paths {
       if path.endsWith(suffix: ".raescene") or path.endsWith(suffix: ".raepack") {
-        frame.openPath = "{path}"
+        frame.openPath = path
       }
     }
   }
@@ -393,7 +393,7 @@ func stepTestOpen(panel: mod FilesPanel, frame: mod FilesFrame) {
       name: lastPart(path: path)
     ) >= 0 {
       log("[ui-editor] files panel opens {panel.testOpen}")
-      frame.openPath = "{path}"
+      frame.openPath = path
       panel.testOpen = ""
       ret
     }
@@ -442,7 +442,7 @@ func filesRootOf(document: view SceneDocument) ret String {
   if document.projectPack.length() > 0 {
     ret directoryOf(path: document.projectPack)
   }
-  ret "{document.root}"
+  ret copy document.root
 }
 
 # When the panel needs a frame though nothing happens (a folder to open, a spinner), in seconds from

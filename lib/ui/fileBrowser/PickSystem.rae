@@ -52,7 +52,7 @@ func entryFits(
 # ----- opening and closing --------------------------------------------------------------------
 func doneText(options: view BrowserOptions) ret String {
   if options.pickText.length() > 0 {
-    ret "{options.pickText}"
+    ret copy options.pickText
   }
   if options.mode is BrowserMode.save {
     ret "Save"
@@ -101,9 +101,9 @@ func openPick(
   let field: EntityId = pick.nameField
   if save and componentHas(this: world.textFields, entityId: field) {
     let text: mod TextField = componentMod(this: world.textFields, entityId: field)
-    text.actionId = "{pick.action}"
-    text.text = "{options.pickName}"
-    pick.nameSeen = "{options.pickName}"
+    text.actionId = pick.action
+    text.text = options.pickName
+    pick.nameSeen = options.pickName
   }
   componentSet(this: systems.picks, entityId: browser, data: own pick)
   if save {
@@ -257,7 +257,7 @@ func sendPick(
   if canceled is false {
     var folder: String = parentPath(path: first)
     if options.mode is BrowserMode.pickFolder {
-      folder = "{first}"
+      folder = first
     }
     noteRecent(systems: systems, browser: browser, folder: folder)
   }
@@ -403,7 +403,7 @@ func focusName(
   if componentHas(this: world.textFields, entityId: field) is false {
     ret
   }
-  let name: String = "{componentView(this: world.textFields, entityId: field).text}"
+  let name: String = copy componentView(this: world.textFields, entityId: field).text
   let focused: Bool = setTextFieldSelection(
     world: world
     textFieldSystem: uiSystems.textField
@@ -428,7 +428,7 @@ func takeNameOfFile(
   if pick.fileSeen is path {
     ret false
   }
-  pick.fileSeen = "{path}"
+  pick.fileSeen = path
   let field: EntityId = pick.nameField
   if path.length() is 0 or componentHas(this: world.textFields, entityId: field) is false {
     ret false
@@ -469,7 +469,7 @@ func beginSave(
   let number: Int = systems.picking.nextNumber
   systems.picking.nextNumber = number + 1
   let pick: mod BrowserPick = componentMod(this: systems.picks, entityId: browser)
-  pick.path = "{path}"
+  pick.path = path
   pick.looking = number
   if browserOptions(systems: systems, browser: browser).source is BrowserSource.app {
     # a program's own entries are known
@@ -527,7 +527,7 @@ func takeLooks(
       }
       changed = true
       pick.looking = 0
-      let path: String = "{pick.path}"
+      let path: String = pick.path
       if answer.folder {
         refuseName(
           systems: systems
@@ -614,7 +614,7 @@ func askReplace(
   }
   let pick: mod BrowserPick = componentMod(this: systems.picks, entityId: browser)
   pick.question = node
-  pick.asked = "{path}"
+  pick.asked = path
 }
 
 # ----- the frame ------------------------------------------------------------------------------
@@ -694,7 +694,7 @@ func stepPickQuestion(
   if stop is false and replace is false {
     ret false
   }
-  let path: String = "{componentView(this: systems.picks, entityId: browser).asked}"
+  let path: String = copy componentView(this: systems.picks, entityId: browser).asked
   closePickQuestion(
     systems: systems
     world: world
@@ -752,7 +752,7 @@ func stepFooter(
   let pick: BrowserPick = seen
   let field: EntityId = pick.nameField
   if componentHas(this: world.textFields, entityId: field) {
-    let text: String = "{componentView(this: world.textFields, entityId: field).text}"
+    let text: String = copy componentView(this: world.textFields, entityId: field).text
     if pick.nameSeen is not text {
       # what was wrong with the name, or looked for, is so no more
       let mine: mod BrowserPick = componentMod(this: systems.picks, entityId: browser)

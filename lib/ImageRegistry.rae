@@ -126,14 +126,14 @@ func markPending(reg: mod ImageRegistry, key: view String, path: view String) pu
   unsafe {
     if let idx: Int = index(reg: reg, key: key) {
       let item: mod ImageResource = componentMod(this: reg.items, entityId: imageEntityId(idx: idx))
-      item.path = "{path}"
+      item.path = path
       item.status = ImageLoadStatus.pending
       reg.revision = reg.revision + 1
       ret
     }
     let res: ImageResource = {
-      key: "{key}"
-      path: "{path}"
+      key: copy key
+      path: copy path
       status: ImageLoadStatus.pending
       handle: 0
       attempts: 0
@@ -156,7 +156,7 @@ func upsertResult(
     }
     if let idx: Int = index(reg: reg, key: key) {
       let item: mod ImageResource = componentMod(this: reg.items, entityId: imageEntityId(idx: idx))
-      item.path = "{path}"
+      item.path = path
       item.status = status
       item.handle = handle
       if handle <= 0 {
@@ -168,8 +168,8 @@ func upsertResult(
         attempts = 1
       }
       let res: ImageResource = {
-        key: "{key}"
-        path: "{path}"
+        key: copy key
+        path: copy path
         status: status
         handle: handle
         attempts: attempts
@@ -204,8 +204,8 @@ func load(
     if isFailedPath(reg: reg, path: path) {
       ret 0
     }
-    let copiedKey: String = "{key}"
-    let copiedPath: String = "{path}"
+    let copiedKey: String = key
+    let copiedPath: String = path
     let handle: Int = Gpu2d.loadImageKey(canvas: canvas, key: copiedKey, path: copiedPath)
     upsertResult(
       reg: reg

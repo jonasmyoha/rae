@@ -54,7 +54,7 @@ type PerfViewer {
 func openViewer(path: view String, comparePath: view String) ret opt PerfViewer {
   if let file: PerfFile = perfReadFile(path: path) {
     var viewer: PerfViewer = {
-      path: "{path}"
+      path: copy path
       header: file.header
       capture: perfCaptureOf(file: file)
       shown: "frames"
@@ -63,7 +63,7 @@ func openViewer(path: view String, comparePath: view String) ret opt PerfViewer 
       if let second: PerfFile = perfReadFile(path: comparePath) {
         viewer.compare = perfCaptureOf(file: second)
         viewer.compareHeader = second.header
-        viewer.comparePath = "{comparePath}"
+        viewer.comparePath = comparePath
         viewer.labelA = "A"
         viewer.labelB = "B"
       } else {
@@ -80,7 +80,7 @@ func openViewer(path: view String, comparePath: view String) ret opt PerfViewer 
       viewer.capture = perfCaptureOf(file: splits.copyAtDefault(index: 0).file)
       viewer.compare = perfCaptureOf(file: splits.copyAtDefault(index: 1).file)
       viewer.compareHeader = file.header
-      viewer.comparePath = "{path}"
+      viewer.comparePath = path
       viewer.labelA = splits.copyAtDefault(index: 0).name
       viewer.labelB = splits.copyAtDefault(index: 1).name
     }
@@ -372,7 +372,7 @@ func showCapture(
   file: view PerfFile
   path: view String
 ) {
-  viewer.path = "{path}"
+  viewer.path = path
   viewer.header = file.header
   viewer.capture = perfCaptureOf(file: file)
   viewer.compare = none

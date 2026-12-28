@@ -26,7 +26,7 @@ func refreshActiveAlbumCache(app: mod App, session: mod AppSession) {
     session.cachedTrackDurMs = activeTrackNow.durationMs
     # Fresh allocation so the cached stem doesn't alias
     # `appState.currentAlbumStem`'s heap (dropped on its next assignment).
-    session.cachedAlbumStem = "{appState.currentAlbumStem}"
+    session.cachedAlbumStem = appState.currentAlbumStem
     session.cachedTrackIndex = appState.currentTrackIndex
   }
   let trackDurSeconds: Float = session.cachedTrackDurMs.toFloat() / 1000.0

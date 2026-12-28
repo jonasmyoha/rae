@@ -57,7 +57,7 @@ func applyExpandedBag(
     overridden: List.create(String, cap: expanded.names.length)
   }
   loop let applied: view String in expanded.applied {
-    refs.names.add(value: "{applied}")
+    refs.names.add(value: copy applied)
   }
   loop var i: Int = 0, i < expanded.names.length, ++i {
     let fromBundle: Bool = expanded.inherited.copyAtFallback(index: i, fallback: false)
@@ -83,7 +83,7 @@ func applyBundle(world: mod UiWorld, entityId: view EntityId, name: view String)
   if componentHas(this: world.bundleRefs, entityId: entityId) {
     let existing: view BundleRefs = componentView(this: world.bundleRefs, entityId: entityId)
     loop let n: view String in existing.names {
-      previous.add(value: "{n}")
+      previous.add(value: copy n)
     }
   }
   applyExpandedBag(
@@ -99,7 +99,7 @@ func applyBundle(world: mod UiWorld, entityId: view EntityId, name: view String)
   if previous.length > 0 {
     let refs: mod BundleRefs = componentMod(this: world.bundleRefs, entityId: entityId)
     loop let n: view String in previous {
-      refs.names.add(value: "{n}")
+      refs.names.add(value: copy n)
     }
   }
 }

@@ -62,7 +62,7 @@ func rectFocus(inspectorSystem: mod InspectorSystem, field: view RectField) {
 # Append one typed character, keeping the draft a number in progress: digits
 # always, one `.`, and `-` only as the first character.
 func rectTypeChar(inspectorSystem: mod InspectorSystem, character: view String) {
-  let draft: String = "{inspectorSystem.rectDraft}"
+  let draft: String = inspectorSystem.rectDraft
   if character is "-" and draft.length() > 0 {
     ret
   }
@@ -167,7 +167,7 @@ func rectCommit(
   world: mod UiWorld
   uiSystems: view UiSystems
 ) ret Int {
-  let draft: String = "{inspectorSystem.rectDraft}"
+  let draft: String = inspectorSystem.rectDraft
   inspectorSystem.rectDraft = ""
   if inspectorSystem.rectEditing is false or rectDraftHasValue(draft: draft) is false {
     ret 0
@@ -292,7 +292,7 @@ func appendRectRows(
       selection: inspectorSystem.selection
       field: field
     )
-    var text: String = "{resolved.text}"
+    var text: String = resolved.text
     if resolved.driver.length() > 0 {
       text = "{text} {resolved.driver}"
     }
@@ -307,7 +307,7 @@ func appendRectRows(
     addWidgetRow(
       rows: rows
       id: "Rect.{name}"
-      name: "{name}"
+      name: copy name
       value: text
       indent: 1
       action: "rectFocus:{name}"

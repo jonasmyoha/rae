@@ -35,15 +35,15 @@ func coverKeyResolved(
     reg: reg
     key: playbackSystem.nowPlayingArtKey
   ) {
-    ret "{playbackSystem.nowPlayingArtKey}"
+    ret copy playbackSystem.nowPlayingArtKey
   }
   if playbackSystem.playingAlbumStem.length() > 0 and textureHas(
     reg: reg
     key: playbackSystem.playingAlbumStem
   ) {
-    ret "{playbackSystem.playingAlbumStem}"
+    ret copy playbackSystem.playingAlbumStem
   }
-  ret "{browsedStem}"
+  ret copy browsedStem
 }
 
 # Re-point one Sprite's textureKey by identity, preserving every other field.
@@ -116,7 +116,7 @@ func playbackCoverSystem(
     if componentHas(this: world.heroWidgets, entityId: entityId) {
       if componentView(this: world.heroWidgets, entityId: entityId).key is not state.currentAlbumStem {
         let hero: mod HeroWidget = componentMod(this: world.heroWidgets, entityId: entityId)
-        hero.key = "{state.currentAlbumStem}"
+        hero.key = state.currentAlbumStem
       }
     }
     i = i + 1
@@ -212,7 +212,7 @@ func writeTrackText(world: mod UiWorld, entityId: view EntityId, value: view Str
     ret
   }
   let slot: mod Text = componentMod(this: world.texts, entityId: entityId)
-  slot.text = "{value}"
+  slot.text = value
 }
 
 # Every `TrackText`: the title / artist of the browsed track, keyed on
@@ -252,7 +252,7 @@ func trackTextSystem(
         writeTrackText(world: world, entityId: entityId, value: track.title)
       }
       let binding: mod TrackText = queryModAt(table: playbackSystem.trackTexts, denseIndex: i)
-      binding.builtKey = "{key}"
+      binding.builtKey = key
     }
     i = i + 1
   }

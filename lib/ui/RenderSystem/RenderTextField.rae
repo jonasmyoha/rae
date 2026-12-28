@@ -63,7 +63,7 @@ func textFieldLine(
   )
   let rect: WorldRect = worldRectOf(wt: wt, cr: cr)
   let field: view TextField = componentView(this: world.textFields, entityId: fieldEntityId)
-  let styleId: String = "{field.textStyleId}"
+  let styleId: String = field.textStyleId
   var line: TextFieldLine = {}
   line.size = resolveTextSize(theme: res.theme, styleId: styleId)
   if componentHas(this: world.styleOverrides, entityId: lineEntityId) {

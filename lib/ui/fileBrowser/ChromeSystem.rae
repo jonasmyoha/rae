@@ -409,7 +409,7 @@ func showBar(
     ret false
   }
   let folder: String = browserFolder(systems: systems, browser: browser)
-  let root: String = "{mine.root}"
+  let root: String = mine.root
   let back: Bool = canWalkHistory(systems: systems, browser: browser, step: -1)
   let forward: Bool = canWalkHistory(systems: systems, browser: browser, step: 1)
   let trail: EntityId = mine.trail
@@ -468,11 +468,11 @@ func fillTrail(
     componentRemove(this: systems.trailParts, entityId: node)
     destroyEntitySubtree(world: world, uiSystems: uiSystems, root: node)
   }
-  var folders: List(String) = { "{root}" }
-  var path: String = "{root}"
+  var folders: List(String) = { copy root }
+  var path: String = root
   loop let part: view String in partsBelow(folder: root, path: folder) {
     path = pathIn(folder: path, name: part)
-    folders.add(value: "{path}")
+    folders.add(value: copy path)
   }
   var first: Int = folders.length
   var room: Float = width

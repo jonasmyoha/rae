@@ -325,11 +325,11 @@ func themeMotionNames(theme: view ResolvedTheme) ret List(String) {
     "keyboard"
   ]
   loop let name: view String in builtIn {
-    names.add(value: "{name}")
+    names.add(value: copy name)
   }
   loop let name: view String in theme.motionNames {
     if themeNameListed(names: names, name: name) is false {
-      names.add(value: "{name}")
+      names.add(value: copy name)
     }
   }
   ret names
@@ -353,7 +353,7 @@ func themeMotionSet(theme: mod ResolvedTheme, token: view MotionToken) {
       ret
     }
   }
-  theme.motionNames.add(value: "{token.name}")
+  theme.motionNames.add(value: copy token.name)
   theme.motionTokens.add(value: token)
 }
 
@@ -449,21 +449,21 @@ func themeContainerIndex(theme: view ResolvedTheme, name: view String) ret opt I
 
 func themeContainerBgSlotAt(theme: view ResolvedTheme, index: view Int) pub ret String {
   if let slot: String = theme.containerBgSlots.copyAt(index: index) {
-    ret "{slot}"
+    ret copy slot
   }
   ret ""
 }
 
 func themeContainerRadiusTokenAt(theme: view ResolvedTheme, index: view Int) pub ret String {
   if let token: String = theme.containerRadiusTokens.copyAt(index: index) {
-    ret "{token}"
+    ret copy token
   }
   ret ""
 }
 
 func themeContainerPadTokenAt(theme: view ResolvedTheme, index: view Int) pub ret String {
   if let token: String = theme.containerPadTokens.copyAt(index: index) {
-    ret "{token}"
+    ret copy token
   }
   ret ""
 }

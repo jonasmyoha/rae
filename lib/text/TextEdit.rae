@@ -44,7 +44,7 @@ const textEditUndoLimit: Int = 100
 
 # `text` with its caret at its end
 func createTextEdit(text: view String) ret TextEdit {
-  ret TextEdit { text: "{text}", caret: text.length(), anchor: text.length() }
+  ret TextEdit { text: copy text, caret: text.length(), anchor: text.length() }
 }
 
 func selectionStart(edit: view TextEdit) ret Int {
@@ -211,7 +211,7 @@ func moveCaret(edit: mod TextEdit, move: view TextMove, extend: view Bool) {
 func rememberEdit(edit: mod TextEdit, kind: view TextEditKind, now: view Float64) {
   let goesOn: Bool = kind is not TextEditKind.other and kind is edit.kind and now - edit.editSeconds < textEditPauseSeconds
   if goesOn is false {
-    let state: TextEditState = { text: "{edit.text}", caret: edit.caret, anchor: edit.anchor }
+    let state: TextEditState = { text: copy edit.text, caret: edit.caret, anchor: edit.anchor }
     edit.undo.add(value: own state)
     if edit.undo.length > textEditUndoLimit {
       edit.undo.removeAt(index: 0)
@@ -284,7 +284,7 @@ func undoEdit(edit: mod TextEdit) ret Bool {
   if edit.undo.length is 0 {
     ret false
   }
-  let current: TextEditState = { text: "{edit.text}", caret: edit.caret, anchor: edit.anchor }
+  let current: TextEditState = { text: copy edit.text, caret: edit.caret, anchor: edit.anchor }
   let last: Int = edit.undo.length - 1
   if let state: TextEditState = edit.undo.copyAt(index: last) {
     showEditState(edit: edit, state: state)
@@ -298,7 +298,7 @@ func redoEdit(edit: mod TextEdit) ret Bool {
   if edit.redo.length is 0 {
     ret false
   }
-  let current: TextEditState = { text: "{edit.text}", caret: edit.caret, anchor: edit.anchor }
+  let current: TextEditState = { text: copy edit.text, caret: edit.caret, anchor: edit.anchor }
   let last: Int = edit.redo.length - 1
   if let state: TextEditState = edit.redo.copyAt(index: last) {
     showEditState(edit: edit, state: state)
@@ -309,7 +309,7 @@ func redoEdit(edit: mod TextEdit) ret Bool {
 }
 
 func showEditState(edit: mod TextEdit, state: view TextEditState) {
-  edit.text = "{state.text}"
+  edit.text = state.text
   edit.caret = state.caret
   edit.anchor = state.anchor
   edit.kind = TextEditKind.none

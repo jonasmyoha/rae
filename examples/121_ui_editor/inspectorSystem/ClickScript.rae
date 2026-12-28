@@ -81,7 +81,7 @@ func runTestClick(
   step: view String
 ) {
   var mode: SelectMode = SelectMode.replace
-  var rest: String = "{step}"
+  var rest: String = step
   if let colon: Int = step.indexOf(sub: ":") {
     if colon > 0 {
       let head: String = step.sub(start: 0, len: colon)
@@ -209,7 +209,7 @@ func runTestMarquee(
   step: view String
 ) {
   var mode: SelectMode = SelectMode.replace
-  var rest: String = "{step}"
+  var rest: String = step
   var preview: Bool = false
   if let colon: Int = step.indexOf(sub: ":") {
     if colon > 0 {
@@ -331,7 +331,7 @@ func runTestTreeClick(
   step: view String
 ) {
   var mode: SelectMode = SelectMode.replace
-  var rest: String = "{step}"
+  var rest: String = step
   if let colon: Int = step.indexOf(sub: ":") {
     if colon > 0 {
       mode = selectModeFromName(name: step.sub(start: 0, len: colon))
@@ -427,7 +427,7 @@ func runTestTreeClicks(
         }
       }
       if wantCollapsed and at < 0 {
-        inspectorSystem.collapsedNodeIds.add(value: "{nodeId}")
+        inspectorSystem.collapsedNodeIds.add(value: copy nodeId)
       }
       if wantCollapsed is false and at >= 0 {
         inspectorSystem.collapsedNodeIds.removeAt(index: at)
@@ -524,8 +524,8 @@ func logInspectorPanel(
     let name: String = nodeIdOf(world: world, entityId: row)
     let label: String = treeRowLabelOf(world: world, entityId: row)
     if visible.length() is 0 {
-      visible = "{name}"
-      labels = "{label}"
+      visible = name
+      labels = label
     } else {
       visible = "{visible},{name}"
       labels = "{labels} | {label}"
@@ -598,7 +598,7 @@ func runTestComponentStep(
   let verb: String = script.sub(start: 0, len: colon)
   let name: String = script.sub(start: colon + 1, len: script.length() - colon - 1)
   if verb is "filter" {
-    inspectorSystem.componentFilter = "{name}"
+    inspectorSystem.componentFilter = name
     log("[ui-editor] component filter: {name}")
   }
   if verb is "add" {

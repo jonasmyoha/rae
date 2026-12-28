@@ -73,7 +73,7 @@ func rememberScroll(memory: mod ScrollMemory, pageId: view String, position: vie
     kept = position
     ret
   }
-  memory.positions.set(k: "{pageId}", value: position)
+  memory.positions.set(k: copy pageId, value: position)
 }
 
 # Forget a page's position, so its next mount starts at the top — what a

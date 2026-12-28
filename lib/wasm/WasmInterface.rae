@@ -131,7 +131,7 @@ func wasmModuleInterface(module: view WasmModule) ret opt WasmInterface {
 }
 
 func wasmMismatch(message: view String) ret WasmError {
-  ret WasmError { kind: WasmErrorKind.interfaceMismatch, message: "{message}" }
+  ret WasmError { kind: WasmErrorKind.interfaceMismatch, message: copy message }
 }
 
 # Whether export `name` takes exactly the types `params` and returns
@@ -167,7 +167,7 @@ func wasmCheckExport(
       }
       var moduleResult: String = ""
       if entry.hasResult {
-        moduleResult = "{entry.result.typeText}"
+        moduleResult = entry.result.typeText
       }
       if moduleResult is not result {
         ret wasmMismatch(

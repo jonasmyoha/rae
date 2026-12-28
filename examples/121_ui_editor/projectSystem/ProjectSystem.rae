@@ -201,7 +201,7 @@ func projectListSystem(
       var keys: List(String) = { "id", "label", "marker", "action" }
       var values: List(String) = List.create(String, cap: 4)
       values.add(value: "{i}")
-      values.add(value: "{scene}")
+      values.add(value: copy scene)
       var marker: String = ""
       if scene is currentScene {
         marker = ">"

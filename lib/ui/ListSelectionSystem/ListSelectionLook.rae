@@ -70,9 +70,9 @@ func showListRow(
     if let style: SelectionStyle = componentCopy(this: world.selectionStyles, entityId: node) {
       var slot: String = ""
       if look is 1 {
-        slot = "{style.selected}"
+        slot = style.selected
       } else if look is 2 {
-        slot = "{style.muted}"
+        slot = style.muted
       }
       showSelectionNode(
         world: world
@@ -94,10 +94,10 @@ func showSelectionNode(
   if componentHas(this: uiSystems.listSelection.authored, entityId: node) is false {
     var authored: SelectionAuthored = {}
     if componentHas(this: world.shapes, entityId: node) {
-      authored.fillSlot = "{componentView(this: world.shapes, entityId: node).fillSlot}"
+      authored.fillSlot = copy componentView(this: world.shapes, entityId: node).fillSlot
     }
     if componentHas(this: world.sprites, entityId: node) {
-      authored.tintSlot = "{componentView(this: world.sprites, entityId: node).tintSlot}"
+      authored.tintSlot = copy componentView(this: world.sprites, entityId: node).tintSlot
     }
     if let style: StyleOverride = componentCopy(this: world.styleOverrides, entityId: node) {
       authored.hadOverride = true
@@ -114,23 +114,23 @@ func showSelectionNode(
   }
   if componentHas(this: world.shapes, entityId: node) {
     let shape: mod Shape = componentMod(this: world.shapes, entityId: node)
-    shape.fillSlot = "{mine.fillSlot}"
+    shape.fillSlot = mine.fillSlot
     if slot.length() > 0 {
-      shape.fillSlot = "{slot}"
+      shape.fillSlot = slot
     }
   }
   if componentHas(this: world.sprites, entityId: node) {
     let sprite: mod Sprite = componentMod(this: world.sprites, entityId: node)
-    sprite.tintSlot = "{mine.tintSlot}"
+    sprite.tintSlot = mine.tintSlot
     if slot.length() > 0 {
-      sprite.tintSlot = "{slot}"
+      sprite.tintSlot = slot
     }
   }
   if componentHas(this: world.texts, entityId: node) {
     if slot.length() > 0 {
       var style: StyleOverride = mine.override
       style.hasColor = true
-      style.colorSlot = "{slot}"
+      style.colorSlot = slot
       componentSet(this: world.styleOverrides, entityId: node, data: own style)
     } else if mine.hadOverride {
       let style: StyleOverride = mine.override

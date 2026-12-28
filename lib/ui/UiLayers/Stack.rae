@@ -253,7 +253,7 @@ func addUiLayer(stack: mod LayerStack, layer: view UiLayer) ret Int {
 
 # Add a plain layer named `name` at `order`; returns its id
 func addLayer(stack: mod LayerStack, name: view String, order: view Int) ret Int {
-  ret addUiLayer(stack: stack, layer: UiLayer { name: "{name}", order: order })
+  ret addUiLayer(stack: stack, layer: UiLayer { name: copy name, order: order })
 }
 
 # The standard stack (docs/ui-layers-design.md §4.3)
@@ -339,7 +339,7 @@ func layerPosition(stack: view LayerStack, id: view Int) ret Int {
 
 func layerNameOf(stack: view LayerStack, id: view Int) ret String {
   if hasLayer(stack: stack, id: id) {
-    ret "{layerOf(stack: stack, id: id).name}"
+    ret copy layerOf(stack: stack, id: id).name
   }
   ret "?"
 }

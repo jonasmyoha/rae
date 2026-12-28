@@ -23,11 +23,11 @@ func setLayerById(world: mod UiWorld, entityId: view EntityId, id: view String) 
   }
   if componentHas(this: world.layerTags, entityId: entityId) {
     if componentView(this: world.layerTags, entityId: entityId).id is not id {
-      componentMod(this: world.layerTags, entityId: entityId).id = "{id}"
+      componentMod(this: world.layerTags, entityId: entityId).id = copy id
     }
     ret
   }
-  componentSet(this: world.layerTags, entityId: entityId, data: LayerTag { id: "{id}", z: 0 })
+  componentSet(this: world.layerTags, entityId: entityId, data: LayerTag { id: copy id, z: 0 })
 }
 
 # Raise the node `entityId` (inside a scene) to the layer `layerId`: setLayerById

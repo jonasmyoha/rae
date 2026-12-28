@@ -71,7 +71,7 @@ func switchSystem(
       changed = true
       let tapped: view Switch = componentView(this: world.switches, entityId: action.entityId)
       if tapped.actionId.length() > 0 and tapped.actionId is not action.actionId {
-        announce.add(value: "{tapped.actionId}")
+        announce.add(value: copy tapped.actionId)
       }
     } else if action.actionId.length() > 0 {
       loop var s: Int = 0, s < componentCount(this: world.switches), ++s {
@@ -84,7 +84,7 @@ func switchSystem(
     }
   }
   loop let actionId: view String in announce {
-    eventSend(this: actions, value: UiAction { entityId: noEntity(), actionId: "{actionId}" })
+    eventSend(this: actions, value: UiAction { entityId: noEntity(), actionId: copy actionId })
   }
   loop var s: Int = 0, s < componentCount(this: world.switches), ++s {
     let entityId: EntityId = componentEntityAt(this: world.switches, i: s)

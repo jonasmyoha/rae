@@ -263,7 +263,7 @@ func createReloadSignalWatcher() ret ReloadSignalWatcher {
 func createReloadSignalWatcherAt(path: view String) ret ReloadSignalWatcher {
   var notify: FileNotify = createFileNotify()
   let watched: Bool = fileNotifyWatch(fileNotify: notify, path: path)
-  ret ReloadSignalWatcher { path: "{path}", lastMtime: fileModTime(path: path), notify: notify }
+  ret ReloadSignalWatcher { path: copy path, lastMtime: fileModTime(path: path), notify: notify }
 }
 
 # Whether an event loop must wake on a timer to see a new signal: only when
@@ -399,13 +399,13 @@ func pollReloadSignal(w: mod ReloadSignalWatcher) pub ret ReloadSignal {
     var buildId: String = ""
     if parts.length > 1 {
       if let part1: String = parts.copyAt(index: 1) {
-        buildId = "{part1}"
+        buildId = part1
       }
     }
     var timestamp: String = ""
     if parts.length > 2 {
       if let part2: String = parts.copyAt(index: 2) {
-        timestamp = "{part2}"
+        timestamp = part2
       }
     }
     ret ReloadSignal { verb: verb, buildId: buildId, timestampMs: timestamp }

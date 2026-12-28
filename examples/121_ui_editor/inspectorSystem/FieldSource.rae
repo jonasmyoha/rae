@@ -72,7 +72,7 @@ func missingAuthoredValue() ret AuthoredValue {
 # panel's.
 func authoredScalarText(value: view JsonValue) ret AuthoredValue {
   if value.kind is JsonKind.string {
-    ret AuthoredValue { text: "{value.asString}", readable: true }
+    ret AuthoredValue { text: copy value.asString, readable: true }
   }
   if value.kind is JsonKind.bool {
     ret AuthoredValue { text: "{value.asBool}", readable: true }
@@ -228,13 +228,13 @@ func fieldProvenance(
     )
     if decoded.readable and sameValueText(live: liveText, authored: decoded.text) {
       if authored.readable {
-        ret FieldProvenance { source: FieldSource.resolved, authoredText: "{authored.text}" }
+        ret FieldProvenance { source: FieldSource.resolved, authoredText: copy authored.text }
       }
       ret FieldProvenance { source: FieldSource.authored, authoredText: "" }
     }
     var sourceText: String = "authored value"
     if authored.readable {
-      sourceText = "{authored.text}"
+      sourceText = authored.text
     }
     ret FieldProvenance { source: FieldSource.overridden, authoredText: own sourceText }
   }

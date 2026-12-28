@@ -570,13 +570,13 @@ func placeDragLabel(world: mod UiWorld, uiSystems: mod UiSystems) {
   }
   if isNone(this: world.drag.label) {
     var overrides: List(SceneOverride) = emptyOverrides()
-    addTextOverride(list: overrides, nodeId: "DragText", value: "{world.drag.payload.label}")
+    addTextOverride(list: overrides, nodeId: "DragText", value: copy world.drag.payload.label)
     var children: String = "\"DragText\",\"DragMark\""
     var icon: String = ""
     if world.drag.payload.icon.length() > 0 {
       children = "\"DragIcon\",{children}"
       icon = ",\"DragIcon\":\{\"bundles\":[\"dragEffect\"]\}"
-      addSpriteOverride(list: overrides, nodeId: "DragIcon", value: "{world.drag.payload.icon}")
+      addSpriteOverride(list: overrides, nodeId: "DragIcon", value: copy world.drag.payload.icon)
     }
     let label: EntityId = mountSubScene(
       world: world
@@ -707,7 +707,7 @@ func beginFollowing(world: mod UiWorld, uiSystems: mod UiSystems) {
   if dragSource.follow is false {
     ret
   }
-  let layer: String = "{dragSource.followLayer}"
+  let layer: String = dragSource.followLayer
   world.drag.follower = source
   world.drag.followerHadOffset = componentHas(
     this: uiSystems.transform2d.runtimeOffsets

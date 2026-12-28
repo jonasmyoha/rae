@@ -35,7 +35,7 @@ func wasiCapability(name: view String, imports: view List(String)) ret WasmCapab
   loop let field: view String in imports {
     keys.add(value: "{wasiModule}.{field}")
   }
-  ret WasmCapability { name: "{name}", imports: keys }
+  ret WasmCapability { name: copy name, imports: keys }
 }
 
 # The standard capabilities over what WasiMinimal answers (the same table is
@@ -151,7 +151,7 @@ func wasiMinimalAnswer(
   if call.module is not wasiModule {
     ret none
   }
-  let name: String = "{call.name}"
+  let name: String = call.name
   if name is "fd_write" {
     ret wasiFdWrite(instance: instance, call: call, output: output)
   }

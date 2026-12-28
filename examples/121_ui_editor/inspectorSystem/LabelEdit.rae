@@ -79,7 +79,7 @@ type LabelEdit {
 
 func labelFocus(editing: mod LabelEdit, field: view String) {
   editing.active = true
-  editing.field = "{field}"
+  editing.field = field
   editing.draft = ""
 }
 
@@ -101,8 +101,8 @@ func labelCommit(
   world: mod UiWorld
   selection: view List(EntityId)
 ) ret Int {
-  let draft: String = "{editing.draft}"
-  let field: String = "{editing.field}"
+  let draft: String = editing.draft
+  let field: String = editing.field
   let wasActive: Bool = editing.active
   editing.active = false
   editing.draft = ""

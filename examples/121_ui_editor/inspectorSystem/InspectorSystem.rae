@@ -630,7 +630,7 @@ func inspectorUpdate(
         inspectorSystem.collapsedNodeIds.removeAt(index: found)
         log("[ui-editor] expanded {nodeId}")
       } else {
-        inspectorSystem.collapsedNodeIds.add(value: "{nodeId}")
+        inspectorSystem.collapsedNodeIds.add(value: copy nodeId)
         log("[ui-editor] collapsed {nodeId}")
       }
       changed = true
@@ -826,20 +826,20 @@ func inspectorUpdate(
 func cloneInspectorScene(scene: view Scene) ret Scene {
   let source: String = Json.stringify(doc: scene.doc, value: Json.root(doc: scene.doc))
   var cloned: Scene = parseScene(source: source)
-  cloned.sceneId = "{scene.sceneId}"
+  cloned.sceneId = scene.sceneId
   ret cloned
 }
 
 func cloneInspectorScenes(scene: view Scene, registry: view SceneRegistry) ret SceneRegistry {
   var cloned: SceneRegistry = createSceneRegistry()
-  registerScene(reg: cloned, key: "{scene.sceneId}", scene: cloneInspectorScene(scene: scene))
+  registerScene(reg: cloned, key: copy scene.sceneId, scene: cloneInspectorScene(scene: scene))
   loop var i: Int = 0, i < registry.ids.length, ++i {
     if let sceneId: String = registry.ids.copyAt(index: i) {
       if sceneRegistryHas(reg: cloned, key: sceneId) {
         continue
       }
       let registered: view Scene = sceneRegistryGet(reg: registry, idx: i)
-      registerScene(reg: cloned, key: "{sceneId}", scene: cloneInspectorScene(scene: registered))
+      registerScene(reg: cloned, key: copy sceneId, scene: cloneInspectorScene(scene: registered))
     }
   }
   ret cloned

@@ -38,7 +38,7 @@ func httpGetFailed(error: view String) ret HttpGetResult {
     status: 0
     headers: ""
     body: List.create(UInt8, cap: 0)
-    error: "{error}"
+    error: copy error
   }
 }
 
@@ -60,13 +60,13 @@ func parseHttpUrl(url: view String) ret HttpUrl {
       path: ""
     }
   }
-  var authority: String = "{rest}"
+  var authority: String = rest
   var path: String = "/"
   if let slash: Int = rest.indexOf(sub: "/") {
     authority = rest.sub(start: 0, len: slash)
     path = rest.sub(start: slash, len: rest.length() - slash)
   }
-  var host: String = "{authority}"
+  var host: String = authority
   var port: Int = 80
   if secure {
     port = 443
@@ -181,7 +181,7 @@ func parseHttpResponse(bytes: view List(UInt8)) ret HttpGetResult {
     ret httpGetFailed(error: "the response has no complete header ({bytes.length} bytes)")
   }
   let head: String = String.fromBytes(bytes: bytes, count: end)
-  var statusLine: String = "{head}"
+  var statusLine: String = head
   var headers: String = ""
   if let firstEnd: Int = head.indexOf(sub: "\r\n") {
     statusLine = head.sub(start: 0, len: firstEnd)
@@ -417,7 +417,7 @@ func httpRequest(
     } else if event.kind is NetworkEventKind.closed {
       closed = true
     } else if event.kind is NetworkEventKind.failed or event.kind is NetworkEventKind.sendFailed {
-      error = "{event.text}"
+      error = event.text
     } else if event.kind is NetworkEventKind.waiting and nowMs() >= deadline {
       error = "no network: {event.text}"
     }

@@ -71,7 +71,7 @@ func undoEdit(app: mod App, back: view Bool) ret Bool {
 
 # What a node shows now of what the history writes: its Rect's size, its Sprite's key
 func valueText(app: view App, entityId: view EntityId) ret String {
-  var text: String = "{nodeIdOf(world: app.world, entityId: entityId)}"
+  var text: String = copy nodeIdOf(world: app.world, entityId: entityId)
   if componentHas(this: app.world.rects, entityId: entityId) {
     let rect: view Rect = componentView(this: app.world.rects, entityId: entityId)
     text = "{text} {rect.size.x}x{rect.size.y}"
@@ -170,7 +170,7 @@ func dropPicture(app: mod App, path: view String, entityId: view EntityId) ret B
 # The hooks, one step a frame after the first; true when one did something
 func runUndoScript(app: mod App, script: mod UndoScript) ret Bool {
   if script.drop.length() > 0 {
-    let drop: String = "{script.drop}"
+    let drop: String = script.drop
     script.drop = ""
     if let colon: Int = drop.lastIndexOf(sub: ":") {
       let path: String = pathIn(

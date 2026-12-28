@@ -112,7 +112,7 @@ func searchThread(
       break
     }
     let below: String = folders.copyAtFallback(index: at, fallback: "")
-    var path: String = "{request.folder}"
+    var path: String = request.folder
     if below.length() > 0 {
       path = pathIn(folder: path, name: below)
     }
@@ -123,12 +123,12 @@ func searchThread(
         continue
       }
       let closed: Bool = request.closed.contains(value: Files.extensionOf(name: entry.name))
-      var name: String = "{entry.name}"
+      var name: String = entry.name
       if below.length() > 0 {
         name = "{below}/{entry.name}"
       }
       if entry.kind is EntryKind.folder and closed is false and folders.length < searchFolders {
-        folders.add(value: "{name}")
+        folders.add(value: copy name)
       }
       if capped or Files.passesFilter(
         fold: fold

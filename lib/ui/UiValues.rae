@@ -39,7 +39,7 @@ func setUiValue(values: mod UiValues, key: view String, value: view Float) ret B
       ret false
     }
   }
-  values.values.set(k: "{key}", value: value)
+  values.values.set(k: copy key, value: value)
   values.generation = values.generation + 1
   ret true
 }

@@ -83,14 +83,14 @@ func beginRename(
     ret
   }
   let edit: RenameEdit = {
-    name: "{name}"
+    name: copy name
     node: node
     field: field
     action: "fileBrowser.rename.{field.index}.{field.generation}"
   }
   let text: mod TextField = componentMod(this: world.textFields, entityId: field)
-  text.text = "{name}"
-  text.actionId = "{edit.action}"
+  text.text = name
+  text.actionId = edit.action
   componentSet(this: systems.renames, entityId: column, data: own edit)
   if systems.escapeHeld is false {
     # Escape ends the edit, not the program
@@ -207,7 +207,7 @@ func fileRenameSystem(
   }
   loop var i: Int = 0, i < componentCount(this: systems.columns), ++i {
     let column: EntityId = componentEntityAt(this: systems.columns, i: i)
-    let wanted: String = "{componentView(this: systems.columns, entityId: column).wantRename}"
+    let wanted: String = copy componentView(this: systems.columns, entityId: column).wantRename
     if wanted.length() > 0 and entryIndex(systems: systems, column: column, name: wanted) >= 0 {
       componentMod(this: systems.columns, entityId: column).wantRename = ""
       beginRename(
@@ -237,7 +237,7 @@ func stepRename(
 ) ret Bool {
   let edit: view RenameEdit = componentView(this: systems.renames, entityId: column)
   let field: EntityId = edit.field
-  let name: String = "{edit.name}"
+  let name: String = edit.name
   let node: EntityId = edit.node
   let entered: Bool = actionSent(world: world, actionId: edit.action)
   let there: Bool = componentHas(this: systems.columns, entityId: column) and entryIndex(
@@ -249,9 +249,9 @@ func stepRename(
   if there and focused and escape is false and entered is false {
     ret false
   }
-  var wanted: String = "{name}"
+  var wanted: String = name
   if there and escape is false {
-    wanted = "{componentView(this: world.textFields, entityId: field).text}"
+    wanted = copy componentView(this: world.textFields, entityId: field).text
   }
   let problem: NameError = Files.checkName(name: wanted)
   if problem is not NameError.none and entered {

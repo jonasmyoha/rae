@@ -198,7 +198,7 @@ func applyOverrideField(
   # radius` (0 REMOVES the component — square corners), `WidgetState.loading`.
   let heroKey: String = "HeroWidget"
   if componentName is heroKey {
-    let hero: HeroWidget = { key: "{valueString}" }
+    let hero: HeroWidget = { key: copy valueString }
     componentSet(this: world.heroWidgets, entityId: entityId, data: hero)
     ret
   }
@@ -211,9 +211,9 @@ func applyOverrideField(
     let widgetId: mod WidgetId = componentMod(this: world.widgetIds, entityId: entityId)
     let idField: String = "id"
     if fieldName is idField {
-      widgetId.id = "{valueString}"
+      widgetId.id = valueString
     } else {
-      widgetId.kind = "{valueString}"
+      widgetId.kind = valueString
     }
     ret
   }
@@ -265,7 +265,7 @@ func applyOverrideField(
       }
     }
     if fieldName is "fillSlot" {
-      cur.fillSlot = "{valueString}"
+      cur.fillSlot = valueString
     }
     if fieldName is "radius" {
       cur.radius = valueString.toFloat()
@@ -288,10 +288,10 @@ func applyOverrideField(
     }
     let current: mod GradientFill = componentMod(this: world.gradientFills, entityId: entityId)
     if fieldName is "fromSlot" {
-      current.fromSlot = "{valueString}"
+      current.fromSlot = valueString
     }
     if fieldName is "toSlot" {
-      current.toSlot = "{valueString}"
+      current.toSlot = valueString
     }
     ret
   }

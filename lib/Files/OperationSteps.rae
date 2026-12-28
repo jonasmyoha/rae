@@ -42,7 +42,7 @@ func endItem(
 ) {
   operation.endOutcome = outcome
   operation.endError = error
-  operation.endErrorPath = "{errorPath}"
+  operation.endErrorPath = errorPath
   closeCopyFiles(treeCopy: operation.treeCopy)
   operation.treeCopy.tasks.clear()
   if outcome is not ItemOutcome.done and operation.treeCopy.temporary.length() > 0 {

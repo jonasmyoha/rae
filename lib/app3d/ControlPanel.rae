@@ -97,7 +97,7 @@ func panelEntityAt(values: view List(EntityId), index: view Int) ret EntityId {
 
 func createControlPanel(hostNodeId: view String) pub ret ControlPanel {
   ret ControlPanel {
-    hostNodeId: "{hostNodeId}"
+    hostNodeId: copy hostNodeId
     ids: List.create(String, cap: 8)
     actionIds: List.create(String, cap: 8)
     groups: List.create(Int, cap: 8)
@@ -128,13 +128,13 @@ func addPanelButton(
   let actionList: mod List(String) = panel.actionIds
   let groupList: mod List(Int) = panel.groups
   let labelList: mod List(String) = panel.selectedIds
-  idList.add(value: "{id}")
-  actionList.add(value: "{actionId}")
+  idList.add(value: copy id)
+  actionList.add(value: copy actionId)
   groupList.add(value: group)
   # `selectedIds` doubles as the pending label store until build time:
   # one list, filled in declaration order, read once. It is re-purposed
   # to hold the per-group selection afterwards.
-  labelList.add(value: "{label}")
+  labelList.add(value: copy label)
 }
 
 func panelIndexOf(panel: view ControlPanel, id: view String) ret opt Int {
@@ -199,12 +199,12 @@ func buildControlPanel(
     }
     componentSet(this: world.shapes, entityId: buttonE, data: shape)
     let click: OnClick = {
-      actionId: "{panelStringAt(values: panel.actionIds, index: i)}"
+      actionId: copy panelStringAt(values: panel.actionIds, index: i)
       actionIdDouble: ""
       actionIdTriple: ""
       maxDelayMs: 0
       # the button's text is what it does (ui/ClickTargets)
-      label: "{panelStringAt(values: panel.selectedIds, index: i)}"
+      label: copy panelStringAt(values: panel.selectedIds, index: i)
     }
     componentSet(this: world.onClicks, entityId: buttonE, data: click)
 
@@ -214,8 +214,8 @@ func buildControlPanel(
     }
     componentSet(this: world.rects, entityId: labelE, data: labelRect)
     let text: Text = {
-      text: "{panelStringAt(values: panel.selectedIds, index: i)}"
-      styleId: "{panel.textStyleId}"
+      text: copy panelStringAt(values: panel.selectedIds, index: i)
+      styleId: copy panel.textStyleId
       wrapWidthMode: WrapWidthMode.none
     }
     componentSet(this: world.texts, entityId: labelE, data: text)
@@ -276,7 +276,7 @@ func setPanelButtonLabel(
       ret
     }
     let text: mod Text = componentMod(this: world.texts, entityId: entityId)
-    text.text = "{label}"
+    text.text = label
   }
 }
 
@@ -298,7 +298,7 @@ func setPanelSelection(
   }
   let sel: mod List(String) = panel.selectedIds
   if group < sel.length {
-    sel.set(index: group, value: "{id}")
+    sel.set(index: group, value: copy id)
   }
   var i: Int = 0
   loop i < panel.ids.length {
@@ -345,7 +345,7 @@ func panelClickedId(panel: view ControlPanel, world: view UiWorld) pub ret Strin
   var i: Int = 0
   loop i < panel.ids.length {
     if uiActionFired(world: world, actionId: panelStringAt(values: panel.actionIds, index: i)) {
-      ret "{panelStringAt(values: panel.ids, index: i)}"
+      ret copy panelStringAt(values: panel.ids, index: i)
     }
     i = i + 1
   }

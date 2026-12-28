@@ -469,7 +469,7 @@ func showDividerOver(
     this: world.dividers
     entityId: before
   ) and componentView(this: world.dividers, entityId: before).activeFill.length() > 0 {
-    let fill: String = "{uiSystems.dividers.shownFill}"
+    let fill: String = uiSystems.dividers.shownFill
     componentMod(this: world.shapes, entityId: before).fillSlot = fill
   }
   uiSystems.dividers.shown = shown
@@ -481,8 +481,8 @@ func showDividerOver(
       cursor = cursorResizeX
     }
     if settings.activeFill.length() > 0 and componentHas(this: world.shapes, entityId: shown) {
-      uiSystems.dividers.shownFill = "{componentView(this: world.shapes, entityId: shown).fillSlot}"
-      componentMod(this: world.shapes, entityId: shown).fillSlot = "{settings.activeFill}"
+      uiSystems.dividers.shownFill = copy componentView(this: world.shapes, entityId: shown).fillSlot
+      componentMod(this: world.shapes, entityId: shown).fillSlot = copy settings.activeFill
     }
   }
   if cursor is not uiSystems.dividers.cursor {

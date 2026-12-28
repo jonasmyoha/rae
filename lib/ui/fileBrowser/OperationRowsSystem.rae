@@ -99,7 +99,7 @@ func dropRows(
 
 func rowText(job: view OperationJob) ret String {
   if job.state is OperationJobState.notice {
-    ret "{job.message}"
+    ret copy job.message
   }
   let text: String = "{operationText(kind: job.kind)} {itemsText(count: job.count)}"
   if job.bytesTotal > 0 {

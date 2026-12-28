@@ -213,7 +213,7 @@ func clickOpenFolder(
     ret false
   }
   let key: String = shownKey(uiSystems: uiSystems, row: row)
-  let open: String = "{componentView(this: systems.columns, entityId: column).openChild}"
+  let open: String = copy componentView(this: systems.columns, entityId: column).openChild
   if key.length() is 0 or key is not open {
     ret false
   }
@@ -241,9 +241,9 @@ func sendBrowserEvents(systems: mod FileBrowserSystems, world: view UiWorld) ret
     let picked: Bool = samePaths(first: mine.toldPaths, second: paths) is false
     if moved {
       noteFolder(systems: systems, browser: browser, folder: folder)
-      let opened: FolderOpened = { browser: browser, folder: "{folder}" }
+      let opened: FolderOpened = { browser: browser, folder: copy folder }
       eventSend(this: systems.folderOpened, value: own opened)
-      componentMod(this: systems.browsers, entityId: browser).toldFolder = "{folder}"
+      componentMod(this: systems.browsers, entityId: browser).toldFolder = copy folder
     }
     if picked {
       let event: SelectionChanged = { browser: browser, paths: paths }

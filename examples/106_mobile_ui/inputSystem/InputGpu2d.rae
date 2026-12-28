@@ -121,7 +121,7 @@ func sendScriptedTap(input: mod InputSystem) {
   # actions such as `library.remove` (#975).
   var actionId: String = "nav.{name}"
   if name.contains(sub: ".") {
-    actionId = "{name}"
+    actionId = name
   }
   log("[screen-seq] tap {actionId}")
   eventSend(this: input.uiActions, value: UiAction { entityId: noEntity(), actionId: actionId })
@@ -238,7 +238,7 @@ func updateInputSystem(
     input.scriptedFrame = input.scriptedFrame + 1
     if input.scriptedFrame % input.scriptedEvery is 0 {
       log("[screen-seq] type \"{input.scriptedType}\"")
-      input.typedText = "{input.scriptedType}"
+      input.typedText = input.scriptedType
       input.scriptedType = ""
     }
   }

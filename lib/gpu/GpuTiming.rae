@@ -243,7 +243,7 @@ func timedPassNamed(timing: mod GpuTiming, name: view String) ret opt Int {
     )
   }
   timing.passCount = index + 1
-  timing.passNames.add(value: "{name}")
+  timing.passNames.add(value: copy name)
   ret index
 }
 
@@ -309,7 +309,7 @@ func startTimingSample(timing: mod GpuTiming, resources: mod GpuResources) ret B
     timing.sampleBeginCpuNs = timing.frameBeginCpuNs
     timing.sampleNames.clear()
     loop let name: view String in timing.passNames {
-      timing.sampleNames.add(value: "{name}")
+      timing.sampleNames.add(value: copy name)
     }
     ret true
   }

@@ -80,10 +80,10 @@ func applyMusicComponents(world: mod UiWorld, musicSystems: mod MusicSystems) {
     }
     kept.add(value: PendingComponent {
       entityId: pending.entityId
-      name: "{pending.name}"
-      json: "{pending.json}"
-      sceneId: "{pending.sceneId}"
-      nodeId: "{pending.nodeId}"
+      name: copy pending.name
+      json: copy pending.json
+      sceneId: copy pending.sceneId
+      nodeId: copy pending.nodeId
     })
   }
   world.pendingComponents = own kept

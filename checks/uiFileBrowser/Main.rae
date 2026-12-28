@@ -59,7 +59,7 @@ const designW: Int = 1100
 const designH: Int = 720
 
 func fileEntry(name: view String, kind: copy EntryKind, size: view Int) ret FileEntry {
-  ret FileEntry { name: "{name}", kind: kind, size: size, modifiedSeconds: 1790000000.0 }
+  ret FileEntry { name: copy name, kind: kind, size: size, modifiedSeconds: 1790000000.0 }
 }
 
 func entriesOf(folder: view String) ret List(FileEntry) {
@@ -164,7 +164,7 @@ func openAt(
     uiSystems: uiSystems
     scenes: scenes
     browser: browser
-    state: FileBrowserState { folder: "{folder}", selected: own names }
+    state: FileBrowserState { folder: copy folder, selected: own names }
   )
   ret browser
 }

@@ -78,7 +78,7 @@ func createScreenPages() ret List(ScreenPage) {
   rows.add(
     value: ScreenPage {
       screen: Screen.home
-      pageId: "{homePageId}"
+      pageId: copy homePageId
       label: "Home"
       refreshOnEntry: false
     }
@@ -86,7 +86,7 @@ func createScreenPages() ret List(ScreenPage) {
   rows.add(
     value: ScreenPage {
       screen: Screen.library
-      pageId: "{libraryPageId}"
+      pageId: copy libraryPageId
       label: "Library"
       refreshOnEntry: false
     }
@@ -94,7 +94,7 @@ func createScreenPages() ret List(ScreenPage) {
   rows.add(
     value: ScreenPage {
       screen: Screen.album
-      pageId: "{albumPageId}"
+      pageId: copy albumPageId
       label: "Album"
       refreshOnEntry: false
     }
@@ -102,7 +102,7 @@ func createScreenPages() ret List(ScreenPage) {
   rows.add(
     value: ScreenPage {
       screen: Screen.player
-      pageId: "{playerPageId}"
+      pageId: copy playerPageId
       label: "Player"
       refreshOnEntry: false
     }
@@ -110,7 +110,7 @@ func createScreenPages() ret List(ScreenPage) {
   rows.add(
     value: ScreenPage {
       screen: Screen.search
-      pageId: "{searchPageId}"
+      pageId: copy searchPageId
       label: "Search"
       refreshOnEntry: false
     }
@@ -118,7 +118,7 @@ func createScreenPages() ret List(ScreenPage) {
   rows.add(
     value: ScreenPage {
       screen: Screen.profile
-      pageId: "{profilePageId}"
+      pageId: copy profilePageId
       label: "Profile"
       refreshOnEntry: false
     }
@@ -126,7 +126,7 @@ func createScreenPages() ret List(ScreenPage) {
   rows.add(
     value: ScreenPage {
       screen: Screen.history
-      pageId: "{historyPageId}"
+      pageId: copy historyPageId
       label: "History"
       refreshOnEntry: false
     }
@@ -141,15 +141,15 @@ func screenPageFor(screen: view Screen) ret ScreenPage {
     if page.screen is screen {
       ret ScreenPage {
         screen: page.screen
-        pageId: "{page.pageId}"
-        label: "{page.label}"
+        pageId: copy page.pageId
+        label: copy page.label
         refreshOnEntry: page.refreshOnEntry
       }
     }
   }
   ret ScreenPage {
     screen: Screen.player
-    pageId: "{playerPageId}"
+    pageId: copy playerPageId
     label: "Player"
     refreshOnEntry: false
   }
@@ -158,7 +158,7 @@ func screenPageFor(screen: view Screen) ret ScreenPage {
 # The human label of a screen (log lines).
 func pageLabelForScreen(screen: view Screen) ret String {
   let page: ScreenPage = screenPageFor(screen: screen)
-  ret "{page.label}"
+  ret copy page.label
 }
 
 func buildScreenWorld(
@@ -189,7 +189,7 @@ func buildScreenWorld(
 # Maps a Screen to the PageRoot id its page is mounted under.
 func pageIdForScreen(screen: Screen) pub ret String {
   let page: ScreenPage = screenPageFor(screen: screen)
-  ret "{page.pageId}"
+  ret copy page.pageId
 }
 
 # Persistent-world entrypoint: one UiWorld with ALL four screen pages

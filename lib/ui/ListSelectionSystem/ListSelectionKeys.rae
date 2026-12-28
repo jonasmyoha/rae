@@ -259,7 +259,7 @@ func typedListRow(
   if componentHas(this: world.listSelecteds, entityId: list) {
     let state: view ListSelected = componentView(this: world.listSelecteds, entityId: list)
     if now - state.typedSeconds <= listTypeSeconds {
-      typed = "{state.typed}"
+      typed = state.typed
     }
   }
   if typed.length() is 0 and text.startsWith(prefix: " ") {

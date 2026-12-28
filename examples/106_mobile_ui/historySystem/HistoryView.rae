@@ -82,7 +82,7 @@ func historyHasArt(entry: view PlayHistoryEntry) pub ret Bool {
 # action with the REAL entries index baked in, the art key, and the
 # placeholder switch ("true" when the entry has no art yet).
 func historyRowCell(row: mod ListViewRow, key: view String, value: own String) {
-  row.keys.add(value: "{key}")
+  row.keys.add(value: copy key)
   row.values.add(value: value)
 }
 
@@ -100,12 +100,12 @@ func historyListData(history: view PlayHistory) ret ListViewData {
       }
       # The play's own place in the history, so a row keeps its key as newer plays come
       historyRowCell(row: row, key: "key", value: "{i}")
-      historyRowCell(row: row, key: "title", value: "{e.trackName}")
-      historyRowCell(row: row, key: "artist", value: "{e.artistName}")
+      historyRowCell(row: row, key: "title", value: copy e.trackName)
+      historyRowCell(row: row, key: "artist", value: copy e.artistName)
       let durMs: Int = (e.durationSeconds * 1000.0).toInt()
       historyRowCell(row: row, key: "duration", value: formatDurationMs(ms: durMs))
       historyRowCell(row: row, key: "action", value: "history.replay.{i}")
-      historyRowCell(row: row, key: "textureKey", value: "{e.textureKey}")
+      historyRowCell(row: row, key: "textureKey", value: copy e.textureKey)
       var placeholder: String = "true"
       if historyHasArt(entry: e) {
         placeholder = "false"

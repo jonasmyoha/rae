@@ -151,20 +151,20 @@ func readTextInputFrame(tapped: view Bool) ret TextInputFrame {
 # clipboard is never read or changed
 func setTextFieldClipboard(textFieldSystem: mod TextFieldSystem, text: view String) {
   textFieldSystem.clipboardScripted = true
-  textFieldSystem.clipboardText = "{text}"
+  textFieldSystem.clipboardText = text
 }
 
 # The clipboard's text: the scripted one, else the system's
 func textFieldClipboard(textFieldSystem: view TextFieldSystem) ret String {
   if textFieldSystem.clipboardScripted {
-    ret "{textFieldSystem.clipboardText}"
+    ret copy textFieldSystem.clipboardText
   }
   ret Gpu2dTextInput.clipboardText()
 }
 
 func putOnTextFieldClipboard(textFieldSystem: mod TextFieldSystem, text: view String) {
   if textFieldSystem.clipboardScripted {
-    textFieldSystem.clipboardText = "{text}"
+    textFieldSystem.clipboardText = text
     ret
   }
   let put: Bool = Gpu2dTextInput.setClipboardText(text: text)
@@ -331,7 +331,7 @@ func editTextField(
     # the selection, or with none the whole text
     var taken: String = selectedText(edit: textFieldSystem.edit)
     if taken.length() is 0 {
-      taken = "{textFieldSystem.edit.text}"
+      taken = textFieldSystem.edit.text
       if input.cut {
         selectText(edit: textFieldSystem.edit, start: 0, end: taken.length())
       }
@@ -362,7 +362,7 @@ func editTextField(
     }
   }
   if changed {
-    let text: String = "{textFieldSystem.edit.text}"
+    let text: String = textFieldSystem.edit.text
     componentMod(this: world.textFields, entityId: fieldEntityId).text = text
   }
   ret changed or textFieldSystem.edit.caret is not caret or textFieldSystem.edit.anchor is not anchor
@@ -420,7 +420,7 @@ func textFieldSystem(
       if field.actionId.length() > 0 {
         eventSend(
           this: actions
-          value: UiAction { entityId: noEntity(), actionId: "{field.actionId}" }
+          value: UiAction { entityId: noEntity(), actionId: copy field.actionId }
         )
       }
       field.focused = false
@@ -481,11 +481,11 @@ func textFieldViewSystem(world: mod UiWorld, textFieldSystem: mod TextFieldSyste
     # compared in place first: building the shown text and style to compare was two Strings per
     # field per frame
     if not textFieldLineCurrent(world: world, field: field, line: line) {
-      var shown: String = "{field.text}"
-      var styleId: String = "{field.textStyleId}"
+      var shown: String = field.text
+      var styleId: String = field.textStyleId
       if field.text.length() is 0 and field.focused is false {
-        shown = "{field.placeholder}"
-        styleId = "{field.placeholderStyleId}"
+        shown = field.placeholder
+        styleId = field.placeholderStyleId
       }
       let text: mod Text = componentMod(this: world.texts, entityId: line)
       text.text = shown
@@ -557,7 +557,7 @@ func textFieldTextFor(world: view UiWorld, actionId: view String) ret String {
       entityId: componentEntityAt(this: world.textFields, i: i)
     )
     if field.actionId is actionId {
-      ret "{field.text}"
+      ret copy field.text
     }
   }
   ret ""

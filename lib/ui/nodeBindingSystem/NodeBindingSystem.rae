@@ -25,10 +25,10 @@ func bindNodeText(world: mod UiWorld, nodeId: view String, value: view String) {
   if isNone(this: entityId) or componentHas(this: world.texts, entityId: entityId) is false {
     ret
   }
-  let bound: BoundText = { text: "{value}" }
+  let bound: BoundText = { text: copy value }
   componentSet(this: world.boundTexts, entityId: entityId, data: bound)
   let text: mod Text = componentMod(this: world.texts, entityId: entityId)
-  text.text = "{value}"
+  text.text = value
 }
 
 # Show or hide the node and keep it as the node's binding
@@ -53,7 +53,7 @@ func applyNodeBindings(world: mod UiWorld) {
     ) {
       let bound: view BoundText = componentView(this: world.boundTexts, entityId: entityId)
       let text: mod Text = componentMod(this: world.texts, entityId: entityId)
-      text.text = "{bound.text}"
+      text.text = bound.text
     }
   }
   loop var i: Int = 0, i < componentCount(this: world.boundActives), ++i {

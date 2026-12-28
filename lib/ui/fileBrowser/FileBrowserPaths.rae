@@ -11,7 +11,7 @@ func cleanPath(path: view String) ret String {
         parts.removeAt(index: parts.length - 1)
       }
     } else if part.length() > 0 and part is not "." {
-      parts.add(value: "{part}")
+      parts.add(value: copy part)
     }
   }
   let joined: String = parts.join(sep: "/")
@@ -52,7 +52,7 @@ func lastPart(path: view String) ret String {
       ret path.sub(start: slash + 1, len: path.length() - slash - 1)
     }
   }
-  ret "{path}"
+  ret copy path
 }
 
 # The names from `folder` down to `path`, which is inside it
@@ -73,7 +73,7 @@ func homePath(path: view String) ret String {
     let home: String = Sys.getEnv(name: "HOME")
     ret "{home}{path.sub(start: 1, len: path.length() - 1)}"
   }
-  ret "{path}"
+  ret copy path
 }
 
 # A size as it is read: 512 bytes, 4.2 KB, 31 MB

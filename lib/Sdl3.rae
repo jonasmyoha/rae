@@ -237,11 +237,11 @@ func openFileDialog(filters: view List(String), defaultLocation: view String) {
     if patterns.length() > 0 {
       patterns = "{patterns}|{filter}"
     } else {
-      patterns = "{filter}"
+      patterns = filter
     }
   }
   unsafe {
-    nativeOpenFileDialog(patterns: patterns, defaultLocation: "{defaultLocation}")
+    nativeOpenFileDialog(patterns: patterns, defaultLocation: copy defaultLocation)
   }
 }
 

@@ -279,7 +279,7 @@ func motionTokenSetText(world: mod UiWorld, entityId: view EntityId, text: view 
   if componentView(this: world.texts, entityId: entityId).text is text {
     ret false
   }
-  componentMod(this: world.texts, entityId: entityId).text = "{text}"
+  componentMod(this: world.texts, entityId: entityId).text = copy text
   ret true
 }
 
@@ -327,7 +327,7 @@ func motionTokenRowsSync(
       token = found
     }
     if let row: mod MotionTokenRow = system.rows.modAt(index: i) {
-      var label: String = "{name}"
+      var label: String = name
       if motionTokenIsUnsaved(system: system, name: name) {
         label = "{name} *"
       }
@@ -344,7 +344,7 @@ func motionTokenRowsSync(
         firstField = "seconds"
         firstValue = motionTokenNumber(value: token.seconds)
         secondField = "curve"
-        secondValue = "{token.curve}"
+        secondValue = token.curve
       }
       if motionTokenField(
         world: world
@@ -379,7 +379,7 @@ func motionTokenRowsSync(
       let drawn: String = themeMotionJson(token: token)
       if row.drawn is not drawn {
         motionGraphDraw(world: world, row: row, token: token)
-        row.drawn = "{drawn}"
+        row.drawn = drawn
         changed = true
       }
     }
@@ -419,7 +419,7 @@ func motionTokenEdited(
   }
   if field is "curve" {
     if Easing.easingKnown(name: text) {
-      edited.curve = "{text}"
+      edited.curve = text
       ret edited
     }
     ret none
@@ -466,7 +466,7 @@ func motionTokenApply(
       themeMotionSet(theme: world.theme.resolved, token: edited)
       animationMotionChanged(uiSystems: uiSystems, token: edited)
       if motionTokenIsUnsaved(system: system, name: name) is false {
-        system.unsaved.add(value: "{name}")
+        system.unsaved.add(value: copy name)
       }
       log("[ui-editor] motion token {name}: {themeMotionJson(token: edited)}")
     } else {
@@ -556,20 +556,20 @@ func motionTokensSave(
   document: view SceneDocument
   documentText: view String
 ) ret String {
-  var text: String = "{documentText}"
+  var text: String = documentText
   loop let name: view String in system.unsaved {
     var token: MotionToken = {}
     if let found: MotionToken = themeMotion(theme: world.theme.resolved, name: name) {
       token = found
     }
     let home: String = motionTokenHome(document: document, name: name, documentText: text)
-    var source: String = "{text}"
+    var source: String = text
     if home.length() > 0 {
       source = Sys.readAsset(path: home)
     }
     if let written: String = writeThemeMotion(source: source, token: token) {
       if home.length() is 0 {
-        text = "{written}"
+        text = written
         log("[ui-editor] motion token {name} saved in the page")
       } else if Sys.writeFile(path: home, content: written) {
         log("[ui-editor] motion token {name} saved in {home}")

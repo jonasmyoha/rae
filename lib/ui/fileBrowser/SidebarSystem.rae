@@ -205,7 +205,7 @@ func openPlaceMenu(
     world: world
     uiSystems: uiSystems
     request: MenuRequest {
-      id: "{placeMenuId}"
+      id: copy placeMenuId
       owner: node
       items: own items
       x: input.pointer.x
@@ -234,7 +234,7 @@ func choosePlaceItem(
     ret false
   }
   let browser: EntityId = componentView(this: systems.placeRows, entityId: node).browser
-  let folder: String = "{componentView(this: systems.placeRows, entityId: node).place.folder}"
+  let folder: String = copy componentView(this: systems.placeRows, entityId: node).place.folder
   if itemId is "open" {
     let opened: Bool = openPlace(
       systems: systems
@@ -281,7 +281,7 @@ func showSidebar(
   browser: view EntityId
 ) ret Bool {
   let folder: String = browserFolder(systems: systems, browser: browser)
-  let root: String = "{componentView(this: systems.browsers, entityId: browser).root}"
+  let root: String = copy componentView(this: systems.browsers, entityId: browser).root
   let sidebar: view BrowserSidebar = componentView(this: systems.sidebars, entityId: browser)
   let touch: Bool = componentView(this: systems.browsers, entityId: browser).touchShown
   let fill: Bool = sidebar.stale or sidebar.placesSeen is not systems.places.stamp or sidebar.rootSeen is not root or sidebar.touchSeen is not touch
@@ -380,7 +380,7 @@ func fillSidebar(
       )
       let icon: EntityId = nodeIn(world: world, root: node, nodeId: "FileSidebarIcon")
       if componentHas(this: world.sprites, entityId: icon) {
-        componentMod(this: world.sprites, entityId: icon).textureKey = "{place.icon}"
+        componentMod(this: world.sprites, entityId: icon).textureKey = copy place.icon
       }
       componentSet(
         this: systems.placeRows

@@ -156,7 +156,7 @@ func wantNodeThumbnail(
 
 # The key noted for the node ("" while it has no path)
 func noteKey(uiSystems: view UiSystems, entityId: view EntityId) ret String {
-  ret "{componentView(this: uiSystems.thumbnails.nodes, entityId: entityId).key}"
+  ret copy componentView(this: uiSystems.thumbnails.nodes, entityId: entityId).key
 }
 
 func requestOf(
@@ -166,7 +166,7 @@ func requestOf(
 ) ret ThumbnailRequest {
   let thumbnail: view Thumbnail = componentView(this: world.thumbnails, entityId: entityId)
   ret ThumbnailRequest {
-    path: "{thumbnail.path}"
+    path: copy thumbnail.path
     fileSize: thumbnail.fileSize
     modifiedMs: thumbnail.modifiedMs
     pixels: componentView(this: uiSystems.thumbnails.nodes, entityId: entityId).pixels
@@ -247,7 +247,7 @@ func noteThumbnail(
   if thumbnail.path.length() > 0 {
     note.key = thumbnailKey(
       request: ThumbnailRequest {
-        path: "{thumbnail.path}"
+        path: copy thumbnail.path
         fileSize: thumbnail.fileSize
         modifiedMs: thumbnail.modifiedMs
         pixels: pixels
@@ -303,15 +303,15 @@ func showThumbnail(
     if note.pictured is false {
       note.pictured = true
       note.tint = before.tint
-      note.tintSlot = "{before.tintSlot}"
+      note.tintSlot = before.tintSlot
     }
     let sprite: mod Sprite = componentMod(this: world.sprites, entityId: entityId)
-    sprite.textureKey = "{key}"
+    sprite.textureKey = key
     sprite.tint = RgbaColor { r: 255, g: 255, b: 255, a: 255 }
     sprite.tintSlot = ""
     ret true
   }
-  let icon: String = "{componentView(this: world.thumbnails, entityId: entityId).icon}"
+  let icon: String = copy componentView(this: world.thumbnails, entityId: entityId).icon
   if componentView(this: world.sprites, entityId: entityId).textureKey is icon {
     ret false
   }
@@ -321,7 +321,7 @@ func showThumbnail(
   if note.pictured {
     note.pictured = false
     sprite.tint = note.tint
-    sprite.tintSlot = "{note.tintSlot}"
+    sprite.tintSlot = note.tintSlot
   }
   ret true
 }

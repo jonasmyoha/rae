@@ -264,7 +264,7 @@ func flameGraphSystem(world: mod UiWorld, uiSystems: view UiSystems, input: view
           if flame.actionId.length() > 0 {
             eventSend(
               this: world.uiActions
-              value: UiAction { entityId: entityId, actionId: "{flame.actionId}" }
+              value: UiAction { entityId: entityId, actionId: copy flame.actionId }
             )
           }
         }

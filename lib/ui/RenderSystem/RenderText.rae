@@ -770,7 +770,7 @@ func middleCutText(
   width: view Float
 ) ret String {
   if SdfText.sdfMeasureText(font: font, text: text, sizePx: sizePx) <= width {
-    ret "{text}"
+    ret copy text
   }
   let dots: String = "..."
   let room: Float = width - SdfText.sdfMeasureText(font: font, text: dots, sizePx: sizePx)

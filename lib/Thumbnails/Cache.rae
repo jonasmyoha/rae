@@ -50,7 +50,7 @@ func createThumbnails(settings: view ThumbnailSettings) ret ThumbnailCache {
     let workerSettings: ThumbnailWorkerSettings = {
       index: i
       largestPixels: cache.settings.largestPixels
-      diskFolder: "{cache.settings.diskFolder}"
+      diskFolder: copy cache.settings.diskFolder
       diskBytes: cache.settings.diskBytes
     }
     let results: Channel(ThumbnailResult) = cache.results
@@ -234,7 +234,7 @@ func addThumbnail(
   key: view String
   request: view ThumbnailRequest
 ) ret Int {
-  let entry: ThumbnailEntry = { key: "{key}", request: request, state: ThumbnailState.queued }
+  let entry: ThumbnailEntry = { key: copy key, request: request, state: ThumbnailState.queued }
   var added: ThumbnailEntry = entry
   let entityId: EntityId = allocEntity(this: cache.allocator)
   componentSet(this: cache.entries, entityId: entityId, data: own added)
@@ -246,7 +246,7 @@ func addThumbnail(
 func dropThumbnail(cache: mod ThumbnailCache, place: view Int) {
   var key: String = ""
   if let entry: view ThumbnailEntry = thumbnailEntryAt(cache: cache, place: place) {
-    key = "{entry.key}"
+    key = entry.key
   }
   cache.places.remove(k: key)
   let entityId: EntityId = thumbnailEntityId(cache: cache, place: place)
@@ -276,8 +276,8 @@ func dropUnwanted(cache: mod ThumbnailCache, place: view Int) {
     }
     state = entry.state
     if state is ThumbnailState.asked {
-      key = "{entry.key}"
-      path = "{entry.request.path}"
+      key = entry.key
+      path = entry.request.path
       pixels = entry.request.pixels
     }
   }
@@ -351,7 +351,7 @@ func handOutThumbnails(cache: mod ThumbnailCache) {
       )
       entry.state = ThumbnailState.sent
       entry.worker = index
-      job.key = "{entry.key}"
+      job.key = entry.key
       job.request = entry.request
       if entry.request.byProgram {
         job.kind = ThumbnailJobKind.look
@@ -376,8 +376,8 @@ func handOutThumbnails(cache: mod ThumbnailCache) {
         entityId: thumbnailEntityId(cache: cache, place: place)
       )
       entry.state = ThumbnailState.asked
-      asked.key = "{entry.key}"
-      asked.path = "{entry.request.path}"
+      asked.key = entry.key
+      asked.path = entry.request.path
       asked.pixels = entry.request.pixels
     }
     cache.asked.add(value: own asked)
@@ -493,7 +493,7 @@ func takeThumbnailUpload(cache: mod ThumbnailCache) ret opt ThumbnailUpload {
       this: cache.entries
       entityId: thumbnailEntityId(cache: cache, place: best)
     )
-    upload.key = "{entry.key}"
+    upload.key = entry.key
     upload.pixels = entry.pixels
     entry.pixels.bytes = {}
     # until thumbnailUploaded says how it went
@@ -539,7 +539,7 @@ func evictThumbnails(cache: mod ThumbnailCache) {
     var key: String = ""
     var bytes: Int = 0
     if let entry: view ThumbnailEntry = thumbnailEntryAt(cache: cache, place: place) {
-      key = "{entry.key}"
+      key = entry.key
       bytes = entry.pixels.width * entry.pixels.height * 4
     }
     cache.readyBytes = cache.readyBytes - bytes

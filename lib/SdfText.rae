@@ -145,7 +145,7 @@ func sdfReadBounds(
 # historical RGBA dump), whichever exists — the PNG first. The runtime atlas
 # loader tells the two apart by magic bytes.
 func loadSdfFontJson(jsonPath: view String) ret SdfFont {
-  var stem: String = "{jsonPath}"
+  var stem: String = jsonPath
   if jsonPath.endsWith(suffix: ".json") {
     stem = jsonPath.sub(start: 0, len: jsonPath.length() - 5)
   }
@@ -171,7 +171,7 @@ func loadSdfFont(jsonPath: view String, rawAtlasPath: view String) ret SdfFont {
       lineHeight: 1.2
       ascender: 0.9
       glyphs: List.create(SdfGlyph, cap: 1)
-      jsonPath: "{jsonPath}"
+      jsonPath: copy jsonPath
     }
   }
   unsafe {
@@ -304,7 +304,7 @@ func loadSdfFont(jsonPath: view String, rawAtlasPath: view String) ret SdfFont {
       lineHeight: lineHeight
       ascender: ascender
       glyphs: own glyphs
-      jsonPath: "{jsonPath}"
+      jsonPath: copy jsonPath
     }
   }
 }

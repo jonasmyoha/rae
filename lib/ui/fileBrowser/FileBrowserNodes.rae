@@ -74,7 +74,7 @@ func setNodeText(world: mod UiWorld, entityId: view EntityId, text: view String)
     this: world.texts
     entityId: entityId
   ).text is not text {
-    componentMod(this: world.texts, entityId: entityId).text = "{text}"
+    componentMod(this: world.texts, entityId: entityId).text = copy text
   }
 }
 

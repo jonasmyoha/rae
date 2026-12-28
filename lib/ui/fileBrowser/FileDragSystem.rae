@@ -99,10 +99,10 @@ func beginFileDrag(
   let pressed: String = pathIn(folder: folder, name: key)
   if paths.contains(value: pressed) is false {
     # a row that is not of the selection is dragged alone
-    paths = List(String) { "{pressed}" }
+    paths = List(String) { copy pressed }
   }
   var payload: UiDragPayload = {
-    kind: "{filesKind}"
+    kind: copy filesKind
     label: lastPart(path: key)
     source: source
     note: componentView(this: systems.columns, entityId: column).device
@@ -119,7 +119,7 @@ func beginFileDrag(
   # what may not be changed is only copied
   payload.mayMove = mayOperate(systems: systems, browser: browser)
   if browserOptions(systems: systems, browser: browser).source is BrowserSource.app {
-    payload.kind = "{ownFilesKind}"
+    payload.kind = ownFilesKind
     systems.dragBrowser = browser
   }
   startDrag(
@@ -144,13 +144,13 @@ func fileDropOf(
   if componentHas(this: systems.trailParts, entityId: target) {
     let part: view TrailPart = componentView(this: systems.trailParts, entityId: target)
     drop.browser = part.browser
-    drop.folder = "{part.folder}"
+    drop.folder = part.folder
     ret drop
   }
   if componentHas(this: systems.placeRows, entityId: target) {
     let placeRow: view PlaceRow = componentView(this: systems.placeRows, entityId: target)
     drop.browser = placeRow.browser
-    drop.folder = "{placeRow.place.folder}"
+    drop.folder = placeRow.place.folder
     drop.place = target
     ret drop
   }
@@ -277,7 +277,7 @@ func showFileDrag(
         }
       }
       if isNone(this: drop.row) is false and world.drag.payload.values.contains(value: drop.folder) is false {
-        opens = "{drop.folder}"
+        opens = drop.folder
         stepDragOpen(
           systems: systems
           world: world
@@ -309,7 +309,7 @@ func stepDragOpen(
   drop: view FileDrop
 ) {
   if systems.dragOpenFolder is not drop.folder {
-    systems.dragOpenFolder = "{drop.folder}"
+    systems.dragOpenFolder = drop.folder
     systems.dragOpenAt = systems.now + dragOpenSeconds
     ret
   }
@@ -320,7 +320,7 @@ func stepDragOpen(
   setListSelection(
     world: world
     list: listOfColumn(systems: systems, column: drop.column)
-    keys: List(String) { "{drop.name}" }
+    keys: List(String) { copy drop.name }
   )
   openChildFolder(
     systems: systems
@@ -431,7 +431,7 @@ func dropFiles(
   let asMove: Bool = effect is DragEffect.move
   let told: FilesDropped = {
     browser: drop.browser
-    folder: "{drop.folder}"
+    folder: copy drop.folder
     paths: event.payload.values
     external: event.external
     moved: asMove

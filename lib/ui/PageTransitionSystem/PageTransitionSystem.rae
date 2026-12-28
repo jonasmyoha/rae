@@ -94,7 +94,7 @@ func pageTransitionSetSource(system: mod PageTransitionSystem, source: view Page
 # morphs,
 # and the rest just go with their pages. "" lets all of them morph. `stay` is not affected.
 func pageTransitionSetMorphKey(system: mod PageTransitionSystem, key: view String) {
-  system.morphKey = "{key}"
+  system.morphKey = key
 }
 
 # True while an old world is still being drawn: feed it to the host's `animating`
@@ -115,7 +115,7 @@ func pageKindOf(
 
 func pageAuthoredMotion(world: view UiWorld, root: view EntityId) ret String {
   if componentHas(this: world.pageTransitions, entityId: root) {
-    ret "{componentView(this: world.pageTransitions, entityId: root).motion}"
+    ret copy componentView(this: world.pageTransitions, entityId: root).motion
   }
   ret ""
 }

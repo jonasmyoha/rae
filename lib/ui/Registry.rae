@@ -104,7 +104,7 @@ func authoredNameOf(typeName: view String) ret String {
   if typeName is overflowPolicy {
     ret "Overflow"
   }
-  ret "{typeName}"
+  ret copy typeName
 }
 
 # The authored component vocabulary, derived from the world's tables: every
@@ -221,7 +221,7 @@ func gradientEndSlot(
     sceneId: sceneId
     nodeId: nodeId
   )
-  ret "{authored}"
+  ret copy authored
 }
 
 func applyComponentByName(
@@ -336,10 +336,10 @@ func applyComponentByName(
   }
   world.pendingComponents.add(value: PendingComponent {
     entityId: entityId
-    name: "{name}"
+    name: copy name
     json: Json.stringify(doc: doc, value: val)
-    sceneId: "{sceneId}"
-    nodeId: "{nodeId}"
+    sceneId: copy sceneId
+    nodeId: copy nodeId
   })
 }
 

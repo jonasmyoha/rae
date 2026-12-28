@@ -75,7 +75,7 @@ type Glb {
 func glbFailed(msg: view String) ret Glb {
   ret Glb {
     ok: false
-    errorMsg: "{msg}"
+    errorMsg: copy msg
     doc: parseJson(source: "null")
     binOffset: 0
     binLength: 0

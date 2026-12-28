@@ -254,7 +254,7 @@ func panesText(
 func diskText(folder: view String) ret String {
   var names: List(String) = {}
   loop let entry: view FileEntry in Files.readFolder(folder: folder).entries {
-    var name: String = "{entry.name}"
+    var name: String = entry.name
     if entry.kind is EntryKind.folder {
       name = "{name}({diskText(folder: "{folder}/{entry.name}")})"
     }

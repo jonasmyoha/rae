@@ -52,8 +52,8 @@ func collectionAppendSong(
     let num: Int = rows.length + 1
     let dur: String = formatDurationMs(ms: t.durationMs)
     let subtitle: String = "{a.artist} · {dur}"
-    let title: String = "{t.title}"
-    let stemCopy: String = "{stem}"
+    let title: String = t.title
+    let stemCopy: String = stem
     let row: CollectionRow = {
       number: num
       title: own title
@@ -78,9 +78,9 @@ func collectionFromAlbum(album: view Album) pub ret CollectionView {
       yearPart = " · {album.year}"
     }
     let caption: String = "Album{tracksPart}{yearPart}"
-    let title: String = "{album.album}"
-    let artist: String = "{album.artist}"
-    let coverStem: String = "{album.stem}"
+    let title: String = album.album
+    let artist: String = album.artist
+    let coverStem: String = album.stem
 
     var rows: List(CollectionRow) = List.create(CollectionRow, cap: n)
     var i: Int = 0
@@ -92,8 +92,8 @@ func collectionFromAlbum(album: view Album) pub ret CollectionView {
       }
       let dur: String = formatDurationMs(ms: t.durationMs)
       let subtitle: String = "{album.artist} · {dur}"
-      let rowTitle: String = "{t.title}"
-      let stemCopy: String = "{album.stem}"
+      let rowTitle: String = t.title
+      let stemCopy: String = album.stem
       let row: CollectionRow = {
         number: num
         title: own rowTitle
@@ -162,12 +162,12 @@ func collectionFromPlaylist(
       tracksPart = " · {count} songs"
     }
     let caption: String = "Playlist{tracksPart}"
-    let title: String = "{playlist.title}"
+    let title: String = playlist.title
     let artist: String = ""
     var coverStem: String = ""
     if rows.length > 0 {
       let first: CollectionRow = rae_ext_rae_buf_get(buf: rows.data, index: 0)
-      coverStem = "{first.albumStem}"
+      coverStem = first.albumStem
     }
     ret CollectionView {
       title: own title

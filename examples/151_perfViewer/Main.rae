@@ -109,7 +109,7 @@ func tabOf(key: view String) ret String {
 
 # Show view `key`: its page on, the others off, its tab lit
 func showView(world: mod UiWorld, viewer: mod PerfViewer, key: view String) {
-  viewer.shown = "{key}"
+  viewer.shown = key
   loop let other: view String in viewKeys() {
     setNodeActive(world: world, nodeId: pageOf(key: other), value: other is key)
     let tab: EntityId = nodeEntityFor(world: world, nodeId: tabOf(key: other))
@@ -191,7 +191,7 @@ func runViewer(viewer: mod PerfViewer) ret Int {
   showTexts(world: world, viewer: viewer)
   var folder: String = Sys.getEnv(name: "RAE_PERF_FOLDER")
   if folder.length() is 0 {
-    folder = "{assets}"
+    folder = assets
     folder = folder.sub(start: 0, len: folder.length() - 1)
   }
   var sources: ViewerSources = openSources(

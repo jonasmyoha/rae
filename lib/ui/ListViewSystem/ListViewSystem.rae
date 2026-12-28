@@ -89,7 +89,7 @@ func listViewDistinctNodeIds(lv: view ListView) ret List(String) {
         j = j + 1
       }
       if seen is false {
-        out.add(value: "{b.nodeId}")
+        out.add(value: copy b.nodeId)
       }
       i = i + 1
     }
@@ -600,12 +600,12 @@ func listViewRowSceneId(lv: view ListView, row: view ListViewRow) ret String {
     if kind.length() > 0 {
       loop let entry: view ListViewRowScene in lv.rowScenes {
         if entry.kind is kind {
-          ret "{entry.sceneId}"
+          ret copy entry.sceneId
         }
       }
     }
   }
-  ret "{lv.itemSceneId}"
+  ret copy lv.itemSceneId
 }
 
 # The identity of data row `index`: its `itemKeyField` cell, or the index when
@@ -720,7 +720,7 @@ func listViewSyncChanged(
     )
     seen.itemSceneId = own last.itemSceneId
   } else {
-    seen.itemSceneId = "{itemSceneId}"
+    seen.itemSceneId = itemSceneId
   }
   componentSet(this: uiSystems.listRows.listsSeen, entityId: entityId, data: seen)
 }

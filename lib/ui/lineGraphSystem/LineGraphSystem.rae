@@ -305,7 +305,7 @@ func lineGraphSystem(world: mod UiWorld, uiSystems: view UiSystems, input: view 
           if hitSeries >= 0 and graph.actionId.length() > 0 {
             eventSend(
               this: world.uiActions
-              value: UiAction { entityId: entityId, actionId: "{graph.actionId}" }
+              value: UiAction { entityId: entityId, actionId: copy graph.actionId }
             )
           }
         }

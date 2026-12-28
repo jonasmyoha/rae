@@ -99,7 +99,7 @@ func searchFieldSystem(
     now: now
   )
   var textInput: TextInputFrame = readTextInputFrame(tapped: input.ui.pointer.released)
-  textInput.typed = "{input.typedText}"
+  textInput.typed = input.typedText
   # Typing with no field focused (a scripted RAE_UI_TYPE run) goes to the
   # field on the page on screen, as a tap on it would
   if textInput.typed.length() > 0 and isNone(this: focusedTextFieldEntityId(world: world)) {
@@ -148,7 +148,7 @@ func searchQueryOnPage(
     let field: EntityId = componentEntityAt(this: world.textFields, i: i)
     if pageOf(world: world, uiSystems: uiSystems, entityId: field) is page {
       let data: view TextField = queryViewAt(table: world.textFields, denseIndex: i)
-      ret "{data.text}"
+      ret copy data.text
     }
     i = i + 1
   }

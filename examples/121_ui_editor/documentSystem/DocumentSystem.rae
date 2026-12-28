@@ -202,7 +202,7 @@ func fileNameOf(path: view String) ret String {
   if let slash: Int = path.lastIndexOf(sub: "/") {
     ret path.sub(start: slash + 1, len: path.length() - slash - 1)
   }
-  ret "{path}"
+  ret copy path
 }
 
 # ONE opener for every input — the boot argument / RAE_UI_EDITOR_SCENE, a
@@ -224,7 +224,7 @@ func documentOpenPath(
   atBoot: view Bool
 ) {
   if isPackPath(path: path) {
-    document.projectPack = "{path}"
+    document.projectPack = path
     document.projectName = packDisplayName(packPath: path)
     document.root = directoryOf(path: path)
     let declaredRoot: String = packSceneRoot(packPath: path)
@@ -238,7 +238,7 @@ func documentOpenPath(
       document.root = resolveSceneRoot(scenePath: document.root)
     }
     document.projectScenes = collectProjectScenes(root: document.root)
-    var wanted: String = "{wantedScene}"
+    var wanted: String = wantedScene
     if wanted.length() is 0 {
       wanted = document.projectScenes.copyAtFallback(index: 0, fallback: "")
     }
@@ -266,7 +266,7 @@ func documentOpenPath(
   document.projectPack = ""
   document.projectName = ""
   document.projectScenes.clear()
-  document.path = "{path}"
+  document.path = path
   document.directory = directoryOf(path: path)
   document.root = document.directory
   if atBoot {
@@ -307,7 +307,7 @@ func documentPackagePath(document: view SceneDocument) ret String {
 
 func createEmptySceneDocument(path: view String) ret SceneDocument {
   ret SceneDocument {
-    path: "{path}"
+    path: copy path
     directory: directoryOf(path: path)
     root: resolveSceneRoot(scenePath: path)
     projectPack: ""
@@ -426,11 +426,11 @@ func seedListViewRows(world: mod UiWorld) {
     loop var row: Int = 0, row < listViewSampleRows, ++row {
       var keys: List(String) = List.create(String, cap: list.bindings.length + 1)
       var values: List(String) = List.create(String, cap: list.bindings.length + 1)
-      keys.add(value: "{list.itemKeyField}")
+      keys.add(value: copy list.itemKeyField)
       values.add(value: "row-{row + 1}")
       loop var b: Int = 0, b < list.bindings.length, ++b {
         if let binding: view ListViewBinding = list.bindings.viewAt(index: b) {
-          keys.add(value: "{binding.itemField}")
+          keys.add(value: copy binding.itemField)
           values.add(value: "{binding.itemField} {row + 1}")
         }
       }
@@ -462,7 +462,7 @@ func snapshotDocumentScrolls(world: view UiWorld) ret ScrollSnapshot {
     if componentHas(this: world.nodeIdComponents, entityId: entityId) {
       let state: view ScrollState = queryViewAt(table: world.scrollStates, denseIndex: i)
       snapshot.nodeIds.add(
-        value: "{componentView(this: world.nodeIdComponents, entityId: entityId).id}"
+        value: copy componentView(this: world.nodeIdComponents, entityId: entityId).id
       )
       snapshot.offsets.add(value: state.y)
     }
@@ -488,7 +488,7 @@ func restoreDocumentScrolls(world: mod UiWorld, snapshot: view ScrollSnapshot) {
 # came from the scene's directory, and the theme beside it.
 func rebuildWatchedPaths(document: mod SceneDocument) {
   document.watchedPaths.clear()
-  document.watchedPaths.add(value: "{document.path}")
+  document.watchedPaths.add(value: copy document.path)
   let roots: SceneRoots = documentSceneRoots(document: document)
   loop var i: Int = 0, i < document.registry.ids.length, ++i {
     if let sceneId: String = document.registry.ids.copyAt(index: i) {
@@ -543,9 +543,9 @@ func tagMountedNodeIds(world: mod UiWorld, scene: view Scene, pageId: view Strin
     if let raw: Int = world.nodeIds.get(k: "{pageId}/{node.nodeId}") {
       let entityId: EntityId = nodeEntityId(world: world, index: raw)
       if componentHas(this: world.nodeIdComponents, entityId: entityId) is false {
-        let nodeId: NodeId = { id: "{node.nodeId}" }
+        let nodeId: NodeId = { id: copy node.nodeId }
         componentSet(this: world.nodeIdComponents, entityId: entityId, data: own nodeId)
-        let name: Name = { label: "{node.nodeId}" }
+        let name: Name = { label: copy node.nodeId }
         componentSet(this: world.names, entityId: entityId, data: own name)
       }
     }
@@ -570,7 +570,7 @@ func documentPrepareSystem(document: mod SceneDocument, world: mod UiWorld) ret 
   document.dataOnly = scene.kind is RaesceneKind.data
   if document.dataOnly {
     let data: DataScene = DataScene.loadDataScene(path: document.path)
-    document.dataSchema = "{data.schema}"
+    document.dataSchema = data.schema
     document.dataSchemaVersion = data.schemaVersion
     if data.ok {
       document.status = "data document (schema {data.schema} v{data.schemaVersion}), read only: its source is in the Files panel's preview; the editor edits scenes"
@@ -579,7 +579,7 @@ func documentPrepareSystem(document: mod SceneDocument, world: mod UiWorld) ret 
     }
     clearSceneDiagnostics(diagnostics: world.sceneDiagnostics)
     document.watchedPaths.clear()
-    document.watchedPaths.add(value: "{document.path}")
+    document.watchedPaths.add(value: copy document.path)
     log("[ui-editor] {document.path}: {document.status}")
     ret false
   }

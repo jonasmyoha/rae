@@ -149,9 +149,9 @@ func runTestWheel(
   if script.length() is 0 {
     ret
   }
-  var rest: String = "{script}"
+  var rest: String = script
   loop rest.length() > 0 {
-    var step: String = "{rest}"
+    var step: String = rest
     if let space: Int = rest.indexOf(sub: " ") {
       step = rest.sub(start: 0, len: space)
       rest = rest.sub(start: space + 1, len: rest.length() - space - 1)

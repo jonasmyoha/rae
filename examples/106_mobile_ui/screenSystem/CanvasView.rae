@@ -90,11 +90,11 @@ func mountCanvasOverlay(
   # re-bound on album change — the board is a scaling demo, not a
   # playback surface.
   let boardArtId: String = "BoardArt"
-  let artKey: String = "{state.currentAlbumStem}"
+  let artKey: String = state.currentAlbumStem
   addSpriteOverride(list: overrides, nodeId: boardArtId, value: artKey)
   # Fresh copy for the own param (see the mini-player note on the
   # own-String-frees-global hazard).
-  let pageIdCopy: String = "{canvasPageId}"
+  let pageIdCopy: String = canvasPageId
   let canvasLabel: String = "Canvas"
   let mount: EntityId = mountPageOrError(
     world: world

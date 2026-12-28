@@ -161,7 +161,7 @@ func presentMountedPage(
       componentSet(
         this: world.onClicks
         entityId: scrim
-        data: OnClick { actionId: "{options.dismissActionId}", label: "{options.dismissLabel}" }
+        data: OnClick { actionId: copy options.dismissActionId, label: copy options.dismissLabel }
       )
     }
     setParent(
@@ -270,7 +270,7 @@ func presentMountedPage(
     entityId: host
     data: PresentedPage {
       pageRoot: pageRoot
-      pageId: "{pageId}"
+      pageId: copy pageId
       presentation: presentation
       closeOnAction: options.closeOnAction and presentation is PagePresentation.dialog
       order: order
@@ -529,7 +529,7 @@ func closePresentedPage(world: mod UiWorld, uiSystems: mod UiSystems, host: view
   var moving: Bool = false
   let wasTop: Bool = topPresentedPage(world: world) is host
   if let presented: PresentedPage = componentCopy(this: world.presentedPages, entityId: host) {
-    pageId = "{presented.pageId}"
+    pageId = presented.pageId
     componentRemove(this: world.presentedPages, entityId: host)
     moving = closeWithMotion(
       world: world

@@ -77,7 +77,7 @@ func openSearchField(systems: mod FileBrowserSystems, world: mod UiWorld, browse
   mine.searchField = field
   mine.searchCount = count
   mine.searchAction = "{mine.pathAction}.search"
-  componentMod(this: world.textFields, entityId: field).actionId = "{mine.searchAction}"
+  componentMod(this: world.textFields, entityId: field).actionId = copy mine.searchAction
 }
 
 # The keys go to a browser's search field, all of its text selected; false when it has none
@@ -134,7 +134,7 @@ func beginSearch(
   mine.results = true
   mine.stale = false
   # what is opened from it is held to the root
-  mine.realFolder = "{real}"
+  mine.realFolder = real
   mine.wantScroll = 0.0
   setColumnWidth(
     world: world
@@ -143,7 +143,7 @@ func beginSearch(
     divider: mine.divider
     width: width
   )
-  let search: BrowserSearch = { folder: "{folder}", column: column, limit: own real }
+  let search: BrowserSearch = { folder: copy folder, column: column, limit: own real }
   componentSet(this: systems.searches, entityId: browser, data: own search)
   holdEscape(world: world)
 }
@@ -212,7 +212,7 @@ func endSearch(
   if searching(systems: systems, browser: browser) is false {
     ret
   }
-  let folder: String = "{componentView(this: systems.searches, entityId: browser).folder}"
+  let folder: String = copy componentView(this: systems.searches, entityId: browser).folder
   let opened: Bool = openTrail(
     systems: systems
     world: world
@@ -428,11 +428,11 @@ func stepSearchField(
         )
       }
       if searching(systems: systems, browser: browser) {
-        componentMod(this: systems.searches, entityId: browser).words = "{text}"
+        componentMod(this: systems.searches, entityId: browser).words = copy text
         searchAgain(systems: systems, browser: browser, seconds: searchWaitSeconds)
       }
     }
-    componentMod(this: systems.browsers, entityId: browser).searchSeen = "{text}"
+    componentMod(this: systems.browsers, entityId: browser).searchSeen = copy text
   }
   if entered and searching(systems: systems, browser: browser) {
     changed = true
@@ -463,10 +463,10 @@ func goToResults(
   let held: view ColumnEntries = componentView(this: systems.entries, entityId: column)
   var first: String = ""
   if let entry: view FileEntry = held.entries.viewAt(index: 0) {
-    first = "{entry.name}"
+    first = entry.name
   }
   if first.length() > 0 and selectedCount(world: world, list: list) is 0 {
-    setListSelection(world: world, list: list, keys: List(String) { "{first}" })
+    setListSelection(world: world, list: list, keys: List(String) { copy first })
     showColumnSelection(
       systems: systems
       world: world
@@ -515,7 +515,7 @@ func closedExtensions(kinds: view List(FileKind)) ret List(String) {
       let parts: List(String) = kind.extensions.split(sep: " ")
       loop let extension: view String in parts {
         if extension.length() > 0 {
-          closed.add(value: "{extension}")
+          closed.add(value: copy extension)
         }
       }
     }
@@ -532,14 +532,14 @@ func startSearch(systems: mod FileBrowserSystems, browser: view EntityId) {
   }
   var limit: String = ""
   if options.allowAboveRoot is false {
-    limit = "{search.limit}"
+    limit = search.limit
   }
   let generation: Int = systems.search.nextGeneration
   systems.search.nextGeneration = generation + 1
   let request: SearchRequest = {
     generation: generation
-    folder: "{search.folder}"
-    words: "{search.words}"
+    folder: copy search.folder
+    words: copy search.words
     showHidden: options.showHidden
     extensions: options.extensions
     closed: closedExtensions(kinds: systems.kinds)
@@ -552,7 +552,7 @@ func startSearch(systems: mod FileBrowserSystems, browser: view EntityId) {
   begun.generation = generation
   begun.running = true
   begun.capped = false
-  begun.askedWords = "{begun.words}"
+  begun.askedWords = begun.words
   begun.atOnce = begun.shownWords is begun.words
   begun.found.clear()
   let column: EntityId = begun.column
@@ -636,7 +636,7 @@ func takeSearchAnswers(
     if answer.finished is false and search.atOnce {
       continue
     }
-    search.shownWords = "{search.askedWords}"
+    search.shownWords = search.askedWords
     let entries: List(FileEntry) = search.found
     if answer.finished {
       search.found.clear()

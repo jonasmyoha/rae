@@ -102,7 +102,7 @@ func windowPlaceAway(home: view WindowPlace, now: view WindowPlace) ret Bool {
 # errored -- each app faithfully applied a size another app had saved.
 func createWindowGeometry(dir: view String, name: view String) ret WindowGeometry {
   ret WindowGeometry {
-    dir: "{dir}"
+    dir: copy dir
     path: "{dir}/{name}"
     dirty: false
     dirtyAt: 0.0

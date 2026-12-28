@@ -52,7 +52,7 @@ type FolderStamps {
 func folderStampsThread(answers: own Channel(FolderStamps), folders: own List(String)) ret Int {
   var found: FolderStamps = {}
   loop let folder: view String in folders {
-    found.folders.add(value: "{folder}")
+    found.folders.add(value: copy folder)
     found.stamps.add(value: folderStamp(folder: folder))
   }
   let count: Int = found.folders.length
@@ -64,7 +64,7 @@ func folderStampsThread(answers: own Channel(FolderStamps), folders: own List(St
 func namesOf(entries: view List(FileEntry)) ret List(String) {
   var names: List(String) = {}
   loop let entry: view FileEntry in entries {
-    names.add(value: "{entry.name}")
+    names.add(value: copy entry.name)
   }
   ret names
 }
@@ -76,7 +76,7 @@ func listFolderThread(answers: own Channel(FolderAnswer), request: own FolderReq
   let device: Int = Files.pathStatus(path: request.folder, follow: true).device
   var answer: FolderAnswer = {
     generation: request.generation
-    realFolder: "{real}"
+    realFolder: copy real
     modified: modified
     device: device
   }
@@ -111,7 +111,7 @@ func listFolderThread(answers: own Channel(FolderAnswer), request: own FolderReq
     Files.filterEntries(fold: fold, filter: request.filter, entries: listing.entries)
     var whole: FolderAnswer = {
       generation: request.generation
-      realFolder: "{real}"
+      realFolder: copy real
       modified: modified
       device: device
     }

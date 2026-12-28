@@ -531,7 +531,7 @@ func startTextGhost(
   let name: String = animate.motion
   var newText: String = ""
   if componentHas(this: world.texts, entityId: entityId) {
-    newText = "{componentView(this: world.texts, entityId: entityId).text}"
+    newText = copy componentView(this: world.texts, entityId: entityId).text
   }
   let rollFrom: RollFrom = textRollFrom(
     rollFrom: animate.rollFrom

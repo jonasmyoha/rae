@@ -214,7 +214,7 @@ func addRectSizeOverride(
   let rectKey: String = "Rect"
   let wField: String = "w"
   let hField: String = "h"
-  let nodeIdForH: String = "{nodeId}"
+  let nodeIdForH: String = nodeId
   addOverride(
     list: list
     nodeId: own nodeId
@@ -446,8 +446,8 @@ func mountSceneInstanceImpl(
         let entityId: EntityId = rae_ext_rae_buf_get(buf: entitiesByNodeIndex.data, index: j)
         let isRoot: Bool = j is rootIdx
         let source: SceneSource = {
-          sceneId: "{scene.sceneId}"
-          nodeId: "{node.nodeId}"
+          sceneId: copy scene.sceneId
+          nodeId: copy node.nodeId
           root: isRoot and markSourceRoot
         }
         componentSet(this: world.sceneSources, entityId: entityId, data: source)

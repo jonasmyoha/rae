@@ -133,7 +133,7 @@ func treeCopyFinished(treeCopy: view TreeCopy) ret Bool {
 
 func copyFailed(treeCopy: mod TreeCopy, error: view OperationError, path: view String) {
   treeCopy.error = error
-  treeCopy.errorPath = "{path}"
+  treeCopy.errorPath = path
   closeCopyFiles(treeCopy: treeCopy)
 }
 
@@ -301,8 +301,8 @@ func beginFile(treeCopy: mod TreeCopy, task: view CopyTask, status: view PathSta
     treeCopy.readFd = read
     treeCopy.writeFd = write
   }
-  treeCopy.source = "{task.source}"
-  treeCopy.target = "{task.target}"
+  treeCopy.source = task.source
+  treeCopy.target = task.target
   treeCopy.sourceStatus = status
   if treeCopy.chunk.length is 0 {
     treeCopy.chunk.addDefaults(count: copyChunkBytes)

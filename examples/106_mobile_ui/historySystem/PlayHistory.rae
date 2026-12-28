@@ -92,8 +92,8 @@ func normalizePlayHistoryArtwork(history: mod PlayHistory) pub ret Bool {
     var i: Int = 0
     loop i < n {
       let e: PlayHistoryEntry = rae_ext_rae_buf_get(buf: history.entries.data, index: i)
-      var bestUrl: String = "{e.artworkUrl}"
-      var bestKey: String = "{e.textureKey}"
+      var bestUrl: String = e.artworkUrl
+      var bestKey: String = e.textureKey
       if bestKey.length() is 0 {
         if bestUrl.length() > 0 {
           bestKey = cachedArtworkKeyFromUrl(url: bestUrl)
@@ -111,12 +111,12 @@ func normalizePlayHistoryArtwork(history: mod PlayHistory) pub ret Bool {
           if historySameSong(a: e, b: other) {
             if bestUrl.length() is 0 {
               if other.artworkUrl.length() > 0 {
-                bestUrl = "{other.artworkUrl}"
+                bestUrl = other.artworkUrl
               }
             }
             if bestKey.length() is 0 {
               if other.textureKey.length() > 0 {
-                bestKey = "{other.textureKey}"
+                bestKey = other.textureKey
               } else {
                 if other.artworkUrl.length() > 0 {
                   bestKey = cachedArtworkKeyFromUrl(url: other.artworkUrl)
@@ -172,7 +172,7 @@ func historyMatchLocalStem(
         loop j < a.tracks.length {
           let t: Track = rae_ext_rae_buf_get(buf: a.tracks.data, index: j)
           if t.title is trackName {
-            ret "{a.stem}"
+            ret copy a.stem
           }
           j = j + 1
         }
@@ -201,7 +201,7 @@ func historyMatchLocalStem(
 # any number of caller-side pool flushes.
 func recordPlay(history: mod PlayHistory, entry: own PlayHistoryEntry) pub {
   unsafe {
-    var entryTextureKey: String = "{entry.textureKey}"
+    var entryTextureKey: String = entry.textureKey
     if entryTextureKey.length() is 0 {
       if entry.artworkUrl.length() > 0 {
         entryTextureKey = cachedArtworkKeyFromUrl(url: entry.artworkUrl)

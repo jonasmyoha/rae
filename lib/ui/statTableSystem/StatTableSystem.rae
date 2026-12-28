@@ -239,7 +239,7 @@ func statTableSystem(world: mod UiWorld, uiSystems: view UiSystems, input: view 
           if table.actionId.length() > 0 {
             eventSend(
               this: world.uiActions
-              value: UiAction { entityId: entityId, actionId: "{table.actionId}" }
+              value: UiAction { entityId: entityId, actionId: copy table.actionId }
             )
           }
         }

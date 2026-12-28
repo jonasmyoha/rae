@@ -259,13 +259,13 @@ func loadMountedSceneTextures(
   var owners: List(EntityId) = List.create(EntityId, cap: uses.length)
   var flows: List(Bool) = List.create(Bool, cap: uses.length)
   loop let use: view SceneTextureUse in uses {
-    wanted.add(value: "{use.key}")
+    wanted.add(value: copy use.key)
     owners.add(value: use.owner)
     flows.add(value: false)
   }
   # a FlowFrames' flows: 16-bit PNGs read as flows (Gpu2dCanvasImage canvasLoadFlowKey)
   loop let use: view SceneTextureUse in mountedSceneFlowKeys(world: world) {
-    wanted.add(value: "{use.key}")
+    wanted.add(value: copy use.key)
     owners.add(value: use.owner)
     flows.add(value: true)
   }
@@ -276,7 +276,7 @@ func loadMountedSceneTextures(
     if key.length() is 0 or key.startsWith(prefix: "mat:") or settled.contains(value: key) {
       continue
     }
-    settled.add(value: "{key}")
+    settled.add(value: copy key)
     if Gpu2d.hasImageKey(canvas: canvas, key: key) {
       continue
     }
@@ -296,7 +296,7 @@ func loadMountedSceneTextures(
     var nodeId: String = ""
     if componentHas(this: world.nodeIdComponents, entityId: owner) {
       let node: view NodeId = componentView(this: world.nodeIdComponents, entityId: owner)
-      nodeId = "{node.id}"
+      nodeId = node.id
     }
     reportSceneDiagnostic(
       diagnostics: world.sceneDiagnostics
@@ -797,7 +797,7 @@ func setNodeText(world: mod UiWorld, nodeId: view String, value: view String) {
     ret
   }
   let text: mod Text = componentMod(this: world.texts, entityId: entityId)
-  text.text = "{value}"
+  text.text = value
 }
 
 func setNodeActive(world: mod UiWorld, nodeId: view String, value: view Bool) {
@@ -850,7 +850,7 @@ func setNodeFillSlot(world: mod UiWorld, nodeId: view String, slot: view String)
     ret
   }
   let shape: mod Shape = componentMod(this: world.shapes, entityId: entityId)
-  shape.fillSlot = "{slot}"
+  shape.fillSlot = slot
 }
 
 func setNodeRect(
@@ -935,7 +935,7 @@ func uiActionAt(world: view UiWorld, index: view Int) ret String {
     ret ""
   }
   let event: UiAction = eventAt(this: world.uiActions, i: index)
-  ret "{event.actionId}"
+  ret copy event.actionId
 }
 
 # True when `actionId` fired this frame. The common case is a handful of

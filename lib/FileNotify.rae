@@ -144,7 +144,7 @@ func watchOnePath(fileNotify: mod FileNotify, path: view String) ret Bool {
         let closed: Int = systemClose(handle: handle)
         ret false
       }
-      fileNotify.paths.add(value: "{path}")
+      fileNotify.paths.add(value: copy path)
       fileNotify.handles.add(value: handle)
     }
     ret true

@@ -106,7 +106,7 @@ func wantedTextFont(document: view SceneDocument) ret String {
   if override.length() > 0 {
     ret override
   }
-  ret "{document.assets.textFontPath}"
+  ret copy document.assets.textFontPath
 }
 
 func wantedIconFont(document: view SceneDocument) ret String {
@@ -114,7 +114,7 @@ func wantedIconFont(document: view SceneDocument) ret String {
   if override.length() > 0 {
     ret override
   }
-  ret "{document.assets.iconFontPath}"
+  ret copy document.assets.iconFontPath
 }
 
 # Swap the fonts when the document's differ from the loaded ones (an atlas

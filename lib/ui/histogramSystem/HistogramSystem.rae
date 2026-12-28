@@ -241,7 +241,7 @@ func histogramSystem(world: mod UiWorld, uiSystems: view UiSystems, input: view 
           if bucket >= 0 and histogram.actionId.length() > 0 {
             eventSend(
               this: world.uiActions
-              value: UiAction { entityId: entityId, actionId: "{histogram.actionId}" }
+              value: UiAction { entityId: entityId, actionId: copy histogram.actionId }
             )
           }
         }

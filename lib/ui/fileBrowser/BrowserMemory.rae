@@ -60,7 +60,7 @@ func rememberColumn(
     }
   }
   if history.memory.has(k: folder) is false {
-    history.kept.add(value: "{folder}")
+    history.kept.add(value: copy folder)
     if history.kept.length > rememberedFolders {
       let oldest: String = history.kept.copyAtFallback(index: 0, fallback: "")
       history.kept.removeAt(index: 0)
@@ -72,7 +72,7 @@ func rememberColumn(
 
 # The browser is at another folder: one more to go back from
 func noteFolder(systems: mod FileBrowserSystems, browser: view EntityId, folder: view String) {
-  let root: String = "{componentView(this: systems.browsers, entityId: browser).root}"
+  let root: String = copy componentView(this: systems.browsers, entityId: browser).root
   let history: mod BrowserHistory = componentMod(this: systems.history, entityId: browser)
   let current: String = history.folders.copyAtFallback(index: history.at, fallback: "")
   if current is folder {
@@ -82,7 +82,7 @@ func noteFolder(systems: mod FileBrowserSystems, browser: view EntityId, folder:
     history.folders.removeAt(index: history.folders.length - 1)
     history.roots.removeAt(index: history.roots.length - 1)
   }
-  history.folders.add(value: "{folder}")
+  history.folders.add(value: copy folder)
   history.roots.add(value: own root)
   if history.folders.length > rememberedFolders {
     history.folders.removeAt(index: 0)

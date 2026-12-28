@@ -18,9 +18,9 @@ func setThumbnailField(
   }
   let thumbnail: mod Thumbnail = componentMod(this: world.thumbnails, entityId: entityId)
   if fieldName is "path" {
-    thumbnail.path = "{value}"
+    thumbnail.path = value
   } else if fieldName is "icon" {
-    thumbnail.icon = "{value}"
+    thumbnail.icon = value
   } else if fieldName is "fileSize" {
     thumbnail.fileSize = value.toInt()
   } else if fieldName is "modifiedMs" {

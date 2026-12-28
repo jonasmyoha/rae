@@ -336,7 +336,7 @@ func wasmAnswerNothing() ret WasmHostAnswer {
 }
 
 func wasmTrap(message: view String) ret WasmHostAnswer {
-  ret WasmHostAnswer { results: List.create(WasmValue, cap: 0), trap: true, message: "{message}" }
+  ret WasmHostAnswer { results: List.create(WasmValue, cap: 0), trap: true, message: copy message }
 }
 
 func wasmKindOf(code: view Int) ret WasmValueKind {
@@ -510,7 +510,7 @@ func wasmRefusedInstance(
     handle: 0
     module: module.handle
     imports: List.create(WasmImport, cap: 0)
-    error: WasmError { kind: kind, message: "{message}" }
+    error: WasmError { kind: kind, message: copy message }
     denied: List.create(String, cap: 0)
     pendingAnswer: List.create(UInt8, cap: 0)
   }
@@ -537,7 +537,7 @@ func wasmInstantiate(
       handle: 0
       module: 0
       imports: List.create(WasmImport, cap: 0)
-      error: WasmError { kind: module.error.kind, message: "{module.error.message}" }
+      error: WasmError { kind: module.error.kind, message: copy module.error.message }
       denied: List.create(String, cap: 0)
       pendingAnswer: List.create(UInt8, cap: 0)
     }
@@ -547,7 +547,7 @@ func wasmInstantiate(
     requested = declared
   } else {
     loop let capability: view WasmCapability in exposed {
-      requested.add(value: "{capability.name}")
+      requested.add(value: copy capability.name)
     }
   }
   if wasmCapabilityNamed(exposed: exposed, name: "runtime") is not none and not requested.contains(
@@ -558,7 +558,7 @@ func wasmInstantiate(
   var unexposed: List(String) = List.create(String, cap: 2)
   loop let name: view String in requested {
     if wasmCapabilityNamed(exposed: exposed, name: name) is none {
-      unexposed.add(value: "{name}")
+      unexposed.add(value: copy name)
     }
   }
   if unexposed.length > 0 {
@@ -571,7 +571,7 @@ func wasmInstantiate(
   var unrequested: List(String) = List.create(String, cap: 2)
   loop let name: view String in granted {
     if not requested.contains(value: name) {
-      unrequested.add(value: "{name}")
+      unrequested.add(value: copy name)
     }
   }
   if unrequested.length > 0 {
@@ -595,7 +595,7 @@ func wasmInstantiate(
       if let index: Int = wasmCapabilityNamed(exposed: exposed, name: name) {
         if let capability: view WasmCapability = exposed.viewAt(index: index) {
           if owner.length() is 0 and capability.imports.contains(value: key) {
-            owner = "{name}"
+            owner = name
           }
         }
       }
@@ -666,7 +666,7 @@ func wasmCallFailed(
   kind: view WasmErrorKind
   message: view String
 ) ret values: List(WasmValue), error: WasmError {
-  ret values: List.create(WasmValue, cap: 0), error: WasmError { kind: kind, message: "{message}" }
+  ret values: List.create(WasmValue, cap: 0), error: WasmError { kind: kind, message: copy message }
 }
 
 # The waiting host call, as a value
@@ -681,8 +681,8 @@ func wasmTakeHostCall(instance: view WasmInstance) ret WasmHostCall {
   var name: String = ""
   var args: List(WasmValue) = List.create(WasmValue, cap: 4)
   if let wasmImport: view WasmImport = instance.imports.viewAt(index: index) {
-    module = "{wasmImport.module}"
-    name = "{wasmImport.name}"
+    module = wasmImport.module
+    name = wasmImport.name
     loop var p: Int = 0, p < wasmImport.params.length, ++p {
       let kind: WasmValueKind = wasmImport.params.copyAtFallback(
         index: p

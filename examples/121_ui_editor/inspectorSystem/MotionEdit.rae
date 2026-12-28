@@ -37,11 +37,11 @@ func isMotionComponent(name: view String) ret Bool {
 # A value as JSON: a number or true/false as itself, anything else a string
 func motionJsonValue(text: view String) ret String {
   if text is "true" or text is "false" {
-    ret "{text}"
+    ret copy text
   }
   let parsed: JsonDoc = Json.parseJson(source: "\{\"value\":{text}\}")
   if parsed.ok {
-    ret "{text}"
+    ret copy text
   }
   ret "\"{text}\""
 }

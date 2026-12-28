@@ -79,11 +79,11 @@ func markDocumentClean(app: mod App) {
 func documentSceneEdits(app: view App) ret SceneEdits {
   var keys: List(String) = List.create(String, cap: 8)
   loop let key: view String in app.inspectorSystem.editedKeys {
-    keys.add(value: "{key}")
+    keys.add(value: copy key)
   }
   loop let key: view String in app.inspectorSystem.labelEdit.editedKeys {
     if listHas(items: keys, name: key) is false {
-      keys.add(value: "{key}")
+      keys.add(value: copy key)
     }
   }
   ret SceneEdits { only: true, keys: keys }
@@ -102,7 +102,7 @@ func showDocumentFrame(app: mod App, frameName: view String) ret Bool {
     app.chromeSystem.statusLine = "unsaved edits: save (Cmd+S) before showing another frame"
     ret false
   }
-  app.document.frameName = "{frameName}"
+  app.document.frameName = frameName
   reloadDocument(app: app)
   log("[ui-editor] {frameChoiceLabel(frameName: app.document.frameName)}")
   app.chromeSystem.statusLine = frameChoiceLabel(frameName: app.document.frameName)

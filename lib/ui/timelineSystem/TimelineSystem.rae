@@ -432,7 +432,7 @@ func timelineSystem(world: mod UiWorld, uiSystems: view UiSystems, input: view U
           if timeline.actionId.length() > 0 {
             eventSend(
               this: world.uiActions
-              value: UiAction { entityId: entityId, actionId: "{timeline.actionId}" }
+              value: UiAction { entityId: entityId, actionId: copy timeline.actionId }
             )
           }
         }

@@ -587,7 +587,7 @@ func lowerAsciiByte(ch: view String) ret String {
   if c is 'Z' {
     ret "z"
   }
-  ret "{ch}"
+  ret copy ch
 }
 
 # ASCII lowercase conversion. Non-ASCII bytes pass through unchanged.
@@ -674,7 +674,7 @@ func replace(this: view String, old: view String, new: view String) ret String {
   if old.length() is 0 {
     # Fresh copy, not `ret this` — don't rely on codegen inserting a
     # deep copy for view-param returns.
-    ret "{this}"
+    ret copy this
   }
   let parts: List(String) = this.split(sep: old)
   ret parts.join(sep: new)

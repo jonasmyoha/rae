@@ -135,7 +135,7 @@ func registerPlaceholderImage(canvas: mod Gpu2dCanvas, key: view String, size: c
   }
   let handle: Int = Gpu2d.registerImageRgba(
     canvas: canvas
-    key: "{key}"
+    key: copy key
     pixels: pixels.data
     w: size
     h: size
@@ -158,7 +158,7 @@ func textureUpdate(
   let spriteCount: Int = componentCount(this: world.sprites)
   loop var i: Int = 0, i < spriteCount, ++i {
     let sprite: view Sprite = queryViewAt(table: world.sprites, denseIndex: i)
-    wanted.add(value: "{sprite.textureKey}")
+    wanted.add(value: copy sprite.textureKey)
     wantedEntities.add(value: componentEntityAt(this: world.sprites, i: i))
   }
   let animCount: Int = componentCount(this: world.animFrames)
@@ -170,7 +170,7 @@ func textureUpdate(
       wantedEntities.add(value: owner)
     }
     if frames.onEndTextureKey.length() > 0 {
-      wanted.add(value: "{frames.onEndTextureKey}")
+      wanted.add(value: copy frames.onEndTextureKey)
       wantedEntities.add(value: owner)
     }
   }
@@ -184,7 +184,7 @@ func textureUpdate(
     ) {
       continue
     }
-    textureSystem.resolvedKeys.add(value: "{key}")
+    textureSystem.resolvedKeys.add(value: copy key)
     if Gpu2d.hasImageKey(canvas: canvas, key: key) {
       continue
     }
@@ -208,7 +208,7 @@ func textureUpdate(
     )
     var nodeLabel: String = ""
     if componentHas(this: world.nodeIdComponents, entityId: entityId) {
-      nodeLabel = "{componentView(this: world.nodeIdComponents, entityId: entityId).id}"
+      nodeLabel = copy componentView(this: world.nodeIdComponents, entityId: entityId).id
     }
     reportSceneDiagnostic(
       diagnostics: world.sceneDiagnostics
@@ -235,7 +235,7 @@ func chromeSyncSystem(
   nodeCount: view Int
   documentStatus: view String
 ) {
-  chromeSystem.fileName = "{fileName}"
+  chromeSystem.fileName = fileName
   var frameLabel: String = "{designW.toInt()} x {designH.toInt()}"
   if columnW > 0.0 and columnW < designW {
     frameLabel = "{frameLabel} · column {columnW.toInt()}"
@@ -247,7 +247,7 @@ func chromeSyncSystem(
   chromeSystem.nodeCount = nodeCount
   let count: Int = world.sceneDiagnostics.length
   chromeSystem.diagnosticsCount = count
-  var line: String = "{documentStatus}"
+  var line: String = documentStatus
   if count > 0 {
     if let first: view SceneDiagnostic = world.sceneDiagnostics.viewAt(index: 0) {
       line = formatSceneDiagnostic(diagnostic: first)

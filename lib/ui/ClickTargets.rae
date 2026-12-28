@@ -61,7 +61,7 @@ func clickTargetShown(
 func clickTargetNodeId(world: view UiWorld, entityId: view EntityId) ret String {
   if componentHas(this: world.nodeIdComponents, entityId: entityId) {
     let node: view NodeId = componentView(this: world.nodeIdComponents, entityId: entityId)
-    ret "{node.id}"
+    ret copy node.id
   }
   ret ""
 }
@@ -83,27 +83,27 @@ func clickTargets(world: view UiWorld, uiSystems: view UiSystems) ret List(Click
       targets.add(value: {
         entityId: entityId
         nodeId: nodeId
-        actionId: "{click.actionId}"
+        actionId: copy click.actionId
         gesture: ClickGesture.single
-        label: "{click.label}"
+        label: copy click.label
       })
     }
     if click.actionIdDouble.length() > 0 {
       targets.add(value: {
         entityId: entityId
         nodeId: nodeId
-        actionId: "{click.actionIdDouble}"
+        actionId: copy click.actionIdDouble
         gesture: ClickGesture.double
-        label: "{click.labelDouble}"
+        label: copy click.labelDouble
       })
     }
     if click.actionIdTriple.length() > 0 {
       targets.add(value: {
         entityId: entityId
         nodeId: nodeId
-        actionId: "{click.actionIdTriple}"
+        actionId: copy click.actionIdTriple
         gesture: ClickGesture.triple
-        label: "{click.labelTriple}"
+        label: copy click.labelTriple
       })
     }
   }
@@ -121,9 +121,9 @@ func clickTargets(world: view UiWorld, uiSystems: view UiSystems) ret List(Click
       targets.add(value: {
         entityId: entityId
         nodeId: clickTargetNodeId(world: world, entityId: entityId)
-        actionId: "{click.actionId}"
+        actionId: copy click.actionId
         gesture: ClickGesture.secondary
-        label: "{click.label}"
+        label: copy click.label
       })
     }
   }

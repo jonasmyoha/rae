@@ -120,7 +120,7 @@ func noLocationFix() ret LocationFix {
 }
 
 func locationFailed(failure: view LocationFailure, message: view String) ret LocationAnswer {
-  ret LocationAnswer { fix: noLocationFix(), failure: failure, message: "{message}" }
+  ret LocationAnswer { fix: noLocationFix(), failure: failure, message: copy message }
 }
 
 func locationFound(fix: view LocationFix) ret LocationAnswer {

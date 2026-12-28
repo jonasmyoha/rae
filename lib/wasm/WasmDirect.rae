@@ -265,7 +265,7 @@ func wasmCallDirect(
     wasmDirectPrepare(instance: instance)
     # a frame calls the same export over and over: its C text is made once
     if name is not instance.directName {
-      instance.directName = "{name}"
+      instance.directName = name
       instance.directNameZ = wasmBytesZ(text: name)
     }
     var ended: Int = 0

@@ -85,11 +85,11 @@ func actionRow(
   menu: view String
 ) ret ActionEntry {
   ret ActionEntry {
-    id: "{id}"
+    id: copy id
     kind: kind
     template: template
     screen: screen
-    menu: "{menu}"
+    menu: copy menu
   }
 }
 
@@ -209,7 +209,7 @@ func templateCommand(entry: view ActionEntry, payload: view String) ret AppComma
     }
     ret command
   }
-  command.text = "{payload}"
+  command.text = payload
   if entry.kind is ActionKind.openPlaylist and command.text.length() is 0 {
     command.text = "liked"
   }
@@ -241,7 +241,7 @@ func lookupAction(actionTable: view ActionTable, actionId: view String) ret Acti
         command: AppCommand {
           kind: entry.kind
           screen: entry.screen
-          text: "{entry.menu}"
+          text: copy entry.menu
           index: -1
         }
       }

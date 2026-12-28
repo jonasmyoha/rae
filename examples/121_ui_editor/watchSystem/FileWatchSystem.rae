@@ -107,7 +107,7 @@ func testRewriteSystem(watch: mod FileWatch, path: view String, now: view Float6
   }
   watch.rewriteDone = true
   let suffix: String = ".raescene"
-  var stem: String = "{path}"
+  var stem: String = path
   if path.endsWith(suffix: suffix) {
     stem = path.sub(start: 0, len: path.length() - suffix.length())
   }

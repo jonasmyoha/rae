@@ -29,9 +29,9 @@ func styleWantSpriteKey(
 ) ret String {
   let style: view StateStyle = componentView(this: world.stateStyles, entityId: entityId)
   if selected {
-    ret "{style.spriteKeySelected}"
+    ret copy style.spriteKeySelected
   }
-  ret "{style.spriteKey}"
+  ret copy style.spriteKey
 }
 
 func styleWantTint(
@@ -65,9 +65,9 @@ func styleWantTextStyle(
 ) ret String {
   let style: view StateStyle = componentView(this: world.stateStyles, entityId: entityId)
   if selected {
-    ret "{style.textStyleSelected}"
+    ret copy style.textStyleSelected
   }
-  ret "{style.textStyle}"
+  ret copy style.textStyle
 }
 
 func styleDisabledAlpha(world: view UiWorld, entityId: view EntityId) ret Float {

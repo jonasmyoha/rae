@@ -65,7 +65,7 @@ func saveAppState(
     let comma: String = ","
     let colon: String = ":"
 
-    let stemValue: String = "{state.currentAlbumStem}"
+    let stemValue: String = state.currentAlbumStem
     let trackValue: String = "{state.currentTrackIndex}"
     let elapsedValue: String = "{elapsedMs}"
     let tabValue: String = "{tabOrdinal}"
@@ -218,7 +218,7 @@ func restoreAppState(
     # isPlaying=false: a paused-at-shutdown session shouldn't pretend
     # a track is playing on the next launch.
     if playbackSystem.isPlaying {
-      playbackSystem.playingAlbumStem = "{state.currentAlbumStem}"
+      playbackSystem.playingAlbumStem = state.currentAlbumStem
       playbackSystem.playingTrackIndex = state.currentTrackIndex
       # Seed the nowPlaying cover key before the world is built (#268), so
       # the Hero + mini-player covers mount observing the correct revision.

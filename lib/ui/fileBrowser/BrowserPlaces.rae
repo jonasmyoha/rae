@@ -22,7 +22,7 @@ func addKnown(
 ) {
   if folder.length() > 0 {
     known.add(
-      value: KnownFolder { name: "{name}", icon: "{icon}", folder: cleanPath(path: folder) }
+      value: KnownFolder { name: copy name, icon: copy icon, folder: cleanPath(path: folder) }
     )
   }
 }
@@ -182,7 +182,7 @@ func pinFolder(
       sidebar.pinned.removeAt(index: at)
     }
   } else if pinned {
-    sidebar.pinned.add(value: "{folder}")
+    sidebar.pinned.add(value: copy folder)
   }
   sidebar.stale = true
 }
@@ -193,10 +193,10 @@ func noteRecent(systems: mod FileBrowserSystems, browser: view EntityId, folder:
     ret
   }
   let sidebar: mod BrowserSidebar = componentMod(this: systems.sidebars, entityId: browser)
-  var recent: List(String) = { "{folder}" }
+  var recent: List(String) = { copy folder }
   loop let before: view String in sidebar.recent {
     if before is not folder and recent.length < recentFolders {
-      recent.add(value: "{before}")
+      recent.add(value: copy before)
     }
   }
   sidebar.recent = own recent
@@ -228,7 +228,7 @@ func movedPaths(paths: view List(String), from: view String, to: view String) re
     if pathInside(folder: from, path: path) {
       moved.add(value: movedPath(path: path, from: from, to: to))
     } else {
-      moved.add(value: "{path}")
+      moved.add(value: copy path)
     }
   }
   ret moved
@@ -259,9 +259,9 @@ func sidebarPlaces(
     wanted.add(
       value: SidebarPlace {
         section: SidebarSection.favorites
-        title: "{known.name}"
-        icon: "{known.icon}"
-        folder: "{known.folder}"
+        title: copy known.name
+        icon: copy known.icon
+        folder: copy known.folder
       }
     )
   }
@@ -271,7 +271,7 @@ func sidebarPlaces(
       section: SidebarSection.favorites
       title: lastPart(path: folder)
       icon: "mat:folder"
-      folder: "{folder}"
+      folder: copy folder
       pinned: true
     })
   }
@@ -281,7 +281,7 @@ func sidebarPlaces(
         section: SidebarSection.recent
         title: lastPart(path: folder)
         icon: "mat:history"
-        folder: "{folder}"
+        folder: copy folder
       }
     )
   }
@@ -293,14 +293,14 @@ func sidebarPlaces(
     wanted.add(
       value: SidebarPlace {
         section: SidebarSection.disks
-        title: "{volume.name}"
+        title: copy volume.name
         icon: own icon
-        folder: "{volume.path}"
+        folder: copy volume.path
       }
     )
   }
   let anywhere: Bool = browserOptions(systems: systems, browser: browser).allowAboveRoot
-  let root: String = "{componentView(this: systems.browsers, entityId: browser).root}"
+  let root: String = copy componentView(this: systems.browsers, entityId: browser).root
   loop let place: view SidebarPlace in wanted {
     let allowed: Bool = anywhere or pathInside(folder: root, path: place.folder)
     if allowed and hasPlace(places: places, folder: place.folder) is false {

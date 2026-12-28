@@ -52,7 +52,7 @@ func deepestColumn(systems: view FileBrowserSystems, browser: view EntityId) ret
 # The folder of a column ("" for none)
 func folderOfColumn(systems: view FileBrowserSystems, column: view EntityId) ret String {
   if componentHas(this: systems.columns, entityId: column) {
-    ret "{componentView(this: systems.columns, entityId: column).folder}"
+    ret copy componentView(this: systems.columns, entityId: column).folder
   }
   ret ""
 }
@@ -250,7 +250,7 @@ func openColumn(
   if isNone(this: node) {
     ret node
   }
-  var column: FileColumn = { browser: browser, place: place, folder: "{folder}" }
+  var column: FileColumn = { browser: browser, place: place, folder: copy folder }
   column.body = nodeIn(world: world, root: node, nodeId: "FileColumnBody")
   column.list = nodeIn(world: world, root: node, nodeId: "FileColumnList")
   column.divider = nodeIn(world: world, root: node, nodeId: "FileColumnDivider")
@@ -477,7 +477,7 @@ func openChildFolder(
     browser: browser
     folder: folder
   )
-  componentMod(this: systems.columns, entityId: column).openChild = "{name}"
+  componentMod(this: systems.columns, entityId: column).openChild = copy name
 }
 
 # What a selection in `column` does: one folder opens (after a moment when `later`), else what is
@@ -645,13 +645,13 @@ func selectWanted(
   var names: List(String) = {}
   loop let name: view String in wanted {
     if entryIndex(systems: systems, column: column, name: name) >= 0 {
-      names.add(value: "{name}")
+      names.add(value: copy name)
     }
   }
   if names.length is 0 and first {
     let held: view ColumnEntries = componentView(this: systems.entries, entityId: column)
     if let entry: view FileEntry = held.entries.viewAt(index: 0) {
-      names.add(value: "{entry.name}")
+      names.add(value: copy entry.name)
     }
   }
   let mine: mod FileColumn = componentMod(this: systems.columns, entityId: column)
@@ -661,7 +661,7 @@ func selectWanted(
     ret
   }
   setListSelection(world: world, list: listOfColumn(systems: systems, column: column), keys: names)
-  let child: String = "{componentView(this: systems.columns, entityId: column).openChild}"
+  let child: String = copy componentView(this: systems.columns, entityId: column).openChild
   if names.length is 1 and child is names.copyAtFallback(index: 0, fallback: "") {
     # its column is open, with what was opened beyond it
     ret
@@ -719,7 +719,7 @@ func walkAboveRoot(
   scenes: view SceneRegistry
   browser: view EntityId
 ) {
-  let root: String = "{componentView(this: systems.browsers, entityId: browser).root}"
+  let root: String = copy componentView(this: systems.browsers, entityId: browser).root
   if root is "/" or browserOptions(systems: systems, browser: browser).allowAboveRoot is false {
     ret
   }
@@ -747,25 +747,25 @@ func openTrail(
   folder: view String
 ) ret Bool {
   var target: String = cleanPath(path: folder)
-  var root: String = "{componentView(this: systems.browsers, entityId: browser).root}"
+  var root: String = copy componentView(this: systems.browsers, entityId: browser).root
   if pathInside(folder: root, path: target) is false {
     # the root by its real path
     let first: EntityId = columnAt(systems: systems, browser: browser, place: 0)
     var real: String = ""
     if componentHas(this: systems.columns, entityId: first) {
-      real = "{componentView(this: systems.columns, entityId: first).realFolder}"
+      real = copy componentView(this: systems.columns, entityId: first).realFolder
     }
     if real.length() > 0 and pathInside(folder: real, path: target) {
       loop let part: view String in partsBelow(folder: real, path: target) {
         root = pathIn(folder: root, name: part)
       }
       target = own root
-      root = "{componentView(this: systems.browsers, entityId: browser).root}"
+      root = copy componentView(this: systems.browsers, entityId: browser).root
     } else if browserOptions(systems: systems, browser: browser).allowAboveRoot {
       loop pathInside(folder: root, path: target) is false {
         root = parentPath(path: root)
       }
-      componentMod(this: systems.browsers, entityId: browser).root = "{root}"
+      componentMod(this: systems.browsers, entityId: browser).root = copy root
     } else {
       ret false
     }
@@ -878,7 +878,7 @@ func setBrowserRoot(
     browser: browser
     place: 0
   )
-  componentMod(this: systems.browsers, entityId: browser).root = "{folder}"
+  componentMod(this: systems.browsers, entityId: browser).root = copy folder
   let first: EntityId = openColumn(
     systems: systems
     world: world
@@ -901,17 +901,17 @@ func selectChild(
   name: view String
 ) {
   let mine: mod FileColumn = componentMod(this: systems.columns, entityId: column)
-  mine.openChild = "{name}"
+  mine.openChild = name
   mine.wantFirst = false
   mine.wantSelected.clear()
   if mine.listed is false {
-    mine.wantSelected.add(value: "{name}")
+    mine.wantSelected.add(value: copy name)
     ret
   }
   let list: EntityId = mine.list
   var keys: List(String) = {}
   if entryIndex(systems: systems, column: column, name: name) >= 0 {
-    keys.add(value: "{name}")
+    keys.add(value: copy name)
   }
   setListSelection(world: world, list: list, keys: keys)
 }

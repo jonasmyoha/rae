@@ -101,8 +101,8 @@ func syncInspectorPanel(
       # at the end of this iteration, so a plain assignment would leave
       # `typeLine` pointing at a freed buffer — which showed up as NUL bytes
       # in the panel.
-      typeLine = "{entityType}"
-      parentLine = "{entityParents}"
+      typeLine = entityType
+      parentLine = entityParents
       continue
     }
     if entityType is not typeLine {
@@ -113,10 +113,10 @@ func syncInspectorPanel(
     }
   }
   if typeAgrees is false {
-    typeLine = "{mixedMarker}"
+    typeLine = mixedMarker
   }
   if parentAgrees is false {
-    parentLine = "{mixedMarker}"
+    parentLine = mixedMarker
   }
   chromeSystem.inspectorType = typeLine
   chromeSystem.inspectorParents = parentLine
@@ -172,7 +172,7 @@ func syncInspectorPanel(
     )
     var identityName: String = ""
     if componentHas(this: world.names, entityId: anchor) {
-      identityName = "{componentView(this: world.names, entityId: anchor).label}"
+      identityName = copy componentView(this: world.names, entityId: anchor).label
     }
     addWidgetRow(
       rows: widgetRows
@@ -280,7 +280,7 @@ func syncInspectorPanel(
     # Rect is the bespoke widget: four real input rows and the W/H lock
     # (#44133406) instead of generated field rows.
     if widgetOverride(name: tally.name).bespoke {
-      var rectHeader: String = "{tally.name}"
+      var rectHeader: String = tally.name
       if tally.count < members {
         rectHeader = "{tally.name} ({tally.count}/{members})"
       }
@@ -328,7 +328,7 @@ func syncInspectorPanel(
         }
       }
     }
-    var header: String = "{tally.name}"
+    var header: String = tally.name
     if tally.count < members {
       header = "{tally.name} ({tally.count}/{members})"
     }
@@ -340,7 +340,7 @@ func syncInspectorPanel(
     }
     addWidgetAffordanceRow(
       rows: widgetRows
-      id: "{tally.name}"
+      id: copy tally.name
       name: header
       value: ""
       indent: 0
@@ -399,7 +399,7 @@ func syncInspectorPanel(
       addWidgetAffordanceRow(
         rows: widgetRows
         id: "add.{candidate}"
-        name: "{candidate}"
+        name: copy candidate
         value: ""
         indent: 1
         action: "compAdd:{candidate}"
@@ -821,12 +821,12 @@ func tallyComponentNames(tallies: mod List(ComponentTally), names: view String) 
 func compositeLine(tallies: view List(ComponentTally), members: view Int) ret String {
   var line: String = ""
   loop let tally: view ComponentTally in tallies {
-    var part: String = "{tally.name}"
+    var part: String = tally.name
     if tally.count < members {
       part = "{tally.name} ({tally.count}/{members})"
     }
     if line.length() is 0 {
-      line = "{part}"
+      line = part
     } else {
       line = "{line}, {part}"
     }

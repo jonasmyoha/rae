@@ -235,7 +235,7 @@ func readLevelNode(
 # The level in `path`, placed by `placement` (where its origin goes)
 func readGltfLevel(path: view String, placement: view Mat4) ret LevelRead {
   var reader: LevelReader = {
-    path: "{path}"
+    path: copy path
     ok: true
     error: ""
     items: List.create(LevelItem, cap: 16)

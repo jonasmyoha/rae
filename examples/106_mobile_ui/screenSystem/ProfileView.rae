@@ -78,7 +78,7 @@ func profileStatsSystem(
       # copy, and no whole-component write while a view is live.
       if componentView(this: world.texts, entityId: entityId).text is not wanted {
         let current: mod Text = componentMod(this: world.texts, entityId: entityId)
-        current.text = "{wanted}"
+        current.text = wanted
       }
     }
     i = i + 1

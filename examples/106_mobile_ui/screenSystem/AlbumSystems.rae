@@ -45,7 +45,7 @@ func writeAlbumText(world: mod UiWorld, entityId: view EntityId, text: view Stri
     ret
   }
   let current: mod Text = componentMod(this: world.texts, entityId: entityId)
-  current.text = "{text}"
+  current.text = text
 }
 
 # The album page's header, entirely from data (#979): the caption / title /
@@ -87,7 +87,7 @@ func albumHeaderSystem(
     if componentHas(this: world.sprites, entityId: cover) {
       setSpriteKey(world: world, entityId: cover, key: cv.coverStem)
     }
-    setHeroWidget(world: world, entityId: cover, key: "{cv.coverStem}")
+    setHeroWidget(world: world, entityId: cover, key: copy cv.coverStem)
     c = c + 1
   }
 }

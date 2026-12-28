@@ -55,7 +55,7 @@ func refreshVisualBounds(
       sizePx: sizePx
     )
   }
-  let keyText: String = "{text}"
+  let keyText: String = text
   let vb: VisualBounds = {
     hasBounds: b.hasBounds
     left: b.left
@@ -66,7 +66,7 @@ func refreshVisualBounds(
     measuredText: own keyText
     measuredSize: sizePx
     measuredIcon: isIcon
-    measuredKey: "{key}"
+    measuredKey: copy key
   }
   componentSet(this: world.visualBounds, entityId: entityId, data: own vb)
 }

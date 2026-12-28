@@ -132,7 +132,7 @@ func parseBundlesInto(out: mod BundleSet, scene: view Scene) {
       continue
     }
     let value: JsonValue = Json.objectValueAt(doc: doc, this: block, idx: i)
-    out.names.add(value: "{name}")
+    out.names.add(value: copy name)
     out.jsons.add(value: Json.stringify(doc: doc, value: value))
   }
 }
@@ -257,7 +257,7 @@ func mergeComponentObject(
       expanded.overridden.set(index: existing, value: true)
     }
   } else {
-    expanded.names.add(value: "{name}")
+    expanded.names.add(value: copy name)
     expanded.jsons.add(value: Json.stringify(doc: doc, value: object))
     expanded.inherited.add(value: fromBundle)
     expanded.overridden.add(value: false)
@@ -324,7 +324,7 @@ func expandBundleInto(
   }
   let doc: JsonDoc = Json.parseJson(source: json)
   let object: JsonValue = Json.root(doc: doc)
-  chain.add(value: "{name}")
+  chain.add(value: copy name)
   # Includes first, so this bundle's own components win over theirs.
   let includesIdx: Int = Json.field(doc: doc, this: object, key: bundlesKey)
   if includesIdx >= 0 {
@@ -361,7 +361,7 @@ func expandBundleInto(
       fromBundle: true
     )
   }
-  expanded.applied.add(value: "{name}")
+  expanded.applied.add(value: copy name)
   chain.removeLast()
 }
 

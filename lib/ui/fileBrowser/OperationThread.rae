@@ -40,7 +40,7 @@ func bytesOfOperation(operation: view FileOperation) ret Int {
   }
   var paths: List(String) = {}
   loop let item: view OperationItem in operation.items {
-    paths.add(value: "{item.source}")
+    paths.add(value: copy item.source)
   }
   ret Files.measureFiles(paths: paths)
 }

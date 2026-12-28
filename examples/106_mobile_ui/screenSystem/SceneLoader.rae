@@ -50,13 +50,13 @@ func loadSubScenes() ret SceneRegistry {
 
 func loadPageScenes() ret SceneRegistry {
   var pages: SceneRegistry = createSceneRegistry()
-  registerScene(reg: pages, key: "{homePageId}", scene: loadSceneFile(path: homePath))
-  registerScene(reg: pages, key: "{libraryPageId}", scene: loadSceneFile(path: libraryPath))
-  registerScene(reg: pages, key: "{albumPageId}", scene: loadSceneFile(path: albumPath))
-  registerScene(reg: pages, key: "{playerPageId}", scene: loadSceneFile(path: nowPlayingPath))
-  registerScene(reg: pages, key: "{searchPageId}", scene: loadSceneFile(path: searchPath))
-  registerScene(reg: pages, key: "{profilePageId}", scene: loadSceneFile(path: profilePath))
-  registerScene(reg: pages, key: "{historyPageId}", scene: loadSceneFile(path: historyPath))
+  registerScene(reg: pages, key: copy homePageId, scene: loadSceneFile(path: homePath))
+  registerScene(reg: pages, key: copy libraryPageId, scene: loadSceneFile(path: libraryPath))
+  registerScene(reg: pages, key: copy albumPageId, scene: loadSceneFile(path: albumPath))
+  registerScene(reg: pages, key: copy playerPageId, scene: loadSceneFile(path: nowPlayingPath))
+  registerScene(reg: pages, key: copy searchPageId, scene: loadSceneFile(path: searchPath))
+  registerScene(reg: pages, key: copy profilePageId, scene: loadSceneFile(path: profilePath))
+  registerScene(reg: pages, key: copy historyPageId, scene: loadSceneFile(path: historyPath))
   ret pages
 }
 

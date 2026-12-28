@@ -200,7 +200,7 @@ func valueSliderDrag(
   if changed and slider.actionId.length() > 0 {
     eventSend(
       this: world.uiActions
-      value: UiAction { entityId: values.dragging, actionId: "{slider.actionId}" }
+      value: UiAction { entityId: values.dragging, actionId: copy slider.actionId }
     )
   }
   ret changed

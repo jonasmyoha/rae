@@ -120,8 +120,8 @@ func closeMenu(world: mod UiWorld, uiSystems: mod UiSystems) {
 func sendMenuEvent(world: mod UiWorld, kind: copy MenuEventKind, itemId: view String) {
   let event: MenuEvent = {
     kind: kind
-    menuId: "{world.menu.request.id}"
-    itemId: "{itemId}"
+    menuId: copy world.menu.request.id
+    itemId: copy itemId
     owner: world.menu.request.owner
   }
   world.menu.pending.add(value: event)
@@ -133,7 +133,7 @@ func menuLayerId(world: view UiWorld, uiSystems: view UiSystems) ret String {
   if isNone(this: owner) is false and isAlive(world: world, entityId: owner) {
     let root: EntityId = hitRootOf(world: world, uiSystems: uiSystems, entityId: owner)
     if tagNamesLayer(world: world, entityId: root) {
-      let id: String = "{componentView(this: world.layerTags, entityId: root).id}"
+      let id: String = copy componentView(this: world.layerTags, entityId: root).id
       if tagLayerOrderOf(name: id) > tagLayerOrderOf(name: "popover") {
         ret id
       }
@@ -244,16 +244,16 @@ func mountMenuItem(
   }
   var children: String = "\"MenuText\",\"MenuGap\""
   var nodes: String = ",\"MenuText\":\{\"bundles\":[\"menuText\"]\},\"MenuGap\":\{\"Rect\":\{\"x\":0,\"y\":0,\"w\":16,\"h\":1\},\"Size\":\{\"w\":\{\"mode\":\"Fill\"\},\"h\":\{\"mode\":\"Fixed\"\}\}\}"
-  addTextOverride(list: overrides, nodeId: "MenuText", value: "{item.text}")
+  addTextOverride(list: overrides, nodeId: "MenuText", value: copy item.text)
   if icons {
     children = "\"MenuIcon\",{children}"
     nodes = "{nodes},\"MenuIcon\":\{\"bundles\":[\"menuIcon\"]\}"
-    addSpriteOverride(list: overrides, nodeId: "MenuIcon", value: "{item.icon}")
+    addSpriteOverride(list: overrides, nodeId: "MenuIcon", value: copy item.icon)
   }
   if item.shortcut.length() > 0 {
     children = "{children},\"MenuShortcut\""
     nodes = "{nodes},\"MenuShortcut\":\{\"bundles\":[\"menuShortcut\"]\}"
-    addTextOverride(list: overrides, nodeId: "MenuShortcut", value: "{item.shortcut}")
+    addTextOverride(list: overrides, nodeId: "MenuShortcut", value: copy item.shortcut)
   }
   if submenu {
     children = "{children},\"MenuArrow\""
@@ -273,7 +273,7 @@ func mountMenuItem(
     nodeId: "MenuItem"
     componentName: "OnClick"
     fieldName: "label"
-    value: "{item.text}"
+    value: copy item.text
   )
   ret mountSubScene(
     world: world
@@ -368,7 +368,7 @@ func menuRowTints(world: mod UiWorld, rowEntityId: view EntityId) ret List(Strin
     var empty: Bool = false
     if componentHas(this: world.sprites, entityId: child) {
       let sprite: view Sprite = componentView(this: world.sprites, entityId: child)
-      slot = "{sprite.tintSlot}"
+      slot = sprite.tintSlot
       empty = sprite.textureKey.length() is 0
     }
     if empty {
@@ -428,7 +428,7 @@ func openSubmenu(
     closeSubmenu(world: world, uiSystems: uiSystems)
     var parentItem: String = ""
     if let found: view MenuItem = world.menu.request.items.viewAt(index: item) {
-      parentItem = "{found.id}"
+      parentItem = found.id
     }
     focusMenuRow(world: world, level: 0, row: row)
     openMenuLevel(
@@ -515,7 +515,7 @@ func chooseMenuRow(
   }
   var itemId: String = ""
   if let item: view MenuItem = world.menu.request.items.viewAt(index: index) {
-    itemId = "{item.id}"
+    itemId = item.id
   }
   sendMenuEvent(world: world, kind: MenuEventKind.chosen, itemId: itemId)
   closeMenu(world: world, uiSystems: uiSystems)

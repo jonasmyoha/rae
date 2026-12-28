@@ -142,7 +142,7 @@ func sceneDeclaresTokens(scene: view Scene) ret Bool {
 # A data path from a scene: relative to the declaring file unless absolute.
 func joinAssetPath(directory: view String, relative: view String) ret String {
   if relative.startsWith(prefix: "/") {
-    ret "{relative}"
+    ret copy relative
   }
   ret "{directory}{relative}"
 }
@@ -195,7 +195,7 @@ func collectSceneAssetsBlock(
             assets: assets
             key: key
           ) {
-            assets.textureKeys.add(value: "{key}")
+            assets.textureKeys.add(value: copy key)
             assets.texturePaths.add(value: joinAssetPath(directory: directory, relative: relative))
           }
         }
@@ -380,7 +380,7 @@ func followSceneImports(
           path: path
           diagnostics: diagnostics
         )
-        let key: String = "{importId}"
+        let key: String = importId
         registerScene(reg: registry, key: own key, scene: own loaded)
       }
       if let registryIdx: Int = sceneRegistryIndex(reg: registry, key: importId) {
@@ -514,7 +514,7 @@ func registerSceneReferencesRecursive(
       if visited.contains(value: sceneId) {
         continue
       }
-      visited.add(value: "{sceneId}")
+      visited.add(value: copy sceneId)
       let path: String = sceneRootsFile(roots: roots, sceneId: sceneId)
       if not exists(path: path) {
         # The resolver reports a mounted missing SceneInstance. ListView keeps
@@ -548,7 +548,7 @@ func registerSceneReferencesRecursive(
         visited: visited
       )
       if not sceneRegistryHas(reg: registry, key: sceneId) {
-        let key: String = "{sceneId}"
+        let key: String = sceneId
         registerScene(reg: registry, key: own key, scene: own referenced)
       }
     }

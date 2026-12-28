@@ -225,11 +225,11 @@ func spotifyCoverOutPath(track: view SpotifyTrack) ret String {
 # marker — the shared "a fetch just landed" tail for both the exists-already
 # fast path and the async-fetch-completed path below.
 func applyNowPlayingCover(spotifySystem: mod SpotifySystem, reg: mod TextureRegistry) {
-  let copiedKey: String = "{spotifySystem.artKey}"
-  let copiedPath: String = "{spotifySystem.coverPendingPath}"
+  let copiedKey: String = spotifySystem.artKey
+  let copiedPath: String = spotifySystem.coverPendingPath
   let h: Int = textureLoad(reg: reg, key: copiedKey, path: copiedPath)
   if h > 0 {
-    spotifySystem.coverAppliedPath = "{spotifySystem.coverPendingPath}"
+    spotifySystem.coverAppliedPath = spotifySystem.coverPendingPath
   }
   spotifySystem.coverPendingPath = ""
 }
@@ -255,7 +255,7 @@ func syncNowPlayingCoverStart(
   if wantPath is spotifySystem.coverPendingPath {
     ret
   }
-  spotifySystem.coverPendingPath = "{wantPath}"
+  spotifySystem.coverPendingPath = wantPath
   if Sys.exists(path: wantPath) {
     applyNowPlayingCover(spotifySystem: spotifySystem, reg: reg)
     ret
@@ -289,7 +289,7 @@ func syncNowPlayingCoverFinish(
   if spotifySystem.coverPendingPath.length() is 0 {
     ret
   }
-  let path: String = "{spotifySystem.coverPendingPath}"
+  let path: String = spotifySystem.coverPendingPath
   if Sys.exists(path: path) {
     applyNowPlayingCover(spotifySystem: spotifySystem, reg: reg)
     ret
@@ -362,7 +362,7 @@ func pollSpotify(
   # polls for the same track during playbackSystem).
   let changed: Bool = track.trackId is spotifySystem.lastTrackId is false
   if changed {
-    spotifySystem.lastTrackId = "{track.trackId}"
+    spotifySystem.lastTrackId = track.trackId
     syncNowPlayingCoverStart(
       spotifySystem: spotifySystem
       track: track
@@ -389,15 +389,15 @@ func pollSpotify(
       var texKey: String = loadHistoryEntryArt(track: track, reg: reg)
       if texKey.length() is 0 {
         if stem.length() > 0 {
-          texKey = "{stem}"
+          texKey = stem
         }
       }
       let entry: PlayHistoryEntry = {
-        trackName: "{track.trackName}"
-        artistName: "{track.artistName}"
-        albumName: "{track.albumName}"
+        trackName: copy track.trackName
+        artistName: copy track.artistName
+        albumName: copy track.albumName
         albumStem: own stem
-        artworkUrl: "{track.artworkUrl}"
+        artworkUrl: copy track.artworkUrl
         textureKey: own texKey
         durationSeconds: dur
         # PlayHistoryEntry stays on Float64: it is serialized to JSON, and
@@ -429,9 +429,9 @@ func updateSpotifySnapshot(
   if spotifySystem.title is title and spotifySystem.artist is artist and spotifySystem.album is album {
     ret
   }
-  spotifySystem.title = "{title}"
-  spotifySystem.artist = "{artist}"
-  spotifySystem.album = "{album}"
+  spotifySystem.title = title
+  spotifySystem.artist = artist
+  spotifySystem.album = album
   spotifySystem.revision = spotifySystem.revision + 1
 }
 

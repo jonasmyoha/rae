@@ -45,7 +45,7 @@ func listSelectedKeys(world: view UiWorld, list: view EntityId) ret List(String)
 # The row of `list` moved to last ("" none)
 func listLeadKey(world: view UiWorld, list: view EntityId) ret String {
   if componentHas(this: world.listSelecteds, entityId: list) {
-    ret "{componentView(this: world.listSelecteds, entityId: list).lead}"
+    ret copy componentView(this: world.listSelecteds, entityId: list).lead
   }
   ret ""
 }
@@ -55,11 +55,11 @@ func listLeadKey(world: view UiWorld, list: view EntityId) ret String {
 func setListSelection(world: mod UiWorld, list: view EntityId, keys: view List(String)) {
   var state: ListSelected = {}
   loop let key: view String in keys {
-    let mine: String = "{key}"
-    state.lead = "{key}"
+    let mine: String = key
+    state.lead = key
     state.selected.add(value: own mine)
   }
-  state.anchor = "{state.lead}"
+  state.anchor = state.lead
   componentSet(this: world.listSelecteds, entityId: list, data: own state)
 }
 
@@ -113,7 +113,7 @@ func listRowName(
     }
     ret seen.keys.copyAtFallback(index: index, fallback: "")
   }
-  let field: String = "{componentView(this: world.listSelections, entityId: list).findField}"
+  let field: String = copy componentView(this: world.listSelections, entityId: list).findField
   if field.length() > 0 and componentHas(this: world.listViewDatas, entityId: list) {
     let data: view ListViewData = componentView(this: world.listViewDatas, entityId: list)
     if let row: view ListViewRow = data.rows.viewAt(index: index) {
@@ -148,7 +148,7 @@ func sendListEvent(
   key: view String
   byKey: copy Bool
 ) {
-  let event: ListEvent = { kind: kind, list: list, key: "{key}", byKey: byKey }
+  let event: ListEvent = { kind: kind, list: list, key: copy key, byKey: byKey }
   uiSystems.listSelection.pending.add(value: event)
 }
 
@@ -230,12 +230,12 @@ func syncListSelection(world: mod UiWorld, uiSystems: mod UiSystems, list: view 
       if next >= 0 {
         seen.flags.set(index: next, value: true)
         state.lead = seen.keys.copyAtFallback(index: next, fallback: "")
-        state.anchor = "{state.lead}"
+        state.anchor = state.lead
       } else if hadRows {
         let last: Int = seen.keys.length - 1
         seen.flags.set(index: last, value: true)
         state.lead = seen.keys.copyAtFallback(index: last, fallback: "")
-        state.anchor = "{state.lead}"
+        state.anchor = state.lead
       } else {
         changed = changed and state.selected.length > 0
       }
@@ -716,7 +716,7 @@ func stepListPress(
   let primary: Bool = input.pointer.pressed and input.pointer.kind is not InputKind.touch
   if primary {
     uiSystems.listSelection.pressList = list
-    uiSystems.listSelection.pressKey = "{key}"
+    uiSystems.listSelection.pressKey = key
     uiSystems.listSelection.pressDone = false
   }
   if primary is false and input.pointer.secondary.pressed is false {

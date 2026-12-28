@@ -98,7 +98,7 @@ func handleScreenSwitch(
       let activeAlbumNow1: Album = activeAlbum(state: appState)
       let activeTrackNow1: Track = trackAt(album: activeAlbumNow1, idx: appState.currentTrackIndex)
       result.cachedTrackDurMs = activeTrackNow1.durationMs
-      result.cachedAlbumStem = "{appState.currentAlbumStem}"
+      result.cachedAlbumStem = appState.currentAlbumStem
       result.albumStemChanged = true
       result.cachedTrackIndex = appState.currentTrackIndex
       # No re-mount: the album/player pages stayed mounted and active, so the
@@ -175,7 +175,7 @@ func handleScreenSwitch(
     let activeAlbumNow: Album = activeAlbum(state: appState)
     let activeTrackNow: Track = trackAt(album: activeAlbumNow, idx: appState.currentTrackIndex)
     result.cachedTrackDurMs = activeTrackNow.durationMs
-    result.cachedAlbumStem = "{appState.currentAlbumStem}"
+    result.cachedAlbumStem = appState.currentAlbumStem
     result.albumStemChanged = true
     result.cachedTrackIndex = appState.currentTrackIndex
     let trackDurSec2: Float = result.cachedTrackDurMs.toFloat() / 1000.0

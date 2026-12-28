@@ -350,7 +350,7 @@ func selectionNodeIds(inspectorSystem: view InspectorSystem, world: view UiWorld
     if let member: EntityId = inspectorSystem.selection.copyAt(index: i) {
       let name: String = nodeIdOf(world: world, entityId: member)
       if line.length() is 0 {
-        line = "{name}"
+        line = name
       } else {
         line = "{line},{name}"
       }

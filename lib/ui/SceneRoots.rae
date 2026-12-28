@@ -27,7 +27,7 @@ type SceneRoots {
 
 func withTrailingSlash(path: view String) ret String {
   if path.length() is 0 or path.endsWith(suffix: "/") {
-    ret "{path}"
+    ret copy path
   }
   ret "{path}/"
 }

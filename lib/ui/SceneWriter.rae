@@ -201,7 +201,7 @@ func bagMember(key: view String, valueJson: view String) ret String {
 func pendingJsonFor(world: view UiWorld, entityId: view EntityId, name: view String) ret String {
   loop let pending: view PendingComponent in world.pendingComponents {
     if pending.entityId is entityId and pending.name is name {
-      ret "{pending.json}"
+      ret copy pending.json
     }
   }
   ret ""
@@ -222,7 +222,7 @@ func isRowEntity(world: view UiWorld, entityId: view EntityId) ret Bool {
 
 func nodeIdOfEntity(world: view UiWorld, entityId: view EntityId) ret String {
   if componentHas(this: world.nodeIdComponents, entityId: entityId) {
-    ret "{componentView(this: world.nodeIdComponents, entityId: entityId).id}"
+    ret copy componentView(this: world.nodeIdComponents, entityId: entityId).id
   }
   ret ""
 }
@@ -266,7 +266,7 @@ func writeNode(
       ret
     }
   }
-  visited.add(value: "{nodeId}")
+  visited.add(value: copy nodeId)
   var freshEntityId: EntityId = noEntity()
   if let index: Int = findNodeInPage(world: fresh, pageId: "", nodeId: nodeId) {
     freshEntityId = nodeEntityId(world: fresh, index: index)
@@ -280,7 +280,7 @@ func writeNode(
   if componentHas(this: world.bundleRefs, entityId: entityId) {
     let refs: view BundleRefs = componentView(this: world.bundleRefs, entityId: entityId)
     loop let name: view String in refs.inherited {
-      inherited.add(value: "{name}")
+      inherited.add(value: copy name)
     }
   }
   # 1. The authored bag, in the author's order: verbatim when unchanged.
@@ -297,13 +297,13 @@ func writeNode(
       }
       if key is bundlesKey {
         members.add(value: bagMember(key: key, valueJson: Json.stringify(doc: doc, value: value)))
-        written.add(value: "{key}")
+        written.add(value: copy key)
         continue
       }
       let pendingJson: String = pendingJsonFor(world: world, entityId: entityId, name: key)
       if pendingJson.length() > 0 {
         members.add(value: bagMember(key: key, valueJson: pendingJson))
-        written.add(value: "{key}")
+        written.add(value: copy key)
         continue
       }
       let live: String = machineComponentJson(world: world, entityId: entityId, name: key)
@@ -320,14 +320,14 @@ func writeNode(
         } else {
           members.add(value: bagMember(key: key, valueJson: Json.stringify(doc: doc, value: value)))
         }
-        written.add(value: "{key}")
+        written.add(value: copy key)
         continue
       }
       if live.length() is 0 {
         # Not a table of this world (an app's component another app drained,
         # or the node's own override over a bundle): the author's text.
         members.add(value: bagMember(key: key, valueJson: Json.stringify(doc: doc, value: value)))
-        written.add(value: "{key}")
+        written.add(value: copy key)
         continue
       }
       if unchangedSinceSource(
@@ -346,7 +346,7 @@ func writeNode(
           )
         )
       }
-      written.add(value: "{key}")
+      written.add(value: copy key)
     }
   }
   # 2. Components the world has that the author did not write: added at
@@ -374,7 +374,7 @@ func writeNode(
     }
     if name is "StyleOverride" or name is "NodeId" or name is "Name" or name is "PageRoot" or name is "BundleRefs" {
       if name is "Name" {
-        let label: String = "{componentView(this: world.names, entityId: entityId).label}"
+        let label: String = copy componentView(this: world.names, entityId: entityId).label
         if label is not nodeId {
           members.add(
             value: bagMember(
@@ -395,7 +395,7 @@ func writeNode(
   loop let pending: view PendingComponent in world.pendingComponents {
     if pending.entityId is entityId and listHas(items: written, name: pending.name) is false {
       members.add(value: bagMember(key: pending.name, valueJson: pending.json))
-      written.add(value: "{pending.name}")
+      written.add(value: copy pending.name)
     }
   }
   # 4. Children, in the world's order; a SceneInstance's mounted subtree is
@@ -450,7 +450,7 @@ func writeNode(
   }
   block = "{block}    \}"
   out.add(value: own block)
-  outIds.add(value: "{nodeId}")
+  outIds.add(value: copy nodeId)
   loop let child: view EntityId in childEntities {
     writeNode(
       out: out
@@ -481,7 +481,7 @@ func listHas(items: view List(String), name: view String) ret Bool {
 # refused: writeSceneText and writeSceneTextWith answer "" for it, and a caller that gets "" leaves
 # the file as it is.
 func sceneWriteRefusal(scene: view Scene) ret String {
-  var name: String = "{scene.sceneId}"
+  var name: String = scene.sceneId
   if name.length() is 0 {
     name = "the document"
   }
@@ -593,7 +593,7 @@ func writeSceneTextWith(
     placed.add(value: false)
   }
   loop var n: Int = 0, n < scene.nodes.length, ++n {
-    let sourceId: String = "{nodeAt(this: scene, idx: n).nodeId}"
+    let sourceId: String = copy nodeAt(this: scene, idx: n).nodeId
     loop var i: Int = 0, i < blockIds.length, ++i {
       if placed.copyAtFallback(index: i, fallback: true) is false and blockIds.copyAtFallback(
         index: i

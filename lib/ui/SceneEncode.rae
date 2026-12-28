@@ -55,7 +55,7 @@ func upperAscii(letter: view String) ret String {
   if let index: Int = lower.indexOf(sub: letter) {
     ret upper.sub(start: index, len: 1)
   }
-  ret "{letter}"
+  ret copy letter
 }
 
 func encodeRgba(color: view RgbaColor) ret String {
@@ -188,7 +188,7 @@ func withMembers(base: view String, extra: view List(String)) ret String {
     if inner.length() > 0 {
       inner = "{inner}, {member}"
     } else {
-      inner = "{member}"
+      inner = member
     }
   }
   ret "\{{inner}\}"

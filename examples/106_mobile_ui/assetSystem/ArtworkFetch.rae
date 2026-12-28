@@ -185,7 +185,7 @@ func artworkFetchReserve(queue: mod ArtworkFetchQueue, outPath: view String) ret
   componentSet(
     this: queue.inFlight
     entityId: entityId
-    data: ArtworkFetchJob { serial: serial, outPath: "{outPath}", status: artworkStatusPending }
+    data: ArtworkFetchJob { serial: serial, outPath: copy outPath, status: artworkStatusPending }
   )
   ret serial
 }
@@ -219,8 +219,8 @@ func artworkFetchStart(
   if serial < 0 {
     ret false
   }
-  let urlForWorker: String = "{url}"
-  let pathForWorker: String = "{outPath}"
+  let urlForWorker: String = url
+  let pathForWorker: String = outPath
   let task: Task(Int) = spawn artworkFetchWorker(
     serial: serial
     url: urlForWorker
@@ -253,9 +253,9 @@ func artworkFetchStartWithFallback(
   if serial < 0 {
     ret false
   }
-  let urlForWorker: String = "{url}"
-  let termForWorker: String = "{term}"
-  let pathForWorker: String = "{outPath}"
+  let urlForWorker: String = url
+  let termForWorker: String = term
+  let pathForWorker: String = outPath
   let task: Task(Int) = spawn artworkFetchWorkerWithFallback(
     serial: serial
     url: urlForWorker
@@ -286,9 +286,9 @@ func artworkFetchDrain(queue: mod ArtworkFetchQueue) {
       if message.ok {
         status = artworkStatusFetched
       }
-      let outPath: String = "{componentView(this: queue.inFlight, entityId: entityId).outPath}"
+      let outPath: String = copy componentView(this: queue.inFlight, entityId: entityId).outPath
       queue.finished.add(
-        value: ArtworkFetchJob { serial: serial, outPath: "{outPath}", status: status }
+        value: ArtworkFetchJob { serial: serial, outPath: copy outPath, status: status }
       )
       componentRemove(this: queue.inFlight, entityId: entityId)
       queue.serialEntities.remove(k: serial)

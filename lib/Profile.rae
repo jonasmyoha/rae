@@ -193,7 +193,7 @@ func startCaptureWindow(
     profiler.mainRing = mainRing
     profiler.startNs = nowNs()
     profiler.endNs = profiler.startNs + rae_float_to_int(f: seconds * 1000000000.0)
-    profiler.outPath = "{outPath}"
+    profiler.outPath = outPath
     profiler.capturing = true
     let sitesEvery: Int = Sys.getEnv(name: "RAE_PROFILE_ALLOC_SITES").trim().toInt()
     if sitesEvery > 0 and outPath.length() > 0 {
@@ -232,13 +232,13 @@ func maybeAutoStart(profiler: mod Profiler) {
   var out: String = "rae_profile.json"
   let outEnv: String = Sys.getEnv(name: "RAE_PROFILE_OUT")
   if outEnv.length() > 0 {
-    out = "{outEnv}"
+    out = outEnv
   }
   let after: Float = Sys.getEnv(name: "RAE_PROFILE_AFTER").trim().toFloat()
   if after > 0.0 {
     profiler.pendingStartNs = nowNs() + (after * 1000000000.0).toInt()
     profiler.pendingSeconds = seconds
-    profiler.outPath = "{out}"
+    profiler.outPath = out
     log("profile: a capture of {seconds} s begins {after} s from now")
     ret
   }
@@ -655,7 +655,7 @@ func write(profiler: view Profiler, path: view String) ret Bool {
 # Under RAE_AB, a capture file per setting beside `perfOut` (`<name>-baseline.raeperf`,
 # `<name>-<case>.raeperf`): the capture split by app3d/AbTest's `ab.case` counter
 func writeAbCaptures(file: view PerfFile, perfOut: view String) {
-  var stem: String = "{perfOut}"
+  var stem: String = perfOut
   if stem.endsWith(suffix: ".raeperf") {
     stem = stem.sub(start: 0, len: stem.length() - 8)
   }

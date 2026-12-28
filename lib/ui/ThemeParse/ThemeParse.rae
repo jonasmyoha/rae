@@ -575,16 +575,16 @@ func themeTextMaskHas(mask: view Int, field: view Int) ret Bool {
 func themeMergedTextChain(theme: view ResolvedTheme, name: view String) ret List(Int) {
   var up: List(Int) = List.create(Int, cap: 4)
   var seen: List(String) = List.create(String, cap: 4)
-  var currentName: String = "{name}"
+  var currentName: String = name
   var steps: Int = 0
   var walking: Bool = true
   loop walking {
     if let index: Int = themeTextStyleIndex(theme: theme, styleId: currentName) {
       up.add(value: index)
-      seen.add(value: "{currentName}")
+      seen.add(value: copy currentName)
       var parentName: String = ""
       if let parent: String = theme.textExtends.copyAt(index: index) {
-        parentName = "{parent}"
+        parentName = parent
       }
       if parentName.length() is 0 {
         walking = false
@@ -596,7 +596,7 @@ func themeMergedTextChain(theme: view ResolvedTheme, name: view String) ret List
         walking = false
       } else {
         steps = steps + 1
-        currentName = "{parentName}"
+        currentName = parentName
       }
     } else {
       if steps > 0 {
@@ -635,7 +635,7 @@ func resolveThemeTextExtends(theme: mod ResolvedTheme) {
       let mask: Int = theme.textFieldMasks.copyAtDefault(index: source)
       if themeTextMaskHas(mask: mask, field: 1) {
         let sourceFont: String = theme.textFonts.copyAtDefault(index: source)
-        font = "{sourceFont}"
+        font = sourceFont
       }
       if themeTextMaskHas(mask: mask, field: 2) {
         size = theme.textSizes.copyAtDefault(index: source)
@@ -651,7 +651,7 @@ func resolveThemeTextExtends(theme: mod ResolvedTheme) {
       }
       if themeTextMaskHas(mask: mask, field: 32) {
         let sourceColorSlot: String = theme.textColorSlots.copyAtDefault(index: source)
-        colorSlot = "{sourceColorSlot}"
+        colorSlot = sourceColorSlot
         colorR = theme.textColorR.copyAtDefault(index: source)
         colorG = theme.textColorG.copyAtDefault(index: source)
         colorB = theme.textColorB.copyAtDefault(index: source)
@@ -659,7 +659,7 @@ func resolveThemeTextExtends(theme: mod ResolvedTheme) {
       }
       if themeTextMaskHas(mask: mask, field: 64) {
         let sourceShadowName: String = theme.textShadowNames.copyAtDefault(index: source)
-        shadowName = "{sourceShadowName}"
+        shadowName = sourceShadowName
       }
       if themeTextMaskHas(mask: mask, field: 128) {
         align = theme.textAligns.copyAtDefault(index: source)
@@ -669,21 +669,21 @@ func resolveThemeTextExtends(theme: mod ResolvedTheme) {
       }
       if themeTextMaskHas(mask: mask, field: themeTextOutlineField) {
         let sourceOutlineName: String = theme.textOutlineNames.copyAtDefault(index: source)
-        outlineName = "{sourceOutlineName}"
+        outlineName = sourceOutlineName
       }
     }
-    theme.textFonts.set(index: target, value: "{font}")
+    theme.textFonts.set(index: target, value: copy font)
     theme.textSizes.set(index: target, value: size)
     theme.textWeights.set(index: target, value: weight)
     theme.textLineHeights.set(index: target, value: lineHeight)
     theme.textTrackings.set(index: target, value: tracking)
-    theme.textColorSlots.set(index: target, value: "{colorSlot}")
+    theme.textColorSlots.set(index: target, value: copy colorSlot)
     theme.textColorR.set(index: target, value: colorR)
     theme.textColorG.set(index: target, value: colorG)
     theme.textColorB.set(index: target, value: colorB)
     theme.textColorA.set(index: target, value: colorA)
-    theme.textShadowNames.set(index: target, value: "{shadowName}")
-    theme.textOutlineNames.set(index: target, value: "{outlineName}")
+    theme.textShadowNames.set(index: target, value: copy shadowName)
+    theme.textOutlineNames.set(index: target, value: copy outlineName)
     theme.textAligns.set(index: target, value: align)
     theme.textVAligns.set(index: target, value: vAlign)
   }
@@ -703,7 +703,7 @@ func themeResolveChain(
   # child-first while walking up, reversed at the end.
   var up: List(Int) = List.create(Int, cap: 4)
   var seen: List(String) = List.create(String, cap: 4)
-  var curName: String = "{name}"
+  var curName: String = name
   var steps: Int = 0
   var walking: Bool = true
   loop walking {
@@ -719,7 +719,7 @@ func themeResolveChain(
       up.add(value: idx)
       # Fresh copy — curName is a `var` we reassign below; adding it
       # directly would let the list alias a heap we then drop.
-      let seenCopy: String = "{curName}"
+      let seenCopy: String = curName
       seen.add(value: seenCopy)
       let bag: JsonValue = Json.jsonValueAt(doc: doc, idx: idx)
       let extIdx: Int = Json.field(doc: doc, this: bag, key: "extends")
@@ -739,7 +739,7 @@ func themeResolveChain(
         walking = false
       } else {
         steps = steps + 1
-        curName = "{parentName}"
+        curName = parentName
       }
     }
   }
@@ -831,7 +831,7 @@ func themeReadStringField(
 ) ret String {
   let idx: Int = Json.field(doc: doc, this: obj, key: key)
   if idx < 0 {
-    ret "{fallback}"
+    ret copy fallback
   }
   let v: JsonValue = Json.jsonValueAt(doc: doc, idx: idx)
   ret Json.jsonString(this: v, fallback: fallback)

@@ -66,9 +66,9 @@ func openPane(
   state: view FileBrowserState
   folder: view String
 ) ret EntityId {
-  var root: String = "{state.root}"
+  var root: String = state.root
   if root.length() is 0 {
-    root = "{folder}"
+    root = folder
   }
   let browser: EntityId = openFileBrowser(
     systems: files
@@ -81,7 +81,7 @@ func openPane(
   )
   var wanted: FileBrowserState = state
   if wanted.folder.length() is 0 {
-    wanted.folder = "{folder}"
+    wanted.folder = folder
   }
   let restored: Bool = restoreFileBrowser(
     systems: files

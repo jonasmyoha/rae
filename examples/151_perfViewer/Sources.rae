@@ -44,7 +44,7 @@ type ViewerSources {
 
 # The listener RAE_PERF_LISTEN asks for, and the folder RAE_PERF_FOLDER names
 func openSources(listen: view String, folder: view String) ret ViewerSources {
-  var sources: ViewerSources = { folder: "{folder}", rows: {} }
+  var sources: ViewerSources = { folder: copy folder, rows: {} }
   if listen is "off" {
     sources.listenNote = "Not listening (RAE_PERF_LISTEN=off)."
     ret sources

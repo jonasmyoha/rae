@@ -332,7 +332,7 @@ func openPathField(
   }
   showNode(world: world, entityId: trail, shown: false)
   showNode(world: world, entityId: box, shown: true)
-  componentMod(this: world.textFields, entityId: field).text = "{folder}"
+  componentMod(this: world.textFields, entityId: field).text = copy folder
   let focused: Bool = setTextFieldSelection(
     world: world
     textFieldSystem: uiSystems.textField
@@ -357,7 +357,7 @@ func stepPathFields(
     let trail: EntityId = mine.trail
     let box: EntityId = mine.pathBox
     let field: EntityId = mine.pathField
-    let action: String = "{mine.pathAction}"
+    let action: String = mine.pathAction
     if componentHas(this: world.textFields, entityId: field) is false or componentHas(
       this: world.actives
       entityId: box
@@ -370,7 +370,7 @@ func stepPathFields(
       continue
     }
     if entered {
-      let text: String = "{componentView(this: world.textFields, entityId: field).text}"
+      let text: String = copy componentView(this: world.textFields, entityId: field).text
       let opened: Bool = openTrail(
         systems: systems
         world: world

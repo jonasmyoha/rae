@@ -113,9 +113,9 @@ func sharedEntriesOf(
       entries.add(
         value: SharedEntry {
           entityId: entityId
-          key: "{shared.key}"
+          key: copy shared.key
           mode: shared.mode
-          motion: "{shared.motion}"
+          motion: copy shared.motion
         }
       )
     }
@@ -128,7 +128,7 @@ func sharedEntriesOf(
     ) is false {
       entries.add(value: SharedEntry {
         entityId: entityId
-        key: "{componentView(this: world.heroWidgets, entityId: entityId).key}"
+        key: copy componentView(this: world.heroWidgets, entityId: entityId).key
         mode: SharedMode.morph
         motion: "smooth"
         isHero: true
@@ -157,7 +157,7 @@ func sharedSourceOf(
   }
   ret SharedSource {
     entityId: entityId
-    key: "{key}"
+    key: copy key
     x: rect.x
     y: rect.y
     w: rect.w
@@ -245,7 +245,7 @@ func sharedMorph(
   }
   var key: String = ""
   if isHero {
-    key = "{source.key}"
+    key = source.key
   }
   componentSet(
     this: uiSystems.animation.sharedNodes
@@ -448,8 +448,8 @@ func sharedMovesInWorld(world: mod UiWorld, uiSystems: mod UiSystems) {
       continue
     }
     let shared: view SharedElement = componentView(this: world.sharedElements, entityId: target)
-    let key: String = "{shared.key}"
-    let motion: String = "{shared.motion}"
+    let key: String = shared.key
+    let motion: String = shared.motion
     let page: EntityId = sharedPageOf(world: world, uiSystems: uiSystems, entityId: target)
     loop var s: Int = 0, s < sources.length, ++s {
       let source: SharedSource = sources.copyAtFallback(

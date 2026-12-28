@@ -162,8 +162,8 @@ func loadScene(
           let defaultName: Name = { label: node.nodeId }
           componentSet(this: world.names, entityId: entityId, data: defaultName)
           let source: SceneSource = {
-            sceneId: "{scene.sceneId}"
-            nodeId: "{node.nodeId}"
+            sceneId: copy scene.sceneId
+            nodeId: copy node.nodeId
             root: false
           }
           componentSet(this: world.sceneSources, entityId: entityId, data: source)
@@ -450,7 +450,7 @@ func resolveOneSceneInstance(
     # spin on it. Under `fail` (the default) it is left unmounted, as before.
     var nodeLabel: String = "{entityId.index}"
     if componentHas(this: world.nodeIdComponents, entityId: entityId) {
-      nodeLabel = "{componentView(this: world.nodeIdComponents, entityId: entityId).id}"
+      nodeLabel = copy componentView(this: world.nodeIdComponents, entityId: entityId).id
     }
     reportSceneDiagnostic(
       diagnostics: world.sceneDiagnostics
@@ -615,7 +615,7 @@ func componentNamesFor(world: view UiWorld, entityId: view EntityId) ret String 
   loop i < parts.length {
     if let s: String = parts.copyAt(index: i) {
       if i is 0 {
-        acc = "{s}"
+        acc = s
       } else {
         acc = acc.concat(other: comma).concat(other: s)
       }

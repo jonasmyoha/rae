@@ -85,7 +85,7 @@ func readoutId(index: view Int) ret String {
 func app3dSceneDir() pub ret String {
   let override: String = Sys.getEnv(name: "RAE_APP3D_SCENES")
   if override.length() > 0 {
-    ret "{override}"
+    ret copy override
   }
   ret "lib/app3d/scenes/"
 }
