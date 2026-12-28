@@ -1,0 +1,25 @@
+pack Whisper {
+  format: "raepack"
+  version: 1
+  meta: {
+    version: "0.1.0"
+  }
+  rae: {
+    version: "0.4.344"
+  }
+  dependencies: {
+    dep modelFiles: {
+      git: "https://github.com/jonasmyoha/rae.git"
+      subdir: "packages/modelFiles"
+      version: "0.1.0"
+      hash: "git-tree:6badae260c29536cf1b409f28b43dd3fb4476887"
+    }
+  }
+  native: {
+    build: "native/build.sh"
+    header: "rae_whisper.h"
+    include: "include"
+    link: "lib/librae_whisper.a"
+    linkLinux: "-ldl -lpthread"
+  }
+}

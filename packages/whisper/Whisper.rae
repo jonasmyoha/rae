@@ -1,0 +1,224 @@
+# Whisper (docs/whisper.md): speech to text with whisper.cpp (MIT) and its Silero voice activity
+# detector (MIT), on the CPU or the GPU (Metal on macOS), offline once the models are fetched.
+#
+#     let model: WhisperModel = whisperOpen(path: whisperModel(name: "large-v3-turbo").path)
+#     let heard: WhisperText = whisperTranscribe(model: model, samples: pcm16k, language: "en",
+#       prompt: "Clo, Codex, sumu")
+#     log(heard.text)
+#
+# Samples are 16 kHz mono, -1 to 1 (whisperWavSamples reads a 16-bit WAV of that kind). For speech
+# that streams in, the detector (whisperVadOpen, whisperVadProbs: a probability each 512 samples)
+# and whisper/Utterances (where an utterance starts and ends) cut it into utterances to transcribe.
+open whisper/WhisperGlue
+open whisper/WhisperModels
+
+# The sample rate Whisper and its detector take
+const whisperSampleRate: Int = 16000
+
+# The detector gives one probability each this many samples (32 ms)
+const whisperVadFrame: Int = 512
+
+type WhisperModel {
+  id: Int = 0
+  error: String = ""
+}
+
+type WhisperText {
+  text: String = ""
+  error: String = ""
+}
+
+type WhisperVad {
+  id: Int = 0
+  error: String = ""
+}
+
+func whisperZ(text: view String) ret List(UInt8) {
+  var bytes: List(UInt8) = List.create(UInt8, cap: text.length() + 1)
+  loop var i: Int = 0, i < text.length(), ++i {
+    bytes.add(value: text.byteAt(index: i) as UInt8)
+  }
+  bytes.add(value: 0)
+  ret bytes
+}
+
+# The last error's text
+func whisperError() ret String {
+  unsafe {
+    let length: Int = rae_whisper_error_length()
+    var bytes: List(UInt8) = List.create(UInt8, cap: length)
+    bytes.addDefaults(count: length)
+    rae_whisper_error_copy(into: bytes.data)
+    ret String.fromBytes(bytes: bytes, count: length)
+  }
+}
+
+# The folder the package's native step built into (its samples/jfk.wav, for tests)
+func whisperInstallFolder() ret String {
+  unsafe {
+    let length: Int = rae_whisper_install_length()
+    var bytes: List(UInt8) = List.create(UInt8, cap: length)
+    bytes.addDefaults(count: length)
+    rae_whisper_install_copy(into: bytes.data)
+    ret String.fromBytes(bytes: bytes, count: length)
+  }
+}
+
+# A model from its file (whisperModel fetches one): on the GPU when `gpu` and the machine has one
+func whisperOpen(path: view String, gpu: view Bool = true) ret WhisperModel {
+  var pathZ: List(UInt8) = whisperZ(text: path)
+  var onGpu: Int = 0
+  if gpu {
+    onGpu = 1
+  }
+  var id: Int = 0
+  unsafe {
+    id = rae_whisper_model_open(pathZ: pathZ.data, gpu: onGpu)
+  }
+  if id is 0 {
+    ret WhisperModel { error: whisperError() }
+  }
+  ret WhisperModel { id: id }
+}
+
+func whisperClose(model: view WhisperModel) {
+  unsafe {
+    rae_whisper_model_close(model: model.id)
+  }
+}
+
+# The text of `samples` in `language` ("en", "fi", "auto"), with `prompt` words it should expect
+# (names, commands: "" none); `threads` 0 is whisper.cpp's choice
+func whisperTranscribe(
+  model: view WhisperModel
+  samples: view List(Float)
+  language: view String = "en"
+  prompt: view String = ""
+  threads: view Int = 0
+) ret WhisperText {
+  if model.id is 0 {
+    ret WhisperText { error: "no model: {model.error}" }
+  }
+  if samples.length is 0 {
+    ret WhisperText {}
+  }
+  var languageZ: List(UInt8) = whisperZ(text: language)
+  var promptZ: List(UInt8) = whisperZ(text: prompt)
+  unsafe {
+    if rae_whisper_transcribe(
+      model: model.id
+      samples: samples.data
+      count: samples.length
+      languageZ: languageZ.data
+      promptZ: promptZ.data
+      threads: threads
+    ) is not 0 {
+      ret WhisperText { error: whisperError() }
+    }
+    let length: Int = rae_whisper_text_length()
+    var bytes: List(UInt8) = List.create(UInt8, cap: length)
+    bytes.addDefaults(count: length)
+    rae_whisper_text_copy(into: bytes.data)
+    ret WhisperText { text: String.fromBytes(bytes: bytes, count: length).trim() }
+  }
+}
+
+# The Silero detector from its file (whisperModel(name: "silero") fetches it)
+func whisperVadOpen(path: view String) ret WhisperVad {
+  var pathZ: List(UInt8) = whisperZ(text: path)
+  var id: Int = 0
+  unsafe {
+    id = rae_whisper_vad_open(pathZ: pathZ.data)
+  }
+  if id is 0 {
+    ret WhisperVad { error: whisperError() }
+  }
+  ret WhisperVad { id: id }
+}
+
+func whisperVadClose(vad: view WhisperVad) {
+  unsafe {
+    rae_whisper_vad_close(vad: vad.id)
+  }
+}
+
+# The speech probability of each 512 samples of `samples` (a whole number of frames: what is left
+# over waits for the caller's next call), its state going on from the last call unless `reset`
+func whisperVadProbs(
+  vad: view WhisperVad
+  samples: view List(Float)
+  reset: view Bool = false
+) ret List(Float) {
+  var probs: List(Float) = {}
+  if vad.id is 0 or samples.length < whisperVadFrame {
+    ret probs
+  }
+  var fresh: Int = 0
+  if reset {
+    fresh = 1
+  }
+  unsafe {
+    let count: Int = rae_whisper_vad_probs(
+      vad: vad.id
+      samples: samples.data
+      count: samples.length
+      reset: fresh
+    )
+    loop var i: Int = 0, i < count, ++i {
+      probs.add(value: rae_whisper_vad_prob(vad: vad.id, index: i) as Float)
+    }
+  }
+  ret probs
+}
+
+# A 16-bit PCM WAV's samples, as -1..1 (its first channel), and its rate
+type WhisperWav {
+  samples: List(Float) = {}
+  sampleRate: Int = 0
+  error: String = ""
+}
+
+func whisperWavLe(bytes: view List(UInt8), at: view Int, count: view Int) ret Int {
+  var value: Int = 0
+  loop var i: Int = count - 1, i >= 0, --i {
+    value = value * 256 + (bytes.copyAtDefault(index: at + i) as Int)
+  }
+  ret value
+}
+
+func whisperWavSamples(bytes: view List(UInt8)) ret WhisperWav {
+  if bytes.length < 44 or bytes.copyAtDefault(index: 0) is not 82 or bytes.copyAtDefault(index: 8) is not 87 {
+    ret WhisperWav { error: "not a RIFF WAVE file" }
+  }
+  var at: Int = 12
+  var channels: Int = 0
+  var rate: Int = 0
+  var bits: Int = 0
+  loop at + 8 <= bytes.length {
+    let size: Int = whisperWavLe(bytes: bytes, at: at + 4, count: 4)
+    let id: Int = whisperWavLe(bytes: bytes, at: at, count: 4)
+    # "fmt " and "data", little-endian
+    if id is 544501094 {
+      channels = whisperWavLe(bytes: bytes, at: at + 10, count: 2)
+      rate = whisperWavLe(bytes: bytes, at: at + 12, count: 4)
+      bits = whisperWavLe(bytes: bytes, at: at + 22, count: 2)
+    } else if id is 1635017060 {
+      if bits is not 16 or channels <= 0 {
+        ret WhisperWav { error: "not 16-bit PCM ({bits} bits, {channels} channels)" }
+      }
+      var wav: WhisperWav = { sampleRate: rate }
+      let frames: Int = size / (2 * channels)
+      wav.samples = List.create(Float, cap: frames)
+      loop var i: Int = 0, i < frames and at + 8 + (i * channels + 1) * 2 <= bytes.length, ++i {
+        var value: Int = whisperWavLe(bytes: bytes, at: at + 8 + i * channels * 2, count: 2)
+        if value >= 32768 {
+          value = value - 65536
+        }
+        wav.samples.add(value: (value as Float) / 32768.0)
+      }
+      ret wav
+    }
+    at = at + 8 + size + size % 2
+  }
+  ret WhisperWav { error: "a WAV file with no data" }
+}

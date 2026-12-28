@@ -1,0 +1,105 @@
+# packages/whisper end to end: whisper.cpp built by the package's native step; the tiny.en model and
+# the Silero detector fetched with their hashes when missing (into the user's cache); a recording
+# (whisper.cpp's samples/jfk.wav, 11 s of a public domain speech, 16 kHz) read, its speech found by
+# the detector (whisper/Utterances: where it starts and ends) and transcribed. Utterances' rules on
+# made-up probabilities too: a start after three voiced frames, an end after the pause, a breath
+# that is not an end, a flush.
+import Sys
+open whisper/Whisper
+open whisper/WhisperModels
+open whisper/Utterances
+
+func main() ret Int {
+  # the rules alone
+  var cut: UtteranceCut = {}
+  var events: List(String) = {}
+  var probs: List(Float) = {}
+  loop var i: Int = 0, i < 20, ++i {
+    probs.add(value: 0.1)
+  }
+  loop var i: Int = 0, i < 40, ++i {
+    probs.add(value: 0.9)
+  }
+  loop var i: Int = 0, i < 10, ++i {
+    probs.add(value: 0.1)
+  }
+  loop var i: Int = 0, i < 20, ++i {
+    probs.add(value: 0.9)
+  }
+  loop var i: Int = 0, i < 30, ++i {
+    probs.add(value: 0.1)
+  }
+  loop let prob: view Float in probs {
+    let event: UtteranceEvent = utteranceStep(cut: cut, prob: prob)
+    if event.started {
+      events.add(value: "started at {event.startFrame}")
+    }
+    if event.ended {
+      events.add(value: "ended {event.startFrame} to {event.endFrame}")
+    }
+  }
+  log("rules: {events.join(sep: ", ")}")
+  var open: UtteranceCut = {}
+  loop var i: Int = 0, i < 5, ++i {
+    let event: UtteranceEvent = utteranceStep(cut: open, prob: 0.9)
+  }
+  let flushed: UtteranceEvent = utteranceFlush(cut: open)
+  log("flushed: {flushed.ended}, frames {flushed.startFrame} to {flushed.endFrame}")
+
+  # the recording
+  var bytes: List(UInt8) = {}
+  loop let byte: view Int in Sys.readFileBytes(path: "{whisperInstallFolder()}/samples/jfk.wav") {
+    bytes.add(value: byte as UInt8)
+  }
+  let wav: WhisperWav = whisperWavSamples(bytes: bytes)
+  log(
+    "recording: {wav.error.length() is 0}, {wav.sampleRate} Hz, {wav.samples.length / wav.sampleRate} s"
+  )
+  let vadFile: WhisperModelFile = whisperModel(name: "silero")
+  let vad: WhisperVad = whisperVadOpen(path: vadFile.path)
+  log("detector: \"{vadFile.error}{vad.error}\"")
+  var whole: List(Float) = {}
+  let frames: Int = wav.samples.length / whisperVadFrame
+  loop var i: Int = 0, i < frames * whisperVadFrame, ++i {
+    whole.add(value: wav.samples.copyAtDefault(index: i))
+  }
+  let found: List(Float) = whisperVadProbs(vad: vad, samples: whole, reset: true)
+  var speech: UtteranceCut = {}
+  var first: UtteranceEvent = {}
+  var utterances: Int = 0
+  loop let prob: view Float in found {
+    let event: UtteranceEvent = utteranceStep(cut: speech, prob: prob)
+    if event.ended {
+      utterances = utterances + 1
+      if utterances is 1 {
+        first = event
+      }
+    }
+  }
+  let last: UtteranceEvent = utteranceFlush(cut: speech)
+  if last.ended {
+    utterances = utterances + 1
+    if utterances is 1 {
+      first = last
+    }
+  }
+  log(
+    "detector: a probability each 512 samples: {found.length is frames}; speech found: {utterances > 0}"
+  )
+  let modelFile: WhisperModelFile = whisperModel(name: "tiny.en")
+  let model: WhisperModel = whisperOpen(path: modelFile.path)
+  log("model: \"{modelFile.error}{model.error}\"")
+  let heard: WhisperText = whisperTranscribe(model: model, samples: wav.samples, language: "en")
+  let words: String = heard.text.toLower()
+  log("heard \"{heard.error}\": {words.contains(sub: "ask not what your country can do for you")}")
+  if Sys.getEnv(name: "RAE_CASE_DETAIL") is "1" {
+    unsafe {
+      Sys.rae_io_write_error(
+        text: "{heard.text}\nutterances {utterances}, the first frames {first.startFrame} to {first.endFrame}\n"
+      )
+    }
+  }
+  whisperClose(model: model)
+  whisperVadClose(vad: vad)
+  ret 0
+}

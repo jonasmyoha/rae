@@ -1,0 +1,58 @@
+# The models whisper runs (docs/whisper.md), fetched with their hashes into the user's cache by
+# packages/modelFiles, never into a repository (RAE_WHISPER_MODELS names the folder):
+#
+#   large-v3-turbo   Whisper large-v3-turbo (OpenAI, MIT), ggml: the one to speak to (1.6 GB)
+#   tiny.en          Whisper tiny.en (MIT): small and fast, English only (78 MB; the tests')
+#   silero           Silero VAD v5.1.2 (MIT), ggml: speech or not, each 32 ms (0.9 MB)
+#
+# Each from a fixed commit of its Hugging Face repository, its size and SHA-256 as that repository
+# reports them (checked 2026-12-28).
+open modelFiles/ModelFiles
+
+func whisperModelFiles() ret List(ModelFile) {
+  ret List(ModelFile) {
+    ModelFile {
+      name: "ggml-large-v3-turbo.bin"
+      url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin"
+      size: 1624555275
+      sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+    }
+    ModelFile {
+      name: "ggml-tiny.en.bin"
+      url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en.bin"
+      size: 77704715
+      sha256: "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
+    }
+    ModelFile {
+      name: "ggml-silero-v5.1.2.bin"
+      url: "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin"
+      size: 885098
+      sha256: "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf"
+    }
+  }
+}
+
+# A model's file: its path, or why it could not be had
+type WhisperModelFile {
+  path: String = ""
+  error: String = ""
+}
+
+# The path of model `name` (large-v3-turbo, tiny.en, silero), fetched and checked the first time
+func whisperModel(name: view String) ret WhisperModelFile {
+  let file: String = "ggml-{name}.bin"
+  var wanted: String = file
+  if name is "silero" {
+    wanted = "ggml-silero-v5.1.2.bin"
+  }
+  loop let model: view ModelFile in whisperModelFiles() {
+    if model.name is wanted {
+      let found: ModelFilePath = modelFilePath(
+        file: model
+        folder: modelFolder(variable: "RAE_WHISPER_MODELS", name: "whisper")
+      )
+      ret WhisperModelFile { path: "{found.path}", error: "{found.error}" }
+    }
+  }
+  ret WhisperModelFile { error: "no whisper model '{name}' (large-v3-turbo, tiny.en, silero)" }
+}

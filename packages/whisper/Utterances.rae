@@ -1,0 +1,90 @@
+# Where an utterance starts and ends in speech that streams in (docs/whisper.md), from the voice
+# detector's probability each 32 ms: speech starts after `startFrames` frames at `startProb` or
+# more (a little audio before it is kept, so the first word is whole), and ends after `endFrames`
+# frames below `endProb` (a pause, not a breath); an utterance longer than `maxFrames` ends there.
+# Pure; the caller keeps the samples (whisper/Whisper transcribes the range it is given).
+#
+#     var cut: UtteranceCut = {}
+#     loop let prob: view Float in whisperVadProbs(vad: vad, samples: frames) {
+#       let event: UtteranceEvent = utteranceStep(cut: cut, prob: prob)
+#       if event.ended { transcribe frames event.startFrame until event.endFrame }
+#     }
+type UtteranceSettings {
+  startProb: Float = 0.5
+  endProb: Float = 0.35
+  startFrames: Int = 3
+  # 0.7 s of quiet ends an utterance
+  endFrames: Int = 22
+  # 0.3 s of audio kept before the speech began
+  leadFrames: Int = 10
+  # 30 s at most: Whisper's own window
+  maxFrames: Int = 937
+}
+
+type UtteranceCut {
+  settings: UtteranceSettings = {}
+  # the frame now (counted since the start)
+  frame: Int = 0
+  speaking: Bool = false
+  voiced: Int = 0
+  quiet: Int = 0
+  startFrame: Int = 0
+}
+
+# What one frame changed: speech started (from `startFrame`), or an utterance ended (frames
+# `startFrame` up to `endFrame`, without the quiet after it)
+type UtteranceEvent {
+  started: Bool = false
+  ended: Bool = false
+  startFrame: Int = 0
+  endFrame: Int = 0
+}
+
+func utteranceStep(cut: mod UtteranceCut, prob: view Float) ret UtteranceEvent {
+  var event: UtteranceEvent = {}
+  let now: Int = cut.frame
+  cut.frame = cut.frame + 1
+  if cut.speaking is false {
+    if prob >= cut.settings.startProb {
+      cut.voiced = cut.voiced + 1
+    } else {
+      cut.voiced = 0
+    }
+    if cut.voiced >= cut.settings.startFrames {
+      cut.speaking = true
+      cut.quiet = 0
+      var start: Int = now + 1 - cut.voiced - cut.settings.leadFrames
+      if start < 0 {
+        start = 0
+      }
+      cut.startFrame = start
+      event.started = true
+      event.startFrame = start
+    }
+    ret event
+  }
+  if prob < cut.settings.endProb {
+    cut.quiet = cut.quiet + 1
+  } else {
+    cut.quiet = 0
+  }
+  let long: Bool = now + 1 - cut.startFrame >= cut.settings.maxFrames
+  if cut.quiet >= cut.settings.endFrames or long {
+    event.ended = true
+    event.startFrame = cut.startFrame
+    event.endFrame = now + 1 - cut.quiet
+    cut.speaking = false
+    cut.voiced = 0
+    cut.quiet = 0
+  }
+  ret event
+}
+
+# The end of the speech (a stop): an utterance that was going on ends here
+func utteranceFlush(cut: mod UtteranceCut) ret UtteranceEvent {
+  if cut.speaking is false {
+    ret UtteranceEvent {}
+  }
+  cut.speaking = false
+  ret UtteranceEvent { ended: true, startFrame: cut.startFrame, endFrame: cut.frame - cut.quiet }
+}

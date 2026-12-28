@@ -1,0 +1,48 @@
+cheader "rae_whisper.h"
+
+# The bindings to native/rae_whisper_glue.c (docs/whisper.md): one whisper.cpp call each, no
+# policy. The rules (the errors as values, the utterances) are in whisper/Whisper and
+# whisper/Utterances. A program that imports this links the glue, which loads libwhisper at run
+# time (native/build.sh builds it).
+func rae_whisper_load() unsafe extern("rae_whisper_load") ret Int
+
+func rae_whisper_install_length() unsafe extern("rae_whisper_install_length") ret Int
+
+func rae_whisper_install_copy(into: Buffer(UInt8)) unsafe extern("rae_whisper_install_copy")
+
+func rae_whisper_model_open(
+  pathZ: Buffer(UInt8)
+  gpu: Int
+) unsafe extern("rae_whisper_model_open") ret Int
+
+func rae_whisper_model_close(model: Int) unsafe extern("rae_whisper_model_close")
+
+func rae_whisper_transcribe(
+  model: Int
+  samples: Buffer(Float)
+  count: Int
+  languageZ: Buffer(UInt8)
+  promptZ: Buffer(UInt8)
+  threads: Int
+) unsafe extern("rae_whisper_transcribe") ret Int
+
+func rae_whisper_text_length() unsafe extern("rae_whisper_text_length") ret Int
+
+func rae_whisper_text_copy(into: Buffer(UInt8)) unsafe extern("rae_whisper_text_copy")
+
+func rae_whisper_vad_open(pathZ: Buffer(UInt8)) unsafe extern("rae_whisper_vad_open") ret Int
+
+func rae_whisper_vad_close(vad: Int) unsafe extern("rae_whisper_vad_close")
+
+func rae_whisper_vad_probs(
+  vad: Int
+  samples: Buffer(Float)
+  count: Int
+  reset: Int
+) unsafe extern("rae_whisper_vad_probs") ret Int
+
+func rae_whisper_vad_prob(vad: Int, index: Int) unsafe extern("rae_whisper_vad_prob") ret Float64
+
+func rae_whisper_error_length() unsafe extern("rae_whisper_error_length") ret Int
+
+func rae_whisper_error_copy(into: Buffer(UInt8)) unsafe extern("rae_whisper_error_copy")
