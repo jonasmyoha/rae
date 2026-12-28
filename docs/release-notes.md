@@ -4,6 +4,21 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.352, 2026-12-28: models made of named parts (app3d/PartModel)
+
+- `lib/app3d/PartModel` loads models made of named parts from glTF files, one file per level of
+  detail (`partModelLoad`). Each node's primitives are parts by the node's name, at the node's
+  place. A kind's style (`PartKindStyle`) names its decal material (a picture of each instance's
+  own, a SurfaceImages tile), the materials that glow, the ones that take a normal picture, and
+  how its glass (alpha blended primitives) is tinted. Each frame the app adds its instances
+  (`partModelBegin`, `partModelAdd`), each with its named parts moved in their node's frame or
+  placed in the world (a wheel where its body is), hidden, or dark. `partModelDraw`,
+  `partModelDrawShadow` and `partModelDrawGlass` then draw each kind's parts for that kind's
+  instances only, one instanced draw per part. Example 160 (carts and windmills) is its fixture,
+  from files written by `tools/models/exportPartModels.py`, and checks the loader in its run.
+- `tools/levels/exportTestLevel.py writeLevelGlb` takes a mesh's texture coordinates and a
+  material's own fields (an alpha mode); the levels it writes are unchanged.
+
 ## 0.4.351, 2026-12-28: a method called on another instance of its type is refused
 
 - `numbers.join(sep: ",")` on a `List(Float)` passed the checker and stopped in the C compiler
