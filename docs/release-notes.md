@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.345, 2026-12-28: a raw slot read passed as an argument is borrowed
+
+- In unsafe code, `rae_ext_rae_buf_get(...)` is the slot's own value. Passed to a `view String`
+  parameter or to an extern it was treated as a fresh String: taken from the pool and freed after
+  the statement, which freed the list's element (the program ended with exit code 1 and no
+  message). It is borrowed now; a `copy` or `own` parameter gets a copy of its own, and so does
+  `copy rae_ext_rae_buf_get(...)`. The one `"{...}"` around such a read left in
+  lib/ui/ListViewSystem is `copy` now. Case 1805.
+
 ## 0.4.344, 2026-12-28: lib/Speech, the microphone's words as text
 
 - lib/Speech (docs/speech.md): speech recognition on iOS and macOS (SFSpeechRecognizer fed by

@@ -1,0 +1,63 @@
+# A raw slot read (`rae_ext_rae_buf_get(...)` in unsafe code) is the slot's own value. Passed as an
+# argument it is borrowed: a `view` parameter reads it in place, an extern reads it as it is, a
+# `copy` or `own` parameter and `copy x` get a copy of their own, and the list keeps its element.
+# The run is leak-checked.
+type Item {
+  name: String
+  tags: List(String)
+}
+
+func lengthOf(text: view String) ret Int {
+  ret text.length()
+}
+
+func tagCount(item: view Item) ret Int {
+  ret item.tags.length
+}
+
+func keepCopy(list: mod List(String), value: copy String) {
+  list.add(value: own value)
+}
+
+func keepOwn(list: mod List(String), value: own String) {
+  list.add(value: own value)
+}
+
+func main() {
+  var names: List(String) = {}
+  names.add(value: "first {1}")
+  var tags: List(String) = {}
+  tags.add(value: "tag {1}")
+  var items: List(Item) = {}
+  items.add(value: Item { name: "item {2}", tags: own tags })
+  var kept: List(String) = {}
+  var length: Int = 0
+  var count: Int = 0
+  var same: Bool = false
+  var text: String = ""
+  var item: Item = { name: "", tags: {} }
+  unsafe {
+    length = lengthOf(text: rae_ext_rae_buf_get(buf: names.data, index: 0))
+    count = tagCount(item: rae_ext_rae_buf_get(buf: items.data, index: 0))
+    keepCopy(list: kept, value: rae_ext_rae_buf_get(buf: names.data, index: 0))
+    keepOwn(list: kept, value: rae_ext_rae_buf_get(buf: names.data, index: 0))
+    same = rae_str_eq(a: rae_ext_rae_buf_get(buf: names.data, index: 0), b: "first 1")
+    text = copy rae_ext_rae_buf_get(buf: names.data, index: 0)
+    item = copy rae_ext_rae_buf_get(buf: items.data, index: 0)
+  }
+  item.tags.add(value: "tag {2}")
+  text = text + " changed"
+  log("view: a String of {length}, a struct with {count} tag")
+  log("an extern: equal {same}")
+  log(
+    "copy and own parameters: {kept.length} kept, {kept.viewAtDefault(index: 0)}, {kept.viewAtDefault(
+      index: 1
+    )}"
+  )
+  log("copy: '{text}', an item with {item.tags.length} tags")
+  log(
+    "the lists keep theirs: '{names.viewAtDefault(index: 0)}', an item with {items.viewAtDefault(
+      index: 0
+    ).tags.length} tag"
+  )
+}

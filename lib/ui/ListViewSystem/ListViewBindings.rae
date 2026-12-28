@@ -19,7 +19,7 @@ func listRowValue(row: view ListViewRow, key: view String) ret String {
     loop i < n {
       let k: String = rae_ext_rae_buf_get(buf: row.keys.data, index: i)
       if k is key {
-        ret "{rae_ext_rae_buf_get(buf: row.values.data, index: i)}"
+        ret copy rae_ext_rae_buf_get(buf: row.values.data, index: i)
       }
       i = i + 1
     }

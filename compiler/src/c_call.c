@@ -1460,7 +1460,10 @@ bool emit_call_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out) {
                             && !view_is_value && !string_place && !mod_place) {
                             int slot = wrap_count++;
                             wrap_idx[ai] = slot;
+                            /* (a raw slot read, `rae_ext_rae_buf_get(...)`, is the
+                             * slot's own String, borrowed: never the statement's to free) */
                             if (str_eq_cstr(pbase_concrete, "String") && sa->value
+                                && !expr_is_raw_slot_read(sa->value)
                                 && (sa->value->kind == AST_EXPR_CALL
                                     || sa->value->kind == AST_EXPR_METHOD_CALL
                                     || sa->value->kind == AST_EXPR_INTERP
@@ -1864,8 +1867,12 @@ bool emit_call_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out) {
             // An `any` parameter boxes its argument (rae_any(...)) — a
             // RaeAny is not a String, so it is never pool-taken.
             bool wrap_pool_take_arg = false;
+            /* A raw slot read (`rae_ext_rae_buf_get(...)` in unsafe code) is the slot's own value,
+             * not a fresh one: it is never taken from the pool or freed after the call. An extern
+             * borrows it as it is; an `own` parameter gets a copy below, as from a field. */
+            bool raw_slot_arg = a->value && expr_is_raw_slot_read(a->value);
             if (p && p->type && !(p->type->is_view || p->type->is_mod)
-                && !needs_box
+                && !needs_box && !raw_slot_arg
                 && a->value
                 && (a->value->kind == AST_EXPR_CALL ||
                     a->value->kind == AST_EXPR_METHOD_CALL ||
@@ -1913,7 +1920,7 @@ bool emit_call_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out) {
             if (!wrap_pool_take_arg && !use_hoisted_temp
                 && p && p->type && p->type->is_own
                 && !(p->type->is_view || p->type->is_mod)
-                && a->value && a->value->kind == AST_EXPR_MEMBER) {
+                && a->value && (a->value->kind == AST_EXPR_MEMBER || (raw_slot_arg && !fd->is_extern))) {
                 const AstTypeRef* arg_tr3 = infer_expr_type_ref(ctx, a->value);
                 // An `opt String` place is copied whole below (copy_arg_kind 4).
                 if (arg_tr3 && !(arg_tr3->is_view || arg_tr3->is_mod || arg_tr3->is_opt)
