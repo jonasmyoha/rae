@@ -62,6 +62,10 @@ type HostedGuest {
   # make no C string of their names
   symbolNames: List(String) = {}
   symbols: List(Int) = {}
+  # a module's exports called so far (their C text made once) and the arguments of its next call,
+  # kept so a frame's calls make no list
+  exports: List(WasmExport) = {}
+  wasmArgs: List(WasmValue) = {}
 }
 
 # What the host tells the guest for one frame
@@ -314,8 +318,9 @@ func hostedCallWith(
     }
     ret HostedCallResult { value: nativeCallWith(function: function, argument: argument) }
   }
-  let wasmArgs: List(WasmValue) = { wasmI32(value: argument) }
-  ret hostedWasmCall(guest: guest, entry: entry, wasmArgs: wasmArgs)
+  guest.wasmArgs.clear()
+  guest.wasmArgs.add(value: wasmI32(value: argument))
+  ret hostedWasmCall(guest: guest, entry: entry)
 }
 
 func hostedCall(
@@ -333,29 +338,37 @@ func hostedCall(
     }
     ret HostedCallResult { value: nativeCall(function: function) }
   }
-  var wasmArgs: List(WasmValue) = {}
+  guest.wasmArgs.clear()
   loop let argument: view Int in args {
-    wasmArgs.add(value: wasmI32(value: argument))
+    guest.wasmArgs.add(value: wasmI32(value: argument))
   }
-  ret hostedWasmCall(guest: guest, entry: entry, wasmArgs: wasmArgs)
+  ret hostedWasmCall(guest: guest, entry: entry)
 }
 
-# A module's export `entry` called with `wasmArgs`
-func hostedWasmCall(
-  guest: mod HostedGuest
-  entry: view String
-  wasmArgs: view List(WasmValue)
-) ret HostedCallResult {
-  let values: List(WasmValue) = values,
-    let error: WasmError = error = wasmCallDirect(
+# The index of a module's export `entry` among the guest's kept ones (made and kept the first time)
+func hostedExport(guest: mod HostedGuest, entry: view String) ret Int {
+  loop var i: Int = 0, i < guest.exports.length, ++i {
+    if guest.exports.viewAtDefault(index: i).name is entry {
+      ret i
+    }
+  }
+  guest.exports.add(value: wasmExportNamed(name: entry))
+  ret guest.exports.length - 1
+}
+
+# A module's export `entry` called with the guest's kept arguments (guest.wasmArgs)
+func hostedWasmCall(guest: mod HostedGuest, entry: view String) ret HostedCallResult {
+  let index: Int = hostedExport(guest: guest, entry: entry)
+  let value: Int = value,
+    let error: WasmError = error = wasmCallExport(
       instance: guest.instance
-      name: entry
-      args: wasmArgs
+      wasmExport: guest.exports.viewAtDefault(index: index)
+      args: guest.wasmArgs
     )
   if wasmFailed(error: error) {
     ret HostedCallResult { ok: false, failure: error.message }
   }
-  ret HostedCallResult { value: wasmFirstValue(values: values) }
+  ret HostedCallResult { value: value }
 }
 
 # `bytes` written at `address` in the guest's memory: false outside it
@@ -436,13 +449,6 @@ func hostedSectionHosts(text: view String) ret List(String) {
 func hostedAddress(guest: mod HostedGuest, entry: view String) ret Int {
   let noArgs: List(Int) = {}
   ret hostedCall(guest: guest, entry: entry, args: noArgs).value
-}
-
-func wasmFirstValue(values: view List(WasmValue)) ret Int {
-  if let first: view WasmValue = values.viewAt(index: 0) {
-    ret first.integer
-  }
-  ret 0
 }
 
 # Run the guest's main up to its mainLoop, with `frame` (frame number 0) in its block: true when its

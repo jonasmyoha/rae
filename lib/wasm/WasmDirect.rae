@@ -318,6 +318,105 @@ func wasmCallDirect(
   ret values: List.create(WasmValue, cap: 0), error: wasmUnsupported()
 }
 
+# An export a program calls over and over (a hosted guest's guestFrame): its name and its C text,
+# made once (wasmExportNamed), so a call of it makes neither
+type WasmExport {
+  name: String = ""
+  nameZ: List(UInt8) = {}
+}
+
+func wasmExportNamed(name: view String) ret WasmExport {
+  ret WasmExport { name: copy name, nameZ: wasmBytesZ(text: name) }
+}
+
+# Call `wasmExport` on this thread, as wasmCallDirect calls a name: its first result as an Int (0
+# when
+# it has none) and the error (kind none when it ran). It makes no list of results and no C text,
+# so a frame's calls of the same exports allocate nothing.
+func wasmCallExport(
+  instance: mod WasmInstance
+  wasmExport: view WasmExport
+  args: view List(WasmValue)
+) ret value: Int, error: WasmError {
+  if instance.handle is 0 {
+    ret value: 0, error: WasmError {
+      kind: WasmErrorKind.instantiate
+      message: "the instance was not made: {instance.error.message}"
+    }
+  }
+  when hasWasmEngine {
+    wasmDirectPrepare(instance: instance)
+    var ended: Int = 0
+    var first: Int = 0
+    unsafe {
+      loop var i: Int = 0, i < args.length, ++i {
+        if let argument: view WasmValue = args.viewAt(index: i) {
+          rae_wasm_arg(
+            instance: instance.handle
+            index: i
+            kind: wasmKindCode(kind: argument.kind)
+            integer: argument.integer
+            real: argument.real
+          )
+        }
+      }
+      ended = rae_wasm_call_direct(
+        instance: instance.handle
+        nameZ: wasmExport.nameZ.data
+        count: args.length
+      )
+      if ended is 2 and rae_wasm_result_count(instance: instance.handle) > 0 {
+        first = rae_wasm_result_int(instance: instance.handle, index: 0)
+      }
+    }
+    if ended is 2 {
+      ret value: first, error: wasmOk()
+    }
+    ret value: 0, error: wasmDirectError(
+      instance: instance
+      name: wasmExport.name
+      argCount: args.length
+      ended: ended
+    )
+  }
+  ret value: 0, error: wasmUnsupported()
+}
+
+# What a direct call that did not finish (`ended`, rae_wasm_call_direct's answer) failed with
+func wasmDirectError(
+  instance: view WasmInstance
+  name: view String
+  argCount: view Int
+  ended: view Int
+) ret WasmError {
+  if ended is 3 {
+    let values: List(WasmValue) = values,
+      let error: WasmError = error = wasmTrappedResult(
+        instance: instance
+        name: name
+        stopped: false
+        timeoutMs: 0
+      )
+    ret error
+  }
+  if ended is -1 {
+    ret WasmError { kind: WasmErrorKind.noSuchFunction, message: "no exported function {name}" }
+  }
+  if ended is -2 {
+    ret WasmError {
+      kind: WasmErrorKind.wrongArguments
+      message: "{name} does not take {argCount} argument(s) of these kinds"
+    }
+  }
+  if ended is -3 {
+    ret WasmError { kind: WasmErrorKind.busy, message: "a call is running on this instance" }
+  }
+  ret WasmError {
+    kind: WasmErrorKind.instantiate
+    message: "no execution environment for a direct call on this thread"
+  }
+}
+
 # What direct calls wrote to stdout and stderr since it was last taken
 func wasmTakeLog(instance: view WasmInstance) ret String {
   when hasWasmEngine {

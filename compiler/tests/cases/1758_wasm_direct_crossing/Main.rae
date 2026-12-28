@@ -1,8 +1,12 @@
 # What a crossing into a module costs (wasm/WasmDirect, docs/wasm-embedding.md
-# "Direct calls"): a crossing in (an empty direct call) and a crossing out
-# (what one WASI import adds to a direct call), each under half a
-# microsecond, and a direct call under a fifth of wasmCall's (its worker's
-# hand-off). Each cost is the best average over 20 rounds, so a busy
+# "Direct calls"): a crossing in (an empty call of an export looked up once,
+# wasmCallExport, which allocates nothing) and a crossing out (what one WASI
+# import adds to it), each under half a microsecond; such calls allocate
+# nothing; and a direct call by name (wasmCallDirect) under a fifth of
+# wasmCall's (its worker's hand-off). The crossings are measured on
+# wasmCallExport so the leak check's allocation counting (RAE_MEM_STATS in the
+# runner) is not in them: wasmCallDirect makes a list of results each call. Each cost is the best
+# average over 20 rounds, so a busy
 # machine's slow rounds do not count; not on the TSan gate (instrumented code
 # is slower). RAE_WASM_DIRECT_NUMBERS=1 logs the numbers.
 import Sys
@@ -34,6 +38,45 @@ func wasmHostCall(
   let value: Int = call.args.copyAtFallback(index: 0, fallback: wasmI32(value: 0)).integer
   let results: List(WasmValue) = { wasmI32(value: value * 2) }
   ret wasmAnswer(results: results)
+}
+
+# The best average in ns of a call of an export looked up once, over 20 rounds of `calls` calls
+func bestExportNs(instance: mod WasmInstance, name: view String, calls: view Int) ret Int {
+  var best: Int = 1000000000
+  let noArgs: List(WasmValue) = {}
+  let wasmExport: WasmExport = wasmExportNamed(name: name)
+  loop var round: Int = 0, round < 20, ++round {
+    let started: Int = nowNs()
+    loop var i: Int = 0, i < calls, ++i {
+      let value: Int = value,
+        let error: WasmError = error = wasmCallExport(
+          instance: instance
+          wasmExport: wasmExport
+          args: noArgs
+        )
+    }
+    let each: Int = (nowNs() - started) / calls
+    if each < best {
+      best = each
+    }
+  }
+  ret best
+}
+
+# The allocations of `calls` calls of an export looked up once
+func exportAllocations(instance: mod WasmInstance, name: view String, calls: view Int) ret Int {
+  let noArgs: List(WasmValue) = {}
+  let wasmExport: WasmExport = wasmExportNamed(name: name)
+  let start: Int = Sys.threadAllocationCount()
+  loop var i: Int = 0, i < calls, ++i {
+    let value: Int = value,
+      let error: WasmError = error = wasmCallExport(
+        instance: instance
+        wasmExport: wasmExport
+        args: noArgs
+      )
+  }
+  ret Sys.threadAllocationCount() - start
 }
 
 # The best average of a call's cost in ns over 20 rounds of `calls` calls
@@ -94,19 +137,22 @@ func main() {
   )
   var host: Host = { output: createWasiOutput(), twiceCalls: 0 }
   # What a crossing costs
+  let exportNoop: Int = bestExportNs(instance: instance, name: "noop", calls: 20000)
+  let exportImport: Int = bestExportNs(instance: instance, name: "now", calls: 20000)
+  let exportAllocated: Int = exportAllocations(instance: instance, name: "now", calls: 20000)
   let directNoop: Int = bestDirectNs(instance: instance, name: "noop", calls: 20000)
-  let directImport: Int = bestDirectNs(instance: instance, name: "now", calls: 20000)
   let workerNoop: Int = bestWorkerNs(host: host, instance: instance, calls: 1000)
   # A crossing in is the empty call; a crossing out to an import is what one
   # import adds to it
-  let importCrossing: Int = directImport - directNoop
+  let importCrossing: Int = exportImport - exportNoop
   if Sys.getEnv(name: "RAE_WASM_DIRECT_NUMBERS") is "1" {
     log(
-      "[numbers] a direct empty call {directNoop} ns, a direct call with one WASI import {directImport} ns (the import {importCrossing} ns), an empty wasmCall {workerNoop} ns"
+      "[numbers] an empty call of an export {exportNoop} ns, with one WASI import {exportImport} ns (the import {importCrossing} ns), a direct empty call by name {directNoop} ns, an empty wasmCall {workerNoop} ns"
     )
   }
-  log("a crossing in (a direct empty call) under 500 ns: {directNoop < 500}")
+  log("a crossing in (a direct empty call) under 500 ns: {exportNoop < 500}")
   log("a crossing out (one WASI import in a direct call) under 500 ns: {importCrossing < 500}")
+  log("20000 calls of an export looked up once allocate nothing: {exportAllocated is 0}")
   log("a direct call under a fifth of wasmCall's: {directNoop * 5 < workerNoop}")
   wasmDestroy(instance: instance)
   wasmUnload(module: module)

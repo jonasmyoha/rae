@@ -7,9 +7,8 @@
 # reach the guest as frame input: what it draws at rest afterwards must differ from before (or,
 # with RAE_HOSTED_EXPECT=same, a tap where there is nothing must leave it as it was). Last, 100
 # frames at rest as a host draws them (a message posted to the guest each frame, its list kept in
-# HostedAssets) allocate at most 1 a frame from a native library and 5 from a module (lib/wasm's
-# direct calls: each call's result list, and the C text of an export name that is not the last
-# one called): Sys.threadAllocationCount of each frame.
+# HostedAssets) allocate at most 1 a frame, from a native library and from a module alike:
+# Sys.threadAllocationCount of each frame.
 import Sys
 open hosted/Guest
 open hosted/Host
@@ -202,10 +201,7 @@ func main() ret Int {
       most = used
     }
   }
-  var budget: Int = 5
-  if hostedIsNative(guest: guest) {
-    budget = 1
-  }
+  let budget: Int = 1
   log("a host's frame at rest allocates at most {most} (budget {budget})")
   if most > budget {
     log("HOSTED DRAW FAILED: a host's frame at rest allocates {most}, over its budget of {budget}")

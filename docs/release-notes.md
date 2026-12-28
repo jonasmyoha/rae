@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.360, 2026-12-28: a module's export looked up once, and called with no allocation
+
+- `wasmExportNamed(name)` and `wasmCallExport(instance, wasmExport, args)` (lib/wasm/WasmDirect): an
+  export a program calls over and over, its C text made once, called as `wasmCallDirect` calls a
+  name but answering its first result as an Int, so a call makes no list of results and no C text.
+  `wasmCallDirect` is unchanged. A hosted guest keeps its exports and its arguments
+  (HostedGuest.exports, wasmArgs), so a host's steady frame of a module allocates nothing (was 5);
+  compiler/tests/hostedDrawHost holds it to 1, as for a native library.
+- Case 1758 measures its crossings on `wasmCallExport` (an empty call about 0.45 µs, against 0.49
+  µs by name), so the leak check's allocation counting no longer pushes it over its bound in the
+  runner, and adds that 20,000 such calls allocate nothing.
+
 ## 0.4.359, 2026-12-28: a host's frame of a guest allocates less
 
 - A host drawing a hosted guest at rest (a post to it, its frame, its list taken) allocated 12

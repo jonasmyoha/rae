@@ -106,6 +106,14 @@ if let vertices: WasmMemoryView = wasmMemoryView(instance: instance, address: ad
   crossing in is WAMR's own call into its interpreter; the glue keeps the
   last export's lookup and lib/wasm the export name's C text, so a call made
   over and over does neither again.
+- **An export called over and over** (a host's `guestInbox` and `guestFrame`
+  each frame) is looked up once, `wasmExportNamed(name)`, and called with
+  `wasmCallExport(instance, wasmExport, args)` (since 0.4.360): the same call
+  as `wasmCallDirect`, answering the first result as an Int and the error,
+  with no list of results and no C text made, so a frame's calls allocate
+  nothing (`wasmCallDirect` keeps only the last name's C text, and a list of
+  results is made each call). Case 1758 measures the crossings on it: an
+  empty call about 0.45 µs, against 0.49 µs for `wasmCallDirect` by name.
 - **`wasmMemoryView(instance, address, length)`** lends a range of the
   memory in place, bounds-checked (none outside the memory): its native
   `pointer` and `wasmViewByte`, `wasmViewInt32`, `wasmViewInt64`,
