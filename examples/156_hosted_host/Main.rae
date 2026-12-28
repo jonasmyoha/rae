@@ -25,6 +25,7 @@ open hosted/Host
 open hosted/HostDraw
 open hosted/HostInput
 open hosted/HostReplay
+open hosted/HostMessages
 open Gpu2dCanvas
 open Gpu2dRenderList
 
@@ -116,6 +117,7 @@ func createRun(run: mod GuestRun) {
   if run.guest.error.length() is 0 {
     let frame: HostedFrame = hostFrame(run: run, input: HostedInput {})
     let created: Bool = hostedGuestCreate(guest: run.guest, frame: frame)
+    hostedAssetsTakeGpu(assets: run.assets, messages: hostedGuestMessages(guest: run.guest))
   }
   sayLog(run: run)
   if run.guest.error.length() > 0 {
@@ -127,6 +129,8 @@ func createRun(run: mod GuestRun) {
 func stepRun(run: mod GuestRun, input: view HostedInput) {
   if run.guest.running {
     let going: Bool = hostedGuestFrame(guest: run.guest, frame: hostFrame(run: run, input: input))
+    # a guest that draws in 3D: its GPU command list (examples/162_gpu_cube built hosted)
+    hostedAssetsTakeGpu(assets: run.assets, messages: hostedGuestMessages(guest: run.guest))
     sayLog(run: run)
     if not going and run.guest.error.length() > 0 {
       log("[{run.name}] stopped: {run.guest.error}")

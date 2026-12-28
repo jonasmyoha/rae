@@ -258,7 +258,45 @@ loops are now `mainLoop`s). In such a build:
   the app). A library outside a `.framework` is fine on a device; the App Store's upload checks may
   want each in a framework, which is not done yet.
 
-## The next steps (SUMU's queue)
+## Raw GPU: a command list (0.4.356)
+
+A guest that draws in 3D cannot use WebGPU (it has no device, and a guest's own files may not
+import `webgpu/` or `gpu/`). It records what it wants the GPU to do as data instead, a **command
+list** (lib/hosted/GpuList), which its host checks and replays (design B of SUMU's
+docs/GAME_HOST_PLAN.md, as data rather than a few hundred WebGPU imports):
+
+- **What a list holds.** Buffers (a size and uses: vertices, indices, uniforms) and writes into
+  them; shaders from WGSL text (the program's own `shader(files: [...]).text`, checked by naga
+  when it is built); render pipelines (a shader's two entry points, one vertex buffer's layout,
+  depth on or off, culling); bind groups (a pipeline's group 0 of uniform buffers); and each
+  frame's pass: a clear color and indexed draws (or draws whose shader makes its vertices). Every
+  handle is the guest's own number. Resource commands go to the host once (message kind
+  `hostedGpuResources`, 30); a frame's pass each frame it changes (`hostedGpuFrame`, 31).
+- **The host checks every command** (lib/hosted/GpuListRules, pure, case 1823) against a model of
+  what the guest made: a handle is new when made and one of the guest's (of the right kind) when
+  used; a buffer's size is within the limit (64 MB, 256 MB in all), a write lands inside it, an
+  attribute fits its stride, a bind group's buffers are uniform ones of 16 bytes or more, and a
+  draw reads no index past its buffer. A new shader's WGSL is checked by naga before it is kept
+  (`hostedGpuTake`: the validator Rae's compiler uses; wgpu would end the process on a shader it
+  refuses). A fault stops the guest's GPU drawing for good and says why. What neither can see (a
+  uniform struct larger than its buffer) is wgpu's to refuse, so a command list is for signed,
+  trusted apps, as GAME_HOST_PLAN §6 says.
+- **The host replays it** (lib/hosted/HostGpu) with lib/gpu: the guest's resources made the host's
+  own, its latest pass replayed into a color texture (RGBA8) with a depth texture (cleared each
+  frame: `RenderTarget.clearDepth`), the size of the guest's surface in pixels, and drawn as an
+  image in its rectangle under its render list: a guest that clears its frame see-through (alpha 0)
+  shows its 3D picture with its lib/ui over it. `HostedAssets.gpu` carries it, so `hostedReplay`
+  draws it; a host hands it each call's messages with `hostedAssetsTakeGpu`.
+- **Native, the same list** replays in the program's own process (`hostedGpuPresent`, trusted: its
+  shaders were checked when it was built), so one source draws the same natively and hosted.
+- **examples/162_gpu_cube**: a lit spinning cube, one pipeline and one indexed draw. Run by
+  examples/156_hosted_host from its native library and its WASM module (RAE_HOSTED_HELLO,
+  RAE_HOSTED_COUNTER). checks/hostedGpu: its picture natively and hosted (both runtimes), and naga
+  refusing a guest's shader.
+- **Not yet:** textures and samplers in a list, more than one vertex buffer, compute, and the
+  iPhone (naga is a desktop program: a host without it refuses a guest's shaders).
+
+
 
 1. **appSdk's guest contract** ([guest apps 6/12]): HostedRunner over the runtimes, fastest first
    (the native library, WAMR AOT, the interpreter).

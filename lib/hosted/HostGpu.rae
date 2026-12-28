@@ -1,0 +1,691 @@
+# hosted/HostGpu — a host replays a guest's GPU command list (hosted/GpuList) into a texture of the
+# guest's surface (docs/hosted-target.md "Raw GPU: a command list"):
+#
+#   var gpu: HostedGpu = createHostedGpu(trusted: false)
+#   ... after each call of the guest: hostedGpuTake(gpu: gpu, messages: hostedGuestMessages(guest))
+#   ... each frame, before its render list: hostedGpuDraw(gpu: gpu, canvas: canvas, x, y, w, h)
+#
+# The guest's resources are made the host's own (gpu/: a buffer, a pipeline from its WGSL, a bind
+# group), each command checked first (hosted/GpuListRules) and, from a guest, its WGSL checked by
+# naga, the validator Rae's compiler uses (a shader naga refuses never reaches wgpu, which would end
+# the process). A frame's pass is replayed into a color texture (RGBA8, with a depth texture) the
+# size of the guest's surface in pixels, which is drawn as an image in the guest's rectangle, under
+# its render list. A fault stops the guest's GPU drawing for good and says why (HostedGpu.error).
+#
+# A native build of the same program replays its own list here too (hostedGpuPresent, trusted: its
+# shaders were checked when it was built): one source draws the same natively and hosted.
+import Gpu2d
+import Sys
+open webgpu/WebgpuEnums
+open gpu/GpuResources
+open gpu/GpuIds
+open gpu/GpuRender
+open gpu/GpuRenderPass
+open gpu/GpuPipelineSpec
+open gpu/GpuLifetime
+open Process
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+open hosted/Messages
+open hosted/GuestMessages
+open hosted/GpuList
+open hosted/GpuListRules
+
+type HostedGpuBuffer {
+  handle: Int = 0
+  id: BufferId
+}
+
+type HostedGpuShader {
+  handle: Int = 0
+  text: String = ""
+}
+
+type HostedGpuPipeline {
+  handle: Int = 0
+  id: RenderPipelineId
+}
+
+type HostedGpuBindGroup {
+  handle: Int = 0
+  id: BindGroupId
+}
+
+type HostedGpu {
+  # a native program's own list: its shaders were checked when it was built
+  trusted: Bool = false
+  limits: GpuLimits = {}
+  model: GpuModel = {}
+  buffers: List(HostedGpuBuffer) = {}
+  shaders: List(HostedGpuShader) = {}
+  pipelines: List(HostedGpuPipeline) = {}
+  bindGroups: List(HostedGpuBindGroup) = {}
+  # the resource messages not applied yet, and the latest frame's bytes
+  pending: List(List(UInt8)) = {}
+  frameBytes: List(UInt8) = {}
+  frameNew: Bool = false
+  # the texture the frames are drawn into, its depth, its image on the canvas, its size in pixels
+  color: List(TextureId) = {}
+  colorView: List(TextureViewId) = {}
+  depth: List(TextureId) = {}
+  depthView: List(TextureViewId) = {}
+  image: Int = 0
+  width: Int = 0
+  height: Int = 0
+  submissions: List(SubmissionId) = {}
+  # shaders naga took (their text), the naga found
+  checkedShaders: List(String) = {}
+  naga: String = ""
+  # why its GPU drawing stopped ("" while it draws)
+  error: String = ""
+  # frames replayed, for a host's check
+  frames: Int = 0
+}
+
+func createHostedGpu(trusted: view Bool) ret HostedGpu {
+  ret HostedGpu { trusted: trusted }
+}
+
+# Keep `messages`' GPU commands for the next draw (the others are not its)
+func hostedGpuKeep(gpu: mod HostedGpu, messages: view List(HostedMessage)) {
+  loop let message: view HostedMessage in messages {
+    if message.kind is hostedGpuResources {
+      gpu.pending.add(value: message.bytes)
+    } else if message.kind is hostedGpuFrame {
+      gpu.frameBytes = message.bytes
+      gpu.frameNew = true
+    }
+  }
+}
+
+# A host takes the GPU messages of its guest's last call: each new shader's WGSL checked by naga
+# first (a guest is not trusted: one naga refuses stops its GPU drawing), then kept for the draw
+func hostedGpuTake(gpu: mod HostedGpu, messages: view List(HostedMessage)) {
+  if gpu.error.length() > 0 {
+    ret
+  }
+  if gpu.trusted is false {
+    loop let message: view HostedMessage in messages {
+      if message.kind is hostedGpuResources {
+        let read: GpuCommandsRead = gpuReadResources(bytes: message.bytes)
+        loop let command: view GpuCommand in read.commands {
+          if command.kind is gpuCommandCreateShader {
+            let refused: String = hostedCheckShader(gpu: gpu, wgsl: command.text)
+            if refused.length() > 0 {
+              hostedGpuStop(gpu: gpu, why: refused)
+              ret
+            }
+          }
+        }
+      }
+    }
+  }
+  hostedGpuKeep(gpu: gpu, messages: messages)
+}
+
+func hostedGpuStop(gpu: mod HostedGpu, why: view String) {
+  if gpu.error.length() is 0 {
+    gpu.error = "{why}"
+    log("[gpu] FAIL the guest's GPU drawing stopped: {why}")
+  }
+}
+
+# ----- the shader check (naga) -----
+
+# naga: RAE_NAGA, else ~/.cargo/bin/naga (cargo install naga-cli), else "naga" on PATH
+func hostedNagaPath() ret String {
+  let configured: String = Sys.getEnv(name: "RAE_NAGA")
+  if configured.length() > 0 {
+    ret configured
+  }
+  let home: String = "{Sys.getEnv(name: "HOME")}/.cargo/bin/naga"
+  if Sys.exists(path: home) {
+    ret home
+  }
+  ret "naga"
+}
+
+# "" when naga takes the WGSL, else what it says
+func hostedCheckShader(gpu: mod HostedGpu, wgsl: view String) ret String {
+  if gpu.checkedShaders.contains(value: wgsl) {
+    ret ""
+  }
+  if gpu.naga.length() is 0 {
+    gpu.naga = hostedNagaPath()
+  }
+  var folder: String = Sys.getEnv(name: "TMPDIR")
+  if folder.length() is 0 {
+    folder = "/tmp"
+  }
+  let path: String = "{folder}/rae-guest-shader-{nowMs()}-{gpu.checkedShaders.length}.wgsl"
+  if Sys.writeFile(path: path, content: wgsl) is false {
+    ret "the shader could not be written to {path} for naga"
+  }
+  let started: ProcessStart = processStart(
+    program: gpu.naga
+    arguments: { path }
+    folder: folder
+    environment: {}
+  )
+  if started.ok is false {
+    let removed: Bool = Sys.delete(path: path)
+    ret "naga, which checks a guest's shaders, did not start ({gpu.naga}: {started.error}; cargo install naga-cli, or RAE_NAGA)"
+  }
+  var process: Process = started.process
+  var said: List(String) = {}
+  let deadline: Int = nowMs() + 10000
+  loop processExited(process: process) is false and nowMs() < deadline {
+    loop let line: view String in processReadLines(process: process, stream: ProcessStream.errors) {
+      said.add(value: "{line}")
+    }
+    sleep(ms: 5)
+  }
+  loop let line: view String in processReadLines(process: process, stream: ProcessStream.errors) {
+    said.add(value: "{line}")
+  }
+  loop let line: view String in processReadLines(process: process, stream: ProcessStream.output) {
+    said.add(value: "{line}")
+  }
+  let exited: Bool = process.exited
+  let code: Int = process.exitCode
+  if exited is false {
+    let killed: Bool = processKill(process: process)
+  }
+  processClose(process: process)
+  let removed: Bool = Sys.delete(path: path)
+  if exited is false {
+    ret "naga did not answer in 10 s"
+  }
+  if code is not 0 {
+    ret "naga refused the shader: {said.join(sep: " ")}"
+  }
+  gpu.checkedShaders.add(value: wgsl)
+  ret ""
+}
+
+# ----- making the guest's resources the host's -----
+func hostedGpuBuffer(gpu: view HostedGpu, handle: view Int) ret opt BufferId {
+  loop let buffer: view HostedGpuBuffer in gpu.buffers {
+    if buffer.handle is handle {
+      ret buffer.id
+    }
+  }
+  ret none
+}
+
+func hostedGpuPipeline(gpu: view HostedGpu, handle: view Int) ret opt RenderPipelineId {
+  loop let pipeline: view HostedGpuPipeline in gpu.pipelines {
+    if pipeline.handle is handle {
+      ret pipeline.id
+    }
+  }
+  ret none
+}
+
+func hostedGpuBindGroup(gpu: view HostedGpu, handle: view Int) ret opt BindGroupId {
+  loop let group: view HostedGpuBindGroup in gpu.bindGroups {
+    if group.handle is handle {
+      ret group.id
+    }
+  }
+  ret none
+}
+
+func hostedVertexFormat(format: view Int) ret Int32 {
+  if format is gpuFormatFloat {
+    ret WGPUVertexFormat_Float32
+  }
+  if format is gpuFormatFloat2 {
+    ret WGPUVertexFormat_Float32x2
+  }
+  if format is gpuFormatFloat3 {
+    ret WGPUVertexFormat_Float32x3
+  }
+  ret WGPUVertexFormat_Float32x4
+}
+
+func hostedCullMode(cull: view Int) ret Int32 {
+  if cull is gpuCullBack {
+    ret WGPUCullMode_Back
+  }
+  if cull is gpuCullFront {
+    ret WGPUCullMode_Front
+  }
+  ret WGPUCullMode_None
+}
+
+# Every pipeline has the pass's depth format (a pass with a depth target takes only those); one
+# that asked for no depth neither tests nor writes it
+func hostedPipelineSpec(description: view GpuPipelineDescription) ret RenderPipelineSpec {
+  var attributes: List(VertexAttributeSpec) = List.create(
+    VertexAttributeSpec
+    cap: description.attributes.length
+  )
+  loop let attribute: view GpuVertexAttribute in description.attributes {
+    attributes.add(
+      value: VertexAttributeSpec {
+        format: hostedVertexFormat(format: attribute.format)
+        offset: attribute.offset
+        location: attribute.location
+      }
+    )
+  }
+  var colorFormats: List(Int32) = List.create(Int32, cap: 1)
+  colorFormats.add(value: WGPUTextureFormat_RGBA8Unorm)
+  var compare: Int32 = WGPUCompareFunction_Always
+  if description.depth {
+    compare = WGPUCompareFunction_Less
+  }
+  ret RenderPipelineSpec {
+    vertexStride: description.stride
+    attributes: own attributes
+    colorFormats: own colorFormats
+    alphaBlend: false
+    premultiplied: false
+    additive: false
+    depthFormat: WGPUTextureFormat_Depth24Plus
+    depthWrite: description.depth
+    depthCompare: compare
+    cullMode: hostedCullMode(cull: description.cull)
+    sampleCount: 1
+  }
+}
+
+# One checked command made the host's; "" or why not
+func hostedGpuApply(
+  gpu: mod HostedGpu
+  resources: mod GpuResources
+  command: view GpuCommand
+) ret String {
+  if command.kind is gpuCommandCreateBuffer {
+    var usage: UInt64 = WGPUBufferUsage_CopyDst
+    if command.usage % 2 >= gpuUsageVertex {
+      usage = usage + WGPUBufferUsage_Vertex
+    }
+    if command.usage % 4 >= gpuUsageIndex {
+      usage = usage + WGPUBufferUsage_Index
+    }
+    if command.usage % 8 >= gpuUsageUniform {
+      usage = usage + WGPUBufferUsage_Uniform
+    }
+    if let id: BufferId = createBuffer(resources: resources, size: command.size, usage: usage) {
+      gpu.buffers.add(value: HostedGpuBuffer { handle: command.handle, id: id })
+      ret ""
+    }
+    ret "the host could not make buffer {command.handle} of {command.size} bytes"
+  }
+  if command.kind is gpuCommandWriteBuffer {
+    if let id: BufferId = hostedGpuBuffer(gpu: gpu, handle: command.handle) {
+      if writeBuffer(
+        resources: resources
+        id: id
+        offset: command.offset
+        bytes: command.bytes
+      ) {
+        ret ""
+      }
+    }
+    ret "the write to buffer {command.handle} failed"
+  }
+  if command.kind is gpuCommandCreateShader {
+    # its WGSL was checked when it was taken (hostedGpuTake), or the program is trusted
+    gpu.shaders.add(value: HostedGpuShader { handle: command.handle, text: "{command.text}" })
+    ret ""
+  }
+  if command.kind is gpuCommandCreatePipeline {
+    var wgsl: String = ""
+    loop let shader: view HostedGpuShader in gpu.shaders {
+      if shader.handle is command.pipeline.shader {
+        wgsl = "{shader.text}"
+      }
+    }
+    if let id: RenderPipelineId = createRenderPipelineSource(
+      resources: resources
+      wgsl: wgsl
+      vertexEntry: command.pipeline.vertexEntry
+      fragmentEntry: command.pipeline.fragmentEntry
+      spec: hostedPipelineSpec(description: command.pipeline)
+      constants: noShaderConstants()
+    ) {
+      gpu.pipelines.add(value: HostedGpuPipeline { handle: command.handle, id: id })
+      ret ""
+    }
+    ret "the host could not make pipeline {command.handle} (entry points {command.pipeline.vertexEntry} and {command.pipeline.fragmentEntry})"
+  }
+  if command.kind is gpuCommandCreateBindGroup {
+    if let pipeline: RenderPipelineId = hostedGpuPipeline(gpu: gpu, handle: command.offset) {
+      var entries: List(ResourceRef) = List.create(ResourceRef, cap: command.buffers.length)
+      loop let handle: view Int in command.buffers {
+        if let id: BufferId = hostedGpuBuffer(gpu: gpu, handle: handle) {
+          entries.add(value: bufferRef(id: id))
+        }
+      }
+      if let id: BindGroupId = createRenderBindGroup(
+        resources: resources
+        pipeline: pipeline
+        entries: entries
+      ) {
+        gpu.bindGroups.add(value: HostedGpuBindGroup { handle: command.handle, id: id })
+        ret ""
+      }
+    }
+    ret "the host could not make bind group {command.handle}"
+  }
+  if command.kind is gpuCommandDestroy {
+    loop var i: Int = 0, i < gpu.buffers.length, ++i {
+      let buffer: HostedGpuBuffer = gpu.buffers.copyAtFallback(
+        index: i
+        fallback: HostedGpuBuffer { id: noBufferId() }
+      )
+      if buffer.handle is command.handle {
+        let retired: Bool = retireBuffer(resources: resources, id: buffer.id)
+        gpu.buffers.removeAt(index: i)
+        ret ""
+      }
+    }
+    loop var i: Int = 0, i < gpu.pipelines.length, ++i {
+      let pipeline: HostedGpuPipeline = gpu.pipelines.copyAtFallback(
+        index: i
+        fallback: HostedGpuPipeline { id: noRenderPipelineId() }
+      )
+      if pipeline.handle is command.handle {
+        let retired: Bool = retireRenderPipeline(resources: resources, id: pipeline.id)
+        gpu.pipelines.removeAt(index: i)
+        ret ""
+      }
+    }
+    loop var i: Int = 0, i < gpu.bindGroups.length, ++i {
+      let group: HostedGpuBindGroup = gpu.bindGroups.copyAtFallback(
+        index: i
+        fallback: HostedGpuBindGroup { id: noBindGroupId() }
+      )
+      if group.handle is command.handle {
+        let retired: Bool = retireBindGroup(resources: resources, id: group.id)
+        gpu.bindGroups.removeAt(index: i)
+        ret ""
+      }
+    }
+    loop var i: Int = 0, i < gpu.shaders.length, ++i {
+      if gpu.shaders.copyAtFallback(index: i, fallback: HostedGpuShader {}).handle is command.handle {
+        gpu.shaders.removeAt(index: i)
+        ret ""
+      }
+    }
+    ret ""
+  }
+  ret "an unknown GPU command {command.kind}"
+}
+
+# The pending resource messages, each command checked, then made the host's
+func hostedGpuApplyPending(gpu: mod HostedGpu, resources: mod GpuResources) {
+  let pending: List(List(UInt8)) = own gpu.pending
+  gpu.pending = {}
+  loop let bytes: view List(UInt8) in pending {
+    if gpu.error.length() > 0 {
+      ret
+    }
+    let read: GpuCommandsRead = gpuReadResources(bytes: bytes)
+    if read.ok is false {
+      hostedGpuStop(gpu: gpu, why: read.error)
+      ret
+    }
+    loop let command: view GpuCommand in read.commands {
+      let refused: String = gpuCheckCommand(model: gpu.model, command: command, limits: gpu.limits)
+      if refused.length() > 0 {
+        hostedGpuStop(gpu: gpu, why: refused)
+        ret
+      }
+      let failed: String = hostedGpuApply(gpu: gpu, resources: resources, command: command)
+      if failed.length() > 0 {
+        hostedGpuStop(gpu: gpu, why: failed)
+        ret
+      }
+    }
+  }
+}
+
+# ----- the target texture and the pass -----
+func hostedGpuReleaseTarget(
+  gpu: mod HostedGpu
+  canvas: mod Gpu2dCanvas
+  resources: mod GpuResources
+) {
+  if gpu.image > 0 {
+    canvasReleaseImage(canvas: canvas, handle: gpu.image)
+    gpu.image = 0
+  }
+  retireTextureViewIds(resources: resources, list: gpu.colorView)
+  retireTextureViewIds(resources: resources, list: gpu.depthView)
+  retireTextureIds(resources: resources, list: gpu.depth)
+  gpu.color = {}
+  gpu.colorView = {}
+  gpu.depth = {}
+  gpu.depthView = {}
+}
+
+# A color and a depth texture of width x height pixels, the color one an image on the canvas
+func hostedGpuTarget(
+  gpu: mod HostedGpu
+  canvas: mod Gpu2dCanvas
+  resources: mod GpuResources
+  width: view Int
+  height: view Int
+) ret Bool {
+  if gpu.image > 0 and gpu.width is width and gpu.height is height {
+    ret true
+  }
+  hostedGpuReleaseTarget(gpu: gpu, canvas: canvas, resources: resources)
+  if let color: TextureId = createTexture(
+    resources: resources
+    width: width
+    height: height
+    format: WGPUTextureFormat_RGBA8Unorm
+    usage: WGPUTextureUsage_RenderAttachment + WGPUTextureUsage_TextureBinding
+  ) {
+    if let colorView: TextureViewId = createTextureView(resources: resources, texture: color) {
+      if let depth: TextureId = createTexture(
+        resources: resources
+        width: width
+        height: height
+        format: WGPUTextureFormat_Depth24Plus
+        usage: WGPUTextureUsage_RenderAttachment
+      ) {
+        if let depthView: TextureViewId = createTextureView(resources: resources, texture: depth) {
+          gpu.image = registerImageTexture(
+            canvas: canvas
+            resources: resources
+            texture: color
+            width: width
+            height: height
+          )
+          gpu.color.add(value: color)
+          gpu.colorView.add(value: colorView)
+          gpu.depth.add(value: depth)
+          gpu.depthView.add(value: depthView)
+          gpu.width = width
+          gpu.height = height
+          ret gpu.image > 0
+        }
+      }
+    }
+  }
+  ret false
+}
+
+# The latest frame's pass into the target; "" or why not
+func hostedGpuReplayFrame(gpu: mod HostedGpu, resources: mod GpuResources) ret String {
+  let read: GpuFrameRead = gpuReadFrame(bytes: gpu.frameBytes, limits: gpu.limits)
+  if read.ok is false {
+    ret read.error
+  }
+  let frame: view GpuFrame = read.frame
+  let refused: String = gpuCheckFrame(model: gpu.model, frame: frame, limits: gpu.limits)
+  if refused.length() > 0 {
+    ret refused
+  }
+  let colorView: TextureViewId = gpu.colorView.copyAtFallback(index: 0, fallback: noTextureViewId())
+  let depthView: TextureViewId = gpu.depthView.copyAtFallback(index: 0, fallback: noTextureViewId())
+  var target: RenderTarget = renderTargetWithDepth(
+    colorView: textureViewRef(id: colorView)
+    clear: true
+    r: frame.red as Float
+    g: frame.green as Float
+    b: frame.blue as Float
+    a: frame.alpha as Float
+    depthView: textureViewRef(id: depthView)
+    depthReadOnly: false
+  )
+  target.clearDepth = true
+  if var recording: Recording = beginRecordingNamed(resources: resources, label: "hosted GPU frame") {
+    unsafe {
+      let pass: Ptr = beginRenderPass(recording: recording, resources: resources, target: target)
+      loop let draw: view GpuDraw in frame.draws {
+        var drew: Bool = false
+        if let pipeline: RenderPipelineId = hostedGpuPipeline(gpu: gpu, handle: draw.pipeline) {
+          if let group: BindGroupId = hostedGpuBindGroup(gpu: gpu, handle: draw.bindGroup) {
+            if draw.indexBuffer is 0 {
+              drew = recordDrawInPass(
+                resources: resources
+                pass: pass
+                pipeline: pipeline
+                bindGroup: group
+                vertexCount: draw.count
+                instanceCount: draw.instances
+              )
+            } else {
+              if let vertices: BufferId = hostedGpuBuffer(gpu: gpu, handle: draw.vertexBuffer) {
+                if let indices: BufferId = hostedGpuBuffer(gpu: gpu, handle: draw.indexBuffer) {
+                  drew = recordDrawIndexedInPass(
+                    resources: resources
+                    pass: pass
+                    pipeline: pipeline
+                    bindGroup: group
+                    vertexBuffer: refHandle(resources: resources, ref: bufferRef(id: vertices))
+                    indexBuffer: refHandle(resources: resources, ref: bufferRef(id: indices))
+                    indexCount: draw.count
+                    instanceCount: draw.instances
+                    firstInstance: 0
+                  )
+                }
+              }
+            }
+          }
+        }
+        if drew is false and draw.count > 0 {
+          endRenderPass(pass: pass)
+          ret "a draw of pipeline {draw.pipeline} could not be recorded"
+        }
+      }
+      endRenderPass(pass: pass)
+    }
+    if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+      gpu.submissions.add(value: submission)
+      gpu.frames = gpu.frames + 1
+      ret ""
+    }
+    ret "the frame could not be submitted"
+  }
+  ret "no recording for the frame"
+}
+
+# Submissions the GPU finished, let go of
+func hostedGpuRetireDone(gpu: mod HostedGpu, resources: mod GpuResources) {
+  var waiting: List(SubmissionId) = {}
+  loop let submission: view SubmissionId in gpu.submissions {
+    if pollSubmission(resources: resources, id: submission) is 0 {
+      waiting.add(value: submission)
+    } else {
+      let retired: Bool = retireSubmission(resources: resources, id: submission)
+    }
+  }
+  gpu.submissions = own waiting
+}
+
+# Draw the guest's GPU picture into its rectangle (x, y, w, h in the host's units): its resource
+# commands made the host's, its latest frame replayed when it is new, the texture the size of the
+# rectangle in pixels. Before the guest's render list, which draws over it. "" or why not.
+func hostedGpuDraw(
+  gpu: mod HostedGpu
+  canvas: mod Gpu2dCanvas
+  x: view Float
+  y: view Float
+  w: view Float
+  h: view Float
+) ret String {
+  if gpu.error.length() > 0 {
+    ret gpu.error
+  }
+  if gpu.pending.length is 0 and gpu.frameBytes.length is 0 {
+    ret ""
+  }
+  if let resources: mod GpuResources = canvas.gpuResources {
+    hostedGpuRetireDone(gpu: gpu, resources: resources)
+    hostedGpuApplyPending(gpu: gpu, resources: resources)
+    if gpu.error.length() > 0 {
+      ret gpu.error
+    }
+    let width: Int = max(a: 1, b: min(a: 4096, b: (w * Gpu2d.dpr()) as Int))
+    let height: Int = max(a: 1, b: min(a: 4096, b: (h * Gpu2d.dpr()) as Int))
+    let resized: Bool = gpu.image is 0 or gpu.width is not width or gpu.height is not height
+    if hostedGpuTarget(
+      gpu: gpu
+      canvas: canvas
+      resources: resources
+      width: width
+      height: height
+    ) is false {
+      hostedGpuStop(gpu: gpu, why: "no texture of {width} x {height} for the guest's GPU picture")
+      ret gpu.error
+    }
+    if (gpu.frameNew or resized) and gpu.frameBytes.length > 0 {
+      gpu.frameNew = false
+      let replayed: String = hostedGpuReplayFrame(gpu: gpu, resources: resources)
+      if replayed.length() > 0 {
+        hostedGpuStop(gpu: gpu, why: replayed)
+        ret gpu.error
+      }
+    }
+  }
+  if gpu.image > 0 and gpu.frames > 0 {
+    Gpu2d.drawImage(
+      canvas: canvas
+      x: x
+      y: y
+      w: w
+      h: h
+      radius: 0.0
+      handle: gpu.image
+      tint: 0xFFFFFFFF
+    )
+  }
+  ret ""
+}
+
+# A program's own list, this frame: a hosted guest sends it to its host with its frame; a native
+# build replays it here (trusted) into its rectangle (x, y, w, h), under what it draws next
+func hostedGpuPresent(
+  list: mod GpuList
+  gpu: mod HostedGpu
+  canvas: mod Gpu2dCanvas
+  x: view Float
+  y: view Float
+  w: view Float
+  h: view Float
+) ret String {
+  let messages: List(HostedMessage) = gpuTakeMessages(list: list)
+  when Target.hostedGuest {
+    loop let message: view HostedMessage in messages {
+      guestSend(message: message)
+    }
+    ret ""
+  }
+  hostedGpuKeep(gpu: gpu, messages: messages)
+  ret hostedGpuDraw(
+    gpu: gpu
+    canvas: canvas
+    x: x
+    y: y
+    w: w
+    h: h
+  )
+}

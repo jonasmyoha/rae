@@ -1,0 +1,15 @@
+messages 2: kinds 30 and 31; again 0
+read 8 commands; the pipeline's stride 24, its second attribute at 12
+the list: ok, 6 resources, 184 buffer bytes
+the frame: true, clear 0.3, 1 draw of 6: ok
+a write past the end: a write of 12 bytes at 16 runs past buffer 2's 24
+a write to a shader: a write: 4 is a shader, not a buffer
+a huge buffer: a buffer of 268435456 bytes (4 to 67108864, whole words)
+an attribute past the stride: an attribute at 16 does not fit the stride 24
+a vertex buffer as a uniform: buffer 1 is no uniform buffer of 16 bytes or more
+a handle made twice: handle 1 is taken or not a handle
+seven indices of six: a draw of 7 indices reads past buffer 2's 24 bytes
+a bind group it did not make: a draw's bind group: 99 is no bind group the guest made
+a list cut short: a GPU command was cut short
+the model after the faults: 6 resources, 184 buffer bytes
+destroy: ok, then 5 resources, 88 bytes

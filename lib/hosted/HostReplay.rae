@@ -7,6 +7,10 @@
 # whole with a reason).
 #
 #   var assets: HostedAssets = { folder: guestFolder }
+#   ... after each call of the guest (create or frame), its GPU command list's messages (a guest
+#   that
+#   draws in 3D, hosted/GpuList): hostedAssetsTakeGpu(assets: assets, messages:
+#   hostedGuestMessages(guest: guest))
 #   ... each frame, after hostedGuestFrame:
 #   let refused: String = hostedReplay(guest: guest, assets: assets, canvas: canvas, x: 0.0, y:
 #   0.0, scale: 1.0)
@@ -18,6 +22,8 @@ open hosted/HostDraw
 open Gpu2dCanvas
 open Gpu2dCanvasImage
 open Gpu2dRenderList
+open hosted/Messages
+open hosted/HostGpu
 
 # The guest's atlases and images as the host's: each guest handle beside the host's for it
 type HostedAssets {
@@ -40,6 +46,13 @@ type HostedAssets {
   hasList: Bool = false
   listFrames: Int = -1
   listRevision: Int = -1
+  # its GPU command list replayed (hosted/HostGpu): its picture drawn under its render list
+  gpu: HostedGpu = {}
+}
+
+# The GPU messages of the guest's last call (create or frame): a host calls this after each call
+func hostedAssetsTakeGpu(assets: mod HostedAssets, messages: view List(HostedMessage)) {
+  hostedGpuTake(gpu: assets.gpu, messages: messages)
 }
 
 func hostedMapped(from: view List(Int), to: view List(Int), handle: view Int) ret Int {
@@ -190,6 +203,18 @@ func hostedReplay(
   hostedTakeList(guest: guest, assets: assets)
   if not assets.hasList {
     ret ""
+  }
+  # its GPU picture first, under its list (a list cleared see-through shows it)
+  let gpuRefused: String = hostedGpuDraw(
+    gpu: assets.gpu
+    canvas: canvas
+    x: x
+    y: y
+    w: assets.list.width * scale
+    h: assets.list.height * scale
+  )
+  if gpuRefused.length() > 0 {
+    ret "its GPU picture: {gpuRefused}"
   }
   let grants: RenderListGrants = { images: assets.imageHost, atlases: assets.atlasHost }
   ret Gpu2d.replay(

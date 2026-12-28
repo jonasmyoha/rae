@@ -1,0 +1,176 @@
+# hosted/GpuList and hosted/GpuListRules: a command list as a guest records it is read back by the
+# host as recorded, a sound list passes the checks, and each kind of fault is refused with its
+# reason, leaving the model as it was
+open hosted/Messages
+open hosted/GpuList
+open hosted/GpuListRules
+
+func check(model: mod GpuModel, bytes: view List(UInt8), limits: view GpuLimits) ret String {
+  let read: GpuCommandsRead = gpuReadResources(bytes: bytes)
+  if read.ok is false {
+    ret read.error
+  }
+  loop let command: view GpuCommand in read.commands {
+    let problem: String = gpuCheckCommand(model: model, command: command, limits: limits)
+    if problem.length() > 0 {
+      ret problem
+    }
+  }
+  ret "ok"
+}
+
+func verdict(problem: view String) ret String {
+  if problem.length() is 0 {
+    ret "ok"
+  }
+  ret problem
+}
+
+func main() {
+  let limits: GpuLimits = {}
+  var list: GpuList = createGpuList()
+  let vertices: Int = gpuCreateBuffer(list: list, size: 96, usage: gpuUsageVertex)
+  let indices: Int = gpuCreateBuffer(list: list, size: 24, usage: gpuUsageIndex)
+  let uniforms: Int = gpuCreateBuffer(list: list, size: 64, usage: gpuUsageUniform)
+  gpuWriteFloats(
+    list: list
+    buffer: vertices
+    offset: 0
+    values: { 0.0, 1.0, 0.5, -1.0 }
+  )
+  gpuWriteIndices(
+    list: list
+    buffer: indices
+    offset: 0
+    indices: {
+      0
+      1
+      2
+      2
+      1
+      3
+    }
+  )
+  let shader: Int = gpuCreateShader(
+    list: list
+    wgsl: "@vertex fn vs() -> @builtin(position) vec4<f32> \{ return vec4<f32>(0.0); \}"
+  )
+  var attributes: List(GpuVertexAttribute) = {}
+  attributes.add(value: GpuVertexAttribute { format: gpuFormatFloat3, offset: 0, location: 0 })
+  attributes.add(value: GpuVertexAttribute { format: gpuFormatFloat3, offset: 12, location: 1 })
+  let pipeline: Int = gpuCreatePipeline(
+    list: list
+    description: GpuPipelineDescription { shader: shader, stride: 24, attributes: own attributes }
+  )
+  let group: Int = gpuCreateBindGroup(list: list, pipeline: pipeline, buffers: { uniforms })
+  gpuBeginFrame(
+    list: list
+    red: 0.1
+    green: 0.2
+    blue: 0.3
+    alpha: 1.0
+  )
+  gpuDrawIndexed(
+    list: list
+    draw: GpuDraw {
+      pipeline: pipeline
+      bindGroup: group
+      vertexBuffer: vertices
+      indexBuffer: indices
+      count: 6
+    }
+  )
+  let messages: List(HostedMessage) = gpuTakeMessages(list: list)
+  log(
+    "messages {messages.length}: kinds {messages.copyAtDefault(index: 0).kind} and {messages.copyAtDefault(
+      index: 1
+    ).kind}; again {gpuTakeMessages(list: list).length}"
+  )
+  var model: GpuModel = {}
+  let read: GpuCommandsRead = gpuReadResources(bytes: messages.copyAtDefault(index: 0).bytes)
+  log(
+    "read {read.commands.length} commands; the pipeline's stride {read.commands.copyAtDefault(
+      index: 6
+    ).pipeline.stride}, its second attribute at {read.commands.copyAtDefault(index: 6).pipeline.attributes.copyAtDefault(
+      index: 1
+    ).offset}"
+  )
+  log(
+    "the list: {check(model: model, bytes: messages.copyAtDefault(index: 0).bytes, limits: limits)}, {model.entries.length} resources, {model.bufferBytes} buffer bytes"
+  )
+  let frame: GpuFrameRead = gpuReadFrame(
+    bytes: messages.copyAtDefault(index: 1).bytes
+    limits: limits
+  )
+  log(
+    "the frame: {frame.ok}, clear {frame.frame.blue}, {frame.frame.draws.length} draw of {frame.frame.draws.copyAtDefault(
+      index: 0
+    ).count}: {verdict(problem: gpuCheckFrame(model: model, frame: frame.frame, limits: limits))}"
+  )
+  # faults
+  var faults: GpuList = { nextHandle: 20 }
+  gpuWriteFloats(
+    list: faults
+    buffer: indices
+    offset: 16
+    values: { 1.0, 2.0, 3.0 }
+  )
+  log("a write past the end: {check(model: model, bytes: faults.resources, limits: limits)}")
+  faults.resources = {}
+  gpuWriteFloats(
+    list: faults
+    buffer: shader
+    offset: 0
+    values: { 1.0 }
+  )
+  log("a write to a shader: {check(model: model, bytes: faults.resources, limits: limits)}")
+  faults.resources = {}
+  let huge: Int = gpuCreateBuffer(list: faults, size: 268435456, usage: gpuUsageVertex)
+  log("a huge buffer: {check(model: model, bytes: faults.resources, limits: limits)}")
+  faults.resources = {}
+  var wide: List(GpuVertexAttribute) = {}
+  wide.add(value: GpuVertexAttribute { format: gpuFormatFloat4, offset: 16, location: 0 })
+  let badPipeline: Int = gpuCreatePipeline(
+    list: faults
+    description: GpuPipelineDescription { shader: shader, stride: 24, attributes: own wide }
+  )
+  log(
+    "an attribute past the stride: {check(model: model, bytes: faults.resources, limits: limits)}"
+  )
+  faults.resources = {}
+  let badGroup: Int = gpuCreateBindGroup(list: faults, pipeline: pipeline, buffers: { vertices })
+  log(
+    "a vertex buffer as a uniform: {check(model: model, bytes: faults.resources, limits: limits)}"
+  )
+  faults.resources = {}
+  var taken: GpuList = { nextHandle: vertices }
+  let again: Int = gpuCreateBuffer(list: taken, size: 16, usage: gpuUsageVertex)
+  log("a handle made twice: {check(model: model, bytes: taken.resources, limits: limits)}")
+  var tooMany: GpuFrame = { draws: { GpuDraw {
+    pipeline: pipeline
+    bindGroup: group
+    vertexBuffer: vertices
+    indexBuffer: indices
+    count: 7
+  } } }
+  log("seven indices of six: {gpuCheckFrame(model: model, frame: tooMany, limits: limits)}")
+  var foreign: GpuFrame = { draws: { GpuDraw {
+    pipeline: pipeline
+    bindGroup: 99
+    vertexBuffer: vertices
+    indexBuffer: indices
+    count: 6
+  } } }
+  log("a bind group it did not make: {gpuCheckFrame(model: model, frame: foreign, limits: limits)}")
+  var cut: List(UInt8) = messages.copyAtDefault(index: 0).bytes
+  cut.removeLast()
+  log("a list cut short: {gpuReadResources(bytes: cut).error}")
+  log(
+    "the model after the faults: {model.entries.length} resources, {model.bufferBytes} buffer bytes"
+  )
+  var destroy: GpuList = {}
+  gpuDestroy(list: destroy, handle: vertices)
+  log(
+    "destroy: {check(model: model, bytes: destroy.resources, limits: limits)}, then {model.entries.length} resources, {model.bufferBytes} bytes"
+  )
+}

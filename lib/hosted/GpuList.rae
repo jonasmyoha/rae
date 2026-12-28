@@ -1,0 +1,290 @@
+# hosted/GpuList — a GPU command list: what a program that draws in 3D asks a GPU to do, recorded
+# as data (docs/hosted-target.md "Raw GPU: a command list"). A hosted guest has no GPU device: it
+# records its buffers, shaders, pipelines, bind groups and a frame's pass into a GpuList, sends it
+# with its frame (hosted/Messages, kinds hostedGpuResources and hostedGpuFrame), and its host checks
+# every command (hosted/GpuListRules) and replays it into a texture of the guest's surface
+# (hosted/HostGpu), which it draws under the guest's render list. A native build of the same
+# program replays the same list into its own texture (hostedGpuPresent): one source for both.
+#
+# Handles are the guest's own numbers (1, 2, ...), never a host's. A resource command is sent once
+# and kept by the host until destroyed; a frame's pass is sent each frame it changes, and the last
+# one is drawn until the next.
+#
+#   var gpu: GpuList = createGpuList()
+#   let vertices: Int = gpuCreateBuffer(list: gpu, size: 1024, usage: gpuUsageVertex)
+#   gpuWriteFloats(list: gpu, buffer: vertices, offset: 0, values: cubeVertices)
+#   let shader: Int = gpuCreateShader(list: gpu, wgsl: shader(files: ["cube.wgsl"]).text)
+#   ... each frame: gpuBeginFrame(list: gpu, red: 0.0, ...), gpuDrawIndexed(...), then
+#   hostedGpuPresent (hosted/HostGpu) sends it or replays it
+import Math
+open hosted/Messages
+
+# The two message kinds: resource commands (kept by the host), a frame's pass (drawn until the next)
+const hostedGpuResources: Int = 30
+
+const hostedGpuFrame: Int = 31
+
+# Resource commands
+const gpuCommandCreateBuffer: Int = 1
+
+const gpuCommandWriteBuffer: Int = 2
+
+const gpuCommandCreateShader: Int = 3
+
+const gpuCommandCreatePipeline: Int = 4
+
+const gpuCommandCreateBindGroup: Int = 5
+
+const gpuCommandDestroy: Int = 6
+
+# A buffer's use, added up: vertices, indices, uniforms
+const gpuUsageVertex: Int = 1
+
+const gpuUsageIndex: Int = 2
+
+const gpuUsageUniform: Int = 4
+
+# A vertex attribute's format: 1 to 4 floats
+const gpuFormatFloat: Int = 1
+
+const gpuFormatFloat2: Int = 2
+
+const gpuFormatFloat3: Int = 3
+
+const gpuFormatFloat4: Int = 4
+
+# Which faces a pipeline leaves out
+const gpuCullNone: Int = 0
+
+const gpuCullBack: Int = 1
+
+const gpuCullFront: Int = 2
+
+type GpuVertexAttribute {
+  format: Int = gpuFormatFloat3
+  offset: Int = 0
+  location: Int = 0
+}
+
+# A render pipeline: its shader's two entry points, one vertex buffer's layout, whether it tests
+# and writes depth, which faces it culls. Its color target is the surface's.
+type GpuPipelineDescription {
+  shader: Int = 0
+  vertexEntry: String = "vs"
+  fragmentEntry: String = "fs"
+  stride: Int = 0
+  attributes: List(GpuVertexAttribute) = {}
+  depth: Bool = true
+  cull: Int = gpuCullBack
+}
+
+# One draw of a frame's pass: a pipeline, its bind group, a vertex buffer and an index buffer (its
+# indices 32-bit), how many indices and instances. Without an index buffer (0) a draw has no vertex
+# buffer either: its shader makes `count` vertices from their index (a full-screen pass).
+type GpuDraw {
+  pipeline: Int = 0
+  bindGroup: Int = 0
+  vertexBuffer: Int = 0
+  indexBuffer: Int = 0
+  count: Int = 0
+  instances: Int = 1
+}
+
+# A frame's pass: cleared to a color (depth to 1), then its draws in order
+type GpuFrame {
+  red: Float64 = 0.0
+  green: Float64 = 0.0
+  blue: Float64 = 0.0
+  alpha: Float64 = 1.0
+  draws: List(GpuDraw) = {}
+}
+
+type GpuList {
+  nextHandle: Int = 1
+  # resource commands not sent yet, encoded
+  resources: List(UInt8) = {}
+  frame: GpuFrame = {}
+  # the frame changed since it was last sent
+  frameChanged: Bool = false
+  # every resource command ever recorded, kept for a native replay that starts again
+  sentResources: Int = 0
+}
+
+func createGpuList() ret GpuList {
+  ret GpuList {}
+}
+
+func gpuNewHandle(list: mod GpuList) ret Int {
+  let handle: Int = list.nextHandle
+  list.nextHandle = list.nextHandle + 1
+  ret handle
+}
+
+# A buffer of `size` bytes for `usage` (gpuUsageVertex, gpuUsageIndex, gpuUsageUniform, added up)
+func gpuCreateBuffer(list: mod GpuList, size: view Int, usage: view Int) ret Int {
+  let handle: Int = gpuNewHandle(list: list)
+  messageInt(bytes: list.resources, value: gpuCommandCreateBuffer, count: 4)
+  messageInt(bytes: list.resources, value: handle)
+  messageInt(bytes: list.resources, value: size)
+  messageInt(bytes: list.resources, value: usage)
+  ret handle
+}
+
+# Bytes into a buffer at `offset`
+func gpuWriteBytes(
+  list: mod GpuList
+  buffer: view Int
+  offset: view Int
+  bytes: view List(UInt8)
+) {
+  messageInt(bytes: list.resources, value: gpuCommandWriteBuffer, count: 4)
+  messageInt(bytes: list.resources, value: buffer)
+  messageInt(bytes: list.resources, value: offset)
+  messageInt(bytes: list.resources, value: bytes.length)
+  loop let byte: view UInt8 in bytes {
+    list.resources.add(value: byte)
+  }
+}
+
+# Floats into a buffer at `offset`, each as 4 bytes (f32): vertices, a uniform's matrices
+func gpuWriteFloats(
+  list: mod GpuList
+  buffer: view Int
+  offset: view Int
+  values: view List(Float)
+) {
+  var bytes: List(UInt8) = List.create(UInt8, cap: values.length * 4)
+  loop let value: Float in values {
+    messageInt(bytes: bytes, value: Math.floatBits(value: value), count: 4)
+  }
+  gpuWriteBytes(
+    list: list
+    buffer: buffer
+    offset: offset
+    bytes: bytes
+  )
+}
+
+# Indices into a buffer at `offset`, each 4 bytes (u32)
+func gpuWriteIndices(
+  list: mod GpuList
+  buffer: view Int
+  offset: view Int
+  indices: view List(Int)
+) {
+  var bytes: List(UInt8) = List.create(UInt8, cap: indices.length * 4)
+  loop let index: Int in indices {
+    messageInt(bytes: bytes, value: index, count: 4)
+  }
+  gpuWriteBytes(
+    list: list
+    buffer: buffer
+    offset: offset
+    bytes: bytes
+  )
+}
+
+# A shader from its WGSL text (a program's own shader(files: [...]).text: checked by naga when it
+# was built, and again by its host)
+func gpuCreateShader(list: mod GpuList, wgsl: view String) ret Int {
+  let handle: Int = gpuNewHandle(list: list)
+  messageInt(bytes: list.resources, value: gpuCommandCreateShader, count: 4)
+  messageInt(bytes: list.resources, value: handle)
+  messageText(bytes: list.resources, text: wgsl)
+  ret handle
+}
+
+func gpuCreatePipeline(list: mod GpuList, description: view GpuPipelineDescription) ret Int {
+  let handle: Int = gpuNewHandle(list: list)
+  messageInt(bytes: list.resources, value: gpuCommandCreatePipeline, count: 4)
+  messageInt(bytes: list.resources, value: handle)
+  messageInt(bytes: list.resources, value: description.shader)
+  messageText(bytes: list.resources, text: description.vertexEntry)
+  messageText(bytes: list.resources, text: description.fragmentEntry)
+  messageInt(bytes: list.resources, value: description.stride)
+  messageInt(bytes: list.resources, value: description.attributes.length)
+  loop let attribute: view GpuVertexAttribute in description.attributes {
+    messageInt(bytes: list.resources, value: attribute.format)
+    messageInt(bytes: list.resources, value: attribute.offset)
+    messageInt(bytes: list.resources, value: attribute.location)
+  }
+  var depth: Int = 0
+  if description.depth {
+    depth = 1
+  }
+  messageInt(bytes: list.resources, value: depth)
+  messageInt(bytes: list.resources, value: description.cull)
+  ret handle
+}
+
+# A bind group of `pipeline`'s group 0: binding i is uniform buffer buffers[i]
+func gpuCreateBindGroup(list: mod GpuList, pipeline: view Int, buffers: view List(Int)) ret Int {
+  let handle: Int = gpuNewHandle(list: list)
+  messageInt(bytes: list.resources, value: gpuCommandCreateBindGroup, count: 4)
+  messageInt(bytes: list.resources, value: handle)
+  messageInt(bytes: list.resources, value: pipeline)
+  messageInt(bytes: list.resources, value: buffers.length)
+  loop let buffer: view Int in buffers {
+    messageInt(bytes: list.resources, value: buffer)
+  }
+  ret handle
+}
+
+func gpuDestroy(list: mod GpuList, handle: view Int) {
+  messageInt(bytes: list.resources, value: gpuCommandDestroy, count: 4)
+  messageInt(bytes: list.resources, value: handle)
+}
+
+# This frame's pass begins: cleared to the color; its draws follow
+func gpuBeginFrame(
+  list: mod GpuList
+  red: view Float64
+  green: view Float64
+  blue: view Float64
+  alpha: view Float64
+) {
+  list.frame = GpuFrame { red: red, green: green, blue: blue, alpha: alpha }
+  list.frameChanged = true
+}
+
+func gpuDrawIndexed(list: mod GpuList, draw: view GpuDraw) {
+  list.frame.draws.add(value: draw)
+  list.frameChanged = true
+}
+
+# A frame's pass as a message's bytes
+func gpuFrameBytes(frame: view GpuFrame) ret List(UInt8) {
+  var bytes: List(UInt8) = {}
+  messageFloat64(bytes: bytes, value: frame.red)
+  messageFloat64(bytes: bytes, value: frame.green)
+  messageFloat64(bytes: bytes, value: frame.blue)
+  messageFloat64(bytes: bytes, value: frame.alpha)
+  messageInt(bytes: bytes, value: frame.draws.length)
+  loop let draw: view GpuDraw in frame.draws {
+    messageInt(bytes: bytes, value: draw.pipeline)
+    messageInt(bytes: bytes, value: draw.bindGroup)
+    messageInt(bytes: bytes, value: draw.vertexBuffer)
+    messageInt(bytes: bytes, value: draw.indexBuffer)
+    messageInt(bytes: bytes, value: draw.count)
+    messageInt(bytes: bytes, value: draw.instances)
+  }
+  ret bytes
+}
+
+# What is to be sent now: the resource commands recorded since the last call, and the frame when it
+# changed; both taken (the list starts its next resources empty)
+func gpuTakeMessages(list: mod GpuList) ret List(HostedMessage) {
+  var messages: List(HostedMessage) = {}
+  if list.resources.length > 0 {
+    messages.add(value: HostedMessage { kind: hostedGpuResources, bytes: own list.resources })
+    list.resources = {}
+    list.sentResources = list.sentResources + 1
+  }
+  if list.frameChanged {
+    messages.add(
+      value: HostedMessage { kind: hostedGpuFrame, bytes: gpuFrameBytes(frame: list.frame) }
+    )
+    list.frameChanged = false
+  }
+  ret messages
+}

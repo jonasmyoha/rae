@@ -4,6 +4,20 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.356, 2026-12-28: a GPU command list for hosted guests
+
+- A hosted guest draws in 3D with a command list (lib/hosted/GpuList): buffers, WGSL shaders,
+  render pipelines, bind groups and each frame's pass, recorded as data and sent with its frame.
+  The host checks every command against what the guest made (lib/hosted/GpuListRules, case 1823),
+  checks a new shader with naga, replays the list into a texture of the guest's surface
+  (lib/hosted/HostGpu, with lib/gpu) and draws it under the guest's render list: `HostedAssets.gpu`,
+  `hostedAssetsTakeGpu`, so `hostedReplay` draws it. A native build replays the same list itself
+  (`hostedGpuPresent`). docs/hosted-target.md "Raw GPU: a command list".
+- examples/162_gpu_cube: a lit spinning cube natively and hosted; examples/156_hosted_host takes a
+  guest's GPU messages; checks/hostedGpu.
+- gpu/GpuRenderPass: `RenderTarget.clearDepth` clears the depth target to 1 as a pass begins (a
+  pass that draws depth from nothing); it was always loaded.
+
 ## 0.4.355, 2026-12-28: impostors that look like their meshes
 
 - Every impostor: a tree's is baked with its crown cards' own leaf picture and round shading (it was

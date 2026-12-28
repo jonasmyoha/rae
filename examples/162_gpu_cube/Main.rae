@@ -1,0 +1,347 @@
+# 162: a lit spinning cube drawn with a GPU command list (hosted/GpuList, docs/hosted-target.md "Raw
+# GPU: a command list"): its vertices, indices, uniforms, its own WGSL (cube.wgsl, checked by naga
+# when it is built) and one pipeline and bind group, recorded once; each frame the cube's matrices
+# and a pass with one indexed draw. Natively it replays its own list into a texture
+# (hostedGpuPresent); built hosted (`rae build --target hosted`) it sends the list to its host,
+# which
+# checks it, replays it and draws it under the guest's render list: the bar over the cube's bottom
+# is
+# that list. One source, the same picture.
+#
+#   compiler/bin/rae run examples/162_gpu_cube/Main.rae
+#
+# RAE_GPU_CUBE_ANGLE fixes the cube's turn (radians) for a picture to compare; checks/hostedGpu
+# compares the native picture with the hosted one.
+import Gpu2d
+import Math
+import Sys
+open hosted/Guest
+open hosted/GpuList
+open hosted/HostGpu
+open Math3d
+open Gpu2dCanvas
+
+type CubeApp {
+  canvas: Gpu2dCanvas
+  list: GpuList
+  gpu: HostedGpu
+  uniforms: Int
+  pipeline: Int
+  bindGroup: Int
+  vertices: Int
+  indices: Int
+  started: Float64
+  # a fixed turn (RAE_GPU_CUBE_ANGLE), or -1 to spin
+  angle: Float
+}
+
+# One face's four corners and their normal, as 6 floats a vertex
+func addFace(values: mod List(Float), normal: view List(Float), corners: view List(Float)) {
+  loop var corner: Int = 0, corner < 4, ++corner {
+    loop var axis: Int = 0, axis < 3, ++axis {
+      values.add(value: corners.copyAtDefault(index: corner * 3 + axis))
+    }
+    loop let component: Float in normal {
+      values.add(value: component)
+    }
+  }
+}
+
+func cubeVertices() ret List(Float) {
+  var values: List(Float) = List.create(Float, cap: 144)
+  addFace(
+    values: values
+    normal: { 0.0, 0.0, 1.0 }
+    corners: {
+      -1.0
+      -1.0
+      1.0
+      1.0
+      -1.0
+      1.0
+      1.0
+      1.0
+      1.0
+      -1.0
+      1.0
+      1.0
+    }
+  )
+  addFace(
+    values: values
+    normal: { 0.0, 0.0, -1.0 }
+    corners: {
+      -1.0
+      1.0
+      -1.0
+      1.0
+      1.0
+      -1.0
+      1.0
+      -1.0
+      -1.0
+      -1.0
+      -1.0
+      -1.0
+    }
+  )
+  addFace(
+    values: values
+    normal: { 1.0, 0.0, 0.0 }
+    corners: {
+      1.0
+      -1.0
+      -1.0
+      1.0
+      1.0
+      -1.0
+      1.0
+      1.0
+      1.0
+      1.0
+      -1.0
+      1.0
+    }
+  )
+  addFace(
+    values: values
+    normal: { -1.0, 0.0, 0.0 }
+    corners: {
+      -1.0
+      1.0
+      -1.0
+      -1.0
+      -1.0
+      -1.0
+      -1.0
+      -1.0
+      1.0
+      -1.0
+      1.0
+      1.0
+    }
+  )
+  addFace(
+    values: values
+    normal: { 0.0, 1.0, 0.0 }
+    corners: {
+      1.0
+      1.0
+      -1.0
+      -1.0
+      1.0
+      -1.0
+      -1.0
+      1.0
+      1.0
+      1.0
+      1.0
+      1.0
+    }
+  )
+  addFace(
+    values: values
+    normal: { 0.0, -1.0, 0.0 }
+    corners: {
+      -1.0
+      -1.0
+      -1.0
+      1.0
+      -1.0
+      -1.0
+      1.0
+      -1.0
+      1.0
+      -1.0
+      -1.0
+      1.0
+    }
+  )
+  ret values
+}
+
+# Two triangles a face, wound counter-clockwise seen from outside
+func cubeIndices() ret List(Int) {
+  var indices: List(Int) = List.create(Int, cap: 36)
+  loop var face: Int = 0, face < 6, ++face {
+    let first: Int = face * 4
+    indices.add(value: first)
+    indices.add(value: first + 1)
+    indices.add(value: first + 2)
+    indices.add(value: first)
+    indices.add(value: first + 2)
+    indices.add(value: first + 3)
+  }
+  ret indices
+}
+
+func createCubeApp() ret CubeApp {
+  Gpu2d.initWindow(width: 440, height: 880, title: "162 GPU cube")
+  var list: GpuList = createGpuList()
+  let vertices: Int = gpuCreateBuffer(list: list, size: 24 * 24, usage: gpuUsageVertex)
+  gpuWriteFloats(
+    list: list
+    buffer: vertices
+    offset: 0
+    values: cubeVertices()
+  )
+  let indices: Int = gpuCreateBuffer(list: list, size: 36 * 4, usage: gpuUsageIndex)
+  gpuWriteIndices(
+    list: list
+    buffer: indices
+    offset: 0
+    indices: cubeIndices()
+  )
+  let uniforms: Int = gpuCreateBuffer(list: list, size: 128, usage: gpuUsageUniform)
+  let cubeShader: Shader = shader(files: ["cube.wgsl"])
+  let shaderHandle: Int = gpuCreateShader(list: list, wgsl: cubeShader.text)
+  var attributes: List(GpuVertexAttribute) = {}
+  attributes.add(value: GpuVertexAttribute { format: gpuFormatFloat3, offset: 0, location: 0 })
+  attributes.add(value: GpuVertexAttribute { format: gpuFormatFloat3, offset: 12, location: 1 })
+  let pipeline: Int = gpuCreatePipeline(
+    list: list
+    description: GpuPipelineDescription {
+      shader: shaderHandle
+      stride: 24
+      attributes: own attributes
+    }
+  )
+  let bindGroup: Int = gpuCreateBindGroup(list: list, pipeline: pipeline, buffers: { uniforms })
+  var angle: Float = -1.0
+  when not Target.hostedGuest {
+    let fixed: String = Sys.getEnv(name: "RAE_GPU_CUBE_ANGLE")
+    if fixed.length() > 0 {
+      angle = fixed.toFloat()
+    }
+  }
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  var app: CubeApp = {
+    canvas: canvas
+    list: own list
+    gpu: createHostedGpu(trusted: true)
+    uniforms: uniforms
+    pipeline: pipeline
+    bindGroup: bindGroup
+    vertices: vertices
+    indices: indices
+    started: Gpu2d.nowSeconds()
+    angle: angle
+  }
+  ret app
+}
+
+func matrixValues(matrix: view Mat4, values: mod List(Float)) {
+  loop var i: Int = 0, i < 16, ++i {
+    values.add(value: mat4Get(m: matrix, i: i))
+  }
+}
+
+func cubeFrame(app: mod CubeApp) ret Bool {
+  if Gpu2d.pollClose() {
+    canvasShutdown(canvas: app.canvas)
+    Gpu2d.closeWindow()
+    ret false
+  }
+  let width: Float = Gpu2d.designWidth()
+  let height: Float = Gpu2d.designHeight()
+  var angle: Float = app.angle
+  if angle < 0.0 {
+    angle = ((Gpu2d.nowSeconds() - app.started) as Float) * 0.9
+  }
+  let model: Mat4 = mat4Mul(a: mat4RotateZ(angle: angle), b: mat4RotateX(angle: angle * 0.6))
+  let camera: Mat4 = mat4LookAt(
+    eyeX: 0.0
+    eyeY: -11.0
+    eyeZ: 5.5
+    atX: 0.0
+    atY: 0.0
+    atZ: 0.0
+    upX: 0.0
+    upY: 0.0
+    upZ: 1.0
+  )
+  let projection: Mat4 = mat4Perspective(
+    fovYDeg: 45.0
+    aspect: width / max(a: 1.0, b: height)
+    near: 0.1
+    far: 50.0
+  )
+  var values: List(Float) = List.create(Float, cap: 32)
+  matrixValues(matrix: mat4Mul(a: projection, b: mat4Mul(a: camera, b: model)), values: values)
+  matrixValues(matrix: model, values: values)
+  gpuWriteFloats(
+    list: app.list
+    buffer: app.uniforms
+    offset: 0
+    values: values
+  )
+  gpuBeginFrame(
+    list: app.list
+    red: 0.04
+    green: 0.07
+    blue: 0.1
+    alpha: 1.0
+  )
+  gpuDrawIndexed(
+    list: app.list
+    draw: GpuDraw {
+      pipeline: app.pipeline
+      bindGroup: app.bindGroup
+      vertexBuffer: app.vertices
+      indexBuffer: app.indices
+      count: 36
+    }
+  )
+  # see-through: the cube's picture under it is its host's (or, natively, its own replay)
+  Gpu2d.beginFrame(
+    canvas: app.canvas
+    r: 0.0
+    g: 0.0
+    b: 0.0
+    a: 0.0
+  )
+  let refused: String = hostedGpuPresent(
+    list: app.list
+    gpu: app.gpu
+    canvas: app.canvas
+    x: 0.0
+    y: 0.0
+    w: width
+    h: height
+  )
+  if refused.length() > 0 {
+    log("[162] FAIL {refused}")
+  }
+  # the render list over the cube: a bar near the bottom
+  Gpu2d.drawRoundedRect(
+    canvas: app.canvas
+    x: 24.0
+    y: height - 96.0
+    w: width - 48.0
+    h: 56.0
+    radius: 28.0
+    color: 0xCC1E2A38
+  )
+  Gpu2d.drawRoundedRect(
+    canvas: app.canvas
+    x: 44.0
+    y: height - 76.0
+    w: 120.0
+    h: 16.0
+    radius: 8.0
+    color: 0xFF6FE3D5
+  )
+  Gpu2d.endFrame(canvas: app.canvas)
+  let unusedWoke: Bool = Gpu2d.waitEvents(timeoutSeconds: 0.0)
+  ret true
+}
+
+func main() ret Int {
+  var app: CubeApp = createCubeApp()
+  mainLoop app {
+    if cubeFrame(app: app) is false {
+      break
+    }
+  }
+  ret 0
+}

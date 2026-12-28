@@ -1,0 +1,424 @@
+# hosted/GpuListRules — a host reads and checks a guest's GPU command list (hosted/GpuList) before
+# any of it reaches the GPU (docs/hosted-target.md "Raw GPU: a command list"). Pure: what the guest
+# has made so far is a model (GpuModel: each handle's kind and size); each command is checked
+# against it and the host's limits, and only a command that passes changes it.
+#
+# - a handle is new when it is made and one the guest made (of the right kind) when it is used;
+# - a buffer has a size within the limit (and all buffers together too), a use, and a write lands
+#   inside it; a shader's text, a pipeline's layout (stride, attributes inside it, their formats
+#   and locations) and a bind group's buffers (uniform ones) are within the limits;
+# - a frame's draws name a pipeline, its bind group, a vertex buffer and an index buffer the guest
+#   made for those uses, and read no index past the buffer's end.
+#
+# A shader's WGSL is checked by naga on the host (hosted/HostGpu); what neither can see (a uniform
+# struct larger than its buffer) is wgpu's to refuse, so a command list is for signed, trusted apps
+# (docs/GAME_HOST_PLAN.md §6).
+open hosted/Messages
+open hosted/GpuList
+
+enum GpuResourceKind { buffer, shader, pipeline, bindGroup }
+
+type GpuLimits {
+  resources: Int = 1024
+  bufferBytes: Int = 67108864
+  allBufferBytes: Int = 268435456
+  shaderText: Int = 262144
+  attributes: Int = 8
+  stride: Int = 2048
+  bindings: Int = 8
+  draws: Int = 4096
+  instances: Int = 65536
+}
+
+type GpuModelEntry {
+  handle: Int = 0
+  kind: GpuResourceKind = GpuResourceKind.buffer
+  size: Int = 0
+  usage: Int = 0
+  # a pipeline's vertex stride
+  stride: Int = 0
+  # a bind group's pipeline
+  pipeline: Int = 0
+}
+
+type GpuModel {
+  entries: List(GpuModelEntry) = {}
+  bufferBytes: Int = 0
+}
+
+# A resource command as read
+type GpuCommand {
+  kind: Int = 0
+  handle: Int = 0
+  size: Int = 0
+  usage: Int = 0
+  offset: Int = 0
+  bytes: List(UInt8) = {}
+  text: String = ""
+  pipeline: GpuPipelineDescription = {}
+  buffers: List(Int) = {}
+}
+
+type GpuCommandsRead {
+  ok: Bool = true
+  error: String = ""
+  commands: List(GpuCommand) = {}
+}
+
+type GpuFrameRead {
+  ok: Bool = true
+  error: String = ""
+  frame: GpuFrame = {}
+}
+
+func gpuModelIndex(model: view GpuModel, handle: view Int) ret Int {
+  loop var i: Int = 0, i < model.entries.length, ++i {
+    if model.entries.copyAtDefault(index: i).handle is handle {
+      ret i
+    }
+  }
+  ret -1
+}
+
+func gpuModelEntry(model: view GpuModel, handle: view Int) ret GpuModelEntry {
+  let index: Int = gpuModelIndex(model: model, handle: handle)
+  if index < 0 {
+    ret GpuModelEntry { handle: 0 }
+  }
+  ret model.entries.copyAtDefault(index: index)
+}
+
+func gpuKindName(kind: view GpuResourceKind) ret String {
+  if kind is GpuResourceKind.shader {
+    ret "shader"
+  }
+  if kind is GpuResourceKind.pipeline {
+    ret "pipeline"
+  }
+  if kind is GpuResourceKind.bindGroup {
+    ret "bind group"
+  }
+  ret "buffer"
+}
+
+# "" when `handle` is one the guest made of `kind`, else why not
+func gpuHandleOf(model: view GpuModel, handle: view Int, kind: view GpuResourceKind) ret String {
+  let entry: GpuModelEntry = gpuModelEntry(model: model, handle: handle)
+  if entry.handle is 0 {
+    ret "{handle} is no {gpuKindName(kind: kind)} the guest made"
+  }
+  if entry.kind is not kind {
+    ret "{handle} is a {gpuKindName(kind: entry.kind)}, not a {gpuKindName(kind: kind)}"
+  }
+  ret ""
+}
+
+# ----- reading -----
+func gpuReadPipeline(reader: mod MessageReader) ret GpuPipelineDescription {
+  var description: GpuPipelineDescription = {}
+  description.shader = readerInt(reader: reader)
+  description.vertexEntry = readerText(reader: reader)
+  description.fragmentEntry = readerText(reader: reader)
+  description.stride = readerInt(reader: reader)
+  let count: Int = readerInt(reader: reader)
+  loop var i: Int = 0, i < count and i < 64 and reader.ok, ++i {
+    let format: Int = readerInt(reader: reader)
+    let offset: Int = readerInt(reader: reader)
+    let location: Int = readerInt(reader: reader)
+    description.attributes.add(
+      value: GpuVertexAttribute { format: format, offset: offset, location: location }
+    )
+  }
+  if count > 64 {
+    reader.ok = false
+  }
+  description.depth = readerInt(reader: reader) is 1
+  description.cull = readerInt(reader: reader)
+  ret description
+}
+
+# A resource message's commands; one cut short refuses the whole message
+func gpuReadResources(bytes: view List(UInt8)) ret GpuCommandsRead {
+  var read: GpuCommandsRead = {}
+  var reader: MessageReader = { bytes: bytes }
+  loop reader.at < bytes.length and reader.ok {
+    var command: GpuCommand = { kind: readerInt(reader: reader, count: 4) }
+    command.handle = readerInt(reader: reader)
+    if command.kind is gpuCommandCreateBuffer {
+      command.size = readerInt(reader: reader)
+      command.usage = readerInt(reader: reader)
+    } else if command.kind is gpuCommandWriteBuffer {
+      command.offset = readerInt(reader: reader)
+      let length: Int = readerInt(reader: reader)
+      if length < 0 or reader.at + length > bytes.length {
+        reader.ok = false
+      } else {
+        command.bytes = List.create(UInt8, cap: length)
+        loop var i: Int = 0, i < length, ++i {
+          command.bytes.add(value: bytes.copyAtDefault(index: reader.at + i))
+        }
+        reader.at = reader.at + length
+      }
+    } else if command.kind is gpuCommandCreateShader {
+      command.text = readerText(reader: reader)
+    } else if command.kind is gpuCommandCreatePipeline {
+      command.pipeline = gpuReadPipeline(reader: reader)
+    } else if command.kind is gpuCommandCreateBindGroup {
+      command.offset = readerInt(reader: reader)
+      let count: Int = readerInt(reader: reader)
+      loop var i: Int = 0, i < count and i < 64 and reader.ok, ++i {
+        command.buffers.add(value: readerInt(reader: reader))
+      }
+      if count > 64 {
+        reader.ok = false
+      }
+    } else if command.kind is not gpuCommandDestroy {
+      ret GpuCommandsRead { ok: false, error: "an unknown GPU command {command.kind}" }
+    }
+    if reader.ok {
+      read.commands.add(value: command)
+    }
+  }
+  if reader.ok is false {
+    ret GpuCommandsRead { ok: false, error: "a GPU command was cut short" }
+  }
+  ret read
+}
+
+func gpuReadFrame(bytes: view List(UInt8), limits: view GpuLimits) ret GpuFrameRead {
+  var reader: MessageReader = { bytes: bytes }
+  var frame: GpuFrame = {}
+  frame.red = readerFloat64(reader: reader)
+  frame.green = readerFloat64(reader: reader)
+  frame.blue = readerFloat64(reader: reader)
+  frame.alpha = readerFloat64(reader: reader)
+  let count: Int = readerInt(reader: reader)
+  if count < 0 or count > limits.draws {
+    ret GpuFrameRead { ok: false, error: "{count} draws in a frame (at most {limits.draws})" }
+  }
+  loop var i: Int = 0, i < count and reader.ok, ++i {
+    var draw: GpuDraw = {}
+    draw.pipeline = readerInt(reader: reader)
+    draw.bindGroup = readerInt(reader: reader)
+    draw.vertexBuffer = readerInt(reader: reader)
+    draw.indexBuffer = readerInt(reader: reader)
+    draw.count = readerInt(reader: reader)
+    draw.instances = readerInt(reader: reader)
+    frame.draws.add(value: draw)
+  }
+  if reader.ok is false or reader.at is not bytes.length {
+    ret GpuFrameRead { ok: false, error: "a GPU frame was cut short or too long" }
+  }
+  ret GpuFrameRead { frame: own frame }
+}
+
+# ----- checking -----
+func gpuFormatFloats(format: view Int) ret Int {
+  if format >= gpuFormatFloat and format <= gpuFormatFloat4 {
+    ret format
+  }
+  ret 0
+}
+
+# "" and the model changed when `command` may run, else why it may not (the model as it was)
+func gpuCheckCommand(
+  model: mod GpuModel
+  command: view GpuCommand
+  limits: view GpuLimits
+) ret String {
+  let kind: Int = command.kind
+  if kind is gpuCommandWriteBuffer {
+    let problem: String = gpuHandleOf(
+      model: model
+      handle: command.handle
+      kind: GpuResourceKind.buffer
+    )
+    if problem.length() > 0 {
+      ret "a write: {problem}"
+    }
+    let entry: GpuModelEntry = gpuModelEntry(model: model, handle: command.handle)
+    if command.offset < 0 or command.offset % 4 is not 0 or command.bytes.length % 4 is not 0 {
+      ret "a write to buffer {command.handle}: offset {command.offset} and {command.bytes.length} bytes must be whole 4-byte words"
+    }
+    if command.offset + command.bytes.length > entry.size {
+      ret "a write of {command.bytes.length} bytes at {command.offset} runs past buffer {command.handle}'s {entry.size}"
+    }
+    ret ""
+  }
+  if kind is gpuCommandDestroy {
+    let index: Int = gpuModelIndex(model: model, handle: command.handle)
+    if index < 0 {
+      ret "destroy: {command.handle} is nothing the guest made"
+    }
+    let entry: GpuModelEntry = model.entries.copyAtDefault(index: index)
+    if entry.kind is GpuResourceKind.buffer {
+      model.bufferBytes = model.bufferBytes - entry.size
+    }
+    model.entries.removeAt(index: index)
+    ret ""
+  }
+  # the rest make a resource: a new handle
+  if command.handle < 1 or gpuModelIndex(model: model, handle: command.handle) >= 0 {
+    ret "handle {command.handle} is taken or not a handle"
+  }
+  if model.entries.length >= limits.resources {
+    ret "more than {limits.resources} GPU resources"
+  }
+  var entry: GpuModelEntry = { handle: command.handle }
+  if kind is gpuCommandCreateBuffer {
+    if command.size < 4 or command.size % 4 is not 0 or command.size > limits.bufferBytes {
+      ret "a buffer of {command.size} bytes (4 to {limits.bufferBytes}, whole words)"
+    }
+    if command.usage < 1 or command.usage > 7 {
+      ret "a buffer's use {command.usage}"
+    }
+    if model.bufferBytes + command.size > limits.allBufferBytes {
+      ret "more than {limits.allBufferBytes} bytes of buffers"
+    }
+    entry.kind = GpuResourceKind.buffer
+    entry.size = command.size
+    entry.usage = command.usage
+    model.bufferBytes = model.bufferBytes + command.size
+  } else if kind is gpuCommandCreateShader {
+    if command.text.length() is 0 or command.text.length() > limits.shaderText {
+      ret "a shader of {command.text.length()} bytes (1 to {limits.shaderText})"
+    }
+    entry.kind = GpuResourceKind.shader
+  } else if kind is gpuCommandCreatePipeline {
+    let description: view GpuPipelineDescription = command.pipeline
+    let problem: String = gpuHandleOf(
+      model: model
+      handle: description.shader
+      kind: GpuResourceKind.shader
+    )
+    if problem.length() > 0 {
+      ret "a pipeline's shader: {problem}"
+    }
+    if description.vertexEntry.length() is 0 or description.fragmentEntry.length() is 0 {
+      ret "a pipeline needs both entry points"
+    }
+    if description.attributes.length > limits.attributes or description.stride < 0 or description.stride > limits.stride {
+      ret "a pipeline's layout: {description.attributes.length} attributes, stride {description.stride}"
+    }
+    if description.attributes.length > 0 and description.stride < 4 {
+      ret "a pipeline with attributes needs a stride"
+    }
+    var locations: List(Int) = {}
+    loop let attribute: view GpuVertexAttribute in description.attributes {
+      let floats: Int = gpuFormatFloats(format: attribute.format)
+      if floats is 0 {
+        ret "an attribute's format {attribute.format}"
+      }
+      if attribute.offset < 0 or attribute.offset % 4 is not 0 or attribute.offset + floats * 4 > description.stride {
+        ret "an attribute at {attribute.offset} does not fit the stride {description.stride}"
+      }
+      if attribute.location < 0 or attribute.location >= limits.attributes or locations.contains(
+        value: attribute.location
+      ) {
+        ret "an attribute's location {attribute.location}"
+      }
+      locations.add(value: attribute.location)
+    }
+    if description.cull < gpuCullNone or description.cull > gpuCullFront {
+      ret "a pipeline's cull {description.cull}"
+    }
+    entry.kind = GpuResourceKind.pipeline
+    entry.stride = description.stride
+  } else if kind is gpuCommandCreateBindGroup {
+    let problem: String = gpuHandleOf(
+      model: model
+      handle: command.offset
+      kind: GpuResourceKind.pipeline
+    )
+    if problem.length() > 0 {
+      ret "a bind group's pipeline: {problem}"
+    }
+    if command.buffers.length < 1 or command.buffers.length > limits.bindings {
+      ret "a bind group of {command.buffers.length} buffers (1 to {limits.bindings})"
+    }
+    loop let buffer: view Int in command.buffers {
+      let bufferProblem: String = gpuHandleOf(
+        model: model
+        handle: buffer
+        kind: GpuResourceKind.buffer
+      )
+      if bufferProblem.length() > 0 {
+        ret "a bind group's buffer: {bufferProblem}"
+      }
+      let bound: GpuModelEntry = gpuModelEntry(model: model, handle: buffer)
+      if bound.usage % 8 < gpuUsageUniform or bound.size < 16 {
+        ret "buffer {buffer} is no uniform buffer of 16 bytes or more"
+      }
+    }
+    entry.kind = GpuResourceKind.bindGroup
+    entry.pipeline = command.offset
+  } else {
+    ret "an unknown GPU command {kind}"
+  }
+  model.entries.add(value: entry)
+  ret ""
+}
+
+# "" when every draw of `frame` may run, else why the frame may not
+func gpuCheckFrame(model: view GpuModel, frame: view GpuFrame, limits: view GpuLimits) ret String {
+  if frame.draws.length > limits.draws {
+    ret "{frame.draws.length} draws (at most {limits.draws})"
+  }
+  loop let draw: view GpuDraw in frame.draws {
+    let pipelineProblem: String = gpuHandleOf(
+      model: model
+      handle: draw.pipeline
+      kind: GpuResourceKind.pipeline
+    )
+    if pipelineProblem.length() > 0 {
+      ret "a draw's pipeline: {pipelineProblem}"
+    }
+    let groupProblem: String = gpuHandleOf(
+      model: model
+      handle: draw.bindGroup
+      kind: GpuResourceKind.bindGroup
+    )
+    if groupProblem.length() > 0 {
+      ret "a draw's bind group: {groupProblem}"
+    }
+    if gpuModelEntry(model: model, handle: draw.bindGroup).pipeline is not draw.pipeline {
+      ret "bind group {draw.bindGroup} was made for another pipeline"
+    }
+    if draw.count < 0 or draw.instances < 1 or draw.instances > limits.instances {
+      ret "a draw of {draw.count} in {draw.instances} instances"
+    }
+    if draw.indexBuffer is 0 {
+      if draw.vertexBuffer is not 0 or gpuModelEntry(model: model, handle: draw.pipeline).stride > 0 {
+        ret "a draw without indices has no vertex buffer (its shader makes its vertices)"
+      }
+    } else {
+      let vertexProblem: String = gpuHandleOf(
+        model: model
+        handle: draw.vertexBuffer
+        kind: GpuResourceKind.buffer
+      )
+      if vertexProblem.length() > 0 {
+        ret "a draw's vertex buffer: {vertexProblem}"
+      }
+      if gpuModelEntry(model: model, handle: draw.vertexBuffer).usage % 2 < gpuUsageVertex {
+        ret "buffer {draw.vertexBuffer} is no vertex buffer"
+      }
+      let indexProblem: String = gpuHandleOf(
+        model: model
+        handle: draw.indexBuffer
+        kind: GpuResourceKind.buffer
+      )
+      if indexProblem.length() > 0 {
+        ret "a draw's index buffer: {indexProblem}"
+      }
+      let indices: GpuModelEntry = gpuModelEntry(model: model, handle: draw.indexBuffer)
+      if indices.usage % 4 < gpuUsageIndex {
+        ret "buffer {draw.indexBuffer} is no index buffer"
+      }
+      if draw.count * 4 > indices.size {
+        ret "a draw of {draw.count} indices reads past buffer {draw.indexBuffer}'s {indices.size} bytes"
+      }
+    }
+  }
+  ret ""
+}

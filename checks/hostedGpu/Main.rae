@@ -1,0 +1,186 @@
+# checks/hostedGpu (run by run.sh): the pictures of examples/162_gpu_cube, natively and hosted, and
+# the host's shader check.
+#
+#   - native (RAE_GPU_CHECK_NATIVE: its own window, 880 x 1760 headless): the pass's clear in a
+#   corner, the cube in the
+#     middle (another color, lit: not the clear), the render list's bar over the bottom;
+#   - hosted (RAE_GPU_CHECK_HOSTED, examples/156_hosted_host with the cube's native library on the
+#     left and its WASM module on the right): the same in each half;
+#   - a guest's shader that naga refuses stops its GPU drawing with naga's words; one it takes does
+#     not (hosted/HostGpu hostedGpuTake, untrusted).
+#
+# Exit 0 when all holds.
+import Sys
+open hosted/Messages
+open hosted/GpuList
+open hosted/HostGpu
+
+type Picture {
+  bytes: List(Int) = {}
+  width: Int = 0
+  height: Int = 0
+  offset: Int = 0
+}
+
+func readLe(bytes: view List(Int), at: view Int) ret Int {
+  ret bytes.copyAtFallback(index: at, fallback: 0) + bytes.copyAtFallback(
+    index: at + 1
+    fallback: 0
+  ) * 256 + bytes.copyAtFallback(index: at + 2, fallback: 0) * 65536 + bytes.copyAtFallback(
+    index: at + 3
+    fallback: 0
+  ) * 16777216
+}
+
+func pictureOf(path: view String) ret Picture {
+  let bytes: List(Int) = Sys.readFileBytes(path: path)
+  if bytes.length < 54 {
+    ret Picture {}
+  }
+  ret Picture {
+    bytes: bytes
+    width: readLe(bytes: bytes, at: 18)
+    height: readLe(bytes: bytes, at: 22)
+    offset: readLe(bytes: bytes, at: 10)
+  }
+}
+
+# A pixel's color as 0xRRGGBB (a 32-bit BMP, bottom-up, BGRA)
+func pixelAt(picture: view Picture, x: view Int, y: view Int) ret Int {
+  let at: Int = picture.offset + ((picture.height - 1 - y) * picture.width + x) * 4
+  let blue: Int = picture.bytes.copyAtFallback(index: at, fallback: 0)
+  let green: Int = picture.bytes.copyAtFallback(index: at + 1, fallback: 0)
+  let red: Int = picture.bytes.copyAtFallback(index: at + 2, fallback: 0)
+  ret red * 65536 + green * 256 + blue
+}
+
+func channelGap(a: view Int, b: view Int) ret Int {
+  var most: Int = 0
+  let shifts: List(Int) = { 1, 256, 65536 }
+  loop let shift: Int in shifts {
+    var gap: Int = (a / shift) % 256 - (b / shift) % 256
+    if gap < 0 {
+      gap = -gap
+    }
+    if gap > most {
+      most = gap
+    }
+  }
+  ret most
+}
+
+func hex(color: view Int) ret String {
+  ret "{color / 65536},{(color / 256) % 256},{color % 256}"
+}
+
+# One cube picture whose top left is at `left` (pixels), `scale` pixels to a unit: "" or what is
+# wrong
+func checkCube(
+  picture: view Picture
+  left: view Int
+  scale: view Int
+  width: view Int
+  height: view Int
+  name: view String
+) ret String {
+  # the pass's clear: 0.04, 0.07, 0.1 (10, 18, 26)
+  let clear: Int = 10 * 65536 + 18 * 256 + 26
+  let corner: Int = pixelAt(picture: picture, x: left + 8 * scale, y: 8 * scale)
+  if channelGap(a: corner, b: clear) > 4 {
+    ret "{name}: the corner is {hex(color: corner)}, not the pass's clear {hex(color: clear)}"
+  }
+  let middle: Int = pixelAt(picture: picture, x: left + width / 2 * scale, y: height / 2 * scale)
+  if channelGap(a: middle, b: clear) < 30 {
+    ret "{name}: no cube in the middle ({hex(color: middle)})"
+  }
+  # the render list's bar: its accent (111, 227, 213) over the cube's picture
+  let accent: Int = pixelAt(picture: picture, x: left + 100 * scale, y: (height - 68) * scale)
+  if channelGap(a: accent, b: 111 * 65536 + 227 * 256 + 213) > 6 {
+    ret "{name}: the render list's bar is not over the picture ({hex(color: accent)})"
+  }
+  ret ""
+}
+
+func checkShaders() ret String {
+  var gpu: HostedGpu = createHostedGpu(trusted: false)
+  var good: GpuList = createGpuList()
+  let goodShader: Int = gpuCreateShader(
+    list: good
+    wgsl: "@vertex fn vs() -> @builtin(position) vec4<f32> \{ return vec4<f32>(0.0, 0.0, 0.0, 1.0); \}"
+  )
+  hostedGpuTake(gpu: gpu, messages: gpuTakeMessages(list: good))
+  if gpu.error.length() > 0 {
+    ret "a shader naga takes was refused: {gpu.error}"
+  }
+  var bad: GpuList = createGpuList()
+  let badShader: Int = gpuCreateShader(
+    list: bad
+    wgsl: "@vertex fn vs() -> @builtin(position) vec4<f32> \{ return 1; \}"
+  )
+  hostedGpuTake(gpu: gpu, messages: gpuTakeMessages(list: bad))
+  if gpu.error.contains(sub: "naga refused") is false {
+    ret "a shader naga refuses was not stopped: '{gpu.error}'"
+  }
+  log(
+    "hostedGpu: naga took a good shader and stopped a bad one ({gpu.error.sub(
+      start: 0
+      len: min(a: 70, b: gpu.error.length())
+    )}...)"
+  )
+  ret ""
+}
+
+func main() ret Int {
+  var failures: List(String) = {}
+  let native: Picture = pictureOf(path: Sys.getEnv(name: "RAE_GPU_CHECK_NATIVE"))
+  let hosted: Picture = pictureOf(path: Sys.getEnv(name: "RAE_GPU_CHECK_HOSTED"))
+  if native.width is not 880 or hosted.width is not 1760 {
+    failures.add(
+      value: "pictures of {native.width} and {hosted.width} pixels wide, not 880 and 1760"
+    )
+  } else {
+    let problems: List(String) = {
+      checkCube(
+        picture: native
+        left: 0
+        scale: 1
+        width: 880
+        height: 1760
+        name: "native"
+      )
+      checkCube(
+        picture: hosted
+        left: 0
+        scale: 2
+        width: 440
+        height: 880
+        name: "hosted, its native library"
+      )
+      checkCube(
+        picture: hosted
+        left: 880
+        scale: 2
+        width: 440
+        height: 880
+        name: "hosted, its WASM module"
+      )
+    }
+    loop let problem: view String in problems {
+      if problem.length() > 0 {
+        failures.add(value: "{problem}")
+      }
+    }
+  }
+  let shaders: String = checkShaders()
+  if shaders.length() > 0 {
+    failures.add(value: shaders)
+  }
+  loop let failure: view String in failures {
+    log("HOSTED GPU FAILED: {failure}")
+  }
+  if failures.length > 0 {
+    ret 1
+  }
+  log("hostedGpu: ok, the cube natively and hosted (native library and WASM) under its render list")
+  ret 0
+}

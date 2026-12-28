@@ -25,6 +25,10 @@ type RenderTarget {
   hasDepth: Bool
   depthView: ResourceRef
   depthReadOnly: Bool
+  # the depth target cleared to 1 (the far plane) as the pass begins, for a pass that draws depth
+  # from nothing (a hosted guest's frame, hosted/HostGpu); else it is loaded as earlier passes left
+  # it
+  clearDepth: Bool = false
 }
 
 func renderTarget(
@@ -493,14 +497,17 @@ func beginRenderPassWrites(
           }
         )
       } else {
-        depthAttachments.add(
-          value: {
-            view_: refHandle(resources: resources, ref: target.depthView)
-            depthLoadOp: WGPULoadOp_Load
-            depthStoreOp: WGPUStoreOp_Store
-            depthReadOnly: 0 as UInt32
-          }
-        )
+        var depthLoad: Int32 = WGPULoadOp_Load
+        if target.clearDepth {
+          depthLoad = WGPULoadOp_Clear
+        }
+        depthAttachments.add(value: {
+          view_: refHandle(resources: resources, ref: target.depthView)
+          depthLoadOp: depthLoad
+          depthStoreOp: WGPUStoreOp_Store
+          depthClearValue: 1.0
+          depthReadOnly: 0 as UInt32
+        })
       }
       let descriptor: WGPURenderPassDescriptor = {
         colorAttachmentCount: 1
