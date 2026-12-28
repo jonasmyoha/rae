@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.348, 2026-12-28: `while` is `loop`
+
+- A loop on a condition is `loop <condition> { }` (it always was). A guessed `loop while x {` or
+  `while x {` now gets one error that says so ("Rae has no `while`: a loop on a condition is `loop
+  <condition> { }`, so drop the `while`"), where it got "expected '{' to start block" and a second
+  error at the end of the file. A variable named `while` still works. docs/SYNTAX_RULES.md
+  section 6; cases 1808 and 1809.
+
 ## 0.4.347, 2026-12-28: a virtual ListView with row kinds and per-row heights
 
 - A virtual `ListView` takes `rowKindField` and `rowScenes` (a flow list's until now) together with

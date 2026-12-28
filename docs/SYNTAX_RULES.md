@@ -130,3 +130,15 @@ A struct literal in such a condition goes in parentheses, or is an argument of a
 
 Without the parentheses it is an error that says so. `if let`, `if var`, `match let` and a
 collection loop's `in` expression are not conditions and are not changed.
+
+## 6. A loop on a condition is `loop <condition>`
+
+Rule: **one keyword, `loop`, for every loop; a loop on a condition is `loop` and a Bool.** There is
+no `while`. The body runs while the condition holds, tested before each pass:
+
+*   `loop state.back.length < carBackSeats { state.back.add(value: 0) }`
+*   `loop node >= 0 { node = nextNode(node: node) }`
+
+The other forms: `loop { }` runs until `break` or `ret`; `loop var i: Int = 0, i < n, ++i { }`
+counts; `loop let item: view T in list { }` walks a collection. A guessed `loop while x { }` or
+`while x { }` is one error that says to write `loop x { }` (Rae 0.4.348).

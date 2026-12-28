@@ -3020,9 +3020,33 @@ static void parse_loop_step(Parser* parser, AstStmt* stmt) {
   }
 }
 
+/* `while` is not a Rae word: a loop on a condition is `loop <condition> { }`. Is the token at
+ * `offset` a `while` used that way (a name followed, on its line, by what starts a condition)? A
+ * variable called `while` is still a name: `while = 3`, `while.field`, `while(...)`. */
+static bool while_starts_condition(Parser* parser, size_t offset) {
+  const Token* word = parser_peek_at(parser, offset);
+  if (word->kind != TOK_IDENT || !str_eq_cstr(word->lexeme, "while")) return false;
+  const Token* next = parser_peek_at(parser, offset + 1);
+  if (next->line != word->line) return false;
+  TokenKind k = next->kind;
+  return is_ident_like(k) || k == TOK_INTEGER || k == TOK_FLOAT || k == TOK_KW_NOT
+      || k == TOK_KW_TRUE || k == TOK_KW_FALSE || k == TOK_STRING || k == TOK_STRING_START;
+}
+
+static void report_while(Parser* parser, const Token* word, bool after_loop) {
+  parser_error(parser, word, after_loop
+    ? "Rae has no `while`: a loop on a condition is `loop <condition> { }`, so drop the `while`"
+    : "Rae has no `while`: a loop on a condition is `loop <condition> { }`, so write `loop` for `while`");
+}
+
 static AstStmt* parse_loop_statement(Parser* parser, const Token* loop_token) {
   AstStmt* stmt = new_stmt(parser, AST_STMT_LOOP, loop_token);
   stmt->as.loop_stmt.is_range = false;
+  /* `loop while x < 3 {`: one error that says what to write, then the condition loop it meant */
+  if (while_starts_condition(parser, 0)) {
+    report_while(parser, parser_peek(parser), true);
+    parser_advance(parser);
+  }
 
   // `loop { ... }` is the unconditional form. Checking before parsing an
   // expression keeps the opening brace from being mistaken for a collection
@@ -3251,6 +3275,12 @@ static AstStmt* parse_statement(Parser* parser) {
   }
   if (parser_match(parser, TOK_KW_LOOP)) {
     return parse_loop_statement(parser, parser_previous(parser));
+  }
+  /* `while x < 3 {`: the same message, read as the `loop` it meant */
+  if (while_starts_condition(parser, 0)) {
+    const Token* word = parser_advance(parser);
+    report_while(parser, word, false);
+    return parse_loop_statement(parser, word);
   }
   if (parser_match(parser, TOK_KW_PARALLELLOOP)) {
     // Same grammar as `loop`; flagged parallel. Compiled as a sequential

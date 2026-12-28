@@ -1,0 +1,29 @@
+# A loop on a condition is `loop <condition> { }`: the body runs while the condition holds, tested
+# before each pass. `while` is not a Rae word, so a variable may still be called `while`.
+type CarState {
+  back: List(Int)
+}
+
+const carBackSeats: Int = 3
+
+func main() {
+  var state: CarState = { back: {} }
+  loop state.back.length < carBackSeats {
+    state.back.add(value: 0)
+  }
+  var node: Int = 9
+  var steps: Int = 0
+  loop node >= 0 {
+    node = node - 4
+    steps = steps + 1
+  }
+  var never: Int = 0
+  loop false {
+    never = never + 1
+  }
+  var while: Int = 1
+  loop while < 10 {
+    while = while * 2
+  }
+  log("seats {state.back.length}, steps {steps}, never {never}, while {while}")
+}

@@ -1,0 +1,12 @@
+# Rae has no `while`: a loop on a condition is `loop <condition> { }`. A `loop while ...` and a bare
+# `while ...` each get one error that says what to write, and nothing after it.
+func main() {
+  var back: List(Int) = {}
+  loop while back.length < 3 {
+    back.add(value: 0)
+  }
+  while back.length < 5 {
+    back.add(value: 0)
+  }
+  log("{back.length}")
+}
