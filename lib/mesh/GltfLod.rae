@@ -459,11 +459,14 @@ func addPlacedVertices(mesh: mod LodMesh, data: view MeshData, placement: view M
 
 # The level with about `triangleGoal` triangles, as a whole .glb
 func gltfLodFile(gltfLod: view GltfLod, triangleGoal: view Int) ret GltfLodFile {
-  let level: LodLevel = builtLevel(
-    mesh: gltfLod.mesh
-    builder: gltfLod.builder
-    triangleGoal: triangleGoal
+  ret gltfLevelFile(
+    gltfLod: gltfLod
+    level: builtLevel(mesh: gltfLod.mesh, builder: gltfLod.builder, triangleGoal: triangleGoal)
   )
+}
+
+# A level made from `gltfLod.mesh`, as a whole .glb
+func gltfLevelFile(gltfLod: view GltfLod, level: own LodLevel) ret GltfLodFile {
   var writer: GlbWriter = createGlbWriter(glb: gltfLod.glb)
   let glb: view Glb = gltfLod.glb
   let document: JsonValue = root(doc: glb.doc)

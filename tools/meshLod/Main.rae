@@ -1,15 +1,28 @@
 # Levels of detail for .glb models, made part by part (lib/mesh/GltfLod, docs/mesh-lod.md).
 #
-#   ./rae run --release tools/meshLod/Main.rae -- [--goals 40%,10%] [--out folder] model.glb ...
+#   ./rae run --release tools/meshLod/Main.rae -- [--limit 35] [--most 12000] [--sizes 480,240,120]
+#     [--goals 40%,10%] [--out folder] model.glb ...
 #
-# Each model gets a file per goal beside it, or in `folder`: model_lod1.glb, model_lod2.glb...
-# A goal is a number of triangles, or a percentage of the model's. Pictures in files of their own
-# keep their relative paths, so a level in another folder needs them beside it there.
+# Without goals, the tool finds each level's triangle count: the fewest with which the model still
+# looks like the original at that level's size on the screen (lib/mesh/LodSearch). It writes
+# model_lod0.glb, model_lod1.glb... beside the model or in `folder`, nearest first. `--limit` is how
+# much of the worst place may be off, in percent: lower is stricter.
+#
+# With goals, each level has the triangles asked for, a number or a percentage of the model's:
+# model_lod1.glb, model_lod2.glb...
+#
+# Pictures in files of their own keep their relative paths, so a level in another folder needs them
+# beside it there.
 import Sys
 open mesh/GltfLod
+open mesh/GltfSurfaces
+open mesh/LodSearch
+open mesh/MeshLook
 
 type LodRequest {
+  # Empty: the tool finds the counts
   goals: List(String)
+  search: LodSearchSettings
   folder: String
   models: List(String)
   ok: Bool
@@ -17,7 +30,8 @@ type LodRequest {
 
 func readRequest() ret LodRequest {
   var request: LodRequest = {
-    goals: List(String) { "40%", "10%" }
+    goals: List.create(String, cap: 4)
+    search: LodSearchSettings {}
     folder: ""
     models: List.create(String, cap: 4)
     ok: true
@@ -29,9 +43,9 @@ func readRequest() ret LodRequest {
       i = i + 1
       request.goals = Sys.argAt(index: i).split(sep: ",")
     } else {
-      if argument is "--out" {
+      if argument is "--out" or argument is "--limit" or argument is "--most" or argument is "--sizes" {
         i = i + 1
-        request.folder = Sys.argAt(index: i)
+        readOption(request: request, name: argument, value: Sys.argAt(index: i))
       } else {
         if argument.startsWith(prefix: "--") or not argument.endsWith(suffix: ".glb") {
           log("{argument}: not an option or a .glb file")
@@ -48,10 +62,38 @@ func readRequest() ret LodRequest {
       request.ok = false
     }
   }
+  loop let side: view Int in request.search.sides {
+    if side < 24 or side > 2048 {
+      log("{side}: a size is 24 to 2048 pixels")
+      request.ok = false
+    }
+  }
+  if request.search.limit <= 0.0 or request.search.mostTriangles < 1 {
+    log("--limit and --most are numbers above 0")
+    request.ok = false
+  }
   if request.models.length is 0 {
     request.ok = false
   }
   ret request
+}
+
+func readOption(request: mod LodRequest, name: view String, value: view String) {
+  if name is "--out" {
+    request.folder = copy value
+  }
+  if name is "--limit" {
+    request.search.limit = value.toFloat() / 100.0
+  }
+  if name is "--most" {
+    request.search.mostTriangles = value.toInt()
+  }
+  if name is "--sizes" {
+    request.search.sides.clear()
+    loop let size: view String in value.split(sep: ",") {
+      request.search.sides.add(value: size.toInt())
+    }
+  }
 }
 
 # A goal in triangles; 0 when it is not a number
@@ -79,6 +121,9 @@ func makeLevels(request: view LodRequest, model: view String) ret Bool {
     ret false
   }
   log("{model}: {gltfLod.triangleCount} triangles in {gltfLod.builder.parts.length} parts")
+  if request.goals.length is 0 {
+    ret writeFoundLevels(request: request, gltfLod: gltfLod, model: model)
+  }
   loop var i: Int = 0, i < request.goals.length, ++i {
     let goal: Int = goalTriangles(
       goal: request.goals.copyAtDefault(index: i)
@@ -97,10 +142,42 @@ func makeLevels(request: view LodRequest, model: view String) ret Bool {
   ret true
 }
 
+func writeFoundLevels(
+  request: view LodRequest
+  gltfLod: view GltfLod
+  model: view String
+) ret Bool {
+  let found: List(FoundLevel) = foundLevels(
+    mesh: gltfLod.mesh
+    builder: gltfLod.builder
+    surfaces: gltfSurfaces(gltfLod: gltfLod, path: model)
+    settings: request.search
+  )
+  loop var i: Int = 0, i < found.length, ++i {
+    let level: view FoundLevel = found.viewAtDefault(index: i)
+    let file: GltfLodFile = gltfLevelFile(gltfLod: gltfLod, level: copy level.level)
+    let path: String = levelPath(model: model, folder: request.folder, number: i)
+    if not Sys.writeFileBytes(path: path, bytes: file.bytes) {
+      log("could not write {path}")
+      ret false
+    }
+    var verdict: String = "good"
+    if not level.good {
+      verdict = "NOT GOOD at any count up to {request.search.mostTriangles}"
+    }
+    log(
+      "  {path}: {file.triangleCount} triangles, {file.bytes.length / 1024} KB, for {level.side} pixels: worst outline {(level.difference.outline * 100.0).toInt()}%, worst color {(level.difference.color * 100.0).toInt()}%, {verdict}"
+    )
+  }
+  ret true
+}
+
 func main() ret Int {
   let request: LodRequest = readRequest()
   if not request.ok {
-    log("usage: meshLod [--goals 40%,10%] [--out folder] model.glb ...")
+    log(
+      "usage: meshLod [--limit 35] [--most 12000] [--sizes 480,240,120] [--goals 40%,10%] [--out folder] model.glb ..."
+    )
     ret 2
   }
   var failed: Int = 0

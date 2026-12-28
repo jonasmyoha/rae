@@ -4,6 +4,19 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.361, 2026-12-29: levels of detail without picking triangle counts
+
+- `tools/meshLod` finds each level's triangle count itself: the fewest triangles with which the model
+  still looks like the original at that level's size on the screen (480, 240 and 120 pixels), under
+  one limit for all models (`--limit`, `--sizes`, `--most`). It writes `model_lod0.glb` and on, leaves
+  out a level that would save less than 30%, and says NOT GOOD when 12,000 triangles are not enough.
+  `--goals` still gives fixed counts, but is no longer the default. docs/mesh-lod.md.
+- New `lib/mesh/MeshLook` (how far a mesh looks from another, drawn on the processor from nine
+  directions: the worst place of the outline and of the colors), `lib/mesh/LodSearch` (`foundLevels`)
+  and `lib/mesh/GltfSurfaces` (a .glb's colors and pictures, small). Case 1827.
+- A reduced flat panel no longer keeps the normals of a rounded edge that is gone, which smeared
+  light over it: a normal is kept within about 22 degrees of the surface, was 45.
+
 ## 0.4.360, 2026-12-28: a module's export looked up once, and called with no allocation
 
 - `wasmExportNamed(name)` and `wasmCallExport(instance, wasmExport, args)` (lib/wasm/WasmDirect): an

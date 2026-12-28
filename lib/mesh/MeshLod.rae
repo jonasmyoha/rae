@@ -507,6 +507,21 @@ func planParts(
 
 # One level from a builder made before
 func builtLevel(mesh: view LodMesh, builder: view LodBuilder, triangleGoal: view Int) ret LodLevel {
+  ret builtDetailedLevel(
+    mesh: mesh
+    builder: builder
+    triangleGoal: triangleGoal
+    detail: lodDetail(triangleGoal: triangleGoal, triangleCount: builder.triangleCount)
+  )
+}
+
+# The same, with what it shows given instead of following from the goal
+func builtDetailedLevel(
+  mesh: view LodMesh
+  builder: view LodBuilder
+  triangleGoal: view Int
+  detail: view LodDetail
+) ret LodLevel {
   var level: LodLevel = {
     mesh: createLodMesh()
     sources: List.create(Int, cap: 0)
@@ -515,10 +530,6 @@ func builtLevel(mesh: view LodMesh, builder: view LodBuilder, triangleGoal: view
   }
   level.parts = builder.parts.length
   var parts: List(LodPart) = builder.parts
-  let detail: LodDetail = lodDetail(
-    triangleGoal: triangleGoal
-    triangleCount: builder.triangleCount
-  )
   let smallest: Float = detail.smallest
   let goal: Int = planParts(
     parts: parts
@@ -685,7 +696,7 @@ func addLevelTriangle(
     # The normal the surface has now. The old one is better where they agree, as it knows the curve
     # that was there; where relief is gone it would shade what is no longer there.
     let smooth: TrianglePlane = smoothNormal(simplifier: simplifier, corner: corner, plane: plane)
-    if normalX * smooth.x + normalY * smooth.y + normalZ * smooth.z < 0.7 and plane.doubleArea > 0.0 {
+    if normalX * smooth.x + normalY * smooth.y + normalZ * smooth.z < 0.93 and plane.doubleArea > 0.0 {
       normal = -1
       normalX = smooth.x
       normalY = smooth.y

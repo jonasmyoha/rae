@@ -1,0 +1,487 @@
+# mesh/MeshLook — how far a level of detail looks from its original at a size on the screen
+# (docs/mesh-lod.md). No GPU: both are drawn here, small, with their pictures and one light, and
+# their outlines are compared apart from their colors, so a gray thing before a gray wall counts.
+#
+# The answer is the WORST place, not the average: a pouch without its handle is a fine pouch on
+# average. A place is a square of `lookPlace` pixels, whatever the model's size on the screen, so
+# the same limit asks for less detail the smaller the model is seen.
+import Math
+open ImageScale
+open mesh/MeshLod
+
+# A place's side in pixels
+const lookPlace: Int = 12
+
+# Colors are compared as averages of squares of this many pixels, so grain that moved a pixel is
+# not a difference
+const lookCell: Int = 4
+
+# Differences are summed as whole numbers, this many to 1, so the sums are exact
+const lookSteps: Float = 10000.0
+
+# Samples along a pixel's side
+const lookSamples: Int = 2
+
+type LookDifference {
+  # Of the worst place, how much of it one covers and the other does not: 0 to 1
+  outline: Float
+  # Of the worst place, how far its colors are from the original's: 0 to 1, black for white
+  color: Float
+}
+
+# What a group of triangles is colored with, in sRGB: its color times its picture, if it has one
+type LookSurface {
+  red: Float = 1.0
+  green: Float = 1.0
+  blue: Float = 1.0
+  picture: ScaledPixels
+}
+
+# A mesh drawn from one direction
+type LookPicture {
+  # Per pixel: the share of it the mesh covers
+  coverage: List(Float)
+  # Per pixel, three: the sum of the colors of its samples, over the samples of a pixel
+  colors: List(Float)
+}
+
+# One mesh from every direction, at one size
+type MeshLook {
+  # The model's size on the screen: its longest way through, in pixels
+  side: Int
+  pictures: List(LookPicture)
+}
+
+# Round about the model from a little above, and from the top
+type LookDirection {
+  # Radians around the up axis (y), and above the ground
+  around: Float
+  above: Float
+}
+
+func lookDirections() ret List(LookDirection) {
+  var directions: List(LookDirection) = List.create(LookDirection, cap: 9)
+  loop var i: Int = 0, i < 8, ++i {
+    var above: Float = 0.1
+    if i % 2 is 1 {
+      above = 0.6
+    }
+    # Not straight at a side, where a box hides all but one of its faces
+    directions.add(
+      value: LookDirection { around: (i.toFloat() + 0.3) * Math.pi / 4.0, above: above }
+    )
+  }
+  directions.add(value: LookDirection { around: 0.3, above: 1.4 })
+  ret directions
+}
+
+# What a mesh is drawn on
+type LookCanvas {
+  # Samples along a side
+  side: Int
+  # Per sample
+  depths: List(Float)
+  triangles: List(Int)
+  # Per vertex, on the canvas: across, down, and toward the viewer
+  acrosses: List(Float)
+  downs: List(Float)
+  towards: List(Float)
+}
+
+# `mesh` with a surface per group (none: gray) as it looks in the frame of `builder`, the
+# original's: `side` pixels is the original's size
+func lookOf(
+  mesh: view LodMesh
+  builder: view LodBuilder
+  surfaces: view List(LookSurface)
+  side: view Int
+) ret MeshLook {
+  let samples: Int = side * lookSamples
+  var canvas: LookCanvas = {
+    side: samples
+    depths: List.create(Float, cap: samples * samples)
+    triangles: List.create(Int, cap: samples * samples)
+    acrosses: List.create(Float, cap: mesh.positions.length / 3)
+    downs: List.create(Float, cap: mesh.positions.length / 3)
+    towards: List.create(Float, cap: mesh.positions.length / 3)
+  }
+  var look: MeshLook = { side: side, pictures: List.create(LookPicture, cap: 9) }
+  loop let direction: view LookDirection in lookDirections() {
+    placeOnCanvas(
+      canvas: canvas
+      mesh: mesh
+      builder: builder
+      direction: direction
+    )
+    loop var triangle: Int = 0, triangle < mesh.indices.length / 3, ++triangle {
+      drawOnCanvas(
+        canvas: canvas
+        mesh: mesh
+        surfaces: surfaces
+        triangle: triangle
+      )
+    }
+    look.pictures.add(value: pictureOf(
+      canvas: canvas
+      mesh: mesh
+      surfaces: surfaces
+      direction: direction
+      side: side
+    ))
+  }
+  ret look
+}
+
+# Empty the canvas and turn the vertices to the viewer
+func placeOnCanvas(
+  canvas: mod LookCanvas
+  mesh: view LodMesh
+  builder: view LodBuilder
+  direction: view LookDirection
+) {
+  canvas.depths.clear()
+  canvas.triangles.clear()
+  loop var i: Int = 0, i < canvas.side * canvas.side, ++i {
+    canvas.depths.add(value: -10.0)
+    canvas.triangles.add(value: -1)
+  }
+  canvas.acrosses.clear()
+  canvas.downs.clear()
+  canvas.towards.clear()
+  let sinAround: Float = Math.sin(x: direction.around)
+  let cosAround: Float = Math.cos(x: direction.around)
+  let sinAbove: Float = Math.sin(x: direction.above)
+  let cosAbove: Float = Math.cos(x: direction.above)
+  let samples: Float = canvas.side.toFloat()
+  loop var vertex: Int = 0, vertex < mesh.positions.length / 3, ++vertex {
+    let x: Float = (mesh.positions.copyAtDefault(index: vertex * 3) - builder.middleX) / builder.size
+    let y: Float = (mesh.positions.copyAtDefault(index: vertex * 3 + 1) - builder.middleY) / builder.size
+    let z: Float = (mesh.positions.copyAtDefault(index: vertex * 3 + 2) - builder.middleZ) / builder.size
+    let flat: Float = x * sinAround + z * cosAround
+    canvas.acrosses.add(value: (x * cosAround - z * sinAround + 0.5) * samples)
+    canvas.downs.add(value: (0.5 - y * cosAbove + flat * sinAbove) * samples)
+    canvas.towards.add(value: flat * cosAbove + y * sinAbove)
+  }
+}
+
+func cornerVertex(mesh: view LodMesh, triangle: view Int, corner: view Int) ret Int {
+  ret mesh.indices.copyAtDefault(index: triangle * 3 + corner)
+}
+
+func drawOnCanvas(
+  canvas: mod LookCanvas
+  mesh: view LodMesh
+  surfaces: view List(LookSurface)
+  triangle: view Int
+) {
+  let a: Int = cornerVertex(mesh: mesh, triangle: triangle, corner: 0)
+  let b: Int = cornerVertex(mesh: mesh, triangle: triangle, corner: 1)
+  let c: Int = cornerVertex(mesh: mesh, triangle: triangle, corner: 2)
+  let ax: Float = canvas.acrosses.copyAtDefault(index: a)
+  let ay: Float = canvas.downs.copyAtDefault(index: a)
+  let bx: Float = canvas.acrosses.copyAtDefault(index: b)
+  let by: Float = canvas.downs.copyAtDefault(index: b)
+  let cx: Float = canvas.acrosses.copyAtDefault(index: c)
+  let cy: Float = canvas.downs.copyAtDefault(index: c)
+  # A sample is in the middle of its cell
+  let left: Int = Math.max(
+    a: Math.ceil(x: Math.min(a: ax, b: Math.min(a: bx, b: cx)) - 0.5).toInt()
+    b: 0
+  )
+  let right: Int = Math.min(
+    a: Math.floor(x: Math.max(a: ax, b: Math.max(a: bx, b: cx)) - 0.5).toInt()
+    b: canvas.side - 1
+  )
+  let top: Int = Math.max(
+    a: Math.ceil(x: Math.min(a: ay, b: Math.min(a: by, b: cy)) - 0.5).toInt()
+    b: 0
+  )
+  let bottom: Int = Math.min(
+    a: Math.floor(x: Math.max(a: ay, b: Math.max(a: by, b: cy)) - 0.5).toInt()
+    b: canvas.side - 1
+  )
+  if left > right or top > bottom {
+    ret
+  }
+  let area: Float = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+  if area is 0.0 {
+    ret
+  }
+  let az: Float = canvas.towards.copyAtDefault(index: a)
+  let bz: Float = canvas.towards.copyAtDefault(index: b)
+  let cz: Float = canvas.towards.copyAtDefault(index: c)
+  let group: Int = mesh.triangleGroups.copyAtDefault(index: triangle)
+  let cutout: Bool = group < surfaces.length and mesh.cutoutGroups.copyAtFallback(
+    index: group
+    fallback: false
+  )
+  loop var row: Int = top, row <= bottom, ++row {
+    let y: Float = row.toFloat() + 0.5
+    loop var column: Int = left, column <= right, ++column {
+      let x: Float = column.toFloat() + 0.5
+      let shareB: Float = ((x - ax) * (cy - ay) - (y - ay) * (cx - ax)) / area
+      let shareC: Float = ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / area
+      let shareA: Float = 1.0 - shareB - shareC
+      if shareA >= 0.0 and shareB >= 0.0 and shareC >= 0.0 {
+        let depth: Float = az * shareA + bz * shareB + cz * shareC
+        let sample: Int = row * canvas.side + column
+        if depth > canvas.depths.copyAtDefault(index: sample) and (not cutout or surfaceTexel(
+          surfaces: surfaces
+          group: group
+          u: mesh.uvs.copyAtDefault(index: a * 2) * shareA + mesh.uvs.copyAtDefault(index: b * 2) * shareB + mesh.uvs.copyAtDefault(
+            index: c * 2
+          ) * shareC
+          v: mesh.uvs.copyAtDefault(index: a * 2 + 1) * shareA + mesh.uvs.copyAtDefault(
+            index: b * 2 + 1
+          ) * shareB + mesh.uvs.copyAtDefault(index: c * 2 + 1) * shareC
+        ).alpha >= 0.5) {
+          canvas.depths.set(index: sample, value: depth)
+          canvas.triangles.set(index: sample, value: triangle)
+        }
+      }
+    }
+  }
+}
+
+type LookTexel {
+  red: Float = 1.0
+  green: Float = 1.0
+  blue: Float = 1.0
+  alpha: Float = 1.0
+}
+
+func wrapped(value: view Float, count: view Int) ret Int {
+  let place: Int = ((value - Math.floor(x: value)) * count.toFloat()).toInt()
+  ret Math.min(a: place, b: count - 1)
+}
+
+func surfaceTexel(
+  surfaces: view List(LookSurface)
+  group: view Int
+  u: view Float
+  v: view Float
+) ret LookTexel {
+  if group >= surfaces.length {
+    ret LookTexel { red: 0.6, green: 0.6, blue: 0.6 }
+  }
+  let surface: view LookSurface = surfaces.viewAtDefault(index: group)
+  var texel: LookTexel = { red: surface.red, green: surface.green, blue: surface.blue }
+  let picture: view ScaledPixels = surface.picture
+  if picture.width > 0 {
+    let at: Int = (wrapped(value: v, count: picture.height) * picture.width + wrapped(
+      value: u
+      count: picture.width
+    )) * 4
+    texel.red = texel.red * (picture.bytes.copyAtDefault(index: at) as Int).toFloat() / 255.0
+    texel.green = texel.green * (picture.bytes.copyAtDefault(index: at + 1) as Int).toFloat() / 255.0
+    texel.blue = texel.blue * (picture.bytes.copyAtDefault(index: at + 2) as Int).toFloat() / 255.0
+    texel.alpha = (picture.bytes.copyAtDefault(index: at + 3) as Int).toFloat() / 255.0
+  }
+  ret texel
+}
+
+func pictureOf(
+  canvas: view LookCanvas
+  mesh: view LodMesh
+  surfaces: view List(LookSurface)
+  direction: view LookDirection
+  side: view Int
+) ret LookPicture {
+  var picture: LookPicture = {
+    coverage: List.create(Float, cap: side * side)
+    colors: List.create(Float, cap: side * side * 3)
+  }
+  let share: Float = 1.0 / (lookSamples * lookSamples).toFloat()
+  loop var row: Int = 0, row < side, ++row {
+    loop var column: Int = 0, column < side, ++column {
+      var covered: Float = 0.0
+      var red: Float = 0.0
+      var green: Float = 0.0
+      var blue: Float = 0.0
+      loop var i: Int = 0, i < lookSamples * lookSamples, ++i {
+        let sampleRow: Int = row * lookSamples + i / lookSamples
+        let sampleColumn: Int = column * lookSamples + i % lookSamples
+        let triangle: Int = canvas.triangles.copyAtDefault(
+          index: sampleRow * canvas.side + sampleColumn
+        )
+        if triangle >= 0 {
+          let a: Int = cornerVertex(mesh: mesh, triangle: triangle, corner: 0)
+          let b: Int = cornerVertex(mesh: mesh, triangle: triangle, corner: 1)
+          let c: Int = cornerVertex(mesh: mesh, triangle: triangle, corner: 2)
+          let ax: Float = canvas.acrosses.copyAtDefault(index: a)
+          let ay: Float = canvas.downs.copyAtDefault(index: a)
+          let bx: Float = canvas.acrosses.copyAtDefault(index: b)
+          let by: Float = canvas.downs.copyAtDefault(index: b)
+          let cx: Float = canvas.acrosses.copyAtDefault(index: c)
+          let cy: Float = canvas.downs.copyAtDefault(index: c)
+          let area: Float = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+          let x: Float = sampleColumn.toFloat() + 0.5
+          let y: Float = sampleRow.toFloat() + 0.5
+          let shareB: Float = ((x - ax) * (cy - ay) - (y - ay) * (cx - ax)) / area
+          let shareC: Float = ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / area
+          let shareA: Float = 1.0 - shareB - shareC
+          let light: Float = lightOn(
+            direction: direction
+            x: mesh.normals.copyAtDefault(index: a * 3) * shareA + mesh.normals.copyAtDefault(
+              index: b * 3
+            ) * shareB + mesh.normals.copyAtDefault(index: c * 3) * shareC
+            y: mesh.normals.copyAtDefault(index: a * 3 + 1) * shareA + mesh.normals.copyAtDefault(
+              index: b * 3 + 1
+            ) * shareB + mesh.normals.copyAtDefault(index: c * 3 + 1) * shareC
+            z: mesh.normals.copyAtDefault(index: a * 3 + 2) * shareA + mesh.normals.copyAtDefault(
+              index: b * 3 + 2
+            ) * shareB + mesh.normals.copyAtDefault(index: c * 3 + 2) * shareC
+          )
+          let group: Int = mesh.triangleGroups.copyAtDefault(index: triangle)
+          let texel: LookTexel = surfaceTexel(
+            surfaces: surfaces
+            group: group
+            u: mesh.uvs.copyAtDefault(index: a * 2) * shareA + mesh.uvs.copyAtDefault(index: b * 2) * shareB + mesh.uvs.copyAtDefault(
+              index: c * 2
+            ) * shareC
+            v: mesh.uvs.copyAtDefault(index: a * 2 + 1) * shareA + mesh.uvs.copyAtDefault(
+              index: b * 2 + 1
+            ) * shareB + mesh.uvs.copyAtDefault(index: c * 2 + 1) * shareC
+          )
+          covered = covered + share
+          red = red + texel.red * light * share
+          green = green + texel.green * light * share
+          blue = blue + texel.blue * light * share
+        }
+      }
+      picture.coverage.add(value: covered)
+      picture.colors.add(value: red)
+      picture.colors.add(value: green)
+      picture.colors.add(value: blue)
+    }
+  }
+  ret picture
+}
+
+# How bright a surface with this normal is, 0 to 1: a light over the viewer's left shoulder. Both
+# sides of a surface are lit, as a model whose material has two sides is.
+func lightOn(
+  direction: view LookDirection
+  x: view Float
+  y: view Float
+  z: view Float
+) ret Float {
+  let sinAround: Float = Math.sin(x: direction.around)
+  let cosAround: Float = Math.cos(x: direction.around)
+  let sinAbove: Float = Math.sin(x: direction.above)
+  let cosAbove: Float = Math.cos(x: direction.above)
+  let length: Float = Math.sqrt(x: x * x + y * y + z * z)
+  if length <= 0.0 {
+    ret 0.35
+  }
+  let flat: Float = (x * sinAround + z * cosAround) / length
+  let up: Float = y / length
+  let toward: Float = flat * cosAbove + up * sinAbove
+  let across: Float = (x * cosAround - z * sinAround) / length
+  let above: Float = up * cosAbove - flat * sinAbove
+  var lit: Float = (toward * 2.0 + above - across) / 2.45
+  if toward < 0.0 {
+    lit = 0.0 - lit
+  }
+  ret 0.35 + 0.65 * Math.max(a: lit, b: 0.0)
+}
+
+# The worst place over every direction. Both looks are of one size.
+func lookDifference(original: view MeshLook, level: view MeshLook) ret LookDifference {
+  var difference: LookDifference = { outline: 0.0, color: 0.0 }
+  let side: Int = original.side
+  loop var i: Int = 0, i < original.pictures.length, ++i {
+    let first: view LookPicture = original.pictures.viewAtDefault(index: i)
+    let second: view LookPicture = level.pictures.viewAtDefault(index: i)
+    var outlines: List(Float) = List.create(Float, cap: side * side)
+    loop var pixel: Int = 0, pixel < side * side, ++pixel {
+      outlines.add(
+        value: Math.abs(
+          value: first.coverage.copyAtDefault(index: pixel) - second.coverage.copyAtDefault(
+            index: pixel
+          )
+        )
+      )
+    }
+    let cells: Int = side / lookCell
+    var colors: List(Float) = List.create(Float, cap: cells * cells)
+    loop var cell: Int = 0, cell < cells * cells, ++cell {
+      colors.add(value: cellDifference(
+        first: first
+        second: second
+        side: side
+        row: cell / cells * lookCell
+        column: cell % cells * lookCell
+      ))
+    }
+    difference.outline = Math.max(
+      a: difference.outline
+      b: worstPlace(values: outlines, side: side, place: lookPlace)
+    )
+    difference.color = Math.max(
+      a: difference.color
+      b: worstPlace(values: colors, side: cells, place: lookPlace / lookCell)
+    )
+  }
+  ret difference
+}
+
+# How far the average colors of a cell are apart, over the pixels both cover
+func cellDifference(
+  first: view LookPicture
+  second: view LookPicture
+  side: view Int
+  row: view Int
+  column: view Int
+) ret Float {
+  var red: Float = 0.0
+  var green: Float = 0.0
+  var blue: Float = 0.0
+  loop var i: Int = 0, i < lookCell * lookCell, ++i {
+    let pixel: Int = (row + i / lookCell) * side + column + i % lookCell
+    let firstCovered: Float = first.coverage.copyAtDefault(index: pixel)
+    let secondCovered: Float = second.coverage.copyAtDefault(index: pixel)
+    if firstCovered > 0.0 and secondCovered > 0.0 {
+      red = red + first.colors.copyAtDefault(index: pixel * 3) / firstCovered - second.colors.copyAtDefault(
+        index: pixel * 3
+      ) / secondCovered
+      green = green + first.colors.copyAtDefault(index: pixel * 3 + 1) / firstCovered - second.colors.copyAtDefault(
+        index: pixel * 3 + 1
+      ) / secondCovered
+      blue = blue + first.colors.copyAtDefault(index: pixel * 3 + 2) / firstCovered - second.colors.copyAtDefault(
+        index: pixel * 3 + 2
+      ) / secondCovered
+    }
+  }
+  ret (Math.abs(value: red) + Math.abs(value: green) + Math.abs(value: blue)) / (3 * lookCell * lookCell).toFloat()
+}
+
+# The largest average of a place, a square of `place` values a side.
+func worstPlace(values: view List(Float), side: view Int, place: view Int) ret Float {
+  var sums: List(Int) = List.create(Int, cap: (side + 1) * (side + 1))
+  loop var i: Int = 0, i <= side, ++i {
+    sums.add(value: 0)
+  }
+  loop var row: Int = 0, row < side, ++row {
+    var line: Int = 0
+    sums.add(value: 0)
+    loop var column: Int = 0, column < side, ++column {
+      line = line + (values.copyAtDefault(index: row * side + column) * lookSteps).toInt()
+      sums.add(value: line + sums.copyAtDefault(index: row * (side + 1) + column + 1))
+    }
+  }
+  var worst: Int = 0
+  loop var row: Int = place, row <= side, ++row {
+    loop var column: Int = place, column <= side, ++column {
+      let sum: Int = sums.copyAtDefault(index: row * (side + 1) + column) - sums.copyAtDefault(
+        index: (row - place) * (side + 1) + column
+      ) - sums.copyAtDefault(index: row * (side + 1) + column - place) + sums.copyAtDefault(
+        index: (row - place) * (side + 1) + column - place
+      )
+      if sum > worst {
+        worst = sum
+      }
+    }
+  }
+  ret worst.toFloat() / ((place * place).toFloat() * lookSteps)
+}

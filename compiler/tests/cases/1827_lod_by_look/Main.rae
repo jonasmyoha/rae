@@ -1,0 +1,335 @@
+# mesh/MeshLook and mesh/LodSearch: levels of detail found by looking (docs/mesh-lod.md). A part
+# that is gone counts however small a share of the model it is, a smaller picture asks for less, and
+# under one limit a ball gets more triangles than a box.
+import Math
+open ImageScale
+open mesh/LodSearch
+open mesh/MeshLod
+open mesh/MeshLook
+
+func check(name: view String, passed: view Bool, detail: view String) {
+  if passed {
+    log("ok {name}")
+  } else {
+    log("FAIL {name}: {detail}")
+  }
+}
+
+func addCorner(
+  mesh: mod LodMesh
+  x: view Float
+  y: view Float
+  z: view Float
+  normalX: view Float
+  normalY: view Float
+  normalZ: view Float
+) {
+  mesh.positions.add(value: x)
+  mesh.positions.add(value: y)
+  mesh.positions.add(value: z)
+  mesh.normals.add(value: normalX)
+  mesh.normals.add(value: normalY)
+  mesh.normals.add(value: normalZ)
+  mesh.uvs.add(value: 0.0)
+  mesh.uvs.add(value: 0.0)
+}
+
+func addGrid(
+  mesh: mod LodMesh
+  first: view Int
+  rows: view Int
+  columns: view Int
+  group: view Int
+) {
+  loop var row: Int = 0, row < rows, ++row {
+    loop var column: Int = 0, column < columns, ++column {
+      let corner: Int = first + row * (columns + 1) + column
+      let above: Int = corner + columns + 1
+      let corners: List(Int) = List(Int) {
+        corner
+        corner + 1
+        above
+        corner + 1
+        above + 1
+        above
+      }
+      loop let each: view Int in corners {
+        mesh.indices.add(value: each)
+      }
+      mesh.triangleGroups.add(value: group)
+      mesh.triangleGroups.add(value: group)
+      mesh.trianglePieces.add(value: 0)
+      mesh.trianglePieces.add(value: 0)
+    }
+  }
+}
+
+func addBall(
+  mesh: mod LodMesh
+  x: view Float
+  radius: view Float
+  rows: view Int
+  group: view Int
+) {
+  let first: Int = mesh.positions.length / 3
+  let columns: Int = rows * 2
+  loop var row: Int = 0, row <= rows, ++row {
+    let down: Float = Math.pi * row.toFloat() / rows.toFloat()
+    loop var column: Int = 0, column <= columns, ++column {
+      let around: Float = 2.0 * Math.pi * column.toFloat() / columns.toFloat()
+      let normalX: Float = Math.sin(x: down) * Math.cos(x: around)
+      let normalY: Float = Math.cos(x: down)
+      let normalZ: Float = Math.sin(x: down) * Math.sin(x: around)
+      addCorner(
+        mesh: mesh
+        x: x + normalX * radius
+        y: normalY * radius
+        z: normalZ * radius
+        normalX: normalX
+        normalY: normalY
+        normalZ: normalZ
+      )
+    }
+  }
+  addGrid(
+    mesh: mesh
+    first: first
+    rows: rows
+    columns: columns
+    group: group
+  )
+}
+
+# A box with `steps` squares along each edge
+func addBox(
+  mesh: mod LodMesh
+  half: view Float
+  steps: view Int
+  group: view Int
+) {
+  loop var face: Int = 0, face < 6, ++face {
+    let first: Int = mesh.positions.length / 3
+    var side: Float = half
+    if face % 2 is 1 {
+      side = -half
+    }
+    loop var row: Int = 0, row <= steps, ++row {
+      loop var column: Int = 0, column <= steps, ++column {
+        let across: Float = (column.toFloat() / steps.toFloat() * 2.0 - 1.0) * half
+        let along: Float = (row.toFloat() / steps.toFloat() * 2.0 - 1.0) * half
+        let normal: Float = side / half
+        if face / 2 is 0 {
+          addCorner(
+            mesh: mesh
+            x: side
+            y: across
+            z: along
+            normalX: normal
+            normalY: 0.0
+            normalZ: 0.0
+          )
+        }
+        if face / 2 is 1 {
+          addCorner(
+            mesh: mesh
+            x: along
+            y: side
+            z: across
+            normalX: 0.0
+            normalY: normal
+            normalZ: 0.0
+          )
+        }
+        if face / 2 is 2 {
+          addCorner(
+            mesh: mesh
+            x: across
+            y: along
+            z: side
+            normalX: 0.0
+            normalY: 0.0
+            normalZ: normal
+          )
+        }
+      }
+    }
+    addGrid(
+      mesh: mesh
+      first: first
+      rows: steps
+      columns: steps
+      group: group
+    )
+  }
+}
+
+func plainSurface(gray: view Float) ret LookSurface {
+  ret LookSurface { red: gray, green: gray, blue: gray, picture: ScaledPixels {} }
+}
+
+func percent(value: view Float) ret Int {
+  ret (value * 100.0 + 0.5).toInt()
+}
+
+func checkLook() {
+  var whole: LodMesh = createLodMesh()
+  addBox(
+    mesh: whole
+    half: 1.0
+    steps: 2
+    group: 0
+  )
+  addBall(
+    mesh: whole
+    x: 1.25
+    radius: 0.12
+    rows: 12
+    group: 1
+  )
+  let builder: LodBuilder = createLodBuilder(mesh: whole)
+  let surfaces: List(LookSurface) = List(LookSurface) {
+    plainSurface(gray: 0.9)
+    plainSurface(gray: 0.1)
+  }
+  let original: MeshLook = lookOf(
+    mesh: whole
+    builder: builder
+    surfaces: surfaces
+    side: 240
+  )
+  let same: LookDifference = lookDifference(original: original, level: original)
+  check(
+    name: "a mesh looks like itself"
+    passed: same.outline is 0.0 and same.color is 0.0
+    detail: "outline {same.outline}, color {same.color}"
+  )
+  var without: LodMesh = createLodMesh()
+  addBox(
+    mesh: without
+    half: 1.0
+    steps: 2
+    group: 0
+  )
+  let near: LookDifference = lookDifference(
+    original: original
+    level: lookOf(
+      mesh: without
+      builder: builder
+      surfaces: surfaces
+      side: 240
+    )
+  )
+  check(
+    name: "a small knob that is gone is as bad as can be up close"
+    passed: percent(value: near.outline) > 90 and percent(value: near.color) > 30
+    detail: "outline {percent(value: near.outline)}%, color {percent(value: near.color)}%"
+  )
+  let far: LookDifference = lookDifference(
+    original: lookOf(
+      mesh: whole
+      builder: builder
+      surfaces: surfaces
+      side: 48
+    )
+    level: lookOf(
+      mesh: without
+      builder: builder
+      surfaces: surfaces
+      side: 48
+    )
+  )
+  check(
+    name: "and hardly shows far away"
+    passed: percent(value: far.outline) < 25
+    detail: "outline {percent(value: far.outline)}%"
+  )
+}
+
+func searched(mesh: view LodMesh, mostTriangles: view Int) ret List(FoundLevel) {
+  ret foundLevels(
+    mesh: mesh
+    builder: createLodBuilder(mesh: mesh)
+    surfaces: List(LookSurface) { plainSurface(gray: 0.6) }
+    settings: LodSearchSettings { sides: List(Int) { 240, 60 }, mostTriangles: mostTriangles }
+  )
+}
+
+func checkSearch() {
+  var box: LodMesh = createLodMesh()
+  addBox(
+    mesh: box
+    half: 1.0
+    steps: 12
+    group: 0
+  )
+  var ball: LodMesh = createLodMesh()
+  addBall(
+    mesh: ball
+    x: 0.0
+    radius: 1.0
+    rows: 40
+    group: 0
+  )
+  let boxes: List(FoundLevel) = searched(mesh: box, mostTriangles: 1500)
+  let balls: List(FoundLevel) = searched(mesh: ball, mostTriangles: 1500)
+  let boxCount: Int = boxes.viewAtDefault(index: 0).triangles
+  let ballCount: Int = balls.viewAtDefault(index: 0).triangles
+  check(
+    name: "a box needs few triangles, a ball more"
+    passed: boxes.viewAtDefault(index: 0).good and balls.viewAtDefault(index: 0).good and boxCount <= 24 and ballCount > boxCount * 3 and ballCount < 1500
+    detail: "{boxCount} and {ballCount}"
+  )
+  check(
+    name: "a level that saves nothing is left out"
+    passed: boxes.length is 1
+    detail: "{boxes.length} levels"
+  )
+  check(
+    name: "a level seen smaller has fewer triangles"
+    passed: balls.length is 2 and balls.viewAtDefault(index: 1).triangles * 2 < ballCount
+    detail: "{balls.length} levels, {ballCount} then {balls.viewAtDefault(index: balls.length - 1).triangles}, outline {balls.viewAtDefault(
+      index: 0
+    ).difference.outline} color {balls.viewAtDefault(index: 0).difference.color}"
+  )
+  let few: List(FoundLevel) = searched(mesh: ball, mostTriangles: 30)
+  check(
+    name: "a level that cannot be good says so"
+    passed: not few.viewAtDefault(index: 0).good
+    detail: "{few.viewAtDefault(index: 0).triangles} triangles were good"
+  )
+}
+
+# Far more triangles than any level: the search starts from a reduced mesh, and its levels still
+# name the original's vertices
+func checkDense() {
+  var ball: LodMesh = createLodMesh()
+  addBall(
+    mesh: ball
+    x: 0.0
+    radius: 1.0
+    rows: 90
+    group: 0
+  )
+  let found: List(FoundLevel) = searched(mesh: ball, mostTriangles: 1200)
+  let level: view LodLevel = found.viewAtDefault(index: 0).level
+  var wrong: Int = 0
+  loop var i: Int = 0, i < level.sources.length * 3, ++i {
+    let source: Int = level.positionSources.copyAtDefault(index: i / 3)
+    if source < 0 or level.mesh.positions.copyAtDefault(index: i) is not ball.positions.copyAtDefault(
+      index: source * 3 + i % 3
+    ) {
+      wrong = wrong + 1
+    }
+  }
+  check(
+    name: "a dense mesh's level names the original's vertices"
+    passed: found.viewAtDefault(index: 0).good and level.sources.length > 0 and wrong is 0
+    detail: "{wrong} of {level.sources.length * 3} numbers differ"
+  )
+}
+
+func main() {
+  checkLook()
+  checkSearch()
+  checkDense()
+}

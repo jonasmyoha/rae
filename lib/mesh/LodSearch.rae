@@ -1,0 +1,285 @@
+# mesh/LodSearch — the levels of detail a model needs, found by looking (docs/mesh-lod.md)
+#
+# No triangle counts are given. Each level has a size on the screen, and gets the fewest triangles
+# with which its worst place still looks like the original at that size (mesh/MeshLook). A round
+# drum so keeps thousands where a stool of straight boards needs hundreds, under one limit.
+import Math
+open mesh/MeshLod
+open mesh/MeshLook
+
+type LodSearchSettings {
+  # The model's size on the screen at each level, nearest first: its longest way through, in pixels
+  sides: List(Int) = List(Int) { 480, 240, 120 }
+  # How much of the worst place's outline may be off, 0 to 1
+  limit: Float = 0.35
+  # A level that needs more triangles than this is not good at any count worth having
+  mostTriangles: Int = 12000
+  # A level with more than this share of the one before saves too little to be one
+  leastSaving: Float = 0.7
+}
+
+type FoundLevel {
+  level: LodLevel
+  side: Int
+  triangles: Int
+  difference: LookDifference
+  # Whether it is within the limit; the level is the best there was when not
+  good: Bool
+}
+
+# A color this many times nearer than an outline is as bad: the outline's limit of 0.35 is 0.13 of
+# the way from black to white
+const colorWeight: Float = 2.7
+
+const fewestTriangles: Int = 24
+
+# Each step of the search has this many times the triangles of the one before
+const searchStep: Float = 1.25
+
+# How bad a difference is, as an outline
+func lookBadness(difference: view LookDifference) ret Float {
+  ret Math.max(a: difference.outline, b: difference.color * colorWeight)
+}
+
+func stepTriangles(step: view Int) ret Int {
+  ret (fewestTriangles.toFloat() * Math.pow(base: searchStep, exp: step.toFloat())).toInt()
+}
+
+# What a level seen this large shows: parts from 4 pixels on, and surfaces up to 6 from their place.
+# The look decides whether that is good enough.
+func detailAtSide(side: view Int) ret LodDetail {
+  ret LodDetail { smallest: 4.0 / side.toFloat(), farthestMove: 6.0 / side.toFloat() }
+}
+
+# The level of about `goal` triangles as it looks at the size of `original`: made for the goal, and
+# made for the size when that is not good or keeps far more than the goal
+func triedLevel(
+  mesh: view LodMesh
+  builder: view LodBuilder
+  surfaces: view List(LookSurface)
+  original: view MeshLook
+  frame: view LodBuilder
+  goal: view Int
+  limit: view Float
+) ret FoundLevel {
+  var best: FoundLevel = lookedLevel(
+    level: builtLevel(mesh: mesh, builder: builder, triangleGoal: goal)
+    mesh: mesh
+    surfaces: surfaces
+    original: original
+    frame: frame
+    limit: limit
+  )
+  if not best.good or best.triangles.toFloat() > goal.toFloat() * searchStep {
+    let other: FoundLevel = lookedLevel(
+      level: builtDetailedLevel(
+        mesh: mesh
+        builder: builder
+        triangleGoal: goal
+        detail: detailAtSide(side: original.side)
+      )
+      mesh: mesh
+      surfaces: surfaces
+      original: original
+      frame: frame
+      limit: limit
+    )
+    if betterLevel(level: other, than: best) {
+      best = other
+    }
+  }
+  ret best
+}
+
+# Of two good levels the one with fewer triangles, else the one that looks better
+func betterLevel(level: view FoundLevel, than: view FoundLevel) ret Bool {
+  if level.good and than.good {
+    ret level.triangles < than.triangles
+  }
+  ret lookBadness(difference: level.difference) < lookBadness(difference: than.difference)
+}
+
+func lookedLevel(
+  level: own LodLevel
+  mesh: view LodMesh
+  surfaces: view List(LookSurface)
+  original: view MeshLook
+  frame: view LodBuilder
+  limit: view Float
+) ret FoundLevel {
+  let difference: LookDifference = lookDifference(
+    original: original
+    level: lookOf(
+      mesh: level.mesh
+      builder: frame
+      surfaces: surfaces
+      side: original.side
+    )
+  )
+  ret FoundLevel {
+    triangles: shownTriangles(mesh: mesh, level: level)
+    level: own level
+    side: original.side
+    good: lookBadness(difference: difference) <= limit
+    difference: difference
+  }
+}
+
+# What a level draws, a piece shown twice counted twice
+func shownTriangles(mesh: view LodMesh, level: view LodLevel) ret Int {
+  var triangles: Int = 0
+  loop let piece: view Int in level.mesh.trianglePieces {
+    triangles = triangles + mesh.pieceCopies.copyAtFallback(index: piece, fallback: 1)
+  }
+  ret triangles
+}
+
+# A mesh far denser than any level is reduced to this many times the most triangles first, once, so
+# that each try starts from that: a model of a million triangles is searched as fast as one of
+# ninety
+# thousand. Nothing larger than half a pixel of the nearest level goes in that step.
+const startShare: Int = 8
+
+type SearchStart {
+  mesh: LodMesh
+  builder: LodBuilder
+  # The first reduction, to name the original's vertices again; empty when there was none
+  first: List(LodLevel)
+}
+
+func searchStart(
+  mesh: view LodMesh
+  builder: view LodBuilder
+  settings: view LodSearchSettings
+) ret SearchStart {
+  let start: Int = settings.mostTriangles * startShare
+  let side: Float = settings.sides.copyAtFallback(index: 0, fallback: 480).toFloat()
+  let level: LodLevel = builtDetailedLevel(
+    mesh: mesh
+    builder: builder
+    triangleGoal: start
+    detail: LodDetail { smallest: 0.5 / side, farthestMove: 0.5 / side }
+  )
+  var reduced: LodMesh = copy level.mesh
+  reduced.pieceCopies = copy mesh.pieceCopies
+  reduced.cutoutGroups = copy mesh.cutoutGroups
+  let reducedBuilder: LodBuilder = createLodBuilder(mesh: reduced)
+  var first: List(LodLevel) = List.create(LodLevel, cap: 1)
+  first.add(value: own level)
+  ret SearchStart { mesh: own reduced, builder: own reducedBuilder, first: own first }
+}
+
+# A level of the first reduction as a level of the original: its vertices name the original's
+func originalSources(level: mod LodLevel, first: view LodLevel) {
+  loop var vertex: Int = 0, vertex < level.sources.length, ++vertex {
+    level.sources.set(
+      index: vertex
+      value: first.sources.copyAtDefault(index: level.sources.copyAtDefault(index: vertex))
+    )
+    level.positionSources.set(
+      index: vertex
+      value: first.positionSources.copyAtFallback(
+        index: level.positionSources.copyAtDefault(index: vertex)
+        fallback: -1
+      )
+    )
+    level.normalSources.set(
+      index: vertex
+      value: first.normalSources.copyAtFallback(
+        index: level.normalSources.copyAtDefault(index: vertex)
+        fallback: -1
+      )
+    )
+  }
+}
+
+# The levels of `mesh`, nearest first. There are fewer than sizes when one would save too little.
+func foundLevels(
+  mesh: view LodMesh
+  builder: view LodBuilder
+  surfaces: view List(LookSurface)
+  settings: view LodSearchSettings
+) ret List(FoundLevel) {
+  if builder.triangleCount <= settings.mostTriangles * startShare * 3 / 2 {
+    ret searchedLevels(
+      mesh: mesh
+      builder: builder
+      original: mesh
+      frame: builder
+      surfaces: surfaces
+      settings: settings
+    )
+  }
+  let start: SearchStart = searchStart(mesh: mesh, builder: builder, settings: settings)
+  var found: List(FoundLevel) = searchedLevels(
+    mesh: start.mesh
+    builder: start.builder
+    original: mesh
+    frame: builder
+    surfaces: surfaces
+    settings: settings
+  )
+  loop let each: mod FoundLevel in found {
+    originalSources(level: each.level, first: start.first.viewAtDefault(index: 0))
+  }
+  ret found
+}
+
+# Levels made from `mesh` and looked at beside `original`, both in the frame of `frame`
+func searchedLevels(
+  mesh: view LodMesh
+  builder: view LodBuilder
+  original: view LodMesh
+  frame: view LodBuilder
+  surfaces: view List(LookSurface)
+  settings: view LodSearchSettings
+) ret List(FoundLevel) {
+  var found: List(FoundLevel) = List.create(FoundLevel, cap: settings.sides.length)
+  var most: Int = Math.min(a: settings.mostTriangles, b: builder.triangleCount)
+  loop let side: view Int in settings.sides {
+    let originalLook: MeshLook = lookOf(
+      mesh: original
+      builder: frame
+      surfaces: surfaces
+      side: side
+    )
+    var best: FoundLevel = triedLevel(
+      mesh: mesh
+      builder: builder
+      surfaces: surfaces
+      original: originalLook
+      frame: frame
+      goal: most
+      limit: settings.limit
+    )
+    # The fewest steps that are good: more triangles nearly always look better
+    var low: Int = 0
+    var high: Int = 0
+    loop stepTriangles(step: high) < best.triangles {
+      high = high + 1
+    }
+    loop best.good and low < high {
+      let middle: Int = (low + high) / 2
+      let tried: FoundLevel = triedLevel(
+        mesh: mesh
+        builder: builder
+        surfaces: surfaces
+        original: originalLook
+        frame: frame
+        goal: stepTriangles(step: middle)
+        limit: settings.limit
+      )
+      if tried.good and tried.triangles < best.triangles {
+        high = middle
+        best = tried
+      } else {
+        low = middle + 1
+      }
+    }
+    if found.length is 0 or best.triangles.toFloat() <= most.toFloat() * settings.leastSaving {
+      most = best.triangles
+      found.add(value: own best)
+    }
+  }
+  ret found
+}

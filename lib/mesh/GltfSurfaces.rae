@@ -1,0 +1,189 @@
+# mesh/GltfSurfaces — the colors of a .glb model's materials, small, for mesh/MeshLook
+import Math
+import Sys
+open Gltf
+open ImageScale
+open Json
+open Files
+open Thumbnails
+open mesh/GltfLod
+open mesh/MeshLook
+
+# The longest side of a picture here. A model is looked at a few hundred pixels tall.
+const surfacePictureSide: Int = 512
+
+# The largest picture decoded
+const surfacePictureLimit: Int = 268435456
+
+# A surface per primitive of the model, in the order of its groups. `path` is the model's own, for
+# pictures in files beside it.
+func gltfSurfaces(gltfLod: view GltfLod, path: view String) ret List(LookSurface) {
+  let glb: view Glb = gltfLod.glb
+  let document: JsonValue = root(doc: glb.doc)
+  let materials: JsonValue = arrayField(glb: glb, obj: document, key: "materials")
+  let textures: JsonValue = arrayField(glb: glb, obj: document, key: "textures")
+  var pictures: List(ScaledPixels) = List.create(ScaledPixels, cap: 8)
+  loop var i: Int = 0, i < arrayLen(this: materials), ++i {
+    let color: JsonValue = objField(
+      glb: glb
+      obj: materialColor(glb: glb, materials: materials, index: i)
+      key: "baseColorTexture"
+    )
+    let texture: Int = intField(
+      glb: glb
+      obj: color
+      key: "index"
+      fallback: -1
+    )
+    var picture: ScaledPixels = {}
+    if texture >= 0 {
+      let source: Int = intField(
+        glb: glb
+        obj: arrayAt(doc: glb.doc, this: textures, idx: texture)
+        key: "source"
+        fallback: -1
+      )
+      if source >= 0 {
+        picture = gltfPicture(glb: glb, index: source, path: path)
+      }
+    }
+    pictures.add(value: own picture)
+  }
+  var surfaces: List(LookSurface) = List.create(LookSurface, cap: gltfLod.primitives.length)
+  loop let primitive: view LodPrimitive in gltfLod.primitives {
+    let material: Int = intField(
+      glb: glb
+      obj: primitiveJson(
+        glb: glb
+        meshIndex: primitive.meshIndex
+        primitiveIndex: primitive.primitiveIndex
+      )
+      key: "material"
+      fallback: -1
+    )
+    var surface: LookSurface = { red: 1.0, green: 1.0, blue: 1.0, picture: ScaledPixels {} }
+    if material >= 0 and material < pictures.length {
+      let factor: JsonValue = arrayField(
+        glb: glb
+        obj: materialColor(glb: glb, materials: materials, index: material)
+        key: "baseColorFactor"
+      )
+      surface.red = encoded(value: numberAt(
+        glb: glb
+        values: factor
+        index: 0
+        fallback: 1.0
+      ))
+      surface.green = encoded(value: numberAt(
+        glb: glb
+        values: factor
+        index: 1
+        fallback: 1.0
+      ))
+      surface.blue = encoded(value: numberAt(
+        glb: glb
+        values: factor
+        index: 2
+        fallback: 1.0
+      ))
+      surface.picture = pictures.copyAtDefault(index: material)
+    }
+    surfaces.add(value: own surface)
+  }
+  ret surfaces
+}
+
+func materialColor(glb: view Glb, materials: view JsonValue, index: view Int) ret JsonValue {
+  ret objField(
+    glb: glb
+    obj: arrayAt(doc: glb.doc, this: materials, idx: index)
+    key: "pbrMetallicRoughness"
+  )
+}
+
+# A linear value as sRGB, near enough
+func encoded(value: view Float) ret Float {
+  ret Math.pow(base: Math.max(a: value, b: 0.0), exp: 1.0 / 2.2)
+}
+
+# A picture of the file, made small; without a size when it cannot be read. The decoder reads files,
+# so a picture inside the model is written to one for the time of it.
+func gltfPicture(glb: view Glb, index: view Int, path: view String) ret ScaledPixels {
+  let document: JsonValue = root(doc: glb.doc)
+  let image: JsonValue = arrayAt(
+    doc: glb.doc
+    this: arrayField(glb: glb, obj: document, key: "images")
+    idx: index
+  )
+  let viewIndex: Int = intField(
+    glb: glb
+    obj: image
+    key: "bufferView"
+    fallback: -1
+  )
+  if viewIndex < 0 {
+    let uri: String = jsonString(this: objField(glb: glb, obj: image, key: "uri"), fallback: "")
+    if uri.length() is 0 or uri.startsWith(prefix: "data:") {
+      ret ScaledPixels {}
+    }
+    let pieces: List(String) = path.split(sep: "/")
+    let name: String = pieces.copyAtDefault(index: pieces.length - 1)
+    ret decodedSmall(path: "{path.sub(start: 0, len: path.length() - name.length())}{uri}")
+  }
+  let bytesView: JsonValue = arrayAt(
+    doc: glb.doc
+    this: arrayField(glb: glb, obj: document, key: "bufferViews")
+    idx: viewIndex
+  )
+  let start: Int = glb.binOffset + intField(
+    glb: glb
+    obj: bytesView
+    key: "byteOffset"
+    fallback: 0
+  )
+  let count: Int = intField(
+    glb: glb
+    obj: bytesView
+    key: "byteLength"
+    fallback: 0
+  )
+  var bytes: List(UInt8) = List.create(UInt8, cap: count)
+  loop var i: Int = start, i < start + count, ++i {
+    bytes.add(value: glb.bytes.copyAtDefault(index: i) as UInt8)
+  }
+  var process: Int = 0
+  unsafe {
+    process = nativeProcessId()
+  }
+  let file: String = "/tmp/raeMeshLook-{process}-{index}"
+  if not Sys.writeFileBytes(path: file, bytes: bytes) {
+    ret ScaledPixels {}
+  }
+  let picture: ScaledPixels = decodedSmall(path: file)
+  Sys.delete(path: file)
+  ret picture
+}
+
+func decodedSmall(path: view String) ret ScaledPixels {
+  var width: Int = 0
+  var height: Int = 0
+  var picture: ScaledPixels = {}
+  unsafe {
+    let rgba: Buffer(UInt8) = nativeDecode(
+      path: path
+      maxPixels: surfacePictureLimit
+      width: width
+      height: height
+    )
+    if width > 0 and height > 0 {
+      picture = scaledDownPixels(
+        rgba: rgba
+        width: width
+        height: height
+        longest: surfacePictureSide
+      )
+    }
+    nativeFree(rgba: rgba)
+  }
+  ret picture
+}
