@@ -1665,6 +1665,10 @@ bool emit_call_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out) {
             // produces `(*x.ptr)` (a rae_String) where the callee
             // expects a `rae_View_String` and the C compiler rejects it.
             bool pass_view_through = false;
+            /* A call that returns a (non-optional) `view`/`mod` number, passed to a `view` number
+             * parameter, which takes the number itself: read through the reference the call hands
+             * back (1: a rae_View_* wrapper, 2: a plain pointer, for a fixed-width integer) */
+            int read_ref_call = 0;
             if (p && p->type && (p->type->is_view || p->type->is_mod)) {
                 const AstTypeRef* arg_tr = infer_expr_type_ref(ctx, a->value);
                 Str base = get_base_type_name(p->type);
@@ -1707,7 +1711,10 @@ bool emit_call_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out) {
                         // through .ptr. The IDENT path already emits
                         // `(*x.ptr)` when suppress_deref is false, so
                         // leaving pass_view_through=false routes through
-                        // that branch.
+                        // that branch. A call is read through here.
+                        if (a->value && !arg_tr->is_opt
+                            && (a->value->kind == AST_EXPR_CALL || a->value->kind == AST_EXPR_METHOD_CALL))
+                            read_ref_call = c_primitive_ref_has_wrapper(base_concrete) ? 1 : 2;
                     } else {
                         pass_view_through = true;
                     }
@@ -2293,9 +2300,11 @@ bool emit_call_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out) {
                 // When we wrap with `(*...)` ourselves, suppress the
                 // IDENT-level struct-view auto-deref to avoid `(*(*x))`.
                 bool emit_suppress_deref = pass_view_through || needs_deref;
+                if (read_ref_call) fprintf(out, "(*(");
                 if (needs_box) {
                     c_emit_any(ctx, a->value, any_mode, out);
                 } else emit_expr(ctx, a->value, out, PREC_LOWEST, false, emit_suppress_deref);
+                if (read_ref_call) fprintf(out, read_ref_call == 1 ? ").ptr)" : "))");
                 if (copy_arg_kind == 1) fprintf(out, ")");
                 if (copy_arg_kind == 3) fprintf(out, ")");
                 if (wrap_deep_copy_arg) fprintf(out, ")");

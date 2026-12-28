@@ -1,0 +1,12 @@
+tests/cases/1804_view_call_into_value_rejected/Main.rae:14:3: this call returns a reference, and this function returns a value; copying what it refers to must be spelled out: write 'copy' before the call, or bind it first ('let source: view T = ...') and 'ret source'
+    14 |   ret ints.viewAtDefault(index: 1)
+       |   ^~~~
+tests/cases/1804_view_call_into_value_rejected/Main.rae:20:3: this call returns a reference; copying what it refers to must be spelled out: write 'copy' before the call, or bind it first ('let source: view T = ...') and copy from the named binding
+    20 |   let count: Int = ints.viewAtDefault(index: 1)
+       |   ^~~~
+tests/cases/1804_view_call_into_value_rejected/Main.rae:21:3: this call returns a reference; copying what it refers to must be spelled out: write 'copy' before the call, or bind it first ('let source: view T = ...') and copy from the named binding
+    21 |   let point: Point = points.viewAtDefault(index: 0)
+       |   ^~~~
+tests/cases/1804_view_call_into_value_rejected/Main.rae:23:9: this call returns a reference; copying what it refers to must be spelled out: write 'copy' before the call, or bind it first ('let source: view T = ...') and copy from the named binding
+    23 |   total = ints.viewAtDefault(index: 0)
+       |         ^~~~

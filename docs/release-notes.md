@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.343, 2026-12-28: a view call forwarded or copied, for a number too
+
+- A function that returns `view T` may return another call that returns `view T`, directly, with
+  `ret view`, or through an alias bound to it (`let first: view T = firstOf(...)`, `ret view
+  first`). For a number or a Float the C did not compile (the address of the returned wrapper was
+  taken), and the bound form was refused as if the alias were a by-value parameter.
+- A call that returns a `view` number passed to a `view` number parameter is read through.
+- A method-style call that returns a reference (`ints.viewAtDefault(index: 1)`) is refused as a
+  value with no word, in a `let`, an assignment and a `ret`, as a plain call already was; it reached
+  the C compiler before. The message now says to write `copy` before the call
+  (`let count: Int = copy ints.viewAtDefault(index: 1)`), or to bind it first. Cases 1803 and 1804.
+
 ## 0.4.342, 2026-12-28: viewAtDefault and viewAtFallback; componentView of a missing entity
 
 - `List.viewAtDefault(index:)` and `List.viewAtFallback(index:, fallback:)`, the view twins of

@@ -1,0 +1,59 @@
+# A function that returns `view T` may return another call that returns `view T`, directly, with
+# `ret view`, or through an alias bound to it, the same for a number, a Float and a struct. A copy
+# of what such a call lends is written `copy` (or through a named binding), and a `view` number
+# parameter takes such a call's value.
+type Point {
+  x: Int
+  y: Int
+}
+
+func firstOf(T: type, items: view List(T)) ret view T {
+  ret items.viewAtDefault(index: 0)
+}
+
+func forwarded(T: type, items: view List(T)) ret view T {
+  ret view firstOf(T, items: items)
+}
+
+func bound(T: type, items: view List(T)) ret view T {
+  let first: view T = firstOf(T, items: items)
+  ret view first
+}
+
+func doubled(value: view Int) ret Int {
+  ret value * 2
+}
+
+func halved(value: view Float) ret Float {
+  ret value / 2.0
+}
+
+func main() {
+  let ints: List(Int) = List(Int) { 4, 5 }
+  let floats: List(Float) = List(Float) { 1.5, 2.5 }
+  let points: List(Point) = List(Point) { Point { x: 1, y: 2 } }
+  log(
+    "returned: {firstOf(Int, items: ints)} {firstOf(Float, items: floats)} {firstOf(
+      Point
+      items: points
+    ).y}"
+  )
+  log(
+    "forwarded: {forwarded(Int, items: ints)} {forwarded(Float, items: floats)} {forwarded(
+      Point
+      items: points
+    ).y}"
+  )
+  log(
+    "bound: {bound(Int, items: ints)} {bound(Float, items: floats)} {bound(Point, items: points).y}"
+  )
+  let count: Int = copy ints.viewAtDefault(index: 1)
+  let ratio: Float = copy floats.viewAtDefault(index: 1)
+  let point: Point = copy points.viewAtDefault(index: 0)
+  log("copied: {count} {ratio} {point.x}")
+  log(
+    "as a view argument: {doubled(value: ints.viewAtDefault(index: 1))} {halved(
+      value: floats.viewAtDefault(index: 1)
+    )}"
+  )
+}

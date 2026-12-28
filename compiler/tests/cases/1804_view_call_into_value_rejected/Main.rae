@@ -1,0 +1,25 @@
+# A call that returns a reference cannot initialize, be assigned to or be returned as a value with
+# no word: the copy of what it lends is written `copy` (or through a named binding). The same for a
+# method-style call and a plain one, a number and a struct.
+type Point {
+  x: Int
+  y: Int
+}
+
+func firstOf(T: type, items: view List(T)) ret view T {
+  ret items.viewAtDefault(index: 0)
+}
+
+func secondInt(ints: view List(Int)) ret Int {
+  ret ints.viewAtDefault(index: 1)
+}
+
+func main() {
+  let ints: List(Int) = List(Int) { 4, 5 }
+  let points: List(Point) = List(Point) { Point { x: 1, y: 2 } }
+  let count: Int = ints.viewAtDefault(index: 1)
+  let point: Point = points.viewAtDefault(index: 0)
+  var total: Int = 0
+  total = ints.viewAtDefault(index: 0)
+  log("{count} {point.x} {total} {secondInt(ints: ints)} {firstOf(Int, items: ints)}")
+}

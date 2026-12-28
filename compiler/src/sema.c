@@ -562,6 +562,10 @@ struct Symbol {
      * (they outlive every frame). Drives the "reference escapes local
      * storage" check. */
     bool is_local_storage;
+    /* A `let x: view T = call()` / `mod T` alias whose value is a call that returns a reference: it
+     * holds the reference the call handed back, so `ret view x` forwards it, as `ret view call()`
+     * does (sema_check_returned_ref) */
+    bool is_ref_from_call;
     // Folded value for `const` symbols (so later consts can reference them).
     bool const_is_number;
     bool const_is_float;
@@ -628,6 +632,7 @@ static Symbol* symbol_table_define(SymbolTable* table, Arena* arena, Str name, A
     sym->bind_kind = is_immutable ? BIND_READONLY_REF : BIND_MUTABLE;
     sym->is_non_owning = false;
     sym->is_local_storage = false;
+    sym->is_ref_from_call = false;
     sym->const_is_number = false;
     sym->const_is_float = false;
     sym->const_is_unsigned = false;
@@ -3654,12 +3659,26 @@ static bool sema_call_returns_reference(const AstModule* module, const AstExpr* 
         return call->decl_link->kind == AST_DECL_FUNC
             && sema_func_returns_reference(&call->decl_link->as.func_decl);
     }
-    const AstExpr* callee = call->as.call.callee;
-    if (!callee || callee->kind != AST_EXPR_IDENT || !module) return false;
+    /* A method-style call `list.viewAtDefault(index: 1)` names a function whose first parameter
+     * is the receiver; `Core.copyOf(value: x)` (a module before the dot) passes no receiver. */
+    Str name = {0};
     size_t argCount = 0;
-    for (const AstCallArg* a = call->as.call.args; a; a = a->next) argCount++;
+    if (call->kind == AST_EXPR_METHOD_CALL) {
+        if (!module) return false;
+        name = call->as.method_call.method_name;
+        for (const AstCallArg* a = call->as.method_call.args; a; a = a->next) argCount++;
+        const AstExpr* object = call->as.method_call.object;
+        bool module_qualified = object && object->kind == AST_EXPR_IDENT && object->as.ident.len > 0
+                                && object->as.ident.data[0] >= 'A' && object->as.ident.data[0] <= 'Z';
+        if (!module_qualified) argCount++;
+    } else {
+        const AstExpr* callee = call->as.call.callee;
+        if (!callee || callee->kind != AST_EXPR_IDENT || !module) return false;
+        name = callee->as.ident;
+        for (const AstCallArg* a = call->as.call.args; a; a = a->next) argCount++;
+    }
     size_t candidates = 0;
-    const SemaNamedFunctions* named = sema_named_functions(module, callee->as.ident);
+    const SemaNamedFunctions* named = sema_named_functions(module, name);
     for (size_t k = 0; named && k < named->count; k++) {
         const AstDecl* d = named->decls[k];
         size_t paramCount = 0;
@@ -4478,7 +4497,7 @@ static void sema_check_returned_ref(CompilerContext* ctx, AstModule* module,
             diag_report(file, (int)value->line, (int)value->column,
                         "reference escapes local storage");
             if (module) module->had_error = true;
-        } else if (sym && names_itself && !sym->is_local_storage
+        } else if (sym && names_itself && !sym->is_local_storage && !sym->is_ref_from_call
                    && sema_type_is_by_value_view(sym->type)) {
             Str type_name = sym->type->as.ref.base->name;
             char message[512];
@@ -6224,11 +6243,13 @@ static void sema_analyze_stmt(CompilerContext* ctx, AstModule* module, SymbolTab
             if (!stmt->as.let_stmt.is_bind && stmt->as.let_stmt.type
                 && !stmt->as.let_stmt.type->is_view && !stmt->as.let_stmt.type->is_mod
                 && stmt->as.let_stmt.value
-                && stmt->as.let_stmt.value->kind == AST_EXPR_CALL) {
+                && (stmt->as.let_stmt.value->kind == AST_EXPR_CALL
+                    || stmt->as.let_stmt.value->kind == AST_EXPR_METHOD_CALL)) {
                 if (sema_call_returns_reference(module, stmt->as.let_stmt.value)) {
                     diag_error(sema_diag_file(module), (int)stmt->line, (int)stmt->column,
                                "this call returns a reference; copying what it refers to must be spelled out: "
-                               "bind it first ('let source: view T = ...'), then copy from the named binding");
+                               "write 'copy' before the call, or bind it first ('let source: view T = ...') "
+                               "and copy from the named binding");
                     module->had_error = true;
                 }
             }
@@ -6327,6 +6348,10 @@ static void sema_analyze_stmt(CompilerContext* ctx, AstModule* module, SymbolTab
             if (sym && !(stmt->as.let_stmt.type
                          && (stmt->as.let_stmt.type->is_view || stmt->as.let_stmt.type->is_mod))) {
                 sym->is_local_storage = true;
+            } else if (sym && stmt->as.let_stmt.value
+                       && (stmt->as.let_stmt.value->kind == AST_EXPR_CALL
+                           || stmt->as.let_stmt.value->kind == AST_EXPR_METHOD_CALL)) {
+                sym->is_ref_from_call = true;
             }
             /* No alias marking on `let` bindings.
              *
@@ -6377,12 +6402,13 @@ static void sema_analyze_stmt(CompilerContext* ctx, AstModule* module, SymbolTab
             while (arg) {
                 if (arg->value) {
                     sema_analyze_expr(ctx, module, symbols, arg->value, true);
-                    if (returns_value && arg->value->kind == AST_EXPR_CALL
+                    if (returns_value
+                        && (arg->value->kind == AST_EXPR_CALL || arg->value->kind == AST_EXPR_METHOD_CALL)
                         && sema_call_returns_reference(module, arg->value)) {
                         diag_error(sema_diag_file(module), (int)stmt->line, (int)stmt->column,
                                    "this call returns a reference, and this function returns a value; "
-                                   "copying what it refers to must be spelled out: bind it first "
-                                   "('let source: view T = ...'), then 'ret source'");
+                                   "copying what it refers to must be spelled out: write 'copy' before the call, or "
+                                   "bind it first ('let source: view T = ...') and 'ret source'");
                         module->had_error = true;
                     }
                     sema_check_returned_ref(ctx, module, symbols, arg->value,
@@ -6912,11 +6938,13 @@ static void sema_analyze_stmt(CompilerContext* ctx, AstModule* module, SymbolTab
             {
                 const TypeInfo* target_type = stmt->as.assign_stmt.target->resolved_type;
                 const AstExpr* value = stmt->as.assign_stmt.value;
-                if (target_type && value && value->kind == AST_EXPR_CALL
+                if (target_type && value
+                    && (value->kind == AST_EXPR_CALL || value->kind == AST_EXPR_METHOD_CALL)
                     && sema_call_returns_reference(module, value)) {
                     diag_error(sema_diag_file(module), (int)stmt->line, (int)stmt->column,
                                "this call returns a reference; copying what it refers to must be spelled out: "
-                               "bind it first ('let source: view T = ...'), then copy from the named binding");
+                               "write 'copy' before the call, or bind it first ('let source: view T = ...') "
+                               "and copy from the named binding");
                     module->had_error = true;
                 }
             }
@@ -11945,8 +11973,8 @@ static void sema_check_own_args(CompilerContext* ctx, AstModule* module, SymbolT
             char message[320];
             snprintf(message, sizeof message,
                      "this call returns a reference, and '%.*s' takes a value; copying what it "
-                     "refers to must be spelled out: bind it first ('let source: view T = ...'), "
-                     "then pass the named binding",
+                     "refers to must be spelled out: write 'copy' before the call, or bind it first "
+                     "('let source: view T = ...') and pass the named binding",
                      (int)named->name.len, named->name.data);
             diag_error(sema_diag_file(module), (int)a->value->line, (int)a->value->column, message);
             module->had_error = true;

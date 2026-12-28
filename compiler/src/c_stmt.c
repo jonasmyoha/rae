@@ -4535,10 +4535,25 @@ static bool emit_stmt_inner(CFuncContext* ctx, const AstStmt* stmt, FILE* out) {
                      * rae_View_Char32), or for a fixed-width integer
                      * (UInt64, Int32, ...) a plain pointer. */
                     bool wrapper = c_primitive_ref_has_wrapper(get_base_type_name(ret_type));
-                    if (wrapper) fprintf(out, "(__typeof__(__ret_val)){ .ptr = ");
-                    if (!src_raw_ptr) fprintf(out, "&");
-                    emit_expr(ctx, ret_val, out, wrapper ? PREC_LOWEST : PREC_UNARY, true, true);
-                    if (wrapper) fprintf(out, " }");
+                    /* A call that returns a plain `view/mod prim` (a Rae
+                     * function's `ret view T` for a number T) already hands
+                     * back this function's own return type, the wrapper or
+                     * pointer: forward it as it is. `&` on it took the
+                     * address of an rvalue. */
+                    const AstExpr* prim_inner = ret_val;
+                    if (prim_inner->kind == AST_EXPR_UNARY
+                        && (prim_inner->as.unary.op == AST_UNARY_VIEW || prim_inner->as.unary.op == AST_UNARY_MOD))
+                        prim_inner = prim_inner->as.unary.operand;
+                    bool src_plain_ref = !src_raw_ptr && ref_bind_value_returns_ref(ctx, prim_inner)
+                                         && !ref_bind_value_returns_opt_ref(ctx, prim_inner);
+                    if (src_plain_ref) {
+                        emit_expr(ctx, prim_inner, out, PREC_LOWEST, true, true);
+                    } else {
+                        if (wrapper) fprintf(out, "(__typeof__(__ret_val)){ .ptr = ");
+                        if (!src_raw_ptr) fprintf(out, "&");
+                        emit_expr(ctx, ret_val, out, wrapper ? PREC_LOWEST : PREC_UNARY, true, true);
+                        if (wrapper) fprintf(out, " }");
+                    }
                 } else if (is_ref_return) {
                     /* Taking the address of a Rae function's result is
                      * wrong in both directions, and which way depends on
