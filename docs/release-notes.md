@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.353, 2026-12-28: levels of detail for any .glb model (tools/meshLod)
+
+- `./rae run --release tools/meshLod/Main.rae -- --goals 40%,10% model.glb` writes
+  `model_lod1.glb` and `model_lod2.glb` with about that many triangles. Each connected part is
+  judged on its own: too small to see is left out, spokes and cables become rods, a crown of leaves
+  is thinned and its leaves grow, and the rest is reduced with one queue for all of them. Nodes,
+  names, materials, pictures, skins, animations and vertex colors stay. See docs/mesh-lod.md for
+  what makes a level stop above its goal.
+- New modules: `mesh/GltfLod` (a file), `mesh/MeshLod` (a mesh made in code), `mesh/MeshSimplify`
+  (edge collapse by quadric error), `mesh/PartShape` (a part's axes and size), and `GltfWrite` (a
+  .glb written from another one). Cases 1816 and 1817.
+
 ## 0.4.352, 2026-12-28: models made of named parts (app3d/PartModel)
 
 - `lib/app3d/PartModel` loads models made of named parts from glTF files, one file per level of

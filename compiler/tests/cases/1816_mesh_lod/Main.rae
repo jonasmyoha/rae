@@ -1,0 +1,552 @@
+# mesh/MeshLod: a mesh's level of detail, made part by part (docs/mesh-lod.md). Each mesh here is
+# generated, and each check is one thing a whole-mesh reduction gets wrong: holes in a closed mesh,
+# a
+# material border that moves, spokes that vanish, tubes that web over, a crown of leaves that is
+# gone.
+import Math
+open mesh/MeshLod
+
+func addCorner(
+  mesh: mod LodMesh
+  x: view Float
+  y: view Float
+  z: view Float
+  normalX: view Float
+  normalY: view Float
+  normalZ: view Float
+  u: view Float
+  v: view Float
+) ret Int {
+  let index: Int = mesh.positions.length / 3
+  mesh.positions.add(value: x)
+  mesh.positions.add(value: y)
+  mesh.positions.add(value: z)
+  mesh.normals.add(value: normalX)
+  mesh.normals.add(value: normalY)
+  mesh.normals.add(value: normalZ)
+  mesh.uvs.add(value: u)
+  mesh.uvs.add(value: v)
+  ret index
+}
+
+func addTriangle(
+  mesh: mod LodMesh
+  a: view Int
+  b: view Int
+  c: view Int
+  group: view Int
+) {
+  mesh.indices.add(value: a)
+  mesh.indices.add(value: b)
+  mesh.indices.add(value: c)
+  mesh.triangleGroups.add(value: group)
+}
+
+# A grid of quads whose corners a caller has added row by row
+func addGrid(
+  mesh: mod LodMesh
+  first: view Int
+  rows: view Int
+  columns: view Int
+  group: view Int
+) {
+  loop var row: Int = 0, row < rows, ++row {
+    loop var column: Int = 0, column < columns, ++column {
+      let corner: Int = first + row * (columns + 1) + column
+      let above: Int = corner + columns + 1
+      addTriangle(
+        mesh: mesh
+        a: corner
+        b: corner + 1
+        c: above
+        group: group
+      )
+      addTriangle(
+        mesh: mesh
+        a: corner + 1
+        b: above + 1
+        c: above
+        group: group
+      )
+    }
+  }
+}
+
+func addSphere(
+  mesh: mod LodMesh
+  centerX: view Float
+  centerY: view Float
+  radius: view Float
+  rows: view Int
+  columns: view Int
+) {
+  let first: Int = mesh.positions.length / 3
+  loop var row: Int = 0, row <= rows, ++row {
+    loop var column: Int = 0, column <= columns, ++column {
+      let down: Float = 3.14159265 * row.toFloat() / rows.toFloat()
+      let around: Float = 6.2831853 * (column % columns).toFloat() / columns.toFloat()
+      var ring: Float = Math.sin(x: down)
+      if row is 0 or row is rows {
+        ring = 0.0
+      }
+      let x: Float = ring * Math.cos(x: around)
+      let z: Float = ring * Math.sin(x: around)
+      let y: Float = Math.cos(x: down)
+      let added: Int = addCorner(
+        mesh: mesh
+        x: centerX + x * radius
+        y: centerY + y * radius
+        z: z * radius
+        normalX: x
+        normalY: y
+        normalZ: z
+        u: column.toFloat() / columns.toFloat()
+        v: row.toFloat() / rows.toFloat()
+      )
+    }
+  }
+  addGrid(
+    mesh: mesh
+    first: first
+    rows: rows
+    columns: columns
+    group: 0
+  )
+}
+
+# A closed tube along a path of points in the XY plane
+func addTube(
+  mesh: mod LodMesh
+  pathX: view List(Float)
+  pathY: view List(Float)
+  closed: view Bool
+  radius: view Float
+  sides: view Int
+) {
+  let first: Int = mesh.positions.length / 3
+  let count: Int = pathX.length
+  loop var i: Int = 0, i < count, ++i {
+    var before: Int = Math.max(a: i - 1, b: 0)
+    var after: Int = Math.min(a: i + 1, b: count - 1)
+    if closed and (i is 0 or i is count - 1) {
+      before = count - 2
+      after = 1
+    }
+    let alongX: Float = pathX.copyAtDefault(index: after) - pathX.copyAtDefault(index: before)
+    let alongY: Float = pathY.copyAtDefault(index: after) - pathY.copyAtDefault(index: before)
+    let length: Float = Math.sqrt(x: alongX * alongX + alongY * alongY)
+    loop var side: Int = 0, side <= sides, ++side {
+      let around: Float = 6.2831853 * (side % sides).toFloat() / sides.toFloat()
+      let normalX: Float = -alongY / length * Math.cos(x: around)
+      let normalY: Float = alongX / length * Math.cos(x: around)
+      let normalZ: Float = Math.sin(x: around)
+      let added: Int = addCorner(
+        mesh: mesh
+        x: pathX.copyAtDefault(index: i) + normalX * radius
+        y: pathY.copyAtDefault(index: i) + normalY * radius
+        z: normalZ * radius
+        normalX: normalX
+        normalY: normalY
+        normalZ: normalZ
+        u: 0.5
+        v: 0.5
+      )
+    }
+  }
+  addGrid(
+    mesh: mesh
+    first: first
+    rows: count - 1
+    columns: sides
+    group: 0
+  )
+}
+
+func addStraightTube(
+  mesh: mod LodMesh
+  fromX: view Float
+  fromY: view Float
+  toX: view Float
+  toY: view Float
+  radius: view Float
+  steps: view Int
+) {
+  var pathX: List(Float) = List.create(Float, cap: steps + 1)
+  var pathY: List(Float) = List.create(Float, cap: steps + 1)
+  loop var i: Int = 0, i <= steps, ++i {
+    let along: Float = i.toFloat() / steps.toFloat()
+    pathX.add(value: fromX + (toX - fromX) * along)
+    pathY.add(value: fromY + (toY - fromY) * along)
+  }
+  addTube(
+    mesh: mesh
+    pathX: pathX
+    pathY: pathY
+    closed: false
+    radius: radius
+    sides: 10
+  )
+}
+
+# The area of the triangle whose first corner is index `first`
+func triangleSize(mesh: view LodMesh, first: view Int) ret Float {
+  let a: Int = mesh.indices.copyAtDefault(index: first) * 3
+  let b: Int = mesh.indices.copyAtDefault(index: first + 1) * 3
+  let c: Int = mesh.indices.copyAtDefault(index: first + 2) * 3
+  let edgeX: Float = mesh.positions.copyAtDefault(index: b) - mesh.positions.copyAtDefault(index: a)
+  let edgeY: Float = mesh.positions.copyAtDefault(index: b + 1) - mesh.positions.copyAtDefault(
+    index: a + 1
+  )
+  let edgeZ: Float = mesh.positions.copyAtDefault(index: b + 2) - mesh.positions.copyAtDefault(
+    index: a + 2
+  )
+  let otherX: Float = mesh.positions.copyAtDefault(index: c) - mesh.positions.copyAtDefault(
+    index: a
+  )
+  let otherY: Float = mesh.positions.copyAtDefault(index: c + 1) - mesh.positions.copyAtDefault(
+    index: a + 1
+  )
+  let otherZ: Float = mesh.positions.copyAtDefault(index: c + 2) - mesh.positions.copyAtDefault(
+    index: a + 2
+  )
+  let crossX: Float = edgeY * otherZ - edgeZ * otherY
+  let crossY: Float = edgeZ * otherX - edgeX * otherZ
+  let crossZ: Float = edgeX * otherY - edgeY * otherX
+  ret 0.5 * Math.sqrt(x: crossX * crossX + crossY * crossY + crossZ * crossZ)
+}
+
+func meshArea(mesh: view LodMesh) ret Float {
+  var area: Float = 0.0
+  loop var i: Int = 0, i + 2 < mesh.indices.length, i += 3 {
+    area = area + triangleSize(mesh: mesh, first: i)
+  }
+  ret area
+}
+
+func samePlace(mesh: view LodMesh, a: view Int, b: view Int) ret Bool {
+  loop var axis: Int = 0, axis < 3, ++axis {
+    let gap: Float = mesh.positions.copyAtDefault(index: a * 3 + axis) - mesh.positions.copyAtDefault(
+      index: b * 3 + axis
+    )
+    if Math.abs(value: gap) > 0.00001 {
+      ret false
+    }
+  }
+  ret true
+}
+
+# Edges that do not have exactly one triangle on each side (0 on a closed mesh). Slow and plain.
+func openEdges(mesh: view LodMesh) ret Int {
+  var openCount: Int = 0
+  let count: Int = mesh.indices.length
+  loop var i: Int = 0, i < count, ++i {
+    let from: Int = mesh.indices.copyAtDefault(index: i)
+    let to: Int = mesh.indices.copyAtDefault(index: i / 3 * 3 + (i + 1) % 3)
+    var back: Int = 0
+    loop var j: Int = 0, j < count, ++j {
+      let otherFrom: Int = mesh.indices.copyAtDefault(index: j)
+      let otherTo: Int = mesh.indices.copyAtDefault(index: j / 3 * 3 + (j + 1) % 3)
+      if samePlace(mesh: mesh, a: from, b: otherTo) and samePlace(mesh: mesh, a: to, b: otherFrom) {
+        back = back + 1
+      }
+    }
+    if back is not 1 {
+      openCount = openCount + 1
+    }
+  }
+  ret openCount
+}
+
+func percent(part: view Float, whole: view Float) ret Int {
+  ret Math.round(x: 100.0 * part / whole).toInt()
+}
+
+func check(name: view String, passed: view Bool, detail: view String) {
+  if passed {
+    log("ok    {name}")
+  } else {
+    log("FAIL  {name}, {detail}")
+  }
+}
+
+func checkSphere() {
+  var mesh: LodMesh = createLodMesh()
+  addSphere(
+    mesh: mesh
+    centerX: 0.0
+    centerY: 0.0
+    radius: 1.0
+    rows: 24
+    columns: 48
+  )
+  let before: Float = meshArea(mesh: mesh)
+  let near: LodLevel = meshLodLevel(mesh: mesh, triangleGoal: 900)
+  let far: LodLevel = meshLodLevel(mesh: mesh, triangleGoal: 220)
+  let nearCount: Int = near.mesh.indices.length / 3
+  let farCount: Int = far.mesh.indices.length / 3
+  check(
+    name: "a sphere reaches its goals"
+    passed: nearCount <= 900 and nearCount > 850 and farCount <= 220 and farCount > 200
+    detail: "{nearCount} and {farCount}"
+  )
+  check(
+    name: "a closed mesh stays closed"
+    passed: openEdges(mesh: near.mesh) is 0 and openEdges(mesh: far.mesh) is 0
+    detail: "{openEdges(mesh: near.mesh)} and {openEdges(mesh: far.mesh)} open edges"
+  )
+  let kept: Int = percent(part: meshArea(mesh: far.mesh), whole: before)
+  check(name: "a sphere keeps its size", passed: kept > 92 and kept <= 101, detail: "{kept}%")
+}
+
+# A flat plate in two materials that meet along x = 0
+func checkBorder() {
+  var mesh: LodMesh = createLodMesh()
+  loop var group: Int = 0, group < 2, ++group {
+    let first: Int = mesh.positions.length / 3
+    loop var row: Int = 0, row <= 12, ++row {
+      loop var column: Int = 0, column <= 12, ++column {
+        let added: Int = addCorner(
+          mesh: mesh
+          x: (column.toFloat() / 12.0) + group.toFloat() - 1.0
+          y: row.toFloat() / 12.0
+          z: 0.0
+          normalX: 0.0
+          normalY: 0.0
+          normalZ: 1.0
+          u: column.toFloat() / 12.0
+          v: row.toFloat() / 12.0
+        )
+      }
+    }
+    addGrid(
+      mesh: mesh
+      first: first
+      rows: 12
+      columns: 12
+      group: group
+    )
+  }
+  let level: LodLevel = meshLodLevel(mesh: mesh, triangleGoal: 60)
+  var crossed: Int = 0
+  var stretched: Int = 0
+  loop var i: Int = 0, i < level.mesh.indices.length, ++i {
+    let corner: Int = level.mesh.indices.copyAtDefault(index: i)
+    let group: Int = level.mesh.triangleGroups.copyAtDefault(index: i / 3)
+    let x: Float = level.mesh.positions.copyAtDefault(index: corner * 3)
+    let u: Float = level.mesh.uvs.copyAtDefault(index: corner * 2)
+    if (group is 0 and x > 0.0001) or (group is 1 and x < -0.0001) {
+      crossed = crossed + 1
+    }
+    if Math.abs(value: u - (x + 1.0 - group.toFloat())) > 0.001 {
+      stretched = stretched + 1
+    }
+  }
+  let count: Int = level.mesh.indices.length / 3
+  let kept: Int = percent(part: meshArea(mesh: level.mesh), whole: 2.0)
+  check(name: "a flat plate needs few triangles", passed: count <= 60, detail: "{count}")
+  check(name: "a plate keeps its outline", passed: kept is 100, detail: "{kept}% of its area")
+  check(
+    name: "a material border stays where it was"
+    passed: crossed is 0 and stretched is 0
+    detail: "{crossed} corners across it, {stretched} texture coordinates moved"
+  )
+}
+
+# A rim, 36 spokes and 40 bolts far too small to see
+func checkWheel() {
+  var mesh: LodMesh = createLodMesh()
+  var rimX: List(Float) = List.create(Float, cap: 97)
+  var rimY: List(Float) = List.create(Float, cap: 97)
+  loop var i: Int = 0, i <= 96, ++i {
+    let around: Float = 6.2831853 * (i % 96).toFloat() / 96.0
+    rimX.add(value: Math.cos(x: around))
+    rimY.add(value: Math.sin(x: around))
+  }
+  addTube(
+    mesh: mesh
+    pathX: rimX
+    pathY: rimY
+    closed: true
+    radius: 0.03
+    sides: 12
+  )
+  let rimArea: Float = meshArea(mesh: mesh)
+  loop var i: Int = 0, i < 36, ++i {
+    let around: Float = 6.2831853 * i.toFloat() / 36.0
+    addStraightTube(
+      mesh: mesh
+      fromX: Math.cos(x: around) * 0.06
+      fromY: Math.sin(x: around) * 0.06
+      toX: Math.cos(x: around) * 0.95
+      toY: Math.sin(x: around) * 0.95
+      radius: 0.003
+      steps: 6
+    )
+  }
+  loop var i: Int = 0, i < 40, ++i {
+    addSphere(
+      mesh: mesh
+      centerX: 1.05
+      centerY: i.toFloat() * 0.01
+      radius: 0.003
+      rows: 6
+      columns: 8
+    )
+  }
+  let level: LodLevel = meshLodLevel(mesh: mesh, triangleGoal: 900)
+  let count: Int = level.mesh.indices.length / 3
+  check(name: "a wheel reaches its goal", passed: count <= 900, detail: "{count}")
+  check(name: "every spoke stays, as a rod", passed: level.rods is 36, detail: "{level.rods} rods")
+  check(
+    name: "the bolts are left out"
+    passed: level.partsLeftOut is 40
+    detail: "{level.partsLeftOut} left out"
+  )
+}
+
+# Four tubes joined in a square: a careless collapse spans the opening with triangles
+func checkFrame() {
+  var mesh: LodMesh = createLodMesh()
+  var pathX: List(Float) = List.create(Float, cap: 81)
+  var pathY: List(Float) = List.create(Float, cap: 81)
+  loop var i: Int = 0, i <= 80, ++i {
+    let side: Int = (i % 80) / 20
+    let along: Float = ((i % 80) % 20).toFloat() / 20.0
+    var x: Float = along
+    var y: Float = 0.0
+    if side is 1 {
+      x = 1.0
+      y = along
+    }
+    if side is 2 {
+      x = 1.0 - along
+      y = 1.0
+    }
+    if side is 3 {
+      x = 0.0
+      y = 1.0 - along
+    }
+    pathX.add(value: x)
+    pathY.add(value: y)
+  }
+  addTube(
+    mesh: mesh
+    pathX: pathX
+    pathY: pathY
+    closed: true
+    radius: 0.02
+    sides: 12
+  )
+  let before: Float = meshArea(mesh: mesh)
+  let level: LodLevel = meshLodLevel(mesh: mesh, triangleGoal: 60)
+  let kept: Int = percent(part: meshArea(mesh: level.mesh), whole: before)
+  check(
+    name: "a frame of tubes does not web over"
+    passed: kept < 125 and kept > 50
+    detail: "{kept}% of its area, {level.mesh.indices.length / 3} triangles"
+  )
+  check(
+    name: "a frame of tubes stays closed"
+    passed: openEdges(mesh: level.mesh) is 0
+    detail: "{openEdges(mesh: level.mesh)} open edges"
+  )
+}
+
+# A short post on a ball: pressed flat it would cost the ball next to nothing, and then be gone
+func checkPost() {
+  var mesh: LodMesh = createLodMesh()
+  addSphere(
+    mesh: mesh
+    centerX: 0.0
+    centerY: 0.0
+    radius: 1.0
+    rows: 40
+    columns: 60
+  )
+  let ballCorners: Int = mesh.indices.length
+  addStraightTube(
+    mesh: mesh
+    fromX: 0.0
+    fromY: 1.1
+    toX: 0.0
+    toY: 1.4
+    radius: 0.04
+    steps: 20
+  )
+  var post: Float = 0.0
+  loop var i: Int = ballCorners, i < mesh.indices.length, i += 3 {
+    post = post + triangleSize(mesh: mesh, first: i)
+  }
+  let level: LodLevel = meshLodLevel(mesh: mesh, triangleGoal: 150)
+  var left: Float = 0.0
+  loop var i: Int = 0, i < level.mesh.indices.length, i += 3 {
+    if level.mesh.positions.copyAtDefault(index: level.mesh.indices.copyAtDefault(index: i) * 3 + 1) > 1.05 {
+      left = left + triangleSize(mesh: level.mesh, first: i)
+    }
+  }
+  let kept: Int = percent(part: left, whole: post)
+  check(
+    name: "a short post is not pressed flat"
+    passed: kept >= 70 and kept <= 200
+    detail: "{kept}% of its area"
+  )
+}
+
+# A crown of 600 small leaves, two triangles each, that no edge collapse can reduce
+func checkLeaves() {
+  var mesh: LodMesh = createLodMesh()
+  loop var i: Int = 0, i < 600, ++i {
+    let around: Float = i.toFloat() * 2.4
+    let height: Float = i.toFloat() / 600.0
+    let out: Float = Math.sqrt(x: height * (1.0 - height)) * 2.0
+    let first: Int = mesh.positions.length / 3
+    loop var corner: Int = 0, corner < 4, ++corner {
+      let right: Float = (corner % 2).toFloat()
+      let up: Float = (corner / 2).toFloat()
+      let added: Int = addCorner(
+        mesh: mesh
+        x: Math.cos(x: around) * out + right * 0.05
+        y: height * 2.0 + up * 0.05
+        z: Math.sin(x: around) * out
+        normalX: 0.0
+        normalY: 0.0
+        normalZ: 1.0
+        u: right
+        v: up
+      )
+    }
+    addGrid(
+      mesh: mesh
+      first: first
+      rows: 1
+      columns: 1
+      group: 0
+    )
+  }
+  mesh.cutoutGroups.add(value: true)
+  let before: Float = meshArea(mesh: mesh)
+  let level: LodLevel = meshLodLevel(mesh: mesh, triangleGoal: 400)
+  let count: Int = level.mesh.indices.length / 3
+  let kept: Int = percent(part: meshArea(mesh: level.mesh), whole: before)
+  check(name: "a crown of leaves reaches its goal", passed: count <= 400, detail: "{count}")
+  check(
+    name: "fewer leaves are bigger, so the crown stays as full"
+    passed: kept > 85 and kept < 115
+    detail: "{kept}% of its area"
+  )
+}
+
+func main() {
+  checkSphere()
+  checkBorder()
+  checkWheel()
+  checkFrame()
+  checkPost()
+  checkLeaves()
+  let empty: LodLevel = meshLodLevel(mesh: createLodMesh(), triangleGoal: 100)
+  check(
+    name: "an empty mesh gives an empty level"
+    passed: empty.mesh.indices.length is 0
+    detail: ""
+  )
+}

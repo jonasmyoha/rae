@@ -1,0 +1,376 @@
+# GltfWrite — a glTF binary file (.glb) made from another one: the parts that stay the same are
+# taken over as they are, and the meshes are written new. mesh/GltfLod uses it for levels of
+# detail.
+#
+# A glTF file is a JSON document whose numbers point into one block of bytes, through buffer
+# views and accessors (lib/Gltf). Leaving vertices out moves everything behind them, so this
+# writes a new block, and new views and accessors in the order they are asked for. `keepView` and
+# `keepAccessor` copy an old one and give its new index, the same one each time it is asked for.
+import Math
+open Gltf
+open Json
+
+type GlbWriter {
+  bytes: List(UInt8)
+  views: JsonBuilder
+  viewCount: Int
+  accessors: JsonBuilder
+  accessorCount: Int
+  # Per view and accessor of the source: its new index, or -1
+  newViews: List(Int)
+  newAccessors: List(Int)
+}
+
+const glbArrayTarget: Int = 34962
+
+const glbIndexTarget: Int = 34963
+
+func createGlbWriter(glb: view Glb) ret GlbWriter {
+  let document: JsonValue = root(doc: glb.doc)
+  let viewCount: Int = arrayLen(this: arrayField(glb: glb, obj: document, key: "bufferViews"))
+  let accessorCount: Int = arrayLen(this: arrayField(glb: glb, obj: document, key: "accessors"))
+  ret GlbWriter {
+    bytes: List.create(UInt8, cap: 1024)
+    views: jbArray()
+    viewCount: 0
+    accessors: jbArray()
+    accessorCount: 0
+    newViews: unsetIndexes(count: viewCount)
+    newAccessors: unsetIndexes(count: accessorCount)
+  }
+}
+
+func unsetIndexes(count: view Int) ret List(Int) {
+  var indexes: List(Int) = List.create(Int, cap: count)
+  loop var i: Int = 0, i < count, ++i {
+    indexes.add(value: -1)
+  }
+  ret indexes
+}
+
+# Every view starts at a multiple of 4, which every component type allows
+func alignBytes(bytes: mod List(UInt8), fill: view UInt8) {
+  loop bytes.length % 4 is not 0 {
+    bytes.add(value: fill)
+  }
+}
+
+func addU32(bytes: mod List(UInt8), value: view Int) {
+  bytes.add(value: (value bitand 255) as UInt8)
+  bytes.add(value: ((value shr 8) bitand 255) as UInt8)
+  bytes.add(value: ((value shr 16) bitand 255) as UInt8)
+  bytes.add(value: ((value shr 24) bitand 255) as UInt8)
+}
+
+func addSourceBytes(
+  writer: mod GlbWriter
+  glb: view Glb
+  start: view Int
+  count: view Int
+) {
+  loop var i: Int = start, i < start + count, ++i {
+    writer.bytes.add(value: glb.bytes.copyAtDefault(index: i) as UInt8)
+  }
+}
+
+# The view of the bytes from `start` to the end of what is written. `stride` 0: tightly packed;
+# `target` 0: no hint.
+func addView(
+  writer: mod GlbWriter
+  start: view Int
+  stride: view Int
+  target: view Int
+) ret Int {
+  var viewJson: JsonBuilder = jbObject()
+  jbField(builder: viewJson, key: "buffer", valueJson: "0")
+  jbField(builder: viewJson, key: "byteOffset", valueJson: jbInt(value: start))
+  jbField(
+    builder: viewJson
+    key: "byteLength"
+    valueJson: jbInt(value: writer.bytes.length - start)
+  )
+  if stride > 0 {
+    jbField(builder: viewJson, key: "byteStride", valueJson: jbInt(value: stride))
+  }
+  if target > 0 {
+    jbField(builder: viewJson, key: "target", valueJson: jbInt(value: target))
+  }
+  jbItem(builder: writer.views, valueJson: jbEndObject(builder: viewJson))
+  writer.viewCount = writer.viewCount + 1
+  ret writer.viewCount - 1
+}
+
+func addAccessor(writer: mod GlbWriter, accessorJson: view String) ret Int {
+  jbItem(builder: writer.accessors, valueJson: accessorJson)
+  writer.accessorCount = writer.accessorCount + 1
+  ret writer.accessorCount - 1
+}
+
+func addFieldsExcept(
+  builder: mod JsonBuilder
+  glb: view Glb
+  value: view JsonValue
+  left: view List(String)
+) {
+  loop var i: Int = 0, i < objectLen(this: value), ++i {
+    let key: String = objectKeyAt(doc: glb.doc, this: value, idx: i)
+    if not left.contains(value: key) {
+      jbField(
+        builder: builder
+        key: key
+        valueJson: stringify(doc: glb.doc, value: objectValueAt(doc: glb.doc, this: value, idx: i))
+      )
+    }
+  }
+}
+
+# A view of the source as it is
+func keepView(writer: mod GlbWriter, glb: view Glb, index: view Int) ret Int {
+  let known: Int = writer.newViews.copyAtFallback(index: index, fallback: -1)
+  if known >= 0 {
+    ret known
+  }
+  let views: JsonValue = arrayField(glb: glb, obj: root(doc: glb.doc), key: "bufferViews")
+  let source: JsonValue = arrayAt(doc: glb.doc, this: views, idx: index)
+  let offset: Int = intField(
+    glb: glb
+    obj: source
+    key: "byteOffset"
+    fallback: 0
+  )
+  let count: Int = intField(
+    glb: glb
+    obj: source
+    key: "byteLength"
+    fallback: 0
+  )
+  alignBytes(bytes: writer.bytes, fill: 0)
+  let start: Int = writer.bytes.length
+  addSourceBytes(
+    writer: writer
+    glb: glb
+    start: glb.binOffset + offset
+    count: count
+  )
+  let added: Int = addView(
+    writer: writer
+    start: start
+    stride: intField(
+      glb: glb
+      obj: source
+      key: "byteStride"
+      fallback: 0
+    )
+    target: intField(
+      glb: glb
+      obj: source
+      key: "target"
+      fallback: 0
+    )
+  )
+  writer.newViews.set(index: index, value: added)
+  ret added
+}
+
+# An accessor of the source with the whole view it reads
+func keepAccessor(writer: mod GlbWriter, glb: view Glb, index: view Int) ret Int {
+  let known: Int = writer.newAccessors.copyAtFallback(index: index, fallback: -1)
+  if known >= 0 {
+    ret known
+  }
+  let accessors: JsonValue = arrayField(glb: glb, obj: root(doc: glb.doc), key: "accessors")
+  let source: JsonValue = arrayAt(doc: glb.doc, this: accessors, idx: index)
+  var accessorJson: JsonBuilder = jbObject()
+  addFieldsExcept(
+    builder: accessorJson
+    glb: glb
+    value: source
+    left: List(String) { "bufferView" }
+  )
+  let viewIndex: Int = intField(
+    glb: glb
+    obj: source
+    key: "bufferView"
+    fallback: -1
+  )
+  if viewIndex >= 0 {
+    jbField(
+      builder: accessorJson
+      key: "bufferView"
+      valueJson: jbInt(value: keepView(writer: writer, glb: glb, index: viewIndex))
+    )
+  }
+  let added: Int = addAccessor(writer: writer, accessorJson: jbEndObject(builder: accessorJson))
+  writer.newAccessors.set(index: index, value: added)
+  ret added
+}
+
+# An accessor of new Floats, `components` to an element ("VEC3" for 3)
+func addFloatAccessor(
+  writer: mod GlbWriter
+  values: view List(Float)
+  components: view Int
+  typeName: view String
+  bounds: view Bool
+) ret Int {
+  alignBytes(bytes: writer.bytes, fill: 0)
+  let start: Int = writer.bytes.length
+  loop let value: Float in values {
+    addU32(bytes: writer.bytes, value: Math.floatBits(value: value))
+  }
+  let viewIndex: Int = addView(
+    writer: writer
+    start: start
+    stride: 0
+    target: glbArrayTarget
+  )
+  var accessorJson: JsonBuilder = jbObject()
+  jbField(builder: accessorJson, key: "bufferView", valueJson: jbInt(value: viewIndex))
+  jbField(builder: accessorJson, key: "componentType", valueJson: jbInt(value: compFloat))
+  jbField(builder: accessorJson, key: "count", valueJson: jbInt(value: values.length / components))
+  jbField(builder: accessorJson, key: "type", valueJson: jbString(value: typeName))
+  if bounds {
+    var lows: JsonBuilder = jbArray()
+    var highs: JsonBuilder = jbArray()
+    loop var axis: Int = 0, axis < components, ++axis {
+      var low: Float = values.copyAtDefault(index: axis)
+      var high: Float = low
+      loop var i: Int = axis, i < values.length, i += components {
+        low = Math.min(a: low, b: values.copyAtDefault(index: i))
+        high = Math.max(a: high, b: values.copyAtDefault(index: i))
+      }
+      jbItem(builder: lows, valueJson: jbNumber(value: low))
+      jbItem(builder: highs, valueJson: jbNumber(value: high))
+    }
+    jbField(builder: accessorJson, key: "min", valueJson: jbEndArray(builder: lows))
+    jbField(builder: accessorJson, key: "max", valueJson: jbEndArray(builder: highs))
+  }
+  ret addAccessor(writer: writer, accessorJson: jbEndObject(builder: accessorJson))
+}
+
+# The elements `elements` of an accessor of the source, byte for byte
+func addElementsAccessor(
+  writer: mod GlbWriter
+  glb: view Glb
+  index: view Int
+  elements: view List(Int)
+) ret Int {
+  let source: Accessor = accessorAt(glb: glb, index: index)
+  let accessors: JsonValue = arrayField(glb: glb, obj: root(doc: glb.doc), key: "accessors")
+  let sourceJson: JsonValue = arrayAt(doc: glb.doc, this: accessors, idx: index)
+  let elementSize: Int = source.components * componentSize(componentType: source.componentType)
+  var accessorJson: JsonBuilder = jbObject()
+  # An accessor without bytes is all zeros and stays one
+  if source.ok {
+    alignBytes(bytes: writer.bytes, fill: 0)
+    let start: Int = writer.bytes.length
+    loop let element: Int in elements {
+      addSourceBytes(
+        writer: writer
+        glb: glb
+        start: source.start + element * source.stride
+        count: elementSize
+      )
+      # A vertex attribute's elements lie a multiple of 4 bytes apart
+      alignBytes(bytes: writer.bytes, fill: 0)
+    }
+    var stride: Int = 0
+    if elementSize % 4 is not 0 {
+      stride = elementSize + 4 - elementSize % 4
+    }
+    let viewIndex: Int = addView(
+      writer: writer
+      start: start
+      stride: stride
+      target: glbArrayTarget
+    )
+    jbField(builder: accessorJson, key: "bufferView", valueJson: jbInt(value: viewIndex))
+  }
+  jbField(builder: accessorJson, key: "count", valueJson: jbInt(value: elements.length))
+  addFieldsExcept(
+    builder: accessorJson
+    glb: glb
+    value: sourceJson
+    left: List(String) {
+      "bufferView"
+      "byteOffset"
+      "count"
+      "min"
+      "max"
+    }
+  )
+  ret addAccessor(writer: writer, accessorJson: jbEndObject(builder: accessorJson))
+}
+
+func addIndexAccessor(
+  writer: mod GlbWriter
+  indices: view List(Int)
+  vertexCount: view Int
+) ret Int {
+  alignBytes(bytes: writer.bytes, fill: 0)
+  let start: Int = writer.bytes.length
+  var componentType: Int = compUShort
+  if vertexCount > 65535 {
+    componentType = compUInt
+  }
+  loop let index: Int in indices {
+    if componentType is compUInt {
+      addU32(bytes: writer.bytes, value: index)
+    } else {
+      writer.bytes.add(value: (index bitand 255) as UInt8)
+      writer.bytes.add(value: (index shr 8) as UInt8)
+    }
+  }
+  let viewIndex: Int = addView(
+    writer: writer
+    start: start
+    stride: 0
+    target: glbIndexTarget
+  )
+  var accessorJson: JsonBuilder = jbObject()
+  jbField(builder: accessorJson, key: "bufferView", valueJson: jbInt(value: viewIndex))
+  jbField(builder: accessorJson, key: "componentType", valueJson: jbInt(value: componentType))
+  jbField(builder: accessorJson, key: "count", valueJson: jbInt(value: indices.length))
+  jbField(builder: accessorJson, key: "type", valueJson: "\"SCALAR\"")
+  ret addAccessor(writer: writer, accessorJson: jbEndObject(builder: accessorJson))
+}
+
+# The whole file: `document` with every other field, and the views, accessors and bytes written
+func finishGlb(writer: mod GlbWriter, document: mod JsonBuilder) ret List(UInt8) {
+  alignBytes(bytes: writer.bytes, fill: 0)
+  if writer.accessorCount > 0 {
+    jbField(builder: document, key: "accessors", valueJson: jbEndArray(builder: writer.accessors))
+  }
+  if writer.viewCount > 0 {
+    jbField(builder: document, key: "bufferViews", valueJson: jbEndArray(builder: writer.views))
+    var buffer: JsonBuilder = jbObject()
+    jbField(builder: buffer, key: "byteLength", valueJson: jbInt(value: writer.bytes.length))
+    var buffers: JsonBuilder = jbArray()
+    jbItem(builder: buffers, valueJson: jbEndObject(builder: buffer))
+    jbField(builder: document, key: "buffers", valueJson: jbEndArray(builder: buffers))
+  }
+  var text: List(UInt8) = copy document.bytes
+  # The JSON chunk is padded with spaces
+  alignBytes(bytes: text, fill: 32)
+  var file: List(UInt8) = List.create(UInt8, cap: writer.bytes.length + text.length + 28)
+  var total: Int = 12 + 8 + text.length
+  if writer.viewCount > 0 {
+    total = total + 8 + writer.bytes.length
+  }
+  addU32(bytes: file, value: glbMagic)
+  addU32(bytes: file, value: 2)
+  addU32(bytes: file, value: total)
+  addU32(bytes: file, value: text.length)
+  addU32(bytes: file, value: chunkJson)
+  loop let byte: UInt8 in text {
+    file.add(value: byte)
+  }
+  if writer.viewCount > 0 {
+    addU32(bytes: file, value: writer.bytes.length)
+    addU32(bytes: file, value: chunkBin)
+    loop let byte: UInt8 in writer.bytes {
+      file.add(value: byte)
+    }
+  }
+  ret file
+}

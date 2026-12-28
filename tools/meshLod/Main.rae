@@ -1,0 +1,117 @@
+# Levels of detail for .glb models, made part by part (lib/mesh/GltfLod, docs/mesh-lod.md).
+#
+#   ./rae run --release tools/meshLod/Main.rae -- [--goals 40%,10%] [--out folder] model.glb ...
+#
+# Each model gets a file per goal beside it, or in `folder`: model_lod1.glb, model_lod2.glb...
+# A goal is a number of triangles, or a percentage of the model's. Pictures in files of their own
+# keep their relative paths, so a level in another folder needs them beside it there.
+import Sys
+open mesh/GltfLod
+
+type LodRequest {
+  goals: List(String)
+  folder: String
+  models: List(String)
+  ok: Bool
+}
+
+func readRequest() ret LodRequest {
+  var request: LodRequest = {
+    goals: List(String) { "40%", "10%" }
+    folder: ""
+    models: List.create(String, cap: 4)
+    ok: true
+  }
+  var i: Int = 0
+  loop i < Sys.argCount() {
+    let argument: String = Sys.argAt(index: i)
+    if argument is "--goals" {
+      i = i + 1
+      request.goals = Sys.argAt(index: i).split(sep: ",")
+    } else {
+      if argument is "--out" {
+        i = i + 1
+        request.folder = Sys.argAt(index: i)
+      } else {
+        if argument.startsWith(prefix: "--") or not argument.endsWith(suffix: ".glb") {
+          log("{argument}: not an option or a .glb file")
+          request.ok = false
+        }
+        request.models.add(value: argument)
+      }
+    }
+    i = i + 1
+  }
+  loop let goal: view String in request.goals {
+    if goalTriangles(goal: goal, triangleCount: 1000000) < 1 {
+      log("{goal}: a goal is a number of triangles or a percentage, 1500 or 40%")
+      request.ok = false
+    }
+  }
+  if request.models.length is 0 {
+    request.ok = false
+  }
+  ret request
+}
+
+# A goal in triangles; 0 when it is not a number
+func goalTriangles(goal: view String, triangleCount: view Int) ret Int {
+  if goal.endsWith(suffix: "%") {
+    let share: Float = goal.sub(start: 0, len: goal.length() - 1).toFloat()
+    ret (triangleCount.toFloat() * share / 100.0).toInt()
+  }
+  ret goal.toInt()
+}
+
+func levelPath(model: view String, folder: view String, number: view Int) ret String {
+  let stem: String = model.sub(start: 0, len: model.length() - 4)
+  if folder.length() is 0 {
+    ret "{stem}_lod{number}.glb"
+  }
+  let pieces: List(String) = stem.split(sep: "/")
+  ret "{folder}/{pieces.copyAtDefault(index: pieces.length - 1)}_lod{number}.glb"
+}
+
+func makeLevels(request: view LodRequest, model: view String) ret Bool {
+  let gltfLod: GltfLod = openGltfLod(path: model)
+  if not gltfLod.ok {
+    log(gltfLod.errorMsg)
+    ret false
+  }
+  log("{model}: {gltfLod.triangleCount} triangles in {gltfLod.builder.parts.length} parts")
+  loop var i: Int = 0, i < request.goals.length, ++i {
+    let goal: Int = goalTriangles(
+      goal: request.goals.copyAtDefault(index: i)
+      triangleCount: gltfLod.triangleCount
+    )
+    let file: GltfLodFile = gltfLodFile(gltfLod: gltfLod, triangleGoal: goal)
+    let path: String = levelPath(model: model, folder: request.folder, number: i + 1)
+    if not Sys.writeFileBytes(path: path, bytes: file.bytes) {
+      log("could not write {path}")
+      ret false
+    }
+    log(
+      "  {path}: {file.triangleCount} triangles (goal {goal}), {file.bytes.length / 1024} KB, {file.level.rods} rods, {file.level.partsLeftOut} parts left out, {file.level.partsThinned} grown"
+    )
+  }
+  ret true
+}
+
+func main() ret Int {
+  let request: LodRequest = readRequest()
+  if not request.ok {
+    log("usage: meshLod [--goals 40%,10%] [--out folder] model.glb ...")
+    ret 2
+  }
+  var failed: Int = 0
+  loop let model: view String in request.models {
+    if not makeLevels(request: request, model: model) {
+      failed = failed + 1
+    }
+  }
+  if failed > 0 {
+    log("{failed} of {request.models.length} models failed")
+    ret 1
+  }
+  ret 0
+}

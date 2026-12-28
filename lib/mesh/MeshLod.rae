@@ -1,0 +1,915 @@
+# mesh/MeshLod — a level of detail of any mesh, made part by part (docs/mesh-lod.md).
+#
+# A model is seldom one surface. A bicycle is a thousand: a frame, two tires, 72 spokes, a chain,
+# bolts. Reduced as one mesh, the triangles go where the numbers are, so the spokes vanish and the
+# frame collapses while a bolt keeps its thread. Here every connected part is looked at on its own:
+#
+# - too small to see at this level: left out. When the small parts are together a large share of the
+#   surface (leaves, gravel, chain links), a share of them stays instead and grows to fill in;
+# - long, straight and thin (a spoke, a cable, a run of chain): a rod of three sides, or a flat
+#   bar of four, never thinner than the level can show;
+# - anything else: reduced by mesh/MeshSimplify, all of them together, so that the triangles go
+#   to the parts that show their loss most.
+#
+# Sizes follow from the goal and the model's own size, so a cup and a crane take the same settings.
+#
+# A vertex of the result names the source vertex it takes its attributes from (`sources`), so a
+# caller with more than a texture coordinate per vertex copies those over. mesh/GltfLod does that
+# for a whole glTF file, and tools/meshLod runs it on files.
+import Math
+import collections/MergeSort
+open mesh/PartShape
+open mesh/MeshSimplify
+
+# Triangles over a list of vertices
+type LodMesh {
+  # Three Floats per vertex
+  positions: List(Float)
+  # Three Floats per vertex
+  normals: List(Float)
+  # Two Floats per vertex
+  uvs: List(Float)
+  # Three vertices per triangle
+  indices: List(Int)
+  # Per triangle: its material, or anything else whose border must stay where it is
+  triangleGroups: List(Int)
+  # Per triangle: the piece of the model it belongs to; empty when the mesh is one piece. Two pieces
+  # are never joined, also where they touch.
+  trianglePieces: List(Int) = List.create(Int, cap: 0)
+  # Per piece: how many times the model shows it; empty: once each
+  pieceCopies: List(Int) = List.create(Int, cap: 0)
+  # Per group: whether its picture cuts its shape out of the triangles, as leaves are made; empty:
+  # none does
+  cutoutGroups: List(Bool) = List.create(Bool, cap: 0)
+}
+
+type LodLevel {
+  mesh: LodMesh
+  # Per vertex of `mesh`: the vertex of the original it takes its attributes from
+  sources: List(Int)
+  # Per vertex: the vertex of the original with this very position, and the one with this very
+  # normal; -1 where the level made a new one
+  positionSources: List(Int)
+  normalSources: List(Int)
+  # How the parts were treated
+  parts: Int = 0
+  partsLeftOut: Int = 0
+  rods: Int = 0
+  # Small parts of which a share stayed, larger
+  partsThinned: Int = 0
+}
+
+func createLodMesh() ret LodMesh {
+  ret LodMesh {
+    positions: List.create(Float, cap: 0)
+    normals: List.create(Float, cap: 0)
+    uvs: List.create(Float, cap: 0)
+    indices: List.create(Int, cap: 0)
+    triangleGroups: List.create(Int, cap: 0)
+  }
+}
+
+# Two vertices nearer than this share of the model's size are one place
+const weldDistance: Float = 0.00001
+
+# Small parts that together have at least this share of the surface are thinned out, not left out
+const scatterShare: Float = 0.03
+
+# A rod thinner than this share of the smallest part is one of many, or a line at best
+const thinRodShare: Float = 0.3
+
+# About what a small part that stays is reduced to
+const grownTriangles: Int = 12
+
+# From this many on, small cutouts are leaves. None can be reduced, so a share of them stays and
+# grows, as for small parts.
+const fewestLeaves: Int = 64
+
+const leafTriangles: Int = 8
+
+const longestLeaf: Float = 0.4
+
+# A part is not grown past this
+const longestGrown: Float = 0.12
+
+# How much of its surface a reduced part keeps at least. A round tube turned into a triangular one
+# keeps 83%, one pressed flat 64%.
+const leastArea: Float = 0.7
+
+# How the triangles of one part are to be made
+enum PartPlan {
+  leaveOut
+  rod
+  reduce
+  # A share of the small parts stays, larger
+  grow
+}
+
+type LodPart {
+  shape: PartShape
+  # Its triangles: a range of the triangle order
+  first: Int
+  count: Int
+  copies: Int
+  plan: PartPlan
+  growth: Float = 1.0
+  cutout: Bool = false
+}
+
+# What a level shows, in shares of the model's size
+type LodDetail {
+  # The smallest part
+  smallest: Float
+  # How far its surfaces may be from where they were
+  farthestMove: Float
+}
+
+# The more triangles a level has, the nearer it is meant to be seen. The smallest part it shows is
+# 0.6% of the model at 8000 triangles, 1.7% at 2500 and 5% from 800 down; but a level that keeps a
+# large share of the model's triangles is a near one however few those are, and shows smaller parts.
+func lodDetail(triangleGoal: view Int, triangleCount: view Int) ret LodDetail {
+  let goal: Float = Math.max(a: triangleGoal, b: 1).toFloat()
+  let share: Float = Math.min(a: goal / Math.max(a: triangleCount, b: 1).toFloat(), b: 1.0)
+  ret LodDetail {
+    smallest: Math.min(
+      a: 28.0 * Math.pow(base: goal, exp: -0.947)
+      b: 0.05 * (1.0 - Math.sqrt(x: share))
+    )
+    # About a fifth of the edge of its triangles, were they spread over the model evenly
+    farthestMove: Math.min(a: 0.3 / Math.sqrt(x: goal), b: 0.01)
+  }
+}
+
+# The level of detail of `mesh` with about `triangleGoal` triangles, never more than the mesh has
+func meshLodLevel(mesh: view LodMesh, triangleGoal: view Int) ret LodLevel {
+  let builder: LodBuilder = createLodBuilder(mesh: mesh)
+  ret builtLevel(mesh: mesh, builder: builder, triangleGoal: triangleGoal)
+}
+
+# What every level of one mesh starts from: its places, charts and parts
+type LodBuilder {
+  # The model's middle and size: places are in shares of the size from the middle
+  middleX: Float
+  middleY: Float
+  middleZ: Float
+  size: Float
+  # Every triangle the model shows, a piece shown twice counted twice
+  triangleCount: Int
+  # Per place: a vertex of the mesh that is there
+  placeSources: List(Int)
+  simplifier: MeshSimplifier
+  # Triangles that are more than a line, in the order of their parts
+  triangleOrder: List(Int)
+  parts: List(LodPart)
+}
+
+func createLodBuilder(mesh: view LodMesh) ret LodBuilder {
+  let vertexCount: Int = mesh.positions.length / 3
+  let triangleCount: Int = mesh.indices.length / 3
+  var low: List(Float) = List.create(Float, cap: 3)
+  var high: List(Float) = List.create(Float, cap: 3)
+  loop var axis: Int = 0, axis < 3, ++axis {
+    var least: Float = 0.0
+    var most: Float = 0.0
+    loop var i: Int = 0, i < mesh.indices.length, ++i {
+      let value: Float = mesh.positions.copyAtDefault(
+        index: mesh.indices.copyAtDefault(index: i) * 3 + axis
+      )
+      if i is 0 or value < least {
+        least = value
+      }
+      if i is 0 or value > most {
+        most = value
+      }
+    }
+    low.add(value: least)
+    high.add(value: most)
+  }
+  let middleX: Float = (low.copyAtDefault(index: 0) + high.copyAtDefault(index: 0)) * 0.5
+  let middleY: Float = (low.copyAtDefault(index: 1) + high.copyAtDefault(index: 1)) * 0.5
+  let middleZ: Float = (low.copyAtDefault(index: 2) + high.copyAtDefault(index: 2)) * 0.5
+  let spanX: Float = high.copyAtDefault(index: 0) - low.copyAtDefault(index: 0)
+  let spanY: Float = high.copyAtDefault(index: 1) - low.copyAtDefault(index: 1)
+  let spanZ: Float = high.copyAtDefault(index: 2) - low.copyAtDefault(index: 2)
+  var size: Float = Math.sqrt(x: spanX * spanX + spanY * spanY + spanZ * spanZ)
+  if size <= 0.0 {
+    size = 1.0
+  }
+
+  # Which piece and group each vertex is in: a vertex two of them share counts for the last, which
+  # only ever joins more, and mesh files do not share vertices between primitives
+  var vertexPieces: List(Int) = List.create(Int, cap: vertexCount)
+  var vertexGroups: List(Int) = List.create(Int, cap: vertexCount)
+  vertexPieces.addDefaults(count: vertexCount)
+  vertexGroups.addDefaults(count: vertexCount)
+  loop var i: Int = 0, i < triangleCount * 3, ++i {
+    let vertex: Int = mesh.indices.copyAtDefault(index: i)
+    vertexPieces.set(index: vertex, value: mesh.trianglePieces.copyAtDefault(index: i / 3))
+    vertexGroups.set(index: vertex, value: mesh.triangleGroups.copyAtDefault(index: i / 3))
+  }
+
+  # Places: vertices of one piece on one cell of a fine grid
+  var cells: List(Int) = List.create(Int, cap: vertexCount)
+  loop var i: Int = 0, i < vertexCount, ++i {
+    let x: Int = gridCell(value: (mesh.positions.copyAtDefault(index: i * 3) - middleX) / size)
+    let y: Int = gridCell(value: (mesh.positions.copyAtDefault(index: i * 3 + 1) - middleY) / size)
+    let z: Int = gridCell(value: (mesh.positions.copyAtDefault(index: i * 3 + 2) - middleZ) / size)
+    cells.add(value: (x * 1048576 + y) * 1048576 + z)
+  }
+  var order: List(Int) = MergeSort.indexOrder(count: vertexCount)
+  MergeSort.sortOrder(order: order, keys: cells, descending: false)
+  MergeSort.sortOrder(order: order, keys: vertexPieces, descending: false)
+  var vertexPlaces: List(Int) = List.create(Int, cap: vertexCount)
+  vertexPlaces.addDefaults(count: vertexCount)
+  var places: List(Float) = List.create(Float, cap: vertexCount * 3)
+  var placeSources: List(Int) = List.create(Int, cap: vertexCount)
+  var placeCount: Int = 0
+  loop var i: Int = 0, i < vertexCount, ++i {
+    let vertex: Int = order.copyAtDefault(index: i)
+    let before: Int = order.copyAtDefault(index: i - 1)
+    if i is 0 or cells.copyAtDefault(index: vertex) is not cells.copyAtDefault(index: before) or vertexPieces.copyAtDefault(
+      index: vertex
+    ) is not vertexPieces.copyAtDefault(index: before) {
+      places.add(value: (mesh.positions.copyAtDefault(index: vertex * 3) - middleX) / size)
+      places.add(value: (mesh.positions.copyAtDefault(index: vertex * 3 + 1) - middleY) / size)
+      places.add(value: (mesh.positions.copyAtDefault(index: vertex * 3 + 2) - middleZ) / size)
+      placeSources.add(value: vertex)
+      placeCount = placeCount + 1
+    }
+    vertexPlaces.set(index: vertex, value: placeCount - 1)
+  }
+
+  # Charts: vertices of one place, group and texture coordinate
+  var uvCells: List(Int) = List.create(Int, cap: vertexCount)
+  loop var i: Int = 0, i < vertexCount, ++i {
+    let u: Int = Math.round(x: mesh.uvs.copyAtDefault(index: i * 2) * 8192.0).toInt()
+    let v: Int = Math.round(x: mesh.uvs.copyAtDefault(index: i * 2 + 1) * 8192.0).toInt()
+    uvCells.add(value: u * 1073741824 + v)
+  }
+  MergeSort.sortOrder(order: order, keys: uvCells, descending: false)
+  MergeSort.sortOrder(order: order, keys: vertexGroups, descending: false)
+  MergeSort.sortOrder(order: order, keys: vertexPlaces, descending: false)
+  var charts: List(Int) = List.create(Int, cap: vertexCount)
+  charts.addDefaults(count: vertexCount)
+  var chart: Int = 0
+  loop var i: Int = 0, i < vertexCount, ++i {
+    let vertex: Int = order.copyAtDefault(index: i)
+    let before: Int = order.copyAtDefault(index: i - 1)
+    if i > 0 and (uvCells.copyAtDefault(index: vertex) is not uvCells.copyAtDefault(index: before) or vertexGroups.copyAtDefault(
+      index: vertex
+    ) is not vertexGroups.copyAtDefault(index: before) or vertexPlaces.copyAtDefault(index: vertex) is not vertexPlaces.copyAtDefault(
+      index: before
+    )) {
+      chart = chart + 1
+    }
+    charts.set(index: vertex, value: chart)
+  }
+
+  # Corners, and the triangles that are more than a line
+  var cornerPlaces: List(Int) = List.create(Int, cap: triangleCount * 3)
+  var alive: List(Bool) = List.create(Bool, cap: triangleCount)
+  var joined: List(Int) = MergeSort.indexOrder(count: placeCount)
+  var triangleOrder: List(Int) = List.create(Int, cap: triangleCount)
+  loop var triangle: Int = 0, triangle < triangleCount, ++triangle {
+    let a: Int = vertexPlaces.copyAtDefault(index: mesh.indices.copyAtDefault(index: triangle * 3))
+    let b: Int = vertexPlaces.copyAtDefault(
+      index: mesh.indices.copyAtDefault(index: triangle * 3 + 1)
+    )
+    let c: Int = vertexPlaces.copyAtDefault(
+      index: mesh.indices.copyAtDefault(index: triangle * 3 + 2)
+    )
+    cornerPlaces.add(value: a)
+    cornerPlaces.add(value: b)
+    cornerPlaces.add(value: c)
+    let real: Bool = a is not b and b is not c and c is not a
+    alive.add(value: real)
+    if real {
+      triangleOrder.add(value: triangle)
+      join(joined: joined, a: a, b: b)
+      join(joined: joined, a: b, b: c)
+    }
+  }
+  var roots: List(Int) = List.create(Int, cap: triangleCount)
+  loop var triangle: Int = 0, triangle < triangleCount, ++triangle {
+    roots.add(value: rootOf(joined: joined, place: cornerPlaces.copyAtDefault(index: triangle * 3)))
+  }
+  MergeSort.sortOrder(order: triangleOrder, keys: roots, descending: false)
+
+  var parts: List(LodPart) = List.create(LodPart, cap: 64)
+  var first: Int = 0
+  var shownTriangles: Int = 0
+  loop first < triangleOrder.length {
+    let root: Int = roots.copyAtDefault(index: triangleOrder.copyAtDefault(index: first))
+    var end: Int = first
+    loop end < triangleOrder.length and roots.copyAtDefault(
+      index: triangleOrder.copyAtDefault(index: end)
+    ) is root {
+      end = end + 1
+    }
+    let piece: Int = mesh.trianglePieces.copyAtDefault(
+      index: triangleOrder.copyAtDefault(index: first)
+    )
+    let shape: PartShape = partShape(
+      places: places
+      cornerPlaces: cornerPlaces
+      triangleOrder: triangleOrder
+      first: first
+      count: end - first
+    )
+    parts.add(value: LodPart {
+      shape: shape
+      first: first
+      count: end - first
+      copies: mesh.pieceCopies.copyAtFallback(index: piece, fallback: 1)
+      plan: PartPlan.reduce
+      cutout: mesh.cutoutGroups.copyAtDefault(
+        index: mesh.triangleGroups.copyAtDefault(index: triangleOrder.copyAtDefault(index: first))
+      )
+    })
+    shownTriangles = shownTriangles + (end - first) * mesh.pieceCopies.copyAtFallback(
+      index: piece
+      fallback: 1
+    )
+    first = end
+  }
+
+  var noQuadrics: List(Float64) = List.create(Float64, cap: placeCount * 10)
+  noQuadrics.addDefaults(count: placeCount * 10)
+  var noCorners: List(Int) = List.create(Int, cap: placeCount)
+  loop var i: Int = 0, i < placeCount, ++i {
+    noCorners.add(value: -1)
+  }
+  var noNext: List(Int) = List.create(Int, cap: triangleCount * 3)
+  noNext.addDefaults(count: triangleCount * 3)
+  var noCosts: List(Float64) = List.create(Float64, cap: placeCount)
+  noCosts.addDefaults(count: placeCount)
+  var noWeights: List(Float) = List.create(Float, cap: placeCount)
+  noWeights.addDefaults(count: placeCount)
+  var versions: List(Int) = List.create(Int, cap: placeCount)
+  versions.addDefaults(count: placeCount)
+  var placeParts: List(Int) = List.create(Int, cap: placeCount)
+  placeParts.addDefaults(count: placeCount)
+  let simplifier: MeshSimplifier = {
+    places: own places
+    quadrics: own noQuadrics
+    weights: own noWeights
+    cornerPlaces: own cornerPlaces
+    cornerSources: copy mesh.indices
+    cornerNormals: copy mesh.indices
+    alive: own alive
+    charts: own charts
+    uvs: copy mesh.uvs
+    normals: copy mesh.normals
+    firstCorners: copy noCorners
+    lastCorners: copy noCorners
+    nextCorners: own noNext
+    bestTargets: own noCorners
+    bestCosts: own noCosts
+    versions: own versions
+    placeParts: own placeParts
+  }
+  ret LodBuilder {
+    middleX: middleX
+    middleY: middleY
+    middleZ: middleZ
+    size: size
+    triangleCount: shownTriangles
+    placeSources: own placeSources
+    simplifier: own simplifier
+    triangleOrder: own triangleOrder
+    parts: own parts
+  }
+}
+
+func gridCell(value: view Float) ret Int {
+  ret Math.round(x: (value + 1.0) * (0.25 / weldDistance)).toInt()
+}
+
+func rootOf(joined: mod List(Int), place: view Int) ret Int {
+  var root: Int = place
+  loop joined.copyAtDefault(index: root) is not root {
+    let above: Int = joined.copyAtDefault(index: joined.copyAtDefault(index: root))
+    joined.set(index: root, value: above)
+    root = above
+  }
+  ret root
+}
+
+func join(joined: mod List(Int), a: view Int, b: view Int) {
+  let first: Int = rootOf(joined: joined, place: a)
+  let second: Int = rootOf(joined: joined, place: b)
+  if first < second {
+    joined.set(index: second, value: first)
+  } else {
+    joined.set(index: first, value: second)
+  }
+}
+
+func isLeaf(part: view LodPart) ret Bool {
+  ret part.cutout and part.count <= leafTriangles and part.shape.length < longestLeaf
+}
+
+# A leaf may always grow some, however long it is
+func leastGrowth(part: view LodPart) ret Float {
+  if isLeaf(part: part) {
+    ret 1.4
+  }
+  ret 1.0
+}
+
+# Decide what becomes of each part, and give the triangles left for the parts to reduce
+func planParts(
+  parts: mod List(LodPart)
+  triangleGoal: view Int
+  smallest: view Float
+  level: mod LodLevel
+) ret Int {
+  var leaves: Int = 0
+  loop let part: view LodPart in parts {
+    if isLeaf(part: part) {
+      leaves = leaves + part.copies
+    }
+  }
+  let thinLeaves: Bool = leaves >= fewestLeaves
+  var area: Float = 0.0
+  var scatterArea: Float = 0.0
+  var scatterTriangles: Int = 0
+  loop let part: view LodPart in parts {
+    let partArea: Float = part.shape.area * part.copies.toFloat()
+    area = area + partArea
+    if part.shape.length < smallest or (thinLeaves and isLeaf(part: part)) {
+      scatterArea = scatterArea + partArea
+      scatterTriangles = scatterTriangles + Math.min(a: part.count, b: grownTriangles) * part.copies
+    }
+  }
+  # They are left out, or a share of them stays, grown to cover what all of them did
+  var stay: Float = 0.0
+  if scatterArea > area * scatterShare and scatterTriangles > 0 {
+    let scatterGoal: Float = triangleGoal.toFloat() * scatterArea / area
+    stay = Math.min(a: scatterGoal / scatterTriangles.toFloat(), b: 1.0)
+  }
+  let growth: Float = Math.min(a: 1.0 / Math.sqrt(x: Math.max(a: stay, b: 0.0001)), b: 3.0)
+  var turn: Float = 0.5
+  var thinRodTriangles: Int = 0
+  loop let part: mod LodPart in parts {
+    part.plan = PartPlan.reduce
+    part.growth = 1.0
+    if part.shape.length < smallest or (thinLeaves and isLeaf(part: part)) {
+      part.plan = PartPlan.leaveOut
+      turn = turn + stay
+      if turn >= 1.0 {
+        turn = turn - 1.0
+        part.plan = PartPlan.grow
+        part.growth = Math.min(
+          a: growth
+          b: Math.max(a: longestGrown / part.shape.length, b: leastGrowth(part: part))
+        )
+        if part.growth > 1.0 {
+          level.partsThinned = level.partsThinned + 1
+        }
+      } else {
+        level.partsLeftOut = level.partsLeftOut + 1
+      }
+    } else {
+      if part.count > rodSides(shape: part.shape) * 2 and partIsRod(
+        shape: part.shape
+        smallest: smallest
+      ) {
+        part.plan = PartPlan.rod
+        if part.shape.width < thinRodShare * smallest {
+          thinRodTriangles = thinRodTriangles + rodSides(shape: part.shape) * 2 * part.copies
+        }
+      }
+    }
+  }
+  # The thinnest rods (spokes, wires) may take a third of the triangles; past that, every second,
+  # third... one stays. A thicker one (a leg, a beam) always does.
+  let rodStep: Int = (thinRodTriangles * 3 + triangleGoal - 1) / Math.max(a: triangleGoal, b: 1)
+  var rodTurn: Int = 0
+  var used: Int = 0
+  loop let part: mod LodPart in parts {
+    if part.plan is PartPlan.rod {
+      if part.shape.width < thinRodShare * smallest {
+        if rodStep > 1 and rodTurn % rodStep is not 0 {
+          part.plan = PartPlan.leaveOut
+          level.partsLeftOut = level.partsLeftOut + 1
+        }
+        rodTurn = rodTurn + 1
+      }
+    }
+    if part.plan is PartPlan.rod {
+      used = used + rodSides(shape: part.shape) * 2 * part.copies
+      level.rods = level.rods + 1
+    }
+  }
+  ret triangleGoal - used
+}
+
+# One level from a builder made before
+func builtLevel(mesh: view LodMesh, builder: view LodBuilder, triangleGoal: view Int) ret LodLevel {
+  var level: LodLevel = {
+    mesh: createLodMesh()
+    sources: List.create(Int, cap: 0)
+    positionSources: List.create(Int, cap: 0)
+    normalSources: List.create(Int, cap: 0)
+  }
+  level.parts = builder.parts.length
+  var parts: List(LodPart) = builder.parts
+  let detail: LodDetail = lodDetail(
+    triangleGoal: triangleGoal
+    triangleCount: builder.triangleCount
+  )
+  let smallest: Float = detail.smallest
+  let goal: Int = planParts(
+    parts: parts
+    triangleGoal: triangleGoal
+    smallest: smallest
+    level: level
+  )
+  var simplifier: MeshSimplifier = builder.simplifier
+  simplifier.smallestHole = 3.0 * smallest
+  simplifier.farthestMove = detail.farthestMove
+  # A far level may swell a little more: 1.12 times its area at first, 1.3 at the farthest
+  let areaGrowth: Float = 1.12 + 4.5 * smallest
+  var output: LodOutput = {
+    placeVertices: List.create(Int, cap: 0)
+    nextVertices: List.create(Int, cap: 0)
+  }
+  loop var i: Int = 0, i < simplifier.firstCorners.length, ++i {
+    output.placeVertices.add(value: -1)
+  }
+  loop let part: view LodPart in parts {
+    if part.plan is not PartPlan.leaveOut {
+      let triangles: List(Int) = partTriangles(builder: builder, part: part)
+      if part.plan is PartPlan.rod {
+        addRod(
+          level: level
+          mesh: mesh
+          builder: builder
+          shape: part.shape
+          triangles: triangles
+          smallest: smallest
+        )
+      }
+      if part.plan is PartPlan.grow {
+        growPart(
+          simplifier: simplifier
+          shape: part.shape
+          triangles: triangles
+          growth: part.growth
+        )
+      }
+      if part.plan is not PartPlan.rod {
+        # A part only a few times the smallest one may swell more: there is nothing in it to span
+        var growth: Float = areaGrowth
+        if part.shape.length < 3.0 * smallest {
+          growth = 2.0
+        }
+        addSimplifiedPart(
+          simplifier: simplifier
+          triangles: triangles
+          copies: part.copies
+          areaLeast: leastArea
+          areaGrowth: growth
+        )
+      }
+    }
+  }
+  simplifyParts(simplifier: simplifier, goal: goal, freeDistance: detail.farthestMove * 0.05)
+  loop let part: view LodPart in parts {
+    if part.plan is PartPlan.reduce or part.plan is PartPlan.grow {
+      loop let triangle: Int in partTriangles(builder: builder, part: part) {
+        if simplifier.alive.copyAtDefault(index: triangle) {
+          addLevelTriangle(
+            level: level
+            output: output
+            mesh: mesh
+            builder: builder
+            simplifier: simplifier
+            triangle: triangle
+            moved: part.plan is PartPlan.grow
+          )
+        }
+      }
+    }
+  }
+  ret level
+}
+
+func partTriangles(builder: view LodBuilder, part: view LodPart) ret List(Int) {
+  var triangles: List(Int) = List.create(Int, cap: part.count)
+  loop var i: Int = part.first, i < part.first + part.count, ++i {
+    triangles.add(value: builder.triangleOrder.copyAtDefault(index: i))
+  }
+  ret triangles
+}
+
+# A part's places moved away from its middle
+func growPart(
+  simplifier: mod MeshSimplifier
+  shape: view PartShape
+  triangles: view List(Int)
+  growth: view Float
+) {
+  var moved: List(Int) = List.create(Int, cap: triangles.length * 3)
+  loop let triangle: Int in triangles {
+    loop var corner: Int = triangle * 3, corner < triangle * 3 + 3, ++corner {
+      moved.add(value: simplifier.cornerPlaces.copyAtDefault(index: corner))
+    }
+  }
+  moved.sort()
+  loop var i: Int = 0, i < moved.length, ++i {
+    let place: Int = moved.copyAtDefault(index: i)
+    if i is 0 or place is not moved.copyAtDefault(index: i - 1) {
+      loop var axis: Int = 0, axis < 3, ++axis {
+        let middle: Float = shapeAxis(shape: shape, axis: axis)
+        let value: Float = simplifier.places.copyAtDefault(index: place * 3 + axis)
+        simplifier.places.set(index: place * 3 + axis, value: middle + (value - middle) * growth)
+      }
+    }
+  }
+}
+
+# The vertices of a level made so far, found again by their place
+type LodOutput {
+  # Per place: its first vertex; per vertex: the next one of that place (-1: none)
+  placeVertices: List(Int)
+  nextVertices: List(Int)
+}
+
+func addLevelVertex(
+  level: mod LodLevel
+  mesh: view LodMesh
+  source: view Int
+  positionSource: view Int
+  normalSource: view Int
+  x: view Float
+  y: view Float
+  z: view Float
+  normalX: view Float
+  normalY: view Float
+  normalZ: view Float
+) ret Int {
+  let vertex: Int = level.sources.length
+  level.sources.add(value: source)
+  level.positionSources.add(value: positionSource)
+  level.normalSources.add(value: normalSource)
+  level.mesh.positions.add(value: x)
+  level.mesh.positions.add(value: y)
+  level.mesh.positions.add(value: z)
+  level.mesh.normals.add(value: normalX)
+  level.mesh.normals.add(value: normalY)
+  level.mesh.normals.add(value: normalZ)
+  level.mesh.uvs.add(value: mesh.uvs.copyAtDefault(index: source * 2))
+  level.mesh.uvs.add(value: mesh.uvs.copyAtDefault(index: source * 2 + 1))
+  ret vertex
+}
+
+func addLevelTriangle(
+  level: mod LodLevel
+  output: mod LodOutput
+  mesh: view LodMesh
+  builder: view LodBuilder
+  simplifier: view MeshSimplifier
+  triangle: view Int
+  moved: view Bool
+) {
+  let plane: TrianglePlane = trianglePlane(simplifier: simplifier, triangle: triangle)
+  loop var corner: Int = triangle * 3, corner < triangle * 3 + 3, ++corner {
+    let place: Int = simplifier.cornerPlaces.copyAtDefault(index: corner)
+    let source: Int = simplifier.cornerSources.copyAtDefault(index: corner)
+    var normal: Int = simplifier.cornerNormals.copyAtDefault(index: corner)
+    var normalX: Float = mesh.normals.copyAtDefault(index: normal * 3)
+    var normalY: Float = mesh.normals.copyAtDefault(index: normal * 3 + 1)
+    var normalZ: Float = mesh.normals.copyAtDefault(index: normal * 3 + 2)
+    # The normal the surface has now. The old one is better where they agree, as it knows the curve
+    # that was there; where relief is gone it would shade what is no longer there.
+    let smooth: TrianglePlane = smoothNormal(simplifier: simplifier, corner: corner, plane: plane)
+    if normalX * smooth.x + normalY * smooth.y + normalZ * smooth.z < 0.7 and plane.doubleArea > 0.0 {
+      normal = -1
+      normalX = smooth.x
+      normalY = smooth.y
+      normalZ = smooth.z
+    }
+    var vertex: Int = output.placeVertices.copyAtDefault(index: place)
+    loop vertex >= 0 and not (level.sources.copyAtDefault(index: vertex) is source and level.normalSources.copyAtDefault(
+      index: vertex
+    ) is normal and sameNormal(
+      level: level
+      vertex: vertex
+      x: normalX
+      y: normalY
+      z: normalZ
+    )) {
+      vertex = output.nextVertices.copyAtDefault(index: vertex)
+    }
+    if vertex < 0 {
+      var positionSource: Int = -1
+      var x: Float = simplifier.places.copyAtDefault(index: place * 3) * builder.size + builder.middleX
+      var y: Float = simplifier.places.copyAtDefault(index: place * 3 + 1) * builder.size + builder.middleY
+      var z: Float = simplifier.places.copyAtDefault(index: place * 3 + 2) * builder.size + builder.middleZ
+      if not moved {
+        # Its own numbers, not the same ones scaled down and up again
+        positionSource = builder.placeSources.copyAtDefault(index: place)
+        x = mesh.positions.copyAtDefault(index: positionSource * 3)
+        y = mesh.positions.copyAtDefault(index: positionSource * 3 + 1)
+        z = mesh.positions.copyAtDefault(index: positionSource * 3 + 2)
+      }
+      vertex = addLevelVertex(
+        level: level
+        mesh: mesh
+        source: source
+        positionSource: positionSource
+        normalSource: normal
+        x: x
+        y: y
+        z: z
+        normalX: normalX
+        normalY: normalY
+        normalZ: normalZ
+      )
+      # Rods add vertices too, outside these chains
+      loop output.nextVertices.length <= vertex {
+        output.nextVertices.add(value: -1)
+      }
+      output.nextVertices.set(
+        index: vertex
+        value: output.placeVertices.copyAtDefault(index: place)
+      )
+      output.placeVertices.set(index: place, value: vertex)
+    }
+    level.mesh.indices.add(value: vertex)
+  }
+  level.mesh.triangleGroups.add(value: mesh.triangleGroups.copyAtDefault(index: triangle))
+  level.mesh.trianglePieces.add(value: mesh.trianglePieces.copyAtDefault(index: triangle))
+}
+
+func sameNormal(
+  level: view LodLevel
+  vertex: view Int
+  x: view Float
+  y: view Float
+  z: view Float
+) ret Bool {
+  ret level.mesh.normals.copyAtDefault(index: vertex * 3) * x + level.mesh.normals.copyAtDefault(
+    index: vertex * 3 + 1
+  ) * y + level.mesh.normals.copyAtDefault(index: vertex * 3 + 2) * z > 0.999
+}
+
+# The normal at a corner from the triangles round it now, leaving out those across a hard edge (more
+# than about 50 degrees from this one)
+func smoothNormal(
+  simplifier: view MeshSimplifier
+  corner: view Int
+  plane: view TrianglePlane
+) ret TrianglePlane {
+  var x: Float = 0.0
+  var y: Float = 0.0
+  var z: Float = 0.0
+  var other: Int = simplifier.firstCorners.copyAtDefault(
+    index: simplifier.cornerPlaces.copyAtDefault(index: corner)
+  )
+  loop other >= 0 {
+    if simplifier.alive.copyAtDefault(index: other / 3) {
+      let around: TrianglePlane = trianglePlane(simplifier: simplifier, triangle: other / 3)
+      if around.x * plane.x + around.y * plane.y + around.z * plane.z > 0.63 {
+        x = x + around.x * around.doubleArea
+        y = y + around.y * around.doubleArea
+        z = z + around.z * around.doubleArea
+      }
+    }
+    other = simplifier.nextCorners.copyAtDefault(index: other)
+  }
+  let length: Float = Math.sqrt(x: x * x + y * y + z * z)
+  if length <= 0.0 {
+    ret copy plane
+  }
+  ret TrianglePlane { x: x / length, y: y / length, z: z / length, doubleArea: plane.doubleArea }
+}
+
+# A long thin part as a tube of three sides, or of four when it is flat
+func addRod(
+  level: mod LodLevel
+  mesh: view LodMesh
+  builder: view LodBuilder
+  shape: view PartShape
+  triangles: view List(Int)
+  smallest: view Float
+) {
+  let sides: Int = rodSides(shape: shape)
+  let thinnest: Float = smallest * 0.07
+  var halfWidth: Float = Math.max(a: shape.width * 0.5, b: thinnest)
+  var halfThickness: Float = halfWidth
+  var turned: Float = 0.0
+  if sides is 4 {
+    # Its corners lie on the diagonals of the section
+    halfWidth = halfWidth * 1.4142136
+    halfThickness = Math.max(a: shape.thickness * 0.5, b: thinnest * 0.5) * 1.4142136
+    turned = 0.7853982
+  }
+  let source: Int = commonSource(mesh: mesh, triangles: triangles)
+  let first: Int = level.sources.length
+  loop var end: Int = 0, end < 2, ++end {
+    var along: Float = shape.lowEnd
+    if end is 1 {
+      along = shape.highEnd
+    }
+    loop var side: Int = 0, side < sides, ++side {
+      let around: Float = turned + 6.2831853 * side.toFloat() / sides.toFloat()
+      let acrossShare: Float = Math.cos(x: around)
+      let otherShare: Float = Math.sin(x: around)
+      let normalX: Float = shape.acrossX * acrossShare + shape.otherX * otherShare
+      let normalY: Float = shape.acrossY * acrossShare + shape.otherY * otherShare
+      let normalZ: Float = shape.acrossZ * acrossShare + shape.otherZ * otherShare
+      let across: Float = acrossShare * halfWidth
+      let other: Float = otherShare * halfThickness
+      let x: Float = shape.middleX + shape.alongX * along + shape.acrossX * across + shape.otherX * other
+      let y: Float = shape.middleY + shape.alongY * along + shape.acrossY * across + shape.otherY * other
+      let z: Float = shape.middleZ + shape.alongZ * along + shape.acrossZ * across + shape.otherZ * other
+      let added: Int = addLevelVertex(
+        level: level
+        mesh: mesh
+        source: source
+        positionSource: -1
+        normalSource: -1
+        x: x * builder.size + builder.middleX
+        y: y * builder.size + builder.middleY
+        z: z * builder.size + builder.middleZ
+        normalX: normalX
+        normalY: normalY
+        normalZ: normalZ
+      )
+    }
+  }
+  let triangle: Int = triangles.copyAtDefault(index: 0)
+  loop var side: Int = 0, side < sides, ++side {
+    let after: Int = (side + 1) % sides
+    addRodTriangle(
+      level: level
+      mesh: mesh
+      a: first + side
+      b: first + after
+      c: first + sides + after
+      like: triangle
+    )
+    addRodTriangle(
+      level: level
+      mesh: mesh
+      a: first + side
+      b: first + sides + after
+      c: first + sides + side
+      like: triangle
+    )
+  }
+}
+
+func addRodTriangle(
+  level: mod LodLevel
+  mesh: view LodMesh
+  a: view Int
+  b: view Int
+  c: view Int
+  like: view Int
+) {
+  level.mesh.indices.add(value: a)
+  level.mesh.indices.add(value: b)
+  level.mesh.indices.add(value: c)
+  level.mesh.triangleGroups.add(value: mesh.triangleGroups.copyAtDefault(index: like))
+  level.mesh.trianglePieces.add(value: mesh.trianglePieces.copyAtDefault(index: like))
+}
+
+# The vertex of a part whose texture coordinate is nearest the middle one of them all, so a rod of
+# one color takes the color most of the part has. It is in the material of the first triangle.
+func commonSource(mesh: view LodMesh, triangles: view List(Int)) ret Int {
+  var us: List(Float) = List.create(Float, cap: triangles.length * 3)
+  var vs: List(Float) = List.create(Float, cap: triangles.length * 3)
+  let group: Int = mesh.triangleGroups.copyAtDefault(index: triangles.copyAtDefault(index: 0))
+  loop let triangle: Int in triangles {
+    loop var corner: Int = triangle * 3, corner < triangle * 3 + 3, ++corner {
+      let vertex: Int = mesh.indices.copyAtDefault(index: corner)
+      us.add(value: mesh.uvs.copyAtDefault(index: vertex * 2))
+      vs.add(value: mesh.uvs.copyAtDefault(index: vertex * 2 + 1))
+    }
+  }
+  us.sort()
+  vs.sort()
+  let middleU: Float = us.copyAtDefault(index: us.length / 2)
+  let middleV: Float = vs.copyAtDefault(index: vs.length / 2)
+  var nearest: Int = mesh.indices.copyAtDefault(index: triangles.copyAtDefault(index: 0) * 3)
+  var nearestGap: Float = -1.0
+  loop let triangle: Int in triangles {
+    if mesh.triangleGroups.copyAtDefault(index: triangle) is group {
+      loop var corner: Int = triangle * 3, corner < triangle * 3 + 3, ++corner {
+        let vertex: Int = mesh.indices.copyAtDefault(index: corner)
+        let gapU: Float = mesh.uvs.copyAtDefault(index: vertex * 2) - middleU
+        let gapV: Float = mesh.uvs.copyAtDefault(index: vertex * 2 + 1) - middleV
+        let gap: Float = gapU * gapU + gapV * gapV
+        if nearestGap < 0.0 or gap < nearestGap {
+          nearestGap = gap
+          nearest = vertex
+        }
+      }
+    }
+  }
+  ret nearest
+}

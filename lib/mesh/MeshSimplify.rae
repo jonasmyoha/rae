@@ -1,0 +1,955 @@
+# mesh/MeshSimplify — the parts of a mesh reduced by collapsing their edges.
+#
+# All parts share one queue of steps, so the triangles go where leaving them out would show most.
+#
+# Each step moves one vertex onto a neighbor and so removes the triangles between them, the step
+# that changes the shape least first (Garland and Heckbert's quadric error: the squared distance
+# to the planes of the triangles that were there). A vertex only ever lands on another vertex,
+# never between two, so whatever a vertex carries (texture coordinates, colors, bone weights) is
+# still exactly a vertex of the original mesh.
+#
+# What a step may not do:
+# - change how the surface is joined: a closed part stays closed, two sheets never meet in one edge
+#   (only a hole or a tunnel smaller than `smallestHole` may close, as a hub's spoke holes have to);
+# - pull an open border inwards: a border vertex only moves along the border;
+# - turn a triangle over;
+# - move the surface further than `farthestMove`, even when the goal is not reached then;
+# - make the part's surface smaller than its least: a thin tube falls flat, then to nothing;
+# - make it larger than its limit. Reduced too far, a bent tube starts to span its
+#   own opening with triangles, and its area grows long before that shows in the quadric error.
+#
+# PLACES AND CORNERS. A mesh file splits a vertex in two wherever its normal or texture
+# coordinate jumps. The surface is still one there, so steps work on places (positions, each
+# once), and every triangle corner remembers which source vertex it takes its attributes from.
+# Where a step has no source vertex on the right side of a texture border, the corner keeps its
+# own (a small shift of the texture, which costs), so a border never locks a mesh and never pulls
+# in another picture.
+#
+# mesh/MeshLod splits a whole model into parts and gives each its goal.
+import Math
+
+type SimplifiedPart {
+  triangles: Int = 0
+  # How many times the model shows it: its triangles count that often
+  copies: Int = 1
+  area: Float = 0.0
+  # What its area may grow to and shrink to
+  areaLimit: Float = 0.0
+  areaLeast: Float = 0.0
+  # No open border
+  closed: Bool = true
+}
+
+type MeshSimplifier {
+  # Three Floats per place
+  places: List(Float)
+  # Ten Float64s per place: the sum of its planes' quadrics (xx xy xz xw yy yz yw zz zw ww)
+  quadrics: List(Float64)
+  # Per place: the weights of those planes together
+  weights: List(Float)
+  # Per triangle corner: its place, the source vertex of its attributes and the one of its normal
+  cornerPlaces: List(Int)
+  cornerSources: List(Int)
+  cornerNormals: List(Int)
+  # Per triangle: false once a step has removed it
+  alive: List(Bool)
+  # Per source vertex: vertices at one place with one material and texture coordinate share a chart
+  charts: List(Int)
+  # Per source vertex: two and three Floats
+  uvs: List(Float)
+  normals: List(Float)
+  # The corners at a place, a chained list: first and last per place, next per corner (-1: none)
+  firstCorners: List(Int)
+  lastCorners: List(Int)
+  nextCorners: List(Int)
+  # Per place: the part it belongs to
+  placeParts: List(Int)
+  # The parts being reduced, and the triangles of them all
+  parts: List(SimplifiedPart) = List.create(SimplifiedPart, cap: 64)
+  triangleCount: Int = 0
+  # Three edges round a hole or a tunnel are together shorter than this: it may close
+  smallestHole: Float = 0.0
+  # The mean distance a step may leave between the surface and the planes it had
+  farthestMove: Float = 0.0
+  # The places around the one looked at, with the number of triangles on the edge to each
+  ringPlaces: List(Int) = List.create(Int, cap: 32)
+  ringCounts: List(Int) = List.create(Int, cap: 32)
+  ringCosts: List(Float64) = List.create(Float64, cap: 32)
+  otherRing: List(Int) = List.create(Int, cap: 32)
+  # Per place: its best step, and the number of the heap entry that is still true
+  bestTargets: List(Int)
+  bestCosts: List(Float64)
+  versions: List(Int)
+  heapPlaces: List(Int) = List.create(Int, cap: 256)
+  heapCosts: List(Float64) = List.create(Float64, cap: 256)
+  heapVersions: List(Int) = List.create(Int, cap: 256)
+}
+
+# How far an open border counts against the surface beside it, and a texture or material border
+const borderWeight: Float = 4.0
+
+const seamWeight: Float = 1.0
+
+# What moving a corner without its texture coordinate costs, against moving the surface as far
+const slideWeight: Float = 0.1
+
+# A place with more edges than this is a fan of slivers
+const ringLimit: Int = 40
+
+const noCost: Float64 = 1000000000000.0
+
+func placeAxis(simplifier: view MeshSimplifier, place: view Int, axis: view Int) ret Float {
+  ret simplifier.places.copyAtDefault(index: place * 3 + axis)
+}
+
+func cornerPlace(simplifier: view MeshSimplifier, corner: view Int) ret Int {
+  ret simplifier.cornerPlaces.copyAtDefault(index: corner)
+}
+
+# The next corner of the same triangle
+func cornerAfter(corner: view Int) ret Int {
+  if corner % 3 is 2 {
+    ret corner - 2
+  }
+  ret corner + 1
+}
+
+type TrianglePlane {
+  # The unit normal, and twice the triangle's area
+  x: Float = 0.0
+  y: Float = 0.0
+  z: Float = 0.0
+  doubleArea: Float = 0.0
+}
+
+func planeOf(
+  simplifier: view MeshSimplifier
+  a: view Int
+  b: view Int
+  c: view Int
+) ret TrianglePlane {
+  let originX: Float = placeAxis(simplifier: simplifier, place: a, axis: 0)
+  let originY: Float = placeAxis(simplifier: simplifier, place: a, axis: 1)
+  let originZ: Float = placeAxis(simplifier: simplifier, place: a, axis: 2)
+  let edgeX: Float = placeAxis(simplifier: simplifier, place: b, axis: 0) - originX
+  let edgeY: Float = placeAxis(simplifier: simplifier, place: b, axis: 1) - originY
+  let edgeZ: Float = placeAxis(simplifier: simplifier, place: b, axis: 2) - originZ
+  let otherX: Float = placeAxis(simplifier: simplifier, place: c, axis: 0) - originX
+  let otherY: Float = placeAxis(simplifier: simplifier, place: c, axis: 1) - originY
+  let otherZ: Float = placeAxis(simplifier: simplifier, place: c, axis: 2) - originZ
+  let crossX: Float = edgeY * otherZ - edgeZ * otherY
+  let crossY: Float = edgeZ * otherX - edgeX * otherZ
+  let crossZ: Float = edgeX * otherY - edgeY * otherX
+  let length: Float = Math.sqrt(x: crossX * crossX + crossY * crossY + crossZ * crossZ)
+  if length <= 0.0 {
+    ret TrianglePlane {}
+  }
+  ret TrianglePlane {
+    x: crossX / length
+    y: crossY / length
+    z: crossZ / length
+    doubleArea: length
+  }
+}
+
+func trianglePlane(simplifier: view MeshSimplifier, triangle: view Int) ret TrianglePlane {
+  ret planeOf(
+    simplifier: simplifier
+    a: cornerPlace(simplifier: simplifier, corner: triangle * 3)
+    b: cornerPlace(simplifier: simplifier, corner: triangle * 3 + 1)
+    c: cornerPlace(simplifier: simplifier, corner: triangle * 3 + 2)
+  )
+}
+
+# Add a plane through `through` to a place's quadric
+func addPlane(
+  simplifier: mod MeshSimplifier
+  place: view Int
+  through: view Int
+  x: view Float
+  y: view Float
+  z: view Float
+  weight: view Float
+) {
+  let a: Float64 = x as Float64
+  let b: Float64 = y as Float64
+  let c: Float64 = z as Float64
+  let share: Float64 = weight as Float64
+  let throughX: Float64 = placeAxis(simplifier: simplifier, place: through, axis: 0) as Float64
+  let throughY: Float64 = placeAxis(simplifier: simplifier, place: through, axis: 1) as Float64
+  let throughZ: Float64 = placeAxis(simplifier: simplifier, place: through, axis: 2) as Float64
+  let d: Float64 = -(a * throughX + b * throughY + c * throughZ)
+  simplifier.weights.set(
+    index: place
+    value: simplifier.weights.copyAtDefault(index: place) + weight
+  )
+  let start: Int = place * 10
+  addQuadric(simplifier: simplifier, index: start, value: a * a * share)
+  addQuadric(simplifier: simplifier, index: start + 1, value: a * b * share)
+  addQuadric(simplifier: simplifier, index: start + 2, value: a * c * share)
+  addQuadric(simplifier: simplifier, index: start + 3, value: a * d * share)
+  addQuadric(simplifier: simplifier, index: start + 4, value: b * b * share)
+  addQuadric(simplifier: simplifier, index: start + 5, value: b * c * share)
+  addQuadric(simplifier: simplifier, index: start + 6, value: b * d * share)
+  addQuadric(simplifier: simplifier, index: start + 7, value: c * c * share)
+  addQuadric(simplifier: simplifier, index: start + 8, value: c * d * share)
+  addQuadric(simplifier: simplifier, index: start + 9, value: d * d * share)
+}
+
+func addQuadric(simplifier: mod MeshSimplifier, index: view Int, value: view Float64) {
+  simplifier.quadrics.set(
+    index: index
+    value: simplifier.quadrics.copyAtDefault(index: index) + value
+  )
+}
+
+# The squared distance of `at` to the planes of `place`, times their weights
+func quadricCost(simplifier: view MeshSimplifier, place: view Int, at: view Int) ret Float64 {
+  let x: Float64 = placeAxis(simplifier: simplifier, place: at, axis: 0) as Float64
+  let y: Float64 = placeAxis(simplifier: simplifier, place: at, axis: 1) as Float64
+  let z: Float64 = placeAxis(simplifier: simplifier, place: at, axis: 2) as Float64
+  let start: Int = place * 10
+  let xx: Float64 = simplifier.quadrics.copyAtDefault(index: start)
+  let xy: Float64 = simplifier.quadrics.copyAtDefault(index: start + 1)
+  let xz: Float64 = simplifier.quadrics.copyAtDefault(index: start + 2)
+  let xw: Float64 = simplifier.quadrics.copyAtDefault(index: start + 3)
+  let yy: Float64 = simplifier.quadrics.copyAtDefault(index: start + 4)
+  let yz: Float64 = simplifier.quadrics.copyAtDefault(index: start + 5)
+  let yw: Float64 = simplifier.quadrics.copyAtDefault(index: start + 6)
+  let zz: Float64 = simplifier.quadrics.copyAtDefault(index: start + 7)
+  let zw: Float64 = simplifier.quadrics.copyAtDefault(index: start + 8)
+  let ww: Float64 = simplifier.quadrics.copyAtDefault(index: start + 9)
+  let alongX: Float64 = x * (xx * x + xy * y * 2.0 + xz * z * 2.0 + xw * 2.0)
+  let alongY: Float64 = y * (yy * y + yz * z * 2.0 + yw * 2.0)
+  let alongZ: Float64 = z * (zz * z + zw * 2.0)
+  let sum: Float64 = alongX + alongY + alongZ + ww
+  if sum < 0.0 {
+    ret 0.0
+  }
+  ret sum
+}
+
+func linkCorner(simplifier: mod MeshSimplifier, corner: view Int) {
+  let place: Int = cornerPlace(simplifier: simplifier, corner: corner)
+  let last: Int = simplifier.lastCorners.copyAtDefault(index: place)
+  simplifier.nextCorners.set(index: corner, value: -1)
+  if last < 0 {
+    simplifier.firstCorners.set(index: place, value: corner)
+  } else {
+    simplifier.nextCorners.set(index: last, value: corner)
+  }
+  simplifier.lastCorners.set(index: place, value: corner)
+}
+
+# Take the corners of removed triangles out of a place's chain
+func pruneCorners(simplifier: mod MeshSimplifier, place: view Int) {
+  var corner: Int = simplifier.firstCorners.copyAtDefault(index: place)
+  simplifier.firstCorners.set(index: place, value: -1)
+  simplifier.lastCorners.set(index: place, value: -1)
+  loop corner >= 0 {
+    let next: Int = simplifier.nextCorners.copyAtDefault(index: corner)
+    if simplifier.alive.copyAtDefault(index: corner / 3) {
+      linkCorner(simplifier: simplifier, corner: corner)
+    }
+    corner = next
+  }
+}
+
+func addToRing(simplifier: mod MeshSimplifier, place: view Int) {
+  loop var i: Int = 0, i < simplifier.ringPlaces.length, ++i {
+    if simplifier.ringPlaces.copyAtDefault(index: i) is place {
+      simplifier.ringCounts.set(index: i, value: simplifier.ringCounts.copyAtDefault(index: i) + 1)
+      ret
+    }
+  }
+  simplifier.ringPlaces.add(value: place)
+  simplifier.ringCounts.add(value: 1)
+}
+
+# The neighbors of a place, and how many triangles share the edge to each
+func gatherRing(simplifier: mod MeshSimplifier, place: view Int) {
+  simplifier.ringPlaces.clear()
+  simplifier.ringCounts.clear()
+  var corner: Int = simplifier.firstCorners.copyAtDefault(index: place)
+  loop corner >= 0 {
+    if simplifier.alive.copyAtDefault(index: corner / 3) {
+      let second: Int = cornerAfter(corner: corner)
+      addToRing(simplifier: simplifier, place: cornerPlace(simplifier: simplifier, corner: second))
+      addToRing(
+        simplifier: simplifier
+        place: cornerPlace(simplifier: simplifier, corner: cornerAfter(corner: second))
+      )
+    }
+    corner = simplifier.nextCorners.copyAtDefault(index: corner)
+  }
+}
+
+# The neighbors `place` and `target` have in common, from the ring of `place` gathered before
+func sharedNeighbors(simplifier: mod MeshSimplifier, target: view Int) ret Int {
+  simplifier.otherRing.clear()
+  var corner: Int = simplifier.firstCorners.copyAtDefault(index: target)
+  loop corner >= 0 {
+    if simplifier.alive.copyAtDefault(index: corner / 3) {
+      let second: Int = cornerAfter(corner: corner)
+      let third: Int = cornerAfter(corner: second)
+      let secondPlace: Int = cornerPlace(simplifier: simplifier, corner: second)
+      let thirdPlace: Int = cornerPlace(simplifier: simplifier, corner: third)
+      if not simplifier.otherRing.contains(value: secondPlace) {
+        simplifier.otherRing.add(value: secondPlace)
+      }
+      if not simplifier.otherRing.contains(value: thirdPlace) {
+        simplifier.otherRing.add(value: thirdPlace)
+      }
+    }
+    corner = simplifier.nextCorners.copyAtDefault(index: corner)
+  }
+  var shared: Int = 0
+  loop let neighbor: Int in simplifier.otherRing {
+    if simplifier.ringPlaces.contains(value: neighbor) {
+      shared = shared + 1
+    }
+  }
+  ret shared
+}
+
+# Whether a triangle's texture coordinate is one point (a color from a palette picture)
+func triangleOneColor(simplifier: view MeshSimplifier, triangle: view Int) ret Bool {
+  let first: Int = simplifier.cornerSources.copyAtDefault(index: triangle * 3) * 2
+  loop var i: Int = 1, i < 3, ++i {
+    let other: Int = simplifier.cornerSources.copyAtDefault(index: triangle * 3 + i) * 2
+    loop var axis: Int = 0, axis < 2, ++axis {
+      let gap: Float = simplifier.uvs.copyAtDefault(index: first + axis) - simplifier.uvs.copyAtDefault(
+        index: other + axis
+      )
+      if Math.abs(value: gap) > 0.0001 {
+        ret false
+      }
+    }
+  }
+  ret true
+}
+
+# What the corners of `place` that find no source vertex of their own chart at `target` cost
+func slideCost(simplifier: view MeshSimplifier, place: view Int, target: view Int) ret Float64 {
+  var area: Float = 0.0
+  var corner: Int = simplifier.firstCorners.copyAtDefault(index: place)
+  loop corner >= 0 {
+    let triangle: Int = corner / 3
+    if simplifier.alive.copyAtDefault(index: triangle) and not triangleHas(
+      simplifier: simplifier
+      triangle: triangle
+      place: target
+    ) and chartCornerAt(simplifier: simplifier, corner: corner, target: target) < 0 and not triangleOneColor(
+      simplifier: simplifier
+      triangle: triangle
+    ) {
+      let plane: TrianglePlane = trianglePlane(simplifier: simplifier, triangle: triangle)
+      area = area + plane.doubleArea * 0.5
+    }
+    corner = simplifier.nextCorners.copyAtDefault(index: corner)
+  }
+  if area <= 0.0 {
+    ret 0.0
+  }
+  ret (area * slideWeight * placeGapSquared(simplifier: simplifier, a: place, b: target)) as Float64
+}
+
+func placeGapSquared(simplifier: view MeshSimplifier, a: view Int, b: view Int) ret Float {
+  let x: Float = placeAxis(simplifier: simplifier, place: a, axis: 0) - placeAxis(
+    simplifier: simplifier
+    place: b
+    axis: 0
+  )
+  let y: Float = placeAxis(simplifier: simplifier, place: a, axis: 1) - placeAxis(
+    simplifier: simplifier
+    place: b
+    axis: 1
+  )
+  let z: Float = placeAxis(simplifier: simplifier, place: a, axis: 2) - placeAxis(
+    simplifier: simplifier
+    place: b
+    axis: 2
+  )
+  ret x * x + y * y + z * z
+}
+
+func triangleHas(simplifier: view MeshSimplifier, triangle: view Int, place: view Int) ret Bool {
+  let first: Int = triangle * 3
+  ret cornerPlace(simplifier: simplifier, corner: first) is place or cornerPlace(
+    simplifier: simplifier
+    corner: first + 1
+  ) is place or cornerPlace(simplifier: simplifier, corner: first + 2) is place
+}
+
+# Among the triangles on the edge from a corner's place to `target`: the corner at `target` whose
+# triangle has this corner's chart, the one with this very source vertex first; -1 when none has
+func chartCornerAt(simplifier: view MeshSimplifier, corner: view Int, target: view Int) ret Int {
+  let place: Int = cornerPlace(simplifier: simplifier, corner: corner)
+  let source: Int = simplifier.cornerSources.copyAtDefault(index: corner)
+  let chart: Int = simplifier.charts.copyAtDefault(index: source)
+  var found: Int = -1
+  var other: Int = simplifier.firstCorners.copyAtDefault(index: place)
+  loop other >= 0 {
+    if simplifier.alive.copyAtDefault(index: other / 3) {
+      let otherSource: Int = simplifier.cornerSources.copyAtDefault(index: other)
+      if simplifier.charts.copyAtDefault(index: otherSource) is chart {
+        let second: Int = cornerAfter(corner: other)
+        let third: Int = cornerAfter(corner: second)
+        var there: Int = -1
+        if cornerPlace(simplifier: simplifier, corner: second) is target {
+          there = second
+        }
+        if cornerPlace(simplifier: simplifier, corner: third) is target {
+          there = third
+        }
+        if there >= 0 {
+          if otherSource is source {
+            ret there
+          }
+          found = there
+        }
+      }
+    }
+    other = simplifier.nextCorners.copyAtDefault(index: other)
+  }
+  ret found
+}
+
+# Whether moving `place` onto `target` turns no triangle over, and what it adds to the part's area
+type StepShape {
+  allowed: Bool
+  addedArea: Float
+}
+
+func stepShape(simplifier: view MeshSimplifier, place: view Int, target: view Int) ret StepShape {
+  var added: Float = 0.0
+  var corner: Int = simplifier.firstCorners.copyAtDefault(index: place)
+  loop corner >= 0 {
+    let triangle: Int = corner / 3
+    if simplifier.alive.copyAtDefault(index: triangle) {
+      let before: TrianglePlane = trianglePlane(simplifier: simplifier, triangle: triangle)
+      added = added - before.doubleArea * 0.5
+      if not triangleHas(simplifier: simplifier, triangle: triangle, place: target) {
+        let second: Int = cornerAfter(corner: corner)
+        let after: TrianglePlane = planeOf(
+          simplifier: simplifier
+          a: target
+          b: cornerPlace(simplifier: simplifier, corner: second)
+          c: cornerPlace(simplifier: simplifier, corner: cornerAfter(corner: second))
+        )
+        added = added + after.doubleArea * 0.5
+        let facing: Float = before.x * after.x + before.y * after.y + before.z * after.z
+        if before.doubleArea > 0.0 and facing < 0.2 {
+          ret StepShape { allowed: false, addedArea: 0.0 }
+        }
+      }
+    }
+    corner = simplifier.nextCorners.copyAtDefault(index: corner)
+  }
+  ret StepShape { allowed: true, addedArea: added }
+}
+
+func stepAllowed(
+  simplifier: mod MeshSimplifier
+  place: view Int
+  target: view Int
+  edgeTriangles: view Int
+) ret Bool {
+  let part: SimplifiedPart = simplifier.parts.copyAtDefault(
+    index: simplifier.placeParts.copyAtDefault(index: place)
+  )
+  if part.closed and part.triangles - edgeTriangles < 4 {
+    ret false
+  }
+  if part.triangles - edgeTriangles < 1 {
+    ret false
+  }
+  let shared: Int = sharedNeighbors(simplifier: simplifier, target: target)
+  if shared is not edgeTriangles and not holesMayClose(
+    simplifier: simplifier
+    place: place
+    target: target
+  ) {
+    ret false
+  }
+  if simplifier.ringPlaces.length + simplifier.otherRing.length - shared - 2 > ringLimit {
+    ret false
+  }
+  let shape: StepShape = stepShape(simplifier: simplifier, place: place, target: target)
+  if not shape.allowed {
+    ret false
+  }
+  if shape.addedArea > 0.0 {
+    ret part.area + shape.addedArea <= part.areaLimit
+  }
+  ret part.area + shape.addedArea >= part.areaLeast
+}
+
+# A neighbor of both places without a triangle between the three: they are the edges round a
+# hole, or round the neck of a tunnel, and the step closes it. Whether every such hole is a small
+# one. `ringPlaces` and `otherRing` are the rings of the two.
+func holesMayClose(simplifier: view MeshSimplifier, place: view Int, target: view Int) ret Bool {
+  let gap: Float = placeGap(simplifier: simplifier, a: place, b: target)
+  loop let third: Int in simplifier.otherRing {
+    if simplifier.ringPlaces.contains(value: third) and not triangleBetween(
+      simplifier: simplifier
+      place: place
+      second: target
+      third: third
+    ) {
+      let round: Float = gap + placeGap(simplifier: simplifier, a: place, b: third) + placeGap(
+        simplifier: simplifier
+        a: target
+        b: third
+      )
+      if round > simplifier.smallestHole {
+        ret false
+      }
+    }
+  }
+  ret true
+}
+
+func placeGap(simplifier: view MeshSimplifier, a: view Int, b: view Int) ret Float {
+  ret Math.sqrt(x: placeGapSquared(simplifier: simplifier, a: a, b: b))
+}
+
+func triangleBetween(
+  simplifier: view MeshSimplifier
+  place: view Int
+  second: view Int
+  third: view Int
+) ret Bool {
+  var corner: Int = simplifier.firstCorners.copyAtDefault(index: place)
+  loop corner >= 0 {
+    let triangle: Int = corner / 3
+    if simplifier.alive.copyAtDefault(index: triangle) and triangleHas(
+      simplifier: simplifier
+      triangle: triangle
+      place: second
+    ) and triangleHas(simplifier: simplifier, triangle: triangle, place: third) {
+      ret true
+    }
+    corner = simplifier.nextCorners.copyAtDefault(index: corner)
+  }
+  ret false
+}
+
+# Find the cheapest allowed step of a place and put it in the heap
+func planStep(simplifier: mod MeshSimplifier, place: view Int) {
+  let version: Int = simplifier.versions.copyAtDefault(index: place) + 1
+  simplifier.versions.set(index: place, value: version)
+  simplifier.bestTargets.set(index: place, value: -1)
+  gatherRing(simplifier: simplifier, place: place)
+  var borders: Int = 0
+  loop let count: Int in simplifier.ringCounts {
+    if count % 2 is 1 {
+      borders = borders + 1
+    }
+  }
+  # The end of a border, or where several meet: it holds the shape
+  if borders > 2 {
+    ret
+  }
+  simplifier.ringCosts.clear()
+  loop var i: Int = 0, i < simplifier.ringPlaces.length, ++i {
+    let target: Int = simplifier.ringPlaces.copyAtDefault(index: i)
+    var cost: Float64 = noCost
+    if borders is 0 or simplifier.ringCounts.copyAtDefault(index: i) % 2 is 1 {
+      cost = quadricCost(simplifier: simplifier, place: place, at: target) + quadricCost(
+        simplifier: simplifier
+        place: target
+        at: target
+      )
+      let weight: Float = simplifier.weights.copyAtDefault(index: place) + simplifier.weights.copyAtDefault(
+        index: target
+      )
+      if cost > (weight * simplifier.farthestMove * simplifier.farthestMove) as Float64 {
+        cost = noCost
+      }
+      cost = cost + slideCost(simplifier: simplifier, place: place, target: target)
+      # On a flat surface every step is free: the shortest first keeps the triangles even
+      let gap: Float64 = placeGapSquared(simplifier: simplifier, a: place, b: target) as Float64
+      cost = cost + gap * gap * 0.000001
+    }
+    simplifier.ringCosts.add(value: cost)
+  }
+  loop true {
+    var cheapest: Int = -1
+    var cost: Float64 = noCost
+    loop var i: Int = 0, i < simplifier.ringCosts.length, ++i {
+      let ringCost: Float64 = simplifier.ringCosts.copyAtDefault(index: i)
+      if ringCost < cost {
+        cost = ringCost
+        cheapest = i
+      }
+    }
+    if cheapest < 0 {
+      ret
+    }
+    let target: Int = simplifier.ringPlaces.copyAtDefault(index: cheapest)
+    if stepAllowed(
+      simplifier: simplifier
+      place: place
+      target: target
+      edgeTriangles: simplifier.ringCounts.copyAtDefault(index: cheapest)
+    ) {
+      simplifier.bestTargets.set(index: place, value: target)
+      simplifier.bestCosts.set(index: place, value: cost)
+      heapPush(
+        simplifier: simplifier
+        place: place
+        cost: cost
+        version: version
+      )
+      ret
+    }
+    simplifier.ringCosts.set(index: cheapest, value: noCost)
+  }
+}
+
+func heapSwap(simplifier: mod MeshSimplifier, a: view Int, b: view Int) {
+  simplifier.heapPlaces.swap(i: a, j: b)
+  simplifier.heapCosts.swap(i: a, j: b)
+  simplifier.heapVersions.swap(i: a, j: b)
+}
+
+func heapPush(
+  simplifier: mod MeshSimplifier
+  place: view Int
+  cost: view Float64
+  version: view Int
+) {
+  var at: Int = simplifier.heapPlaces.length
+  simplifier.heapPlaces.add(value: place)
+  simplifier.heapCosts.add(value: cost)
+  simplifier.heapVersions.add(value: version)
+  loop at > 0 {
+    let parent: Int = (at - 1) / 2
+    if simplifier.heapCosts.copyAtDefault(index: parent) <= simplifier.heapCosts.copyAtDefault(
+      index: at
+    ) {
+      ret
+    }
+    heapSwap(simplifier: simplifier, a: parent, b: at)
+    at = parent
+  }
+}
+
+# Drop the heap's cheapest entry
+func heapPop(simplifier: mod MeshSimplifier) {
+  let last: Int = simplifier.heapPlaces.length - 1
+  heapSwap(simplifier: simplifier, a: 0, b: last)
+  simplifier.heapPlaces.removeLast()
+  simplifier.heapCosts.removeLast()
+  simplifier.heapVersions.removeLast()
+  var at: Int = 0
+  loop true {
+    var smallest: Int = at
+    loop var child: Int = at * 2 + 1, child <= at * 2 + 2 and child < last, ++child {
+      if simplifier.heapCosts.copyAtDefault(index: child) < simplifier.heapCosts.copyAtDefault(
+        index: smallest
+      ) {
+        smallest = child
+      }
+    }
+    if smallest is at {
+      ret
+    }
+    heapSwap(simplifier: simplifier, a: smallest, b: at)
+    at = smallest
+  }
+}
+
+# Move `place` onto `target`
+func takeStep(simplifier: mod MeshSimplifier, place: view Int, target: view Int) {
+  let shape: StepShape = stepShape(simplifier: simplifier, place: place, target: target)
+  var removed: Int = 0
+  # Attributes first, for every corner that stays, while the triangles on the edge are still there
+  var corner: Int = simplifier.firstCorners.copyAtDefault(index: place)
+  var newSources: List(Int) = List.create(Int, cap: 16)
+  var newNormals: List(Int) = List.create(Int, cap: 16)
+  loop corner >= 0 {
+    var source: Int = simplifier.cornerSources.copyAtDefault(index: corner)
+    var normal: Int = simplifier.cornerNormals.copyAtDefault(index: corner)
+    let there: Int = chartCornerAt(simplifier: simplifier, corner: corner, target: target)
+    if there >= 0 {
+      source = simplifier.cornerSources.copyAtDefault(index: there)
+      let normalThere: Int = simplifier.cornerNormals.copyAtDefault(index: there)
+      if normalsAgree(simplifier: simplifier, a: normal, b: normalThere) {
+        normal = normalThere
+      }
+    }
+    newSources.add(value: source)
+    newNormals.add(value: normal)
+    corner = simplifier.nextCorners.copyAtDefault(index: corner)
+  }
+  corner = simplifier.firstCorners.copyAtDefault(index: place)
+  var i: Int = 0
+  loop corner >= 0 {
+    let next: Int = simplifier.nextCorners.copyAtDefault(index: corner)
+    let triangle: Int = corner / 3
+    if simplifier.alive.copyAtDefault(index: triangle) {
+      if triangleHas(simplifier: simplifier, triangle: triangle, place: target) {
+        simplifier.alive.set(index: triangle, value: false)
+        removed = removed + 1
+      } else {
+        simplifier.cornerPlaces.set(index: corner, value: target)
+        simplifier.cornerSources.set(index: corner, value: newSources.copyAtDefault(index: i))
+        simplifier.cornerNormals.set(index: corner, value: newNormals.copyAtDefault(index: i))
+        linkCorner(simplifier: simplifier, corner: corner)
+      }
+    }
+    i = i + 1
+    corner = next
+  }
+  if let part: mod SimplifiedPart = simplifier.parts.modAt(
+    index: simplifier.placeParts.copyAtDefault(index: place)
+  ) {
+    part.triangles = part.triangles - removed
+    simplifier.triangleCount = simplifier.triangleCount - removed * part.copies
+    part.area = part.area + shape.addedArea
+  }
+  simplifier.firstCorners.set(index: place, value: -1)
+  simplifier.lastCorners.set(index: place, value: -1)
+  simplifier.versions.set(index: place, value: simplifier.versions.copyAtDefault(index: place) + 1)
+  loop var term: Int = 0, term < 10, ++term {
+    addQuadric(
+      simplifier: simplifier
+      index: target * 10 + term
+      value: simplifier.quadrics.copyAtDefault(index: place * 10 + term)
+    )
+  }
+  simplifier.weights.set(
+    index: target
+    value: simplifier.weights.copyAtDefault(index: target) + simplifier.weights.copyAtDefault(
+      index: place
+    )
+  )
+  pruneCorners(simplifier: simplifier, place: target)
+  dropDoubles(simplifier: simplifier, place: target)
+}
+
+# Where a tunnel has closed, two triangles can lie back to back on the same three places. They are a
+# sheet with nothing inside: both go, and every edge still has as many triangles on each side.
+func dropDoubles(simplifier: mod MeshSimplifier, place: view Int) {
+  var dropped: Int = 0
+  var corner: Int = simplifier.firstCorners.copyAtDefault(index: place)
+  loop corner >= 0 {
+    let second: Int = cornerPlace(simplifier: simplifier, corner: cornerAfter(corner: corner))
+    let third: Int = cornerPlace(
+      simplifier: simplifier
+      corner: cornerAfter(corner: cornerAfter(corner: corner))
+    )
+    var other: Int = simplifier.nextCorners.copyAtDefault(index: corner)
+    loop other >= 0 and simplifier.alive.copyAtDefault(index: corner / 3) {
+      if simplifier.alive.copyAtDefault(index: other / 3) and cornerPlace(
+        simplifier: simplifier
+        corner: cornerAfter(corner: other)
+      ) is third and cornerPlace(
+        simplifier: simplifier
+        corner: cornerAfter(corner: cornerAfter(corner: other))
+      ) is second {
+        simplifier.alive.set(index: corner / 3, value: false)
+        simplifier.alive.set(index: other / 3, value: false)
+        dropped = dropped + 2
+      }
+      other = simplifier.nextCorners.copyAtDefault(index: other)
+    }
+    corner = simplifier.nextCorners.copyAtDefault(index: corner)
+  }
+  if dropped > 0 {
+    if let part: mod SimplifiedPart = simplifier.parts.modAt(
+      index: simplifier.placeParts.copyAtDefault(index: place)
+    ) {
+      part.triangles = part.triangles - dropped
+      simplifier.triangleCount = simplifier.triangleCount - dropped * part.copies
+    }
+    pruneCorners(simplifier: simplifier, place: place)
+  }
+}
+
+# Within about 37 degrees: the same smooth surface
+func normalsAgree(simplifier: view MeshSimplifier, a: view Int, b: view Int) ret Bool {
+  var dot: Float = 0.0
+  loop var axis: Int = 0, axis < 3, ++axis {
+    dot = dot + simplifier.normals.copyAtDefault(index: a * 3 + axis) * simplifier.normals.copyAtDefault(
+      index: b * 3 + axis
+    )
+  }
+  ret dot > 0.8
+}
+
+# Whether a texture or material border runs along the edge from this corner to the next: its two
+# triangles take the corner from different charts
+func seamAfter(simplifier: view MeshSimplifier, corner: view Int) ret Bool {
+  let place: Int = cornerPlace(simplifier: simplifier, corner: corner)
+  let after: Int = cornerPlace(simplifier: simplifier, corner: cornerAfter(corner: corner))
+  let chart: Int = simplifier.charts.copyAtDefault(
+    index: simplifier.cornerSources.copyAtDefault(index: corner)
+  )
+  var other: Int = simplifier.firstCorners.copyAtDefault(index: place)
+  loop other >= 0 {
+    if other / 3 is not corner / 3 and triangleHas(
+      simplifier: simplifier
+      triangle: other / 3
+      place: after
+    ) {
+      let otherChart: Int = simplifier.charts.copyAtDefault(
+        index: simplifier.cornerSources.copyAtDefault(index: other)
+      )
+      if otherChart is not chart {
+        ret true
+      }
+    }
+    other = simplifier.nextCorners.copyAtDefault(index: other)
+  }
+  ret false
+}
+
+# The quadrics of a triangle's plane, and of the borders along its edges
+func addTriangleQuadrics(
+  simplifier: mod MeshSimplifier
+  part: mod SimplifiedPart
+  triangle: view Int
+) {
+  let plane: TrianglePlane = trianglePlane(simplifier: simplifier, triangle: triangle)
+  part.area = part.area + plane.doubleArea * 0.5
+  if plane.doubleArea <= 0.0 {
+    ret
+  }
+  loop var corner: Int = triangle * 3, corner < triangle * 3 + 3, ++corner {
+    let from: Int = cornerPlace(simplifier: simplifier, corner: corner)
+    let to: Int = cornerPlace(simplifier: simplifier, corner: cornerAfter(corner: corner))
+    addPlane(
+      simplifier: simplifier
+      place: from
+      through: from
+      x: plane.x
+      y: plane.y
+      z: plane.z
+      weight: plane.doubleArea * 0.5
+    )
+    gatherRing(simplifier: simplifier, place: from)
+    var weight: Float = 0.0
+    loop var i: Int = 0, i < simplifier.ringPlaces.length, ++i {
+      if simplifier.ringPlaces.copyAtDefault(index: i) is to {
+        if simplifier.ringCounts.copyAtDefault(index: i) % 2 is 1 {
+          weight = borderWeight
+        }
+      }
+    }
+    if weight is 0.0 and seamAfter(simplifier: simplifier, corner: corner) {
+      weight = seamWeight
+    }
+    if weight is borderWeight {
+      part.closed = false
+    }
+    let length: Float = Math.sqrt(x: placeGapSquared(simplifier: simplifier, a: from, b: to))
+    if weight > 0.0 and length > 0.0 {
+      # The plane through the edge, at right angles to the triangle
+      let alongX: Float = (placeAxis(simplifier: simplifier, place: to, axis: 0) - placeAxis(
+        simplifier: simplifier
+        place: from
+        axis: 0
+      )) / length
+      let alongY: Float = (placeAxis(simplifier: simplifier, place: to, axis: 1) - placeAxis(
+        simplifier: simplifier
+        place: from
+        axis: 1
+      )) / length
+      let alongZ: Float = (placeAxis(simplifier: simplifier, place: to, axis: 2) - placeAxis(
+        simplifier: simplifier
+        place: from
+        axis: 2
+      )) / length
+      let sideX: Float = alongY * plane.z - alongZ * plane.y
+      let sideY: Float = alongZ * plane.x - alongX * plane.z
+      let sideZ: Float = alongX * plane.y - alongY * plane.x
+      loop var end: Int = 0, end < 2, ++end {
+        var place: Int = from
+        if end is 1 {
+          place = to
+        }
+        addPlane(
+          simplifier: simplifier
+          place: place
+          through: from
+          x: sideX
+          y: sideY
+          z: sideZ
+          weight: weight * length * length
+        )
+      }
+    }
+  }
+}
+
+# Add the part made of `triangles` (all the triangles of its places) to what `simplifyParts`
+# reduces. Its area stays between `areaLeast` and `areaGrowth` times what it is now.
+func addSimplifiedPart(
+  simplifier: mod MeshSimplifier
+  triangles: view List(Int)
+  copies: view Int
+  areaLeast: view Float
+  areaGrowth: view Float
+) {
+  var part: SimplifiedPart = { triangles: triangles.length, copies: copies }
+  loop let triangle: Int in triangles {
+    loop var corner: Int = triangle * 3, corner < triangle * 3 + 3, ++corner {
+      linkCorner(simplifier: simplifier, corner: corner)
+      simplifier.placeParts.set(
+        index: cornerPlace(simplifier: simplifier, corner: corner)
+        value: simplifier.parts.length
+      )
+    }
+  }
+  loop let triangle: Int in triangles {
+    addTriangleQuadrics(simplifier: simplifier, part: part, triangle: triangle)
+  }
+  part.areaLimit = part.area * areaGrowth
+  part.areaLeast = part.area * areaLeast
+  simplifier.triangleCount = simplifier.triangleCount + triangles.length * copies
+  simplifier.parts.add(value: part)
+}
+
+# Reduce the parts added to `goal` triangles together, or as near as the rules above let it. Below
+# the goal it goes on while a step moves the surface by less than `freeDistance`: a flat surface
+# needs no more triangles than its outline. The triangles left are the ones still `alive`.
+func simplifyParts(simplifier: mod MeshSimplifier, goal: view Int, freeDistance: view Float) {
+  var area: Float = 0.0
+  loop let part: view SimplifiedPart in simplifier.parts {
+    area = area + part.area
+  }
+  let meanArea: Float = area / Math.max(a: simplifier.triangleCount, b: 1).toFloat()
+  let freeCost: Float64 = (freeDistance * freeDistance * meanArea) as Float64
+  loop var place: Int = 0, place < simplifier.firstCorners.length, ++place {
+    if simplifier.firstCorners.copyAtDefault(index: place) >= 0 {
+      planStep(simplifier: simplifier, place: place)
+    }
+  }
+  loop simplifier.heapPlaces.length > 0 {
+    let place: Int = simplifier.heapPlaces.copyAtDefault(index: 0)
+    let cost: Float64 = simplifier.heapCosts.copyAtDefault(index: 0)
+    let version: Int = simplifier.heapVersions.copyAtDefault(index: 0)
+    if simplifier.triangleCount <= goal and cost > freeCost {
+      ret
+    }
+    heapPop(simplifier: simplifier)
+    if simplifier.versions.copyAtDefault(index: place) is version {
+      # Its neighborhood may have changed since: look again, and step only if this is still true
+      planStep(simplifier: simplifier, place: place)
+      let target: Int = simplifier.bestTargets.copyAtDefault(index: place)
+      if target >= 0 and simplifier.bestCosts.copyAtDefault(index: place) <= cost * 1.0001 {
+        takeStep(simplifier: simplifier, place: place, target: target)
+        gatherRing(simplifier: simplifier, place: target)
+        let around: List(Int) = simplifier.ringPlaces
+        planStep(simplifier: simplifier, place: target)
+        loop let neighbor: Int in around {
+          pruneCorners(simplifier: simplifier, place: neighbor)
+          planStep(simplifier: simplifier, place: neighbor)
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,914 @@
+# mesh/GltfLod — levels of detail of a glTF binary file (.glb), as .glb files (docs/mesh-lod.md).
+#
+# The whole model is reduced as one (mesh/MeshLod): its meshes are placed where the scene has
+# them, so a bolt is small beside the crane it sits on, and the triangles are shared out over all
+# of them. A level keeps everything else the file has: nodes and their names, materials,
+# pictures, skins and animations. Each vertex that stays keeps all its attributes byte for byte
+# (colors, tangents, bone weights, morph targets), as it is a vertex of the original.
+#
+# A mesh none of whose parts are large enough to see is not in the level: its node stays, without
+# it.
+import Math
+import Quat
+open Gltf
+open GltfWrite
+open Json
+open Math3d
+open Mesh3d
+open Vec3
+open mesh/MeshLod
+
+type GltfLod {
+  ok: Bool
+  errorMsg: String
+  glb: Glb
+  # Every mesh of the file that is made of triangles, in the scene's space
+  mesh: LodMesh
+  builder: LodBuilder
+  # Per primitive in order (a group of `mesh`)
+  primitives: List(LodPrimitive)
+  # Per mesh of the file: where it is, to bring a new position back into its own space
+  placements: List(MeshPlacement)
+  # The triangles the model draws, a mesh shown twice counted twice
+  triangleCount: Int
+}
+
+type LodPrimitive {
+  meshIndex: Int
+  primitiveIndex: Int
+  # Its first vertex in the whole mesh
+  firstVertex: Int
+  # False for lines and points, which every level keeps as they are
+  triangles: Bool
+  hasNormals: Bool
+}
+
+type MeshPlacement {
+  toScene: Mat4
+  fromScene: Mat4
+  # A mirrored mesh has its triangles facing against its normals once it is placed
+  side: Float
+  copies: Int
+}
+
+type GltfLodFile {
+  bytes: List(UInt8)
+  # What the level draws, a mesh shown twice counted twice
+  triangleCount: Int
+  level: LodLevel
+}
+
+func gltfLodFailed(message: view String) ret GltfLod {
+  ret GltfLod {
+    ok: false
+    errorMsg: copy message
+    glb: glbFailed(msg: message)
+    mesh: createLodMesh()
+    builder: createLodBuilder(mesh: createLodMesh())
+    primitives: List.create(LodPrimitive, cap: 0)
+    placements: List.create(MeshPlacement, cap: 0)
+    triangleCount: 0
+  }
+}
+
+# Why this file's vertices cannot be read here; "" when they can
+func gltfLodRefusal(glb: view Glb) ret String {
+  let document: JsonValue = root(doc: glb.doc)
+  let used: JsonValue = arrayField(glb: glb, obj: document, key: "extensionsUsed")
+  let refused: List(String) = List(String) {
+    "KHR_draco_mesh_compression"
+    "EXT_meshopt_compression"
+    "KHR_meshopt_compression"
+    "KHR_mesh_quantization"
+    "EXT_mesh_gpu_instancing"
+  }
+  loop var i: Int = 0, i < arrayLen(this: used), ++i {
+    let name: String = jsonString(this: arrayAt(doc: glb.doc, this: used, idx: i), fallback: "")
+    if refused.contains(value: name) {
+      ret "it uses {name}: export it without"
+    }
+  }
+  let buffers: JsonValue = arrayField(glb: glb, obj: document, key: "buffers")
+  if arrayLen(this: buffers) > 1 {
+    ret "it has more than one buffer"
+  }
+  if objectLen(
+    this: objField(glb: glb, obj: arrayAt(doc: glb.doc, this: buffers, idx: 0), key: "uri")
+  ) > 0 or jsonString(
+    this: objField(glb: glb, obj: arrayAt(doc: glb.doc, this: buffers, idx: 0), key: "uri")
+    fallback: ""
+  ).length() > 0 {
+    ret "its buffer is in another file"
+  }
+  let accessors: JsonValue = arrayField(glb: glb, obj: document, key: "accessors")
+  loop var i: Int = 0, i < arrayLen(this: accessors), ++i {
+    let sparse: JsonValue = objField(
+      glb: glb
+      obj: arrayAt(doc: glb.doc, this: accessors, idx: i)
+      key: "sparse"
+    )
+    if objectLen(this: sparse) > 0 {
+      ret "it has sparse accessors: export it without"
+    }
+  }
+  ret ""
+}
+
+func nodeMatrix(glb: view Glb, node: view JsonValue) ret Mat4 {
+  let matrix: JsonValue = arrayField(glb: glb, obj: node, key: "matrix")
+  if arrayLen(this: matrix) is 16 {
+    var result: Mat4 = mat4Zero()
+    loop var i: Int = 0, i < 16, ++i {
+      result.m.set(
+        index: i
+        value: numberAt(
+          glb: glb
+          values: matrix
+          index: i
+          fallback: 0.0
+        )
+      )
+    }
+    ret result
+  }
+  let translation: JsonValue = arrayField(glb: glb, obj: node, key: "translation")
+  let rotation: JsonValue = arrayField(glb: glb, obj: node, key: "rotation")
+  let scale: JsonValue = arrayField(glb: glb, obj: node, key: "scale")
+  let turned: Quat = {
+    x: numberAt(
+      glb: glb
+      values: rotation
+      index: 0
+      fallback: 0.0
+    )
+    y: numberAt(
+      glb: glb
+      values: rotation
+      index: 1
+      fallback: 0.0
+    )
+    z: numberAt(
+      glb: glb
+      values: rotation
+      index: 2
+      fallback: 0.0
+    )
+    w: numberAt(
+      glb: glb
+      values: rotation
+      index: 3
+      fallback: 1.0
+    )
+  }
+  let moved: Mat4 = mat4Translate(
+    x: numberAt(
+      glb: glb
+      values: translation
+      index: 0
+      fallback: 0.0
+    )
+    y: numberAt(
+      glb: glb
+      values: translation
+      index: 1
+      fallback: 0.0
+    )
+    z: numberAt(
+      glb: glb
+      values: translation
+      index: 2
+      fallback: 0.0
+    )
+  )
+  let scaled: Mat4 = mat4ScaleXYZ(
+    x: numberAt(
+      glb: glb
+      values: scale
+      index: 0
+      fallback: 1.0
+    )
+    y: numberAt(
+      glb: glb
+      values: scale
+      index: 1
+      fallback: 1.0
+    )
+    z: numberAt(
+      glb: glb
+      values: scale
+      index: 2
+      fallback: 1.0
+    )
+  )
+  ret mat4Mul(a: moved, b: mat4Mul(a: Quat.toMat4(q: turned), b: scaled))
+}
+
+func numberAt(
+  glb: view Glb
+  values: view JsonValue
+  index: view Int
+  fallback: view Float
+) ret Float {
+  ret jsonFloat(this: arrayAt(doc: glb.doc, this: values, idx: index), fallback: fallback)
+}
+
+func mat4Side(matrix: view Mat4) ret Float {
+  let a: Vec3 = matrixColumn(matrix: matrix, column: 0)
+  let b: Vec3 = matrixColumn(matrix: matrix, column: 1)
+  let c: Vec3 = matrixColumn(matrix: matrix, column: 2)
+  let volume: Float = a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)
+  ret volume
+}
+
+func matrixColumn(matrix: view Mat4, column: view Int) ret Vec3 {
+  ret Vec3.create(
+    x: mat4Get(m: matrix, i: column * 4)
+    y: mat4Get(m: matrix, i: column * 4 + 1)
+    z: mat4Get(m: matrix, i: column * 4 + 2)
+  )
+}
+
+# A normal through the transpose of `inverse`, one long
+func turnNormal(inverse: view Mat4, normal: view Vec3, side: view Float) ret Vec3 {
+  let a: Vec3 = matrixColumn(matrix: inverse, column: 0)
+  let b: Vec3 = matrixColumn(matrix: inverse, column: 1)
+  let c: Vec3 = matrixColumn(matrix: inverse, column: 2)
+  let x: Float = a.x * normal.x + a.y * normal.y + a.z * normal.z
+  let y: Float = b.x * normal.x + b.y * normal.y + b.z * normal.z
+  let z: Float = c.x * normal.x + c.y * normal.y + c.z * normal.z
+  let length: Float = Math.sqrt(x: x * x + y * y + z * z)
+  if length <= 0.0 {
+    ret copy normal
+  }
+  ret Vec3.create(x: x * side / length, y: y * side / length, z: z * side / length)
+}
+
+func placeMeshes(
+  glb: view Glb
+  nodeIndex: view Int
+  parent: view Mat4
+  depth: view Int
+  placements: mod List(MeshPlacement)
+) {
+  let nodes: JsonValue = arrayField(glb: glb, obj: root(doc: glb.doc), key: "nodes")
+  if nodeIndex < 0 or nodeIndex >= arrayLen(this: nodes) or depth > 256 {
+    ret
+  }
+  let node: JsonValue = arrayAt(doc: glb.doc, this: nodes, idx: nodeIndex)
+  let toScene: Mat4 = mat4Mul(a: parent, b: nodeMatrix(glb: glb, node: node))
+  let meshIndex: Int = intField(
+    glb: glb
+    obj: node
+    key: "mesh"
+    fallback: -1
+  )
+  if let placement: mod MeshPlacement = placements.modAt(index: meshIndex) {
+    placement.copies = placement.copies + 1
+    # A skinned mesh is posed by its skin, not by its node
+    let skinned: Bool = intField(
+      glb: glb
+      obj: node
+      key: "skin"
+      fallback: -1
+    ) >= 0
+    let volume: Float = mat4Side(matrix: toScene)
+    if placement.copies is 1 and not skinned and Math.abs(value: volume) > 0.0 {
+      placement.toScene = toScene
+      placement.fromScene = mat4Inverse(a: toScene)
+      placement.side = 1.0
+      if volume < 0.0 {
+        placement.side = -1.0
+      }
+    }
+  }
+  let children: JsonValue = arrayField(glb: glb, obj: node, key: "children")
+  loop var i: Int = 0, i < arrayLen(this: children), ++i {
+    placeMeshes(
+      glb: glb
+      nodeIndex: jsonInt(this: arrayAt(doc: glb.doc, this: children, idx: i), fallback: -1)
+      parent: toScene
+      depth: depth + 1
+      placements: placements
+    )
+  }
+}
+
+# Read a .glb and get it ready for its levels
+func openGltfLod(path: view String) ret GltfLod {
+  let glb: Glb = loadGlb(path: path)
+  if not glb.ok {
+    ret gltfLodFailed(message: glb.errorMsg)
+  }
+  let refusal: String = gltfLodRefusal(glb: glb)
+  if refusal.length() > 0 {
+    ret gltfLodFailed(message: "{path}: {refusal}")
+  }
+  let document: JsonValue = root(doc: glb.doc)
+  let meshes: JsonValue = arrayField(glb: glb, obj: document, key: "meshes")
+  var placements: List(MeshPlacement) = List.create(MeshPlacement, cap: 8)
+  loop var i: Int = 0, i < arrayLen(this: meshes), ++i {
+    placements.add(
+      value: MeshPlacement {
+        toScene: mat4Identity()
+        fromScene: mat4Identity()
+        side: 1.0
+        copies: 0
+      }
+    )
+  }
+  # From every node that is nobody's child, so a file without a scene works too
+  let nodes: JsonValue = arrayField(glb: glb, obj: document, key: "nodes")
+  var isChild: List(Bool) = List.create(Bool, cap: 8)
+  isChild.addDefaults(count: arrayLen(this: nodes))
+  loop var i: Int = 0, i < arrayLen(this: nodes), ++i {
+    let children: JsonValue = arrayField(
+      glb: glb
+      obj: arrayAt(doc: glb.doc, this: nodes, idx: i)
+      key: "children"
+    )
+    loop var j: Int = 0, j < arrayLen(this: children), ++j {
+      let child: Int = jsonInt(this: arrayAt(doc: glb.doc, this: children, idx: j), fallback: -1)
+      if child >= 0 and child < isChild.length {
+        isChild.set(index: child, value: true)
+      }
+    }
+  }
+  loop var i: Int = 0, i < isChild.length, ++i {
+    if not isChild.copyAtDefault(index: i) {
+      placeMeshes(
+        glb: glb
+        nodeIndex: i
+        parent: mat4Identity()
+        depth: 0
+        placements: placements
+      )
+    }
+  }
+
+  var mesh: LodMesh = createLodMesh()
+  var primitives: List(LodPrimitive) = List.create(LodPrimitive, cap: 8)
+  var triangleCount: Int = 0
+  loop var meshIndex: Int = 0, meshIndex < placements.length, ++meshIndex {
+    let placement: MeshPlacement = placements.copyAtDefault(index: meshIndex)
+    let copies: Int = Math.max(a: placement.copies, b: 1)
+    mesh.pieceCopies.add(value: copies)
+    loop var i: Int = 0, i < primitiveCount(glb: glb, meshIndex: meshIndex), ++i {
+      let source: JsonValue = primitiveJson(glb: glb, meshIndex: meshIndex, primitiveIndex: i)
+      let attributes: JsonValue = objField(glb: glb, obj: source, key: "attributes")
+      let triangles: Bool = intField(
+        glb: glb
+        obj: source
+        key: "mode"
+        fallback: 4
+      ) is 4
+      let group: Int = primitives.length
+      let firstVertex: Int = mesh.positions.length / 3
+      mesh.cutoutGroups.add(value: isCutout(glb: glb, primitive: source))
+      primitives.add(value: LodPrimitive {
+        meshIndex: meshIndex
+        primitiveIndex: i
+        firstVertex: firstVertex
+        triangles: triangles
+        hasNormals: intField(
+          glb: glb
+          obj: attributes
+          key: "NORMAL"
+          fallback: -1
+        ) >= 0
+      })
+      if triangles {
+        let data: MeshData = loadPrimitive(glb: glb, meshIndex: meshIndex, primIndex: i)
+        addPlacedVertices(mesh: mesh, data: data, placement: placement)
+        let corners: Int = data.indices.length / 3 * 3
+        loop var j: Int = 0, j < corners, ++j {
+          mesh.indices.add(value: firstVertex + data.indices.copyAtDefault(index: j))
+          if j % 3 is 0 {
+            mesh.triangleGroups.add(value: group)
+            mesh.trianglePieces.add(value: meshIndex)
+          }
+        }
+        triangleCount = triangleCount + corners / 3 * copies
+      }
+    }
+  }
+  let builder: LodBuilder = createLodBuilder(mesh: mesh)
+  ret GltfLod {
+    ok: true
+    errorMsg: ""
+    glb: own glb
+    mesh: own mesh
+    builder: own builder
+    primitives: own primitives
+    placements: own placements
+    triangleCount: triangleCount
+  }
+}
+
+# Whether a primitive's picture cuts its shape out of the triangles (alpha mode MASK)
+func isCutout(glb: view Glb, primitive: view JsonValue) ret Bool {
+  let materials: JsonValue = arrayField(glb: glb, obj: root(doc: glb.doc), key: "materials")
+  let index: Int = intField(
+    glb: glb
+    obj: primitive
+    key: "material"
+    fallback: -1
+  )
+  if index < 0 or index >= arrayLen(this: materials) {
+    ret false
+  }
+  let material: JsonValue = arrayAt(doc: glb.doc, this: materials, idx: index)
+  ret jsonString(this: objField(glb: glb, obj: material, key: "alphaMode"), fallback: "") is "MASK"
+}
+
+func primitiveJson(glb: view Glb, meshIndex: view Int, primitiveIndex: view Int) ret JsonValue {
+  let meshes: JsonValue = arrayField(glb: glb, obj: root(doc: glb.doc), key: "meshes")
+  let mesh: JsonValue = arrayAt(doc: glb.doc, this: meshes, idx: meshIndex)
+  let primitives: JsonValue = arrayField(glb: glb, obj: mesh, key: "primitives")
+  ret arrayAt(doc: glb.doc, this: primitives, idx: primitiveIndex)
+}
+
+func addPlacedVertices(mesh: mod LodMesh, data: view MeshData, placement: view MeshPlacement) {
+  loop var i: Int = 0, i < data.vertCount * 8, i += 8 {
+    let position: Vec3 = mat4TransformPoint(
+      m: placement.toScene
+      p: Vec3.create(
+        x: data.verts.copyAtDefault(index: i)
+        y: data.verts.copyAtDefault(index: i + 1)
+        z: data.verts.copyAtDefault(index: i + 2)
+      )
+    )
+    let normal: Vec3 = turnNormal(
+      inverse: placement.fromScene
+      normal: Vec3.create(
+        x: data.verts.copyAtDefault(index: i + 3)
+        y: data.verts.copyAtDefault(index: i + 4)
+        z: data.verts.copyAtDefault(index: i + 5)
+      )
+      side: placement.side
+    )
+    mesh.positions.add(value: position.x)
+    mesh.positions.add(value: position.y)
+    mesh.positions.add(value: position.z)
+    mesh.normals.add(value: normal.x)
+    mesh.normals.add(value: normal.y)
+    mesh.normals.add(value: normal.z)
+    mesh.uvs.add(value: data.verts.copyAtDefault(index: i + 6))
+    mesh.uvs.add(value: data.verts.copyAtDefault(index: i + 7))
+  }
+}
+
+# The level with about `triangleGoal` triangles, as a whole .glb
+func gltfLodFile(gltfLod: view GltfLod, triangleGoal: view Int) ret GltfLodFile {
+  let level: LodLevel = builtLevel(
+    mesh: gltfLod.mesh
+    builder: gltfLod.builder
+    triangleGoal: triangleGoal
+  )
+  var writer: GlbWriter = createGlbWriter(glb: gltfLod.glb)
+  let glb: view Glb = gltfLod.glb
+  let document: JsonValue = root(doc: glb.doc)
+
+  # Each primitive's triangles of the level
+  var groupTriangles: List(List(Int)) = List.create(List(Int), cap: gltfLod.primitives.length)
+  loop var i: Int = 0, i < gltfLod.primitives.length, ++i {
+    groupTriangles.add(value: List.create(Int, cap: 0))
+  }
+  var triangleCount: Int = 0
+  loop var triangle: Int = 0, triangle < level.mesh.triangleGroups.length, ++triangle {
+    let group: Int = level.mesh.triangleGroups.copyAtDefault(index: triangle)
+    if let triangles: mod List(Int) = groupTriangles.modAt(index: group) {
+      triangles.add(value: triangle)
+    }
+    triangleCount = triangleCount + gltfLod.mesh.pieceCopies.copyAtDefault(
+      index: level.mesh.trianglePieces.copyAtDefault(index: triangle)
+    )
+  }
+
+  let meshes: JsonValue = arrayField(glb: glb, obj: document, key: "meshes")
+  var newMeshes: List(Int) = List.create(Int, cap: gltfLod.placements.length)
+  var meshesJson: JsonBuilder = jbArray()
+  var meshTotal: Int = 0
+  var group: Int = 0
+  loop var meshIndex: Int = 0, meshIndex < gltfLod.placements.length, ++meshIndex {
+    var primitivesJson: JsonBuilder = jbArray()
+    var primitiveTotal: Int = 0
+    loop group < gltfLod.primitives.length and gltfLod.primitives.viewAtDefault(index: group).meshIndex is meshIndex {
+      let primitive: view LodPrimitive = gltfLod.primitives.viewAtDefault(index: group)
+      let triangles: view List(Int) = groupTriangles.viewAtDefault(index: group)
+      if triangles.length > 0 or not primitive.triangles {
+        jbItem(
+          builder: primitivesJson
+          valueJson: levelPrimitiveJson(
+            writer: writer
+            gltfLod: gltfLod
+            level: level
+            primitive: primitive
+            triangles: triangles
+          )
+        )
+        primitiveTotal = primitiveTotal + 1
+      }
+      group = group + 1
+    }
+    if primitiveTotal > 0 {
+      var meshJson: JsonBuilder = jbObject()
+      addFieldsExcept(
+        builder: meshJson
+        glb: glb
+        value: arrayAt(doc: glb.doc, this: meshes, idx: meshIndex)
+        left: List(String) { "primitives" }
+      )
+      jbField(builder: meshJson, key: "primitives", valueJson: jbEndArray(builder: primitivesJson))
+      jbItem(builder: meshesJson, valueJson: jbEndObject(builder: meshJson))
+      newMeshes.add(value: meshTotal)
+      meshTotal = meshTotal + 1
+    } else {
+      newMeshes.add(value: -1)
+    }
+  }
+
+  var output: JsonBuilder = jbObject()
+  loop var i: Int = 0, i < objectLen(this: document), ++i {
+    let key: String = objectKeyAt(doc: glb.doc, this: document, idx: i)
+    let value: JsonValue = objectValueAt(doc: glb.doc, this: document, idx: i)
+    let rewritten: List(String) = List(String) { "accessors", "bufferViews", "buffers", "meshes" }
+    if not rewritten.contains(value: key) {
+      var valueJson: String = ""
+      if key is "nodes" {
+        valueJson = nodesJson(glb: glb, nodes: value, newMeshes: newMeshes)
+      }
+      if key is "images" {
+        valueJson = imagesJson(writer: writer, glb: glb, images: value)
+      }
+      if key is "skins" {
+        valueJson = skinsJson(writer: writer, glb: glb, skins: value)
+      }
+      if key is "animations" {
+        valueJson = animationsJson(writer: writer, glb: glb, animations: value)
+      }
+      if valueJson.length() is 0 {
+        valueJson = stringify(doc: glb.doc, value: value)
+      }
+      jbField(builder: output, key: key, valueJson: valueJson)
+    }
+  }
+  if meshTotal > 0 {
+    jbField(builder: output, key: "meshes", valueJson: jbEndArray(builder: meshesJson))
+  }
+  ret GltfLodFile {
+    bytes: finishGlb(writer: writer, document: output)
+    triangleCount: triangleCount
+    level: own level
+  }
+}
+
+func levelPrimitiveJson(
+  writer: mod GlbWriter
+  gltfLod: view GltfLod
+  level: view LodLevel
+  primitive: view LodPrimitive
+  triangles: view List(Int)
+) ret String {
+  let glb: view Glb = gltfLod.glb
+  let source: JsonValue = primitiveJson(
+    glb: glb
+    meshIndex: primitive.meshIndex
+    primitiveIndex: primitive.primitiveIndex
+  )
+  # The level's vertices this primitive uses, in the order of its triangles
+  var vertices: List(Int) = List.create(Int, cap: triangles.length * 3)
+  var indices: List(Int) = List.create(Int, cap: triangles.length * 3)
+  var corners: List(Int) = List.create(Int, cap: triangles.length * 3)
+  loop let triangle: Int in triangles {
+    loop var corner: Int = triangle * 3, corner < triangle * 3 + 3, ++corner {
+      corners.add(value: level.mesh.indices.copyAtDefault(index: corner))
+    }
+  }
+  var sorted: List(Int) = copy corners
+  sorted.sort()
+  let lowest: Int = sorted.copyAtDefault(index: 0)
+  let highest: Int = sorted.copyAtDefault(index: sorted.length - 1)
+  var newVertices: List(Int) = unsetIndexes(count: highest - lowest + 1)
+  loop let vertex: Int in corners {
+    if newVertices.copyAtDefault(index: vertex - lowest) < 0 {
+      newVertices.set(index: vertex - lowest, value: vertices.length)
+      vertices.add(value: vertex)
+    }
+    indices.add(value: newVertices.copyAtDefault(index: vertex - lowest))
+  }
+  var elements: List(Int) = List.create(Int, cap: vertices.length)
+  loop let vertex: Int in vertices {
+    elements.add(value: level.sources.copyAtDefault(index: vertex) - primitive.firstVertex)
+  }
+
+  var primitiveBuilder: JsonBuilder = jbObject()
+  addFieldsExcept(
+    builder: primitiveBuilder
+    glb: glb
+    value: source
+    left: List(String) { "attributes", "indices", "targets" }
+  )
+  let attributes: JsonValue = objField(glb: glb, obj: source, key: "attributes")
+  var attributesJson: JsonBuilder = jbObject()
+  loop var i: Int = 0, i < objectLen(this: attributes), ++i {
+    let name: String = objectKeyAt(doc: glb.doc, this: attributes, idx: i)
+    let accessor: Int = jsonInt(
+      this: objectValueAt(doc: glb.doc, this: attributes, idx: i)
+      fallback: -1
+    )
+    var written: Int = -1
+    if not primitive.triangles {
+      written = keepAccessor(writer: writer, glb: glb, index: accessor)
+    }
+    if primitive.triangles and (name is "POSITION" or name is "NORMAL") {
+      written = addFloatAccessor(
+        writer: writer
+        values: levelVectors(
+          gltfLod: gltfLod
+          level: level
+          primitive: primitive
+          accessor: accessor
+          vertices: vertices
+          normals: name is "NORMAL"
+        )
+        components: 3
+        typeName: "VEC3"
+        bounds: name is "POSITION"
+      )
+    }
+    if written < 0 {
+      written = addElementsAccessor(
+        writer: writer
+        glb: glb
+        index: accessor
+        elements: elements
+      )
+    }
+    jbField(builder: attributesJson, key: name, valueJson: jbInt(value: written))
+  }
+  jbField(
+    builder: primitiveBuilder
+    key: "attributes"
+    valueJson: jbEndObject(builder: attributesJson)
+  )
+  if primitive.triangles {
+    let indexAccessor: Int = addIndexAccessor(
+      writer: writer
+      indices: indices
+      vertexCount: vertices.length
+    )
+    jbField(builder: primitiveBuilder, key: "indices", valueJson: jbInt(value: indexAccessor))
+  } else {
+    let indexAccessor: Int = intField(
+      glb: glb
+      obj: source
+      key: "indices"
+      fallback: -1
+    )
+    if indexAccessor >= 0 {
+      jbField(
+        builder: primitiveBuilder
+        key: "indices"
+        valueJson: jbInt(value: keepAccessor(writer: writer, glb: glb, index: indexAccessor))
+      )
+    }
+  }
+
+  let targets: JsonValue = arrayField(glb: glb, obj: source, key: "targets")
+  if arrayLen(this: targets) > 0 {
+    var targetsJson: JsonBuilder = jbArray()
+    loop var i: Int = 0, i < arrayLen(this: targets), ++i {
+      let target: JsonValue = arrayAt(doc: glb.doc, this: targets, idx: i)
+      var targetJson: JsonBuilder = jbObject()
+      loop var j: Int = 0, j < objectLen(this: target), ++j {
+        let accessor: Int = jsonInt(
+          this: objectValueAt(doc: glb.doc, this: target, idx: j)
+          fallback: -1
+        )
+        var written: Int = -1
+        if primitive.triangles {
+          written = addElementsAccessor(
+            writer: writer
+            glb: glb
+            index: accessor
+            elements: elements
+          )
+        } else {
+          written = keepAccessor(writer: writer, glb: glb, index: accessor)
+        }
+        jbField(
+          builder: targetJson
+          key: objectKeyAt(doc: glb.doc, this: target, idx: j)
+          valueJson: jbInt(value: written)
+        )
+      }
+      jbItem(builder: targetsJson, valueJson: jbEndObject(builder: targetJson))
+    }
+    jbField(builder: primitiveBuilder, key: "targets", valueJson: jbEndArray(builder: targetsJson))
+  }
+  ret jbEndObject(builder: primitiveBuilder)
+}
+
+# The positions or normals of a level's vertices, in their mesh's own space: the file's own numbers
+# where the vertex has them, else brought back from the scene
+func levelVectors(
+  gltfLod: view GltfLod
+  level: view LodLevel
+  primitive: view LodPrimitive
+  accessor: view Int
+  vertices: view List(Int)
+  normals: view Bool
+) ret List(Float) {
+  let placement: view MeshPlacement = gltfLod.placements.viewAtDefault(index: primitive.meshIndex)
+  let fileValues: List(Float) = readFloats(glb: gltfLod.glb, index: accessor)
+  var values: List(Float) = List.create(Float, cap: vertices.length * 3)
+  loop let vertex: Int in vertices {
+    var from: Int = level.positionSources.copyAtDefault(index: vertex)
+    if normals {
+      from = level.normalSources.copyAtDefault(index: vertex)
+    }
+    # Another primitive's vertex can be the one a place is known by: its numbers are not in here
+    let local: Int = from - primitive.firstVertex
+    if from >= 0 and local >= 0 and local * 3 + 2 < fileValues.length {
+      values.add(value: fileValues.copyAtDefault(index: local * 3))
+      values.add(value: fileValues.copyAtDefault(index: local * 3 + 1))
+      values.add(value: fileValues.copyAtDefault(index: local * 3 + 2))
+    } else {
+      var vector: Vec3 = levelVector(values: level.mesh.positions, vertex: vertex)
+      if normals {
+        vector = turnNormal(
+          inverse: placement.toScene
+          normal: levelVector(values: level.mesh.normals, vertex: vertex)
+          side: placement.side
+        )
+      } else {
+        vector = mat4TransformPoint(m: placement.fromScene, p: vector)
+      }
+      values.add(value: vector.x)
+      values.add(value: vector.y)
+      values.add(value: vector.z)
+    }
+  }
+  ret values
+}
+
+func levelVector(values: view List(Float), vertex: view Int) ret Vec3 {
+  ret Vec3.create(
+    x: values.copyAtDefault(index: vertex * 3)
+    y: values.copyAtDefault(index: vertex * 3 + 1)
+    z: values.copyAtDefault(index: vertex * 3 + 2)
+  )
+}
+
+func nodesJson(glb: view Glb, nodes: view JsonValue, newMeshes: view List(Int)) ret String {
+  var result: JsonBuilder = jbArray()
+  loop var i: Int = 0, i < arrayLen(this: nodes), ++i {
+    let node: JsonValue = arrayAt(doc: glb.doc, this: nodes, idx: i)
+    let meshIndex: Int = intField(
+      glb: glb
+      obj: node
+      key: "mesh"
+      fallback: -1
+    )
+    let newMesh: Int = newMeshes.copyAtFallback(index: meshIndex, fallback: -1)
+    var nodeJson: JsonBuilder = jbObject()
+    if newMesh >= 0 {
+      jbField(builder: nodeJson, key: "mesh", valueJson: jbInt(value: newMesh))
+      addFieldsExcept(
+        builder: nodeJson
+        glb: glb
+        value: node
+        left: List(String) { "mesh" }
+      )
+    } else {
+      # A skin and morph weights are a mesh's
+      addFieldsExcept(
+        builder: nodeJson
+        glb: glb
+        value: node
+        left: List(String) { "mesh", "skin", "weights" }
+      )
+    }
+    jbItem(builder: result, valueJson: jbEndObject(builder: nodeJson))
+  }
+  ret jbEndArray(builder: result)
+}
+
+func imagesJson(writer: mod GlbWriter, glb: view Glb, images: view JsonValue) ret String {
+  var result: JsonBuilder = jbArray()
+  loop var i: Int = 0, i < arrayLen(this: images), ++i {
+    let image: JsonValue = arrayAt(doc: glb.doc, this: images, idx: i)
+    var imageJson: JsonBuilder = jbObject()
+    addFieldsExcept(
+      builder: imageJson
+      glb: glb
+      value: image
+      left: List(String) { "bufferView" }
+    )
+    let viewIndex: Int = intField(
+      glb: glb
+      obj: image
+      key: "bufferView"
+      fallback: -1
+    )
+    if viewIndex >= 0 {
+      jbField(
+        builder: imageJson
+        key: "bufferView"
+        valueJson: jbInt(value: keepView(writer: writer, glb: glb, index: viewIndex))
+      )
+    }
+    jbItem(builder: result, valueJson: jbEndObject(builder: imageJson))
+  }
+  ret jbEndArray(builder: result)
+}
+
+# A field that is an accessor's index, with the accessor taken over
+func addKeptAccessor(
+  builder: mod JsonBuilder
+  writer: mod GlbWriter
+  glb: view Glb
+  value: view JsonValue
+  key: view String
+) {
+  let accessor: Int = intField(
+    glb: glb
+    obj: value
+    key: key
+    fallback: -1
+  )
+  if accessor >= 0 {
+    jbField(
+      builder: builder
+      key: key
+      valueJson: jbInt(value: keepAccessor(writer: writer, glb: glb, index: accessor))
+    )
+  }
+}
+
+func skinsJson(writer: mod GlbWriter, glb: view Glb, skins: view JsonValue) ret String {
+  var result: JsonBuilder = jbArray()
+  loop var i: Int = 0, i < arrayLen(this: skins), ++i {
+    let skin: JsonValue = arrayAt(doc: glb.doc, this: skins, idx: i)
+    var skinJson: JsonBuilder = jbObject()
+    addFieldsExcept(
+      builder: skinJson
+      glb: glb
+      value: skin
+      left: List(String) { "inverseBindMatrices" }
+    )
+    addKeptAccessor(
+      builder: skinJson
+      writer: writer
+      glb: glb
+      value: skin
+      key: "inverseBindMatrices"
+    )
+    jbItem(builder: result, valueJson: jbEndObject(builder: skinJson))
+  }
+  ret jbEndArray(builder: result)
+}
+
+func animationsJson(writer: mod GlbWriter, glb: view Glb, animations: view JsonValue) ret String {
+  var result: JsonBuilder = jbArray()
+  loop var i: Int = 0, i < arrayLen(this: animations), ++i {
+    let animation: JsonValue = arrayAt(doc: glb.doc, this: animations, idx: i)
+    var animationJson: JsonBuilder = jbObject()
+    addFieldsExcept(
+      builder: animationJson
+      glb: glb
+      value: animation
+      left: List(String) { "samplers" }
+    )
+    let samplers: JsonValue = arrayField(glb: glb, obj: animation, key: "samplers")
+    var samplersJson: JsonBuilder = jbArray()
+    loop var j: Int = 0, j < arrayLen(this: samplers), ++j {
+      let sampler: JsonValue = arrayAt(doc: glb.doc, this: samplers, idx: j)
+      var samplerJson: JsonBuilder = jbObject()
+      addFieldsExcept(
+        builder: samplerJson
+        glb: glb
+        value: sampler
+        left: List(String) { "input", "output" }
+      )
+      addKeptAccessor(
+        builder: samplerJson
+        writer: writer
+        glb: glb
+        value: sampler
+        key: "input"
+      )
+      addKeptAccessor(
+        builder: samplerJson
+        writer: writer
+        glb: glb
+        value: sampler
+        key: "output"
+      )
+      jbItem(builder: samplersJson, valueJson: jbEndObject(builder: samplerJson))
+    }
+    jbField(builder: animationJson, key: "samplers", valueJson: jbEndArray(builder: samplersJson))
+    jbItem(builder: result, valueJson: jbEndObject(builder: animationJson))
+  }
+  ret jbEndArray(builder: result)
+}

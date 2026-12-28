@@ -1,0 +1,257 @@
+# mesh/PartShape — how long, wide and thick a part of a mesh is, along its own axes, and which way
+# those point. The axes are the principal ones of its corners: a spoke has the same length whichever
+# way it leans, where a box along x, y and z would call it wide.
+import Math
+
+type PartShape {
+  middleX: Float = 0.0
+  middleY: Float = 0.0
+  middleZ: Float = 0.0
+  # The long axis, and two across it (the wide one first)
+  alongX: Float = 1.0
+  alongY: Float = 0.0
+  alongZ: Float = 0.0
+  acrossX: Float = 0.0
+  acrossY: Float = 1.0
+  acrossZ: Float = 0.0
+  otherX: Float = 0.0
+  otherY: Float = 0.0
+  otherZ: Float = 1.0
+  # Its ends on the long axis, from the middle
+  lowEnd: Float = 0.0
+  highEnd: Float = 0.0
+  length: Float = 0.0
+  width: Float = 0.0
+  thickness: Float = 0.0
+  area: Float = 0.0
+}
+
+# A rod's sides: three for a round one, four for a flat bar. Two triangles each.
+func rodSides(shape: view PartShape) ret Int {
+  if shape.thickness > 0.4 * shape.width {
+    ret 3
+  }
+  ret 4
+}
+
+func shapeAxis(shape: view PartShape, axis: view Int) ret Float {
+  if axis is 0 {
+    ret shape.middleX
+  }
+  if axis is 1 {
+    ret shape.middleY
+  }
+  ret shape.middleZ
+}
+
+# Long and straight, and so thin that a level whose smallest part is
+# `smallest` long cannot show the form of its section
+func partIsRod(shape: view PartShape, smallest: view Float) ret Bool {
+  ret shape.length > 12.0 * shape.width and shape.width < 1.5 * smallest
+}
+
+# The shape of the triangles `triangleOrder[first ..< first + count]`
+func partShape(
+  places: view List(Float)
+  cornerPlaces: view List(Int)
+  triangleOrder: view List(Int)
+  first: view Int
+  count: view Int
+) ret PartShape {
+  var shape: PartShape = {}
+  var sums: List(Float64) = List.create(Float64, cap: 9)
+  sums.addDefaults(count: 9)
+  let corners: Float64 = Math.max(a: count * 3, b: 1) as Float64
+  loop var i: Int = first * 3, i < (first + count) * 3, ++i {
+    let corner: Int = triangleOrder.copyAtDefault(index: i / 3) * 3 + i % 3
+    let place: Int = cornerPlaces.copyAtDefault(index: corner) * 3
+    let x: Float64 = places.copyAtDefault(index: place) as Float64
+    let y: Float64 = places.copyAtDefault(index: place + 1) as Float64
+    let z: Float64 = places.copyAtDefault(index: place + 2) as Float64
+    addTo(sums: sums, index: 0, value: x / corners)
+    addTo(sums: sums, index: 1, value: y / corners)
+    addTo(sums: sums, index: 2, value: z / corners)
+    addTo(sums: sums, index: 3, value: x * x / corners)
+    addTo(sums: sums, index: 4, value: x * y / corners)
+    addTo(sums: sums, index: 5, value: x * z / corners)
+    addTo(sums: sums, index: 6, value: y * y / corners)
+    addTo(sums: sums, index: 7, value: y * z / corners)
+    addTo(sums: sums, index: 8, value: z * z / corners)
+  }
+  let middleX: Float64 = sums.copyAtDefault(index: 0)
+  let middleY: Float64 = sums.copyAtDefault(index: 1)
+  let middleZ: Float64 = sums.copyAtDefault(index: 2)
+  shape.middleX = middleX as Float
+  shape.middleY = middleY as Float
+  shape.middleZ = middleZ as Float
+
+  # How the corners spread, a symmetric 3x3 matrix, turned until only its diagonal is left (Jacobi)
+  var spread: List(Float64) = List.create(Float64, cap: 9)
+  let spreadXy: Float64 = sums.copyAtDefault(index: 4) - middleX * middleY
+  let spreadXz: Float64 = sums.copyAtDefault(index: 5) - middleX * middleZ
+  let spreadYz: Float64 = sums.copyAtDefault(index: 7) - middleY * middleZ
+  spread.add(value: sums.copyAtDefault(index: 3) - middleX * middleX)
+  spread.add(value: spreadXy)
+  spread.add(value: spreadXz)
+  spread.add(value: spreadXy)
+  spread.add(value: sums.copyAtDefault(index: 6) - middleY * middleY)
+  spread.add(value: spreadYz)
+  spread.add(value: spreadXz)
+  spread.add(value: spreadYz)
+  spread.add(value: sums.copyAtDefault(index: 8) - middleZ * middleZ)
+  var axes: List(Float64) = List.create(Float64, cap: 9)
+  loop var i: Int = 0, i < 9, ++i {
+    var value: Float64 = 0.0
+    if i % 4 is 0 {
+      value = 1.0
+    }
+    axes.add(value: value)
+  }
+  loop var turn: Int = 0, turn < 12, ++turn {
+    turnAxes(
+      spread: spread
+      axes: axes
+      row: 0
+      column: 1
+    )
+    turnAxes(
+      spread: spread
+      axes: axes
+      row: 0
+      column: 2
+    )
+    turnAxes(
+      spread: spread
+      axes: axes
+      row: 1
+      column: 2
+    )
+  }
+
+  # How far the part reaches along each axis
+  var lows: List(Float) = List.create(Float, cap: 3)
+  var highs: List(Float) = List.create(Float, cap: 3)
+  loop var axis: Int = 0, axis < 3, ++axis {
+    let axisX: Float = axes.copyAtDefault(index: axis) as Float
+    let axisY: Float = axes.copyAtDefault(index: axis + 3) as Float
+    let axisZ: Float = axes.copyAtDefault(index: axis + 6) as Float
+    var low: Float = 0.0
+    var high: Float = 0.0
+    loop var i: Int = first * 3, i < (first + count) * 3, ++i {
+      let corner: Int = triangleOrder.copyAtDefault(index: i / 3) * 3 + i % 3
+      let place: Int = cornerPlaces.copyAtDefault(index: corner) * 3
+      let x: Float = places.copyAtDefault(index: place) - shape.middleX
+      let y: Float = places.copyAtDefault(index: place + 1) - shape.middleY
+      let z: Float = places.copyAtDefault(index: place + 2) - shape.middleZ
+      let at: Float = x * axisX + y * axisY + z * axisZ
+      low = Math.min(a: low, b: at)
+      high = Math.max(a: high, b: at)
+    }
+    lows.add(value: low)
+    highs.add(value: high)
+  }
+  var longest: Int = 0
+  var shortest: Int = 0
+  loop var axis: Int = 1, axis < 3, ++axis {
+    if reach(lows: lows, highs: highs, axis: axis) > reach(lows: lows, highs: highs, axis: longest) {
+      longest = axis
+    }
+    if reach(lows: lows, highs: highs, axis: axis) <= reach(
+      lows: lows
+      highs: highs
+      axis: shortest
+    ) {
+      shortest = axis
+    }
+  }
+  if longest is shortest {
+    longest = (shortest + 1) % 3
+  }
+  let middle: Int = 3 - longest - shortest
+  shape.lowEnd = lows.copyAtDefault(index: longest)
+  shape.highEnd = highs.copyAtDefault(index: longest)
+  shape.length = reach(lows: lows, highs: highs, axis: longest)
+  shape.width = reach(lows: lows, highs: highs, axis: middle)
+  shape.thickness = reach(lows: lows, highs: highs, axis: shortest)
+  shape.alongX = axes.copyAtDefault(index: longest) as Float
+  shape.alongY = axes.copyAtDefault(index: longest + 3) as Float
+  shape.alongZ = axes.copyAtDefault(index: longest + 6) as Float
+  shape.acrossX = axes.copyAtDefault(index: middle) as Float
+  shape.acrossY = axes.copyAtDefault(index: middle + 3) as Float
+  shape.acrossZ = axes.copyAtDefault(index: middle + 6) as Float
+  # Along x across, so that a turn from across to other goes round the long axis one known way
+  shape.otherX = shape.alongY * shape.acrossZ - shape.alongZ * shape.acrossY
+  shape.otherY = shape.alongZ * shape.acrossX - shape.alongX * shape.acrossZ
+  shape.otherZ = shape.alongX * shape.acrossY - shape.alongY * shape.acrossX
+  loop var i: Int = first, i < first + count, ++i {
+    shape.area = shape.area + triangleArea(
+      places: places
+      cornerPlaces: cornerPlaces
+      triangle: triangleOrder.copyAtDefault(index: i)
+    )
+  }
+  ret shape
+}
+
+func addTo(sums: mod List(Float64), index: view Int, value: view Float64) {
+  sums.set(index: index, value: sums.copyAtDefault(index: index) + value)
+}
+
+func reach(lows: view List(Float), highs: view List(Float), axis: view Int) ret Float {
+  ret highs.copyAtDefault(index: axis) - lows.copyAtDefault(index: axis)
+}
+
+# One Jacobi turn: the angle that makes spread[row][column] zero
+func turnAxes(
+  spread: mod List(Float64)
+  axes: mod List(Float64)
+  row: view Int
+  column: view Int
+) {
+  let off: Float64 = spread.copyAtDefault(index: row * 3 + column)
+  if off is 0.0 {
+    ret
+  }
+  let gap: Float64 = spread.copyAtDefault(index: column * 4) - spread.copyAtDefault(index: row * 4)
+  let angle: Float = 0.5 * Math.atan2(y: (off * 2.0) as Float, x: gap as Float)
+  let cosine: Float64 = Math.cos(x: angle) as Float64
+  let sine: Float64 = Math.sin(x: angle) as Float64
+  loop var i: Int = 0, i < 3, ++i {
+    let a: Float64 = spread.copyAtDefault(index: i * 3 + row)
+    let b: Float64 = spread.copyAtDefault(index: i * 3 + column)
+    spread.set(index: i * 3 + row, value: a * cosine - b * sine)
+    spread.set(index: i * 3 + column, value: a * sine + b * cosine)
+  }
+  loop var i: Int = 0, i < 3, ++i {
+    let a: Float64 = spread.copyAtDefault(index: row * 3 + i)
+    let b: Float64 = spread.copyAtDefault(index: column * 3 + i)
+    spread.set(index: row * 3 + i, value: a * cosine - b * sine)
+    spread.set(index: column * 3 + i, value: a * sine + b * cosine)
+  }
+  loop var i: Int = 0, i < 3, ++i {
+    let a: Float64 = axes.copyAtDefault(index: i * 3 + row)
+    let b: Float64 = axes.copyAtDefault(index: i * 3 + column)
+    axes.set(index: i * 3 + row, value: a * cosine - b * sine)
+    axes.set(index: i * 3 + column, value: a * sine + b * cosine)
+  }
+}
+
+func triangleArea(
+  places: view List(Float)
+  cornerPlaces: view List(Int)
+  triangle: view Int
+) ret Float {
+  let a: Int = cornerPlaces.copyAtDefault(index: triangle * 3) * 3
+  let b: Int = cornerPlaces.copyAtDefault(index: triangle * 3 + 1) * 3
+  let c: Int = cornerPlaces.copyAtDefault(index: triangle * 3 + 2) * 3
+  let edgeX: Float = places.copyAtDefault(index: b) - places.copyAtDefault(index: a)
+  let edgeY: Float = places.copyAtDefault(index: b + 1) - places.copyAtDefault(index: a + 1)
+  let edgeZ: Float = places.copyAtDefault(index: b + 2) - places.copyAtDefault(index: a + 2)
+  let otherX: Float = places.copyAtDefault(index: c) - places.copyAtDefault(index: a)
+  let otherY: Float = places.copyAtDefault(index: c + 1) - places.copyAtDefault(index: a + 1)
+  let otherZ: Float = places.copyAtDefault(index: c + 2) - places.copyAtDefault(index: a + 2)
+  let crossX: Float = edgeY * otherZ - edgeZ * otherY
+  let crossY: Float = edgeZ * otherX - edgeX * otherZ
+  let crossZ: Float = edgeX * otherY - edgeY * otherX
+  ret 0.5 * Math.sqrt(x: crossX * crossX + crossY * crossY + crossZ * crossZ)
+}
