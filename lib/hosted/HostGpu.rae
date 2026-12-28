@@ -23,6 +23,7 @@ open gpu/GpuRender
 open gpu/GpuRenderPass
 open gpu/GpuPipelineSpec
 open gpu/GpuLifetime
+open gpu/GpuReadback
 open Process
 open Gpu2dCanvas
 open Gpu2dCanvasImage
@@ -803,6 +804,43 @@ func hostedGpuRetireDone(gpu: mod HostedGpu, resources: mod GpuResources) {
     }
   }
   gpu.submissions = own waiting
+}
+
+# A host lets go of its guest's GPU resources when it closes the guest: the submissions in flight
+# waited for (a bounded wait, RAE_GPU_WAIT_SECONDS), then every buffer, pipeline and bind group
+# retired, the color and depth textures retired and the picture's image released. The HostedGpu is
+# empty after, as a new one is; its error and frame count stay for a host to read.
+func hostedGpuRelease(gpu: mod HostedGpu, canvas: mod Gpu2dCanvas) {
+  if let resources: mod GpuResources = canvas.gpuResources {
+    loop let submission: view SubmissionId in gpu.submissions {
+      if waitSubmission(resources: resources, id: submission) {
+        let retired: Bool = retireSubmission(resources: resources, id: submission)
+      }
+    }
+    loop let buffer: view HostedGpuBuffer in gpu.buffers {
+      let retired: Bool = retireBuffer(resources: resources, id: buffer.id)
+    }
+    loop let pipeline: view HostedGpuPipeline in gpu.pipelines {
+      let retired: Bool = retireRenderPipeline(resources: resources, id: pipeline.id)
+    }
+    loop let group: view HostedGpuBindGroup in gpu.bindGroups {
+      let retired: Bool = retireBindGroup(resources: resources, id: group.id)
+    }
+    hostedGpuReleaseTarget(gpu: gpu, canvas: canvas, resources: resources)
+  } else if gpu.image > 0 {
+    canvasReleaseImage(canvas: canvas, handle: gpu.image)
+    gpu.image = 0
+  }
+  gpu.submissions = {}
+  gpu.buffers = {}
+  gpu.shaders = {}
+  gpu.pipelines = {}
+  gpu.bindGroups = {}
+  gpu.pending = {}
+  gpu.frameBytes = {}
+  gpu.frameNew = false
+  gpu.width = 0
+  gpu.height = 0
 }
 
 # Draw the guest's GPU picture into its rectangle (x, y, w, h in the host's units): its resource

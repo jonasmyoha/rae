@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.358, 2026-12-28: a host lets go of a guest's GPU resources
+
+- `hostedGpuRelease(gpu, canvas)` (lib/hosted/HostGpu): the submissions in flight waited for, every
+  buffer, pipeline and bind group a guest's command list made retired, its color and depth
+  textures retired and its picture's image released; `hostedAssetsRelease(assets, canvas)`
+  (lib/hosted/HostReplay) does that and releases the guest's images. A host that makes new
+  HostedAssets each time it opens a 3D guest calls it when the guest closes, or each opening
+  leaves the last one's GPU resources behind. checks/hostedGpuRelease; docs/hosted-target.md "Raw
+  GPU: a command list". The check-targets entry imports hosted/HostGpu (it uses `when` since
+  0.4.356).
+
 ## 0.4.357, 2026-12-28: a splash at the start (lib/Splash)
 
 - `lib/Splash showSplash` puts a picture on the window the moment it opens, instead of a black

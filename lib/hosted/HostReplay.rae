@@ -55,6 +55,27 @@ func hostedAssetsTakeGpu(assets: mod HostedAssets, messages: view List(HostedMes
   hostedGpuTake(gpu: assets.gpu, messages: messages)
 }
 
+# A host lets go of its guest's assets when it closes the guest: its images released and its GPU
+# resources let go of (hostedGpuRelease). The font atlases stay: SdfText keeps an atlas loaded from
+# a file for the next program that loads that file. The assets are empty after, for another guest.
+func hostedAssetsRelease(assets: mod HostedAssets, canvas: mod Gpu2dCanvas) {
+  loop let handle: view Int in assets.imageHost {
+    canvasReleaseImage(canvas: canvas, handle: handle)
+  }
+  assets.imageGuest = {}
+  assets.imageHost = {}
+  assets.imagePixels = {}
+  assets.atlasGuest = {}
+  assets.atlasHost = {}
+  assets.revision = assets.revision + 1
+  assets.syncedFrames = -1
+  assets.list = {}
+  assets.hasList = false
+  assets.listFrames = -1
+  assets.listRevision = -1
+  hostedGpuRelease(gpu: assets.gpu, canvas: canvas)
+}
+
 func hostedMapped(from: view List(Int), to: view List(Int), handle: view Int) ret Int {
   loop var i: Int = 0, i < from.length, ++i {
     if from.copyAtFallback(index: i, fallback: -1) is handle {

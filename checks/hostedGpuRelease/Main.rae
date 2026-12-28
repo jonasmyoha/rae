@@ -1,0 +1,208 @@
+# Hardware check that a host lets go of a guest's GPU resources (hosted/HostGpu hostedGpuRelease):
+# a guest's command list (a buffer of three vertices, a uniform buffer, a shader, a pipeline and a
+# bind group) is drawn for 20 frames into its HostedGpu and released, twice, as a host opens and
+# closes a 3D surface app twice. After each release the GPU manager's live buffers, pipelines, bind
+# groups, textures and texture views, and those retired but still pinned, are where they were
+# before the first opening. Exit code 0 = passed.
+import Gpu2d
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuTextures
+open gpu/SlotTable
+open gpu/GpuRender
+open Gpu2dCanvas
+open hosted/GpuList
+open hosted/HostGpu
+
+type Counts {
+  buffers: Int = -1
+  pipelines: Int = -1
+  bindGroups: Int = -1
+  textures: Int = -1
+  views: Int = -1
+  pending: Int = -1
+}
+
+func countsOf(canvas: view Gpu2dCanvas) ret Counts {
+  if let resources: view GpuResources = canvas.gpuResources {
+    ret Counts {
+      buffers: liveBufferCount(resources: resources)
+      pipelines: liveRenderPipelineCount(resources: resources)
+      bindGroups: liveBindGroupCount(resources: resources)
+      textures: liveTextureCount(resources: resources)
+      views: liveTextureViewCount(resources: resources)
+      pending: pendingCount(table: resources.buffers, capacity: resources.capacity) + pendingCount(
+        table: resources.bindGroups
+        capacity: resources.capacity
+      )
+    }
+  }
+  ret Counts {}
+}
+
+func countsText(counts: view Counts) ret String {
+  ret "buffers {counts.buffers}, pipelines {counts.pipelines}, bind groups {counts.bindGroups}, textures {counts.textures}, views {counts.views}, retired but pinned {counts.pending}"
+}
+
+func sameCounts(a: view Counts, b: view Counts) ret Bool {
+  ret a.buffers is b.buffers and a.pipelines is b.pipelines and a.bindGroups is b.bindGroups and a.textures is b.textures and a.views is b.views and a.pending is b.pending
+}
+
+# A plain frame of the host's own: the canvas only
+func hostFrame(canvas: mod Gpu2dCanvas) {
+  Gpu2d.beginFrame(
+    canvas: canvas
+    r: 0.1
+    g: 0.1
+    b: 0.12
+  )
+  Gpu2d.drawRect(
+    canvas: canvas
+    x: 10.0
+    y: 10.0
+    w: 40.0
+    h: 40.0
+    color: 0xFF3060C0
+  )
+  Gpu2d.endFrame(canvas: canvas)
+}
+
+# One opening of a guest: its list made, drawn for 20 frames into a new HostedGpu, then released.
+# "" or what went wrong.
+func openDrawRelease(canvas: mod Gpu2dCanvas) ret String {
+  var list: GpuList = createGpuList()
+  let vertices: Int = gpuCreateBuffer(list: list, size: 3 * 12, usage: gpuUsageVertex)
+  gpuWriteFloats(
+    list: list
+    buffer: vertices
+    offset: 0
+    values: {
+      0.0
+      0.6
+      0.0
+      -0.6
+      -0.6
+      0.0
+      0.6
+      -0.6
+      0.0
+    }
+  )
+  let indices: Int = gpuCreateBuffer(list: list, size: 3 * 4, usage: gpuUsageIndex)
+  gpuWriteIndices(
+    list: list
+    buffer: indices
+    offset: 0
+    indices: { 0, 1, 2 }
+  )
+  let uniforms: Int = gpuCreateBuffer(list: list, size: 16, usage: gpuUsageUniform)
+  let triangle: Shader = shader(files: ["triangle.wgsl"])
+  let shaderHandle: Int = gpuCreateShader(list: list, wgsl: triangle.text)
+  var attributes: List(GpuVertexAttribute) = {}
+  attributes.add(value: GpuVertexAttribute { format: gpuFormatFloat3, offset: 0, location: 0 })
+  let pipeline: Int = gpuCreatePipeline(
+    list: list
+    description: GpuPipelineDescription {
+      shader: shaderHandle
+      stride: 12
+      attributes: own attributes
+      depth: false
+      cull: gpuCullNone
+    }
+  )
+  let bindGroup: Int = gpuCreateBindGroup(list: list, pipeline: pipeline, buffers: { uniforms })
+  var gpu: HostedGpu = createHostedGpu(trusted: true)
+  var problem: String = ""
+  loop var frame: Int = 0, frame < 20 and problem.length() is 0 and not Gpu2d.pollClose(), ++frame {
+    gpuWriteFloats(
+      list: list
+      buffer: uniforms
+      offset: 0
+      values: { 0.9, 0.5, (frame as Float) / 20.0, 1.0 }
+    )
+    gpuBeginFrame(
+      list: list
+      red: 0.04
+      green: 0.07
+      blue: 0.1
+      alpha: 1.0
+    )
+    gpuDrawIndexed(
+      list: list
+      draw: GpuDraw {
+        pipeline: pipeline
+        bindGroup: bindGroup
+        vertexBuffer: vertices
+        indexBuffer: indices
+        count: 3
+      }
+    )
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.0
+      g: 0.0
+      b: 0.0
+      a: 0.0
+    )
+    let refused: String = hostedGpuPresent(
+      list: list
+      gpu: gpu
+      canvas: canvas
+      x: 0.0
+      y: 0.0
+      w: 200.0
+      h: 200.0
+    )
+    Gpu2d.endFrame(canvas: canvas)
+    if refused.length() > 0 {
+      problem = "the guest's list was refused: {refused}"
+    }
+  }
+  if problem.length() is 0 and gpu.frames is 0 {
+    problem = "the guest's list drew no frame"
+  }
+  let open: Counts = countsOf(canvas: canvas)
+  hostedGpuRelease(gpu: gpu, canvas: canvas)
+  log("hostedGpuRelease: {gpu.frames} frames drawn; open: {countsText(counts: open)}")
+  ret problem
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 320, height: 320, title: "hosted GPU release check")
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  loop var k: Int = 0, k < 30 and not Gpu2d.pollClose(), ++k {
+    hostFrame(canvas: canvas)
+  }
+  let before: Counts = countsOf(canvas: canvas)
+  log("hostedGpuRelease: before: {countsText(counts: before)}")
+  var failures: List(String) = {}
+  loop var opening: Int = 1, opening <= 2, ++opening {
+    let problem: String = openDrawRelease(canvas: canvas)
+    if problem.length() > 0 {
+      failures.add(value: "opening {opening}: {problem}")
+    }
+    # frames of the host's own, so what the guest's last frames used is let go of
+    loop var k: Int = 0, k < 30 and not Gpu2d.pollClose(), ++k {
+      hostFrame(canvas: canvas)
+    }
+    let after: Counts = countsOf(canvas: canvas)
+    log("hostedGpuRelease: after opening {opening}: {countsText(counts: after)}")
+    if not sameCounts(a: before, b: after) {
+      failures.add(
+        value: "after opening {opening} the counts are {countsText(counts: after)}, not {countsText(
+          counts: before
+        )}"
+      )
+    }
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  loop let failure: view String in failures {
+    log("HOSTED GPU RELEASE FAILED: {failure}")
+  }
+  if failures.length > 0 {
+    ret 1
+  }
+  log("hostedGpuRelease: ok, two openings drawn and released, the counts back where they were")
+  ret 0
+}

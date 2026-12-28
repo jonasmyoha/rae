@@ -287,6 +287,14 @@ docs/GAME_HOST_PLAN.md, as data rather than a few hundred WebGPU imports):
   image in its rectangle under its render list: a guest that clears its frame see-through (alpha 0)
   shows its 3D picture with its lib/ui over it. `HostedAssets.gpu` carries it, so `hostedReplay`
   draws it; a host hands it each call's messages with `hostedAssetsTakeGpu`.
+- **A host lets go of it when it closes the guest** (0.4.358): `hostedGpuRelease(gpu, canvas)` waits
+  for the submissions in flight (bounded, RAE_GPU_WAIT_SECONDS), retires every buffer, pipeline and
+  bind group the guest made and its color and depth textures, and releases the picture's image;
+  `hostedAssetsRelease(assets, canvas)` does that and releases the guest's images (its font atlases
+  stay: SdfText keeps an atlas loaded from a file for the next program that loads it). A host that
+  makes new HostedAssets each time it opens a guest calls it when the guest closes, or each opening
+  leaves the last one's GPU resources behind. checks/hostedGpuRelease: a guest's list opened, drawn
+  for 20 frames and released twice, the GPU manager's live counts back where they were each time.
 - **Native, the same list** replays in the program's own process (`hostedGpuPresent`, trusted: its
   shaders were checked when it was built), so one source draws the same natively and hosted.
 - **examples/162_gpu_cube**: a lit spinning cube, one pipeline and one indexed draw. Run by
