@@ -1,0 +1,515 @@
+# Models made of named parts (app3d/PartModel), on the deferred renderer: six carts drive round a
+# ring on a grass plate between two windmills. Each model kind comes from glTF files, one per
+# level of detail (made by tools/models/exportPartModels.py), and each node is a part by its name.
+# A cart's four wheels turn as it drives (moved in their node's frame), its cabin is see-through
+# glass (an alpha blended material, drawn after the lit scene), its lamp glows, and its number
+# plate shows the cart's own picture (a decal: a tile of the renderer's surface images). The
+# carts far from the camera draw their far level (coarser wheels, no spokes). One cart has no
+# cabin (a hidden part). The mills' rotors turn, and their beacons blink (a dark part). Every part
+# of a kind is one instanced draw for that kind's models in view.
+#
+# Each run also checks the loader once, after loading: the parts read by name from each file, the
+# glass, decal and glowing parts found by their materials, a part's place when moved in its frame,
+# placed in the world and not moved, and the models of each kind this frame. It logs
+# "[partstest] passed=true" and, headless, ends with exit code 1 when a check fails.
+#
+# Compiled-target only; needs wgpu-native + SDL3. From the repository root:
+#   rae run examples/160_part_models/Main.rae
+# Headless screenshot:
+#   RAE_SDL_HEADLESS_MS=3000 RAE_GPU2D_SCREENSHOT=/tmp/160.bmp rae run
+#   examples/160_part_models/Main.rae
+import Gpu2d
+import Math
+import Vec3
+open Scene3d
+open Math3d
+open Gbuffer
+open RendererDeferred
+open RendererDeferredShadow
+open RendererImages
+open Rendergraph
+open Shadow3d
+open SurfaceImages
+open gpu/GpuResources
+open app3d/PartModel
+
+const assetFolder: String = "examples/160_part_models/assets"
+
+# The kinds, by their number in the set
+const kindCart: Int = 0
+
+const kindMill: Int = 1
+
+const kindGround: Int = 2
+
+const cartCount: Int = 6
+
+const ringRadius: Float = 11.0
+
+const cartSpeed: Float = 4.0
+
+const wheelRadius: Float = 0.35
+
+# Past this far from the camera a cart draws its far level (m)
+const cartFarFrom: Float = 24.0
+
+const plateSide: Int = 128
+
+# A cart's place on the ring at `seconds`
+func cartAngle(cart: view Int, seconds: view Float) ret Float {
+  ret cart.toFloat() * 2.0 * Math.pi / cartCount.toFloat() + seconds * cartSpeed / ringRadius
+}
+
+# Cart `cart`'s number plate: its own color, with as many white bars as its number
+func platePixels(cart: view Int) ret List(Float) {
+  let hue: Float = cart.toFloat() / cartCount.toFloat()
+  let red: Float = 0.5 + 0.5 * Math.cos(x: 2.0 * Math.pi * hue)
+  let green: Float = 0.5 + 0.5 * Math.cos(x: 2.0 * Math.pi * (hue - 0.33))
+  let blue: Float = 0.5 + 0.5 * Math.cos(x: 2.0 * Math.pi * (hue - 0.67))
+  var pixels: List(Float) = List.create(Float, cap: plateSide * plateSide * 4)
+  let barWidth: Int = plateSide / ((cart + 1) * 2 + 1)
+  loop var row: Int = 0, row < plateSide, ++row {
+    loop var column: Int = 0, column < plateSide, ++column {
+      let slot: Int = column / Math.max(a: 1.0, b: barWidth.toFloat()).toInt()
+      let bar: Bool = slot % 2 is 1 and slot < (cart + 1) * 2 and row > plateSide / 5 and row < plateSide * 4 / 5
+      if bar {
+        pixels.add(value: 1.0)
+        pixels.add(value: 1.0)
+        pixels.add(value: 1.0)
+      } else {
+        pixels.add(value: red)
+        pixels.add(value: green)
+        pixels.add(value: blue)
+      }
+      pixels.add(value: 1.0)
+    }
+  }
+  ret pixels
+}
+
+# A part's style for each kind: the cart's plate a decal, its lamp glowing; the mill's beacon
+func cartStyle() ret PartKindStyle {
+  ret PartKindStyle { decalMaterial: "Plate", glowMaterials: { "Lamp" }, glow: 3.0 }
+}
+
+func millStyle() ret PartKindStyle {
+  ret PartKindStyle { glowMaterials: { "Beacon" }, glow: 6.0 }
+}
+
+func loadKinds(renderer: mod DeferredRenderer, set: mod PartModelSet) ret Bool {
+  var loaded: Bool = partModelLoad(
+    renderer: renderer
+    set: set
+    kind: kindCart
+    level: 0
+    path: "{assetFolder}/cart.glb"
+    style: cartStyle()
+  )
+  loaded = partModelLoad(
+    renderer: renderer
+    set: set
+    kind: kindCart
+    level: 1
+    path: "{assetFolder}/cart_lod1.glb"
+    style: cartStyle()
+  ) and loaded
+  loaded = partModelLoad(
+    renderer: renderer
+    set: set
+    kind: kindMill
+    level: 0
+    path: "{assetFolder}/mill.glb"
+    style: millStyle()
+  ) and loaded
+  loaded = partModelLoad(
+    renderer: renderer
+    set: set
+    kind: kindGround
+    level: 0
+    path: "{assetFolder}/ground.glb"
+    style: PartKindStyle {}
+  ) and loaded
+  ret loaded
+}
+
+# The wheels' names, as the cart's file has them
+func wheelNames() ret List(String) {
+  ret List(String) { "wheelFrontLeft", "wheelFrontRight", "wheelRearLeft", "wheelRearRight" }
+}
+
+# This frame's models: the carts on the ring, the mills, the ground
+func placeModels(
+  set: mod PartModelSet
+  plates: view List(SurfaceImageTile)
+  camera: view Camera3d
+  seconds: view Float
+  deltaTime: view Float
+) {
+  partModelBegin(set: set)
+  let rolled: Float = seconds * cartSpeed / wheelRadius
+  let rolledBefore: Float = (seconds - deltaTime) * cartSpeed / wheelRadius
+  loop var cart: Int = 0, cart < cartCount, ++cart {
+    let angle: Float = cartAngle(cart: cart, seconds: seconds)
+    let angleBefore: Float = cartAngle(cart: cart, seconds: seconds - deltaTime)
+    let x: Float = Math.cos(x: angle) * ringRadius
+    let y: Float = Math.sin(x: angle) * ringRadius
+    let dx: Float = x - camera.position.x
+    let dy: Float = y - camera.position.y
+    var level: Int = 0
+    if Math.sqrt(x: dx * dx + dy * dy) > cartFarFrom {
+      level = 1
+    }
+    var moves: List(PartMove) = {}
+    loop let name: view String in wheelNames() {
+      moves.add(
+        value: PartMove {
+          name: copy name
+          matrix: mat4RotateY(angle: rolled)
+          prevMatrix: mat4RotateY(angle: rolledBefore)
+        }
+      )
+    }
+    var hidden: List(String) = {}
+    if cart is cartCount - 1 {
+      hidden.add(value: "cabin")
+      hidden.add(value: "roof")
+    }
+    var decal: SurfaceImageTile = {}
+    if let plate: view SurfaceImageTile = plates.viewAt(index: cart) {
+      decal = plate
+    }
+    partModelAdd(
+      set: set
+      instance: PartInstance {
+        kind: kindCart
+        level: level
+        model: cartModel(angle: angle)
+        prevModel: cartModel(angle: angleBefore)
+        decal: decal
+        showDecal: true
+        moves: moves
+        hidden: hidden
+      }
+    )
+  }
+  loop var mill: Int = 0, mill < 2, ++mill {
+    let side: Float = mill.toFloat() * 2.0 - 1.0
+    let model: Mat4 = mat4Mul(
+      a: mat4Translate(x: 0.0, y: side * 20.0, z: 0.0)
+      b: mat4RotateZ(angle: side * 1.2)
+    )
+    var dark: List(String) = {}
+    if (seconds * 1.5 + mill.toFloat() * 0.5).toInt() % 2 is 1 {
+      dark.add(value: "beacon")
+    }
+    partModelAdd(
+      set: set
+      instance: PartInstance {
+        kind: kindMill
+        level: 0
+        model: model
+        prevModel: model
+        moves: {
+          PartMove {
+            name: "rotor"
+            matrix: mat4RotateX(angle: seconds * 1.4 * side)
+            prevMatrix: mat4RotateX(angle: (seconds - deltaTime) * 1.4 * side)
+          }
+        }
+        dark: dark
+      }
+    )
+  }
+  partModelAdd(
+    set: set
+    instance: PartInstance {
+      kind: kindGround
+      level: 0
+      model: mat4Identity()
+      prevModel: mat4Identity()
+    }
+  )
+}
+
+# A cart on the ring at `angle`, facing along it (its X forward)
+func cartModel(angle: view Float) ret Mat4 {
+  ret mat4Mul(
+    a: mat4Translate(x: Math.cos(x: angle) * ringRadius, y: Math.sin(x: angle) * ringRadius, z: 0.0)
+    b: mat4RotateZ(angle: angle + Math.pi / 2.0)
+  )
+}
+
+# ----- the check -------------------------------------------------------------
+func check(label: view String, ok: view Bool) ret Bool {
+  if ok {
+    log("[partstest] ok: {label}")
+  } else {
+    log("[partstest] FAIL: {label}")
+  }
+  ret ok
+}
+
+func partsOf(set: view PartModelSet, kind: view Int, level: view Int) ret Int {
+  var count: Int = 0
+  loop let part: view PartModelPart in set.parts {
+    if part.kind is kind and part.level is level {
+      count = count + 1
+    }
+  }
+  ret count
+}
+
+func near(a: view Vec3, b: view Vec3) ret Bool {
+  ret Math.abs(value: a.x - b.x) < 0.001 and Math.abs(value: a.y - b.y) < 0.001 and Math.abs(
+    value: a.z - b.z
+  ) < 0.001
+}
+
+# Where part `name` of `instance` puts its node's origin
+func partOrigin(set: view PartModelSet, instance: view PartInstance, name: view String) ret Vec3 {
+  loop let part: view PartModelPart in set.parts {
+    if part.kind is instance.kind and part.level is instance.level and part.name is name {
+      ret mat4TransformPoint(
+        m: partModelMatrix(instance: instance, part: part, prev: false)
+        p: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+      )
+    }
+  }
+  ret Vec3.create(x: -999.0, y: -999.0, z: -999.0)
+}
+
+func partFlagged(set: view PartModelSet, name: view String, what: view String) ret Bool {
+  loop let part: view PartModelPart in set.parts {
+    if part.kind is kindCart and part.level is 0 and part.name is name {
+      if what is "glass" {
+        ret part.glass
+      }
+      if what is "decal" {
+        ret part.decal
+      }
+      ret part.glows
+    }
+  }
+  ret false
+}
+
+func loaderPassed(set: mod PartModelSet) ret Bool {
+  # The cart's body, cabin, roof, lamp and plate, and each wheel's tire and spokes; its far level
+  # without spokes; the mill's tower, rotor and beacon; the ground
+  var passed: Bool = check(
+    label: "parts read: {partsOf(set: set, kind: kindCart, level: 0)} and {partsOf(
+      set: set
+      kind: kindCart
+      level: 1
+    )} of the cart, {partsOf(set: set, kind: kindMill, level: 0)} of the mill, {partsOf(
+      set: set
+      kind: kindGround
+      level: 0
+    )} of the ground"
+    ok: partsOf(set: set, kind: kindCart, level: 0) is 13 and partsOf(
+      set: set
+      kind: kindCart
+      level: 1
+    ) is 9 and partsOf(set: set, kind: kindMill, level: 0) is 3 and partsOf(
+      set: set
+      kind: kindGround
+      level: 0
+    ) is 1
+  )
+  passed = check(
+    label: "the cabin is glass, the plate a decal, the lamp glows, the body none of them"
+    ok: partFlagged(set: set, name: "cabin", what: "glass") and partFlagged(
+      set: set
+      name: "plate"
+      what: "decal"
+    ) and partFlagged(set: set, name: "lamp", what: "glows") and not partFlagged(
+      set: set
+      name: "body"
+      what: "glass"
+    ) and not partFlagged(set: set, name: "body", what: "decal")
+  ) and passed
+  let base: Mat4 = mat4Translate(x: 10.0, y: 0.0, z: 0.0)
+  let still: PartInstance = { kind: kindCart, level: 0, model: base, prevModel: base }
+  let turned: PartInstance = {
+    kind: kindCart
+    level: 0
+    model: base
+    prevModel: base
+    moves: {
+      PartMove {
+        name: "wheelFrontLeft"
+        matrix: mat4Translate(x: 0.0, y: 0.0, z: 1.0)
+        prevMatrix: mat4Identity()
+      }
+      PartMove {
+        name: "wheelRearLeft"
+        matrix: mat4Translate(x: 3.0, y: 4.0, z: 5.0)
+        prevMatrix: mat4Identity()
+        world: true
+      }
+    }
+  }
+  let resting: Vec3 = partOrigin(set: set, instance: still, name: "wheelFrontLeft")
+  let lifted: Vec3 = partOrigin(set: set, instance: turned, name: "wheelFrontLeft")
+  let placed: Vec3 = partOrigin(set: set, instance: turned, name: "wheelRearLeft")
+  passed = check(
+    label: "a wheel at its node's place ({resting.x}, {resting.y}, {resting.z}), moved in its frame ({lifted.x}, {lifted.y}, {lifted.z}), placed in the world ({placed.x}, {placed.y}, {placed.z})"
+    ok: near(a: resting, b: Vec3.create(x: 10.8, y: 0.72, z: 0.35)) and near(
+      a: lifted
+      b: Vec3.create(x: 10.8, y: 0.72, z: 1.35)
+    ) and near(a: placed, b: Vec3.create(x: 3.0, y: 4.0, z: 5.0))
+  ) and passed
+  partModelBegin(set: set)
+  partModelAdd(set: set, instance: still)
+  partModelAdd(set: set, instance: turned)
+  partModelAdd(
+    set: set
+    instance: PartInstance { kind: kindGround, level: 0, model: base, prevModel: base }
+  )
+  passed = check(
+    label: "this frame {partModelKindCount(set: set, kind: kindCart)} carts, {partModelKindCount(
+      set: set
+      kind: kindMill
+    )} mills, {partModelKindCount(set: set, kind: kindGround)} ground"
+    ok: partModelKindCount(set: set, kind: kindCart) is 2 and partModelKindCount(
+      set: set
+      kind: kindMill
+    ) is 0 and partModelKindCount(set: set, kind: kindGround) is 1
+  ) and passed
+  partModelBegin(set: set)
+  passed = check(
+    label: "a new frame has none"
+    ok: partModelKindCount(set: set, kind: kindCart) is 0
+  ) and passed
+  log("[partstest] passed={passed}")
+  ret passed
+}
+
+# ----- the window ------------------------------------------------------------
+func renderModels(
+  renderer: mod DeferredRenderer
+  set: mod PartModelSet
+  camera: view Camera3d
+  light: view Light3d
+) {
+  let aspect: Float = Gpu2d.windowWidth().toFloat() / Gpu2d.windowHeight().toFloat()
+  loop var passIndex: Int = 0, passIndex < deferredOrderLength(renderer: renderer), ++passIndex {
+    let tag: Int = deferredTagAt(renderer: renderer, i: passIndex)
+    if tag is RenderTag.shadow {
+      beginShadowPass(
+        renderer: renderer
+        c: fitShadowCascades(
+          camPos: camera.position
+          camTarget: camera.target
+          fovYDeg: camera.fovYDeg
+          aspect: aspect
+          near: camera.nearZ
+          far: 80.0
+          sunDir: light.sunDir
+          count: 3
+          resolution: 2048
+          lambda: 0.7
+          backExtent: 40.0
+        )
+      )
+      partModelDrawShadow(set: set, renderer: renderer)
+      endShadowPass(renderer: renderer)
+    } else if tag is RenderTag.gbuffer {
+      ensureRendererResources(renderer: renderer)
+      if let resources: mod GpuResources = renderer.gpuResources {
+        Gbuffer.beginPass(
+          cache: renderer.passes.gbuffer
+          resources: resources
+          camera: camera
+          light: light
+          aspect: aspect
+        )
+        partModelDraw(
+          set: set
+          cache: renderer.passes.gbuffer
+          resources: resources
+          toon: false
+        )
+        Gbuffer.endPass(cache: renderer.passes.gbuffer, resources: resources)
+      }
+    } else {
+      if tag is RenderTag.transparentForward {
+        partModelDrawGlass(set: set, renderer: renderer, exposure: light.exposure)
+      }
+      renderDeferredPass(
+        renderer: renderer
+        tag: tag
+        camera: camera
+        light: light
+        aspect: aspect
+      )
+    }
+  }
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 1280, height: 800, title: "160: Rae 3D — models made of named parts")
+  var renderer: DeferredRenderer = createDeferredRenderer()
+  var set: PartModelSet = {}
+  if not loadKinds(renderer: renderer, set: set) {
+    ret 1
+  }
+  let passed: Bool = loaderPassed(set: set)
+  var plates: List(SurfaceImageTile) = {}
+  loop var cart: Int = 0, cart < cartCount, ++cart {
+    plates.add(value: rendererQueueSurfaceImageTile(
+      renderer: renderer
+      name: "plate-{cart}"
+      pixels: platePixels(cart: cart)
+      side: plateSide
+    ))
+  }
+  rendererFlushSurfaceImages(renderer: renderer)
+  let graphStatus: Int = compileDeferred(renderer: renderer)
+  if graphStatus is not 0 {
+    log("deferred graph invalid: {statusName(status: graphStatus)}")
+    ret 1
+  }
+  var camera: Camera3d = defaultCamera3d()
+  camera.farZ = 300.0
+  var light: Light3d = defaultLight3d()
+  light.clearColor = Vec3.create(x: 0.6, y: 0.75, z: 0.9)
+  light.sunDir = Vec3.vnorm(a: Vec3.create(x: -0.45, y: 0.3, z: -0.85))
+  let startTime: Float64 = Gpu2d.nowSeconds()
+  var lastFrame: Float64 = startTime
+  loop not Gpu2d.pollClose() {
+    let now: Float64 = Gpu2d.nowSeconds()
+    let deltaTime: Float = Math.clamp(val: (now - lastFrame) as Float, low: 0.001, high: 0.1)
+    lastFrame = now
+    let seconds: Float = (now - startTime) as Float
+    let orbit: Float = 0.6 + seconds * 0.08
+    camera.position = Vec3.create(
+      x: Math.cos(x: orbit) * 30.0
+      y: Math.sin(x: orbit) * 30.0
+      z: 11.0
+    )
+    camera.target = Vec3.create(x: 0.0, y: 0.0, z: 1.0)
+    placeModels(
+      set: set
+      plates: plates
+      camera: camera
+      seconds: seconds
+      deltaTime: deltaTime
+    )
+    if Gpu2d.renderGate() {
+      renderModels(
+        renderer: renderer
+        set: set
+        camera: camera
+        light: light
+      )
+    }
+  }
+  shutdownDeferredRenderer(renderer: renderer)
+  Gbuffer.shutdownAll()
+  Gpu2d.closeWindow()
+  if not passed {
+    ret 1
+  }
+  ret 0
+}

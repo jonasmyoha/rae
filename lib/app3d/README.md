@@ -15,6 +15,7 @@ second example uses it without copying anything.
 | `ModeMenu.rae` | the "..." menu in the top-right corner: GAME / EDITOR (with `UiModes.rae`) and "Reverse camera rotation" |
 | `EdgeTab.rae` + `scenes/edge_tab.raescene` | the tab on a side panel's edge that opens and closes it |
 | `PropField.rae` | thousands of static props (trees, bushes, rocks) in a cell grid: only cells and props near the eye and in view are drawn, one instanced draw per kind, level of detail and part; levels have their own distance, shadows and camera facing (billboards) |
+| `PartModel.rae` | models made of named parts from glTF files (a vehicle with its wheels, glass, lamps and a decal): several kinds at their levels of detail, each frame's instances with their parts moved, hidden or dark, drawn instanced and grouped by kind in the opaque, shadow and glass passes; example 160 |
 
 ## Using a shared component
 

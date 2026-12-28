@@ -35,18 +35,34 @@ def box(half, center):
     return positions, normals, indices
 
 
+def gltfMaterial(entry):
+    """A glTF material from (name, rgb) or (name, rgb, more): `more` may set
+    `alpha` (the base color's alpha) and any glTF material field."""
+    name, rgb = entry[0], entry[1]
+    more = dict(entry[2]) if len(entry) > 2 else {}
+    alpha = more.pop('alpha', 1)
+    result = {'name': name, 'pbrMetallicRoughness': {'baseColorFactor': [*rgb, alpha]}}
+    result.update(more)
+    return result
+
+
 def writeLevelGlb(destination, meshes, materials, nodes, rootNodes, generator):
     """Write a .glb: `meshes` are (positions, normals, indices, material index)
-    in world meters, `materials` (name, rgb), `nodes` glTF node dicts, the
-    scene's roots `rootNodes`."""
+    in world meters, each with its texture coordinates as a fifth item when it
+    has them, `materials` (name, rgb), or (name, rgb, more) with `more` merged
+    into the material (an alpha mode, an emissive color), `nodes` glTF node
+    dicts, the scene's roots `rootNodes`."""
     binary = b''
     views, accessors, gltfMeshes = [], [], []
-    for positions, normals, indices, material in meshes:
+    for mesh in meshes:
+        positions, normals, indices, material = mesh[:4]
+        uvs = mesh[4] if len(mesh) > 4 else None
         count = len(positions) // 3
-        for data, kind in ((positions, 'f'), (normals, 'f')):
+        for data, kind in ((positions, 'f'), (normals, 'f')) + (((uvs, 'f'),) if uvs else ()):
             chunk = struct.pack(f'<{len(data)}{kind}', *data)
             views.append({'buffer': 0, 'byteOffset': len(binary), 'byteLength': len(chunk)})
-            accessor = {'bufferView': len(views) - 1, 'componentType': 5126, 'count': count, 'type': 'VEC3'}
+            accessor = {'bufferView': len(views) - 1, 'componentType': 5126, 'count': count,
+                        'type': 'VEC2' if data is uvs else 'VEC3'}
             if data is positions:
                 accessor['min'] = [min(data[i::3]) for i in range(3)]
                 accessor['max'] = [max(data[i::3]) for i in range(3)]
@@ -57,17 +73,19 @@ def writeLevelGlb(destination, meshes, materials, nodes, rootNodes, generator):
         views.append({'buffer': 0, 'byteOffset': len(binary), 'byteLength': len(indices) * 2})
         accessors.append({'bufferView': len(views) - 1, 'componentType': 5123, 'count': len(indices), 'type': 'SCALAR'})
         binary += chunk
-        base = len(accessors) - 3
-        gltfMeshes.append({'primitives': [{'attributes': {'POSITION': base, 'NORMAL': base + 1},
-                                           'indices': base + 2, 'material': material}]})
+        base = len(accessors) - (4 if uvs else 3)
+        attributes = {'POSITION': base, 'NORMAL': base + 1}
+        if uvs:
+            attributes['TEXCOORD_0'] = base + 2
+        gltfMeshes.append({'primitives': [{'attributes': attributes, 'indices': len(accessors) - 1,
+                                           'material': material}]})
     document = {
         'asset': {'version': '2.0', 'generator': generator},
         'scene': 0,
         'scenes': [{'nodes': rootNodes}],
         'nodes': nodes,
         'meshes': gltfMeshes,
-        'materials': [{'name': name, 'pbrMetallicRoughness': {'baseColorFactor': [*rgb, 1]}}
-                      for name, rgb in materials],
+        'materials': [gltfMaterial(entry) for entry in materials],
         'buffers': [{'byteLength': len(binary)}],
         'bufferViews': views,
         'accessors': accessors,

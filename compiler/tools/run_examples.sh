@@ -1580,6 +1580,25 @@ sys.exit(0 if json.load(open(sys.argv[1]))==json.load(open(sys.argv[2])) else 1)
             cat "$TMP_OUT/render.log" "$TMP_OUT/shot.log" "$TMP_OUT/selftest.log" 2>/dev/null | sed 's/^/  /'
             ((FAILED++))
           fi
+        elif [ "$EXAMPLE_NAME" = "160_part_models" ]; then
+          # Models of named parts from glTF files (app3d/PartModel; the files
+          # made by tools/models/exportPartModels.py): a shaded frame of the
+          # carts and mills, and the loader's own checks in the same run (the
+          # parts read by name, the glass, decal and glowing parts found, a
+          # part moved in its frame and placed in the world, the models of
+          # each kind this frame).
+          SHOT="$TMP_OUT/part-models.bmp"
+          if (cd .. && RAE_SDL_HEADLESS_MS=3000 RAE_GPU2D_SCREENSHOT="$SHOT" \
+                perl -e 'alarm shift; exec @ARGV' 60 "$TMP_OUT/app") > "$TMP_OUT/render.log" 2>&1 \
+             && python3 tools/assert_nonblank_bmp.py "$SHOT" --min-colors=500 > "$TMP_OUT/shot.log" 2>&1 \
+             && grep -q "\[partstest\] passed=true" "$TMP_OUT/render.log"; then
+            echo "PASS: $EXAMPLE_NAME (part models loaded by name, moved, hidden and drawn grouped by kind)"
+            ((PASSED++))
+          else
+            echo "FAIL: $EXAMPLE_NAME (part models)"
+            cat "$TMP_OUT/render.log" "$TMP_OUT/shot.log" 2>/dev/null | sed 's/^/  /'
+            ((FAILED++))
+          fi
         elif [ "$EXAMPLE_NAME" = "143_walker_forest" ]; then
           # The walker on a huge generated terrain: a shaded frame, tens of
           # thousands of trees planted into the forest's PropField, and the

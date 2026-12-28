@@ -1,0 +1,392 @@
+# app3d/PartModel: models made of named parts, read from glTF files: several kinds of model,
+# each at its levels of detail, drawn instanced and grouped by kind (a vehicle with its wheels,
+# doors and rotors, a machine with its moving arms). Example 160 is its fixture.
+#
+# A kind is loaded from one file per level of detail (partModelLoad). Each node's primitives become
+# parts, by the node's name, at the node's place in the file (or at the model's origin:
+# PartKindStyle useNodeTransforms). A kind's style names the material that is a decal (a picture of
+# each instance's own, as a SurfaceImages tile), the materials that glow, the ones that take a
+# normal picture, and how its glass (alpha blended primitives) is tinted.
+#
+# Each frame the app gives the instances to draw: partModelBegin, then partModelAdd for each one,
+# with its kind, level, place, decal picture, and its named parts moved (in their node's frame, or
+# placed in the world, as a wheel is where its physics body is), hidden or dark. Then the opaque
+# pass (partModelDraw, inside the gbuffer pass), the shadow pass (partModelDrawShadow) and the glass
+# (partModelDrawGlass, in the transparent pass after the lit scene) draw each kind's parts for that
+# kind's instances only, one instanced draw per part.
+import Math
+import Quat
+open SurfaceImages
+open Vec3
+open ecs/Transform
+open GbufferInstanced
+open gpu/GpuResources
+open Scene3d
+open RendererDeferred
+open RendererDeferredShadow
+open Gbuffer
+open Math3d
+open Mesh3d
+open MeshStore
+open Gltf
+open Json
+open TransparentForward
+open app3d/GltfLevel
+
+# How a kind's parts look and sit
+type PartKindStyle {
+  # Its parts at their node's place in the file (else at the model's own origin)
+  useNodeTransforms: Bool = true
+  # The primitives of this material show each thing's own picture ("": none)
+  decalMaterial: String = ""
+  # The primitives of these materials glow, at `glow` times their color
+  glowMaterials: List(String) = {}
+  glow: Float = 3.0
+  # The primitives of these materials take normal picture layer `normalLayer`, projected at
+  # `normalProjected` (m)
+  normalMaterials: List(String) = {}
+  normalLayer: Int = -1
+  normalProjected: Float = 0.0
+  # Its glass (alpha blended primitives): this tint (or its material's color), this opacity (or its
+  # material's alpha, negative)
+  glassTint: Vec3 = Vec3.create(x: 0.12, y: 0.2, z: 0.23)
+  glassTintFromMaterial: Bool = false
+  glassOpacity: Float = -1.0
+}
+
+type PartModelPart {
+  kind: Int
+  level: Int
+  name: String
+  decal: Bool
+  glass: Bool
+  glassTint: Vec3
+  glassOpacity: Float
+  glows: Bool
+  # Its place in the model (its node's, in the file's frame)
+  local: Mat4
+  material: Material3d
+  batch: InstanceBatch
+}
+
+# A named part of one thing moved this frame: by `matrix` after its node's place (in its frame), or
+# placed in the world (`world`: a wheel where its body is); the last frame's for its motion
+type PartMove {
+  name: String
+  matrix: Mat4
+  prevMatrix: Mat4
+  world: Bool = false
+}
+
+# One thing drawn this frame
+type PartInstance {
+  kind: Int
+  level: Int
+  model: Mat4
+  prevModel: Mat4
+  decal: SurfaceImageTile = {}
+  showDecal: Bool = false
+  moves: List(PartMove) = {}
+  # Its parts not drawn, and those whose glow is off
+  hidden: List(String) = {}
+  dark: List(String) = {}
+}
+
+type PartModelSet {
+  parts: List(PartModelPart) = {}
+  instances: List(PartInstance) = {}
+  # Each kind's things this frame (indices into `instances`)
+  byKind: List(List(Int)) = {}
+}
+
+# Kind `kind`'s parts at level `level` from the glTF file `path`, in `style`: false when it could
+# not
+# load (its error logged)
+func partModelLoad(
+  renderer: mod DeferredRenderer
+  set: mod PartModelSet
+  kind: view Int
+  level: view Int
+  path: view String
+  style: view PartKindStyle
+) ret Bool {
+  let glb: Glb = loadGlb(path: path)
+  if not glb.ok {
+    log("[part model] {path} could not load: {glb.errorMsg}")
+    ret false
+  }
+  let nodes: JsonValue = arrayField(glb: glb, obj: root(doc: glb.doc), key: "nodes")
+  let meshes: JsonValue = arrayField(glb: glb, obj: root(doc: glb.doc), key: "meshes")
+  let before: Int = set.parts.length
+  loop var nodeIndex: Int = 0, nodeIndex < arrayLen(this: nodes), ++nodeIndex {
+    let node: JsonValue = arrayAt(doc: glb.doc, this: nodes, idx: nodeIndex)
+    let name: String = jsonString(this: objField(glb: glb, obj: node, key: "name"), fallback: "")
+    let meshIndex: Int = intField(
+      glb: glb
+      obj: node
+      key: "mesh"
+      fallback: -1
+    )
+    if meshIndex < 0 {
+      continue
+    }
+    var local: Mat4 = mat4Identity()
+    if style.useNodeTransforms {
+      local = levelLocalMatrix(glb: glb, node: node)
+    }
+    let mesh: JsonValue = arrayAt(doc: glb.doc, this: meshes, idx: meshIndex)
+    let primitives: JsonValue = arrayField(glb: glb, obj: mesh, key: "primitives")
+    loop var index: Int = 0, index < arrayLen(this: primitives), ++index {
+      let meshData: MeshData = loadPrimitive(glb: glb, meshIndex: meshIndex, primIndex: index)
+      if meshData.vertCount is 0 {
+        continue
+      }
+      let primitive: JsonValue = arrayAt(doc: glb.doc, this: primitives, idx: index)
+      let material: JsonValue = levelPrimitiveMaterial(glb: glb, primitive: primitive)
+      let surface: JsonValue = objField(glb: glb, obj: material, key: "pbrMetallicRoughness")
+      let materialName: String = jsonString(
+        this: objField(glb: glb, obj: material, key: "name")
+        fallback: ""
+      )
+      let color: Vec3 = levelPrimitiveColor(glb: glb, primitive: primitive)
+      let glows: Bool = style.glowMaterials.contains(value: materialName)
+      var glow: Float = 0.0
+      if glows {
+        glow = style.glow
+      }
+      var normalLayer: Int = -1
+      if style.normalMaterials.contains(value: materialName) {
+        normalLayer = style.normalLayer
+      }
+      let alpha: Float = levelNumber(
+        glb: glb
+        values: arrayField(glb: glb, obj: surface, key: "baseColorFactor")
+        index: 3
+        fallback: 1.0
+      )
+      var opacity: Float = style.glassOpacity
+      if opacity < 0.0 {
+        opacity = alpha
+      }
+      var tint: Vec3 = style.glassTint
+      if style.glassTintFromMaterial {
+        tint = color
+      }
+      set.parts.add(value: PartModelPart {
+        kind: kind
+        level: level
+        name: name
+        decal: style.decalMaterial.length() > 0 and materialName is style.decalMaterial
+        glass: jsonString(this: objField(glb: glb, obj: material, key: "alphaMode"), fallback: "") is "BLEND"
+        glassTint: tint
+        glassOpacity: opacity
+        glows: glows
+        local: local
+        material: Material3d {
+          baseColor: color
+          metallic: jsonFloat(
+            this: objField(glb: glb, obj: surface, key: "metallicFactor")
+            fallback: 0.0
+          )
+          roughness: jsonFloat(
+            this: objField(glb: glb, obj: surface, key: "roughnessFactor")
+            fallback: 0.6
+          )
+          emission: Vec3.create(x: color.x * glow, y: color.y * glow, z: color.z * glow)
+          toon: false
+          normalTextureLayer: normalLayer
+          normalTextureProjected: style.normalProjected
+        }
+        batch: createInstanceBatch(
+          mesh: uploadMesh(
+            renderer: renderer
+            verts: meshData.verts
+            vertCount: meshData.vertCount
+            indices: meshData.indices
+          )
+          capacity: 4
+        )
+      })
+    }
+  }
+  log(
+    "[part model] kind {kind} level {level}: {arrayLen(this: nodes)} nodes, {set.parts.length - before} parts from {path}"
+  )
+  ret true
+}
+
+# This frame's things: none yet
+func partModelBegin(set: mod PartModelSet) {
+  set.instances = {}
+  loop var kind: Int = 0, kind < set.byKind.length, ++kind {
+    set.byKind.set(index: kind, value: List(Int) {})
+  }
+}
+
+# One thing drawn this frame
+func partModelAdd(set: mod PartModelSet, instance: own PartInstance) {
+  let kind: Int = instance.kind
+  loop set.byKind.length <= kind {
+    set.byKind.add(value: List(Int) {})
+  }
+  let index: Int = set.instances.length
+  set.instances.add(value: instance)
+  if let list: mod List(Int) = set.byKind.modAt(index: kind) {
+    list.add(value: index)
+  }
+}
+
+# Is anything of kind `kind` drawn this frame
+func partModelKindCount(set: view PartModelSet, kind: view Int) ret Int {
+  if let list: view List(Int) = set.byKind.viewAt(index: kind) {
+    ret list.length
+  }
+  ret 0
+}
+
+# Part `part` of thing `instance` in the world: placed as it is moved, else at its node's place in
+# the thing (`prev`: the last frame's)
+func partModelMatrix(
+  instance: view PartInstance
+  part: view PartModelPart
+  prev: view Bool
+) ret Mat4 {
+  var base: Mat4 = instance.model
+  if prev {
+    base = instance.prevModel
+  }
+  loop let move: view PartMove in instance.moves {
+    if move.name is part.name {
+      var matrix: Mat4 = move.matrix
+      if prev {
+        matrix = move.prevMatrix
+      }
+      if move.world {
+        ret matrix
+      }
+      ret mat4Mul(a: base, b: mat4Mul(a: part.local, b: matrix))
+    }
+  }
+  ret mat4Mul(a: base, b: part.local)
+}
+
+func partModelDraw(
+  set: mod PartModelSet
+  cache: mod GbufferCache
+  resources: mod GpuResources
+  toon: view Bool
+) {
+  loop let part: mod PartModelPart in set.parts {
+    if part.glass {
+      continue
+    }
+    resetInstanceBatch(batch: part.batch)
+    var count: Int = 0
+    if let list: view List(Int) = set.byKind.viewAt(index: part.kind) {
+      growInstanceBatch(
+        batch: part.batch
+        capacity: Math.max(a: 1.0, b: list.length.toFloat()).toInt()
+      )
+      loop let index: view Int in list {
+        if let instance: view PartInstance = set.instances.viewAt(index: index) {
+          if instance.level is not part.level or instance.hidden.contains(value: part.name) {
+            continue
+          }
+          var material: Material3d = part.material
+          material.toon = toon
+          if part.decal {
+            if not instance.showDecal {
+              continue
+            }
+            material.colorTextureLayer = instance.decal.layer
+            material.colorTextureTile = instance.decal.tile
+          }
+          if part.glows and instance.dark.contains(value: part.name) {
+            material.emission = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+          }
+          addInstance(
+            batch: part.batch
+            model: partModelMatrix(instance: instance, part: part, prev: false)
+            prevModel: partModelMatrix(instance: instance, part: part, prev: true)
+            material: material
+          )
+          count = count + 1
+        }
+      }
+    }
+    if count > 0 {
+      drawInstances(cache: cache, resources: resources, batch: part.batch)
+    }
+  }
+}
+
+func partModelDrawShadow(set: view PartModelSet, renderer: mod DeferredRenderer) {
+  loop let part: view PartModelPart in set.parts {
+    if part.glass or part.decal {
+      continue
+    }
+    if let list: view List(Int) = set.byKind.viewAt(index: part.kind) {
+      let mesh: MeshHandle = meshHandle(id: part.batch.meshId, generation: 1)
+      loop let index: view Int in list {
+        if let instance: view PartInstance = set.instances.viewAt(index: index) {
+          if instance.level is part.level and not instance.hidden.contains(value: part.name) {
+            drawShadowCasterWith(
+              renderer: renderer
+              mesh: mesh
+              model: partModelMatrix(instance: instance, part: part, prev: false)
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+# The glass, alpha blended after the lit scene: the pass flushed after each part (it holds one mesh)
+func partModelDrawGlass(
+  set: view PartModelSet
+  renderer: mod DeferredRenderer
+  exposure: view Float
+) {
+  loop let part: view PartModelPart in set.parts {
+    if not part.glass {
+      continue
+    }
+    var drawn: Bool = false
+    if let list: view List(Int) = set.byKind.viewAt(index: part.kind) {
+      loop let index: view Int in list {
+        if let instance: view PartInstance = set.instances.viewAt(index: index) {
+          if instance.level is not part.level or instance.hidden.contains(value: part.name) {
+            continue
+          }
+          drawn = true
+          addTransparentMaterialInstance(
+            cache: renderer.passes.transparent
+            mesh: meshHandle(id: part.batch.meshId, generation: 1)
+            model: partModelMatrix(instance: instance, part: part, prev: false)
+            r: part.glassTint.x
+            g: part.glassTint.y
+            b: part.glassTint.z
+            alpha: part.glassOpacity
+            style: 0.0
+          )
+        }
+      }
+    }
+    if drawn {
+      partModelFlushTransparent(renderer: renderer, exposure: exposure)
+    }
+  }
+}
+
+func partModelFlushTransparent(renderer: mod DeferredRenderer, exposure: view Float) {
+  if let resources: mod GpuResources = renderer.gpuResources {
+    transparentPass(
+      cache: renderer.passes.transparent
+      resources: resources
+      gbuffer: renderer.passes.gbuffer
+      targets: renderer.passes.targets
+      exposure: exposure
+    )
+  }
+}

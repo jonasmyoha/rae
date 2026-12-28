@@ -1,0 +1,24 @@
+pack PartModels {
+  format: "raepack"
+  version: 1
+  defaultTarget: compiled
+  name: "3D Renderer — Models made of named parts"
+  description: "Models made of named parts, read from glTF files by lib/app3d/PartModel (made by tools/models/exportPartModels.py): six carts drive round a ring between two windmills, their wheels turning in their nodes' frames, a see-through glass cabin, a glowing lamp and a number plate with each cart's own picture; far carts draw their far level, one has its cabin hidden, the mills' rotors turn and their beacons blink. Each part of a kind is one instanced draw for that kind's models."
+  category: "3D Renderer"
+  display: {
+    width: 1280
+    height: 800
+  }
+  targets: {
+    target compiled: {
+      label: "Compiled"
+      entry: "Main.rae"
+      sources: {
+        source: {
+          path: "."
+          emit: compiled
+        }
+      }
+    }
+  }
+}
