@@ -1,0 +1,164 @@
+# Model files fetched with their hashes into the user's cache, never into a repository (a model a
+# package runs: whisper's, later text to speech's). A file that is there and was checked once (a
+# marker beside it holds its hash) is used as it is; a missing one is downloaded (curl, through
+# lib/Process) and checked (the system's SHA-256: shasum or sha256sum) before it is used. A wrong
+# file is an error that names it, never used and never silently fetched again.
+#
+#     let folder: String = modelFolder(variable: "RAE_WHISPER_MODELS", name: "whisper")
+#     let model: ModelFilePath = modelFilePath(file: ModelFile { name:, url:, size:, sha256: },
+#       folder: folder)
+#     if model.error.length() > 0 { ... }                  # else model.path
+import Sys
+open Time
+open Process
+
+# A file to have: its name in the folder, where it comes from, its size and SHA-256 (hex)
+type ModelFile {
+  name: String = ""
+  url: String = ""
+  size: Int = 0
+  sha256: String = ""
+}
+
+# The path of a model file, fetched and checked when it is not there: "" with `error` when it could
+# not be had
+type ModelFilePath {
+  path: String = ""
+  error: String = ""
+}
+
+# The folder a package keeps its models in: the environment's `variable` when set, else the user's
+# cache (~/Library/Caches/rae/<name> on macOS, $XDG_CACHE_HOME or ~/.cache/rae/<name> on Linux)
+func modelFolder(variable: view String, name: view String) ret String {
+  let named: String = getEnv(name: variable)
+  if named.length() > 0 {
+    ret named
+  }
+  let home: String = getEnv(name: "HOME")
+  when Target.os is Os.macos {
+    ret "{home}/Library/Caches/rae/{name}"
+  }
+  let xdg: String = getEnv(name: "XDG_CACHE_HOME")
+  if xdg.length() > 0 {
+    ret "{xdg}/rae/{name}"
+  }
+  ret "{home}/.cache/rae/{name}"
+}
+
+# A program's exit code (-1 when it did not end within `timeoutMs`) and its lines
+type ModelCommand {
+  code: Int = -1
+  output: List(String) = {}
+  errors: List(String) = {}
+}
+
+func modelRun(
+  program: view String
+  arguments: view List(String)
+  timeoutMs: view Int
+) ret ModelCommand {
+  var result: ModelCommand = {}
+  let started: ProcessStart = processStart(program: program, arguments: arguments)
+  if started.ok is false {
+    result.errors.add(value: "{started.error}")
+    ret result
+  }
+  var process: Process = started.process
+  let deadline: Int = nowMs() + timeoutMs
+  loop nowMs() < deadline {
+    loop let line: view String in processReadLines(process: process, stream: ProcessStream.output) {
+      result.output.add(value: "{line}")
+    }
+    loop let line: view String in processReadLines(process: process, stream: ProcessStream.errors) {
+      result.errors.add(value: "{line}")
+    }
+    if process.outputEnded and process.errorsEnded and processExited(process: process) {
+      result.code = process.exitCode
+      processClose(process: process)
+      ret result
+    }
+    sleep(ms: 20)
+  }
+  let killed: Bool = processKill(process: process)
+  processClose(process: process)
+  result.errors.add(value: "{program} did not end in {timeoutMs / 1000} s")
+  ret result
+}
+
+# The file's SHA-256 (hex) from the system's tool; "" when there is none
+func modelSha256(path: view String) ret String {
+  var command: ModelCommand = modelRun(
+    program: "shasum"
+    arguments: { "-a", "256", path }
+    timeoutMs: 600000
+  )
+  if command.code is not 0 {
+    command = modelRun(program: "sha256sum", arguments: { path }, timeoutMs: 600000)
+  }
+  if command.code is not 0 {
+    ret ""
+  }
+  let line: String = command.output.copyAtDefault(index: 0)
+  if let space: Int = line.indexOf(sub: " ") {
+    ret line.sub(start: 0, len: space)
+  }
+  ret ""
+}
+
+# A line to stderr: what is being fetched (a large model takes a while); none with
+# RAE_MODEL_FILES_QUIET=1 (a test whose output must not depend on what the cache holds)
+func modelNote(text: view String) {
+  if getEnv(name: "RAE_MODEL_FILES_QUIET") is "1" {
+    ret
+  }
+  unsafe {
+    Sys.rae_io_write_error(text: "[modelFiles] {text}\n")
+  }
+}
+
+func modelFilePath(file: view ModelFile, folder: view String) ret ModelFilePath {
+  let made: Bool = makeDir(path: folder)
+  let path: String = "{folder}/{file.name}"
+  let marker: String = "{path}.sha256"
+  var checked: String = ""
+  if let text: String = Sys.readFile(path: marker) {
+    checked = text.trim()
+  }
+  if Sys.exists(path: path) and checked is file.sha256 {
+    ret ModelFilePath { path: own path }
+  }
+  if Sys.exists(path: path) is false {
+    modelNote(text: "fetching {file.name} ({file.size / 1000000} MB) into {folder}")
+    let part: String = "{path}.part"
+    let fetched: ModelCommand = modelRun(
+      program: "curl"
+      arguments: {
+        "-sSfL"
+        "--retry"
+        "2"
+        "-o"
+        part
+        file.url
+      }
+      timeoutMs: 3600000
+    )
+    if fetched.code is not 0 {
+      ret ModelFilePath {
+        error: "{file.name} could not be fetched from {file.url}: {fetched.errors.join(sep: " ")}"
+      }
+    }
+    if Sys.rename(oldPath: part, newPath: path) is false {
+      ret ModelFilePath { error: "cannot move {part} to {path}" }
+    }
+  }
+  let sum: String = modelSha256(path: path)
+  if sum is not file.sha256 {
+    ret ModelFilePath {
+      error: "{path} has SHA-256 {sum}, not {file.sha256}: remove it to fetch it again"
+    }
+  }
+  if Sys.writeFile(path: marker, content: "{sum}\n") is false {
+    ret ModelFilePath { error: "cannot write {marker}" }
+  }
+  ret ModelFilePath { path: own path }
+}
