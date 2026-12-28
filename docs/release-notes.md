@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.354, 2026-12-28: Android builds again
+
+- Every Android build since 0.4.339 stopped with "call to undeclared function
+  'posix_spawn_file_actions_addchdir_np'": lib/Process's runtime C used it, and Android's libc
+  declares it only from API 34, while tools/android builds for API 28 by default. Below API 34 a
+  process started with `folder:` is now refused with "a working folder for it needs Android 14
+  (API 34) or later; start it without `folder:`", and the runtime compiles; a start without a
+  folder works as before. compiler/tools/check-targets.sh (a pre-suite case) also compiles the
+  runtime for Android API 28 with the NDK's clang when there is an NDK, so a call only the host has
+  stops the suite instead of the next Android build.
+
 ## 0.4.353, 2026-12-28: a pack target's sources are what compiles
 
 - `rae run`, `build` and `watch` build a pack target: the one `--target <name>` names (any target

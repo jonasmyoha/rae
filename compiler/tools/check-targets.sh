@@ -31,4 +31,26 @@ if [ $status -ne 0 ]; then
   printf '%s\n' "$OUT" | sed 's/^/    /'
   exit 1
 fi
-echo "PASS: check-targets ($(printf '%s\n' "$OUT" | tail -1 | sed 's/^checked //'), every lib/ module that uses \`when\`)"
+# The runtime's C for Android at its oldest API (tools/android/env.sh's RAE_ANDROID_API default):
+# bionic declares some POSIX calls only from a later API (posix_spawn_file_actions_addchdir_np
+# from 34), so a call written for the host can break every Android build. A syntax-only compile
+# with the NDK's clang finds it; without an NDK it is skipped and the line says so.
+ANDROID_NOTE="the runtime for Android not checked (no NDK)"
+ANDROID_SDK="${ANDROID_HOME:-}"
+if [ -z "$ANDROID_SDK" ]; then
+  for candidate in "$HOME/Library/Android/sdk" /opt/homebrew/share/android-commandlinetools "$HOME/Android/Sdk"; do
+    if [ -d "$candidate/ndk" ]; then ANDROID_SDK=$candidate; break; fi
+  done
+fi
+NDK="${RAE_ANDROID_NDK:-$(ls -d "$ANDROID_SDK"/ndk/* 2>/dev/null | sort -V | tail -1)}"
+ANDROID_CC=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android28-clang 2>/dev/null | head -1)
+if [ -n "$ANDROID_CC" ]; then
+  ANDROID_OUT=$("$ANDROID_CC" -std=c11 -fsyntax-only -w -Iruntime runtime/rae_runtime.c 2>&1)
+  if [ $? -ne 0 ]; then
+    echo "FAIL: check-targets — the runtime does not compile for Android (API 28, $ANDROID_CC)"
+    printf '%s\n' "$ANDROID_OUT" | grep -E 'error' | head -10 | sed 's/^/    /'
+    exit 1
+  fi
+  ANDROID_NOTE="the runtime compiles for Android API 28"
+fi
+echo "PASS: check-targets ($(printf '%s\n' "$OUT" | tail -1 | sed 's/^checked //'), every lib/ module that uses \`when\`; $ANDROID_NOTE)"

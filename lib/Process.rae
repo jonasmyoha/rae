@@ -104,7 +104,10 @@ func processErrorText(code: view Int) ret String {
   if code is -13 {
     ret "not allowed (no permission to run it)"
   }
-  ret "the system said {0 - code}"
+  if code is -1001 {
+    ret "a working folder for it needs Android 14 (API 34) or later; start it without `folder:`"
+  }
+  ret "the system said {-code}"
 }
 
 # Start `program` (on PATH, or a path) with `arguments`

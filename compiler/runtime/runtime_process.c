@@ -20,11 +20,20 @@ extern char** environ;
 /* What a read or a write answers when nothing can move now (EAGAIN's number differs by system) */
 #define RAE_PROCESS_WOULD_BLOCK (-1000)
 
+/* What a start answers when it cannot give the child a working folder: Android's libc has
+ * posix_spawn_file_actions_addchdir_np only from API 34 (lib/Process says so) */
+#define RAE_PROCESS_NO_FOLDER (-1001)
+
 /* The child's working folder. macOS 26 renamed posix_spawn_file_actions_addchdir_np to the POSIX
  * name and deprecated the old one; a program built with that SDK may still run on an older macOS,
- * which has only the old name. Linux and older SDKs have only the old name. */
+ * which has only the old name. Linux and older SDKs have only the old name; Android below API 34
+ * has none (0 when set, RAE_PROCESS_NO_FOLDER when it cannot be). */
 static int rae_process_addchdir(posix_spawn_file_actions_t* actions, const char* folder) {
-#if defined(__APPLE__) && defined(__MAC_26_0)
+#if defined(__ANDROID__) && __ANDROID_API__ < 34
+  (void)actions;
+  (void)folder;
+  return RAE_PROCESS_NO_FOLDER;
+#elif defined(__APPLE__) && defined(__MAC_26_0)
   if (__builtin_available(macOS 26.0, *)) return posix_spawn_file_actions_addchdir(actions, folder);
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -105,7 +114,9 @@ int64_t rae_ext_Process_spawn(uint8_t* blob, int64_t blobLength, int64_t argCoun
     posix_spawn_file_actions_addclose(&actions, in[0]);
     posix_spawn_file_actions_addclose(&actions, outPipe[1]);
     posix_spawn_file_actions_addclose(&actions, errPipe[1]);
-    if (folder[0]) rae_process_addchdir(&actions, folder);
+    if (folder[0] && rae_process_addchdir(&actions, folder) == RAE_PROCESS_NO_FOLDER) {
+      result = RAE_PROCESS_NO_FOLDER;
+    }
     posix_spawnattr_init(&attributes);
     /* its own group (signals reach it and its children), the default signal handling */
     sigset_t none, all;
@@ -116,8 +127,10 @@ int64_t rae_ext_Process_spawn(uint8_t* blob, int64_t blobLength, int64_t argCoun
     posix_spawnattr_setsigmask(&attributes, &none);
     posix_spawnattr_setsigdefault(&attributes, &all);
     signal(SIGPIPE, SIG_IGN);
-    int spawned = posix_spawnp(&pid, program, &actions, &attributes, argv, envp);
-    if (spawned != 0) result = -spawned;
+    if (result == 0) {
+      int spawned = posix_spawnp(&pid, program, &actions, &attributes, argv, envp);
+      if (spawned != 0) result = -spawned;
+    }
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attributes);
   }
