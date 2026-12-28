@@ -1,0 +1,35 @@
+# An audio engine dropped while it still runs is stopped by its drop, so the program ends. Where
+# there is an output device the engine runs its render and streaming threads, plays a silent
+# sound, and is dropped (with the List that holds it) without stopAudio; until audio 0.32.0 the
+# drop waited for the streaming thread forever. Without a device the engine is offline, and the
+# same lines are printed.
+open audio/Audio
+open audio/Sound
+
+func playAndDrop() {
+  var engines: List(AudioEngine) = {}
+  engines.add(value: audioStart(settings: AudioSettings {}))
+  if let audio: mod AudioEngine = engines.modAt(index: 0) {
+    let silence: Sound = audio.addSound(data: sineSoundData(
+      frequency: 440.0
+      amplitude: 0.0
+      frameCount: 4800
+      sampleRate: audio.sampleRate
+    ))
+    let voiceId: VoiceId = audio.play(
+      sound: silence
+      bus: AudioBusKind.effects
+      gainDecibels: -60.0
+    )
+    log("playing a silent sound")
+  }
+  log("dropping the engine without stopAudio")
+}
+
+func main() {
+  playAndDrop()
+  # an engine that was stopped is not stopped again when it is dropped
+  var stopped: AudioEngine = audioStart(settings: AudioSettings {})
+  let blocks: Int = stopAudio(this: stopped)
+  log("the program goes on")
+}
