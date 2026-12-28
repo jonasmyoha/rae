@@ -20,10 +20,12 @@ func hostedGuestMessages(guest: view HostedGuest) ret List(HostedMessage) {
   ret List(HostedMessage) {}
 }
 
-# Post `message` to the guest: it is in its inbox in its next frame
+# Post `message` to the guest: it is in its inbox in its next frame (its kind, its length and its
+# bytes, as hostedMessagesBytes writes a message, written straight into the inbox)
 func hostedGuestPost(guest: mod HostedGuest, message: view HostedMessage) {
-  let one: List(HostedMessage) = { message }
-  loop let byte: view UInt8 in hostedMessagesBytes(messages: one) {
+  messageInt(bytes: guest.inbox, value: message.kind, count: 4)
+  messageInt(bytes: guest.inbox, value: message.bytes.length, count: 4)
+  loop let byte: view UInt8 in message.bytes {
     guest.inbox.add(value: byte)
   }
 }

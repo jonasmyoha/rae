@@ -58,6 +58,10 @@ type HostedGuest {
   # the hosts the guest may send network requests to (its pack's `hosted` target `hosts`, from its
   # module's section rae.hosted)
   hosts: List(String) = {}
+  # a native library's functions looked up so far, by name, and their addresses: a frame's calls
+  # make no C string of their names
+  symbolNames: List(String) = {}
+  symbols: List(Int) = {}
 }
 
 # What the host tells the guest for one frame
@@ -283,13 +287,44 @@ type HostedCallResult {
   failure: String = ""
 }
 
+# A native guest's function `entry`, looked up once and kept (0 when the library has none)
+func hostedSymbol(guest: mod HostedGuest, entry: view String) ret Int {
+  loop var i: Int = 0, i < guest.symbolNames.length, ++i {
+    if guest.symbolNames.viewAtDefault(index: i) is entry {
+      ret guest.symbols.copyAtDefault(index: i)
+    }
+  }
+  let function: Int = nativeLibrarySymbol(library: guest.library, name: entry)
+  guest.symbolNames.add(value: copy entry)
+  guest.symbols.add(value: function)
+  ret function
+}
+
+# A guest function with one argument (the inbox's room): as hostedCall, with no list of arguments
+# made for a native guest
+func hostedCallWith(
+  guest: mod HostedGuest
+  entry: view String
+  argument: view Int
+) ret HostedCallResult {
+  if hostedIsNative(guest: guest) {
+    let function: Int = hostedSymbol(guest: guest, entry: entry)
+    if function is 0 {
+      ret HostedCallResult { ok: false, failure: "the guest's library has no {entry}" }
+    }
+    ret HostedCallResult { value: nativeCallWith(function: function, argument: argument) }
+  }
+  let wasmArgs: List(WasmValue) = { wasmI32(value: argument) }
+  ret hostedWasmCall(guest: guest, entry: entry, wasmArgs: wasmArgs)
+}
+
 func hostedCall(
   guest: mod HostedGuest
   entry: view String
   args: view List(Int)
 ) ret HostedCallResult {
   if hostedIsNative(guest: guest) {
-    let function: Int = nativeLibrarySymbol(library: guest.library, name: entry)
+    let function: Int = hostedSymbol(guest: guest, entry: entry)
     if function is 0 {
       ret HostedCallResult { ok: false, failure: "the guest's library has no {entry}" }
     }
@@ -302,6 +337,15 @@ func hostedCall(
   loop let argument: view Int in args {
     wasmArgs.add(value: wasmI32(value: argument))
   }
+  ret hostedWasmCall(guest: guest, entry: entry, wasmArgs: wasmArgs)
+}
+
+# A module's export `entry` called with `wasmArgs`
+func hostedWasmCall(
+  guest: mod HostedGuest
+  entry: view String
+  wasmArgs: view List(WasmValue)
+) ret HostedCallResult {
   let values: List(WasmValue) = values,
     let error: WasmError = error = wasmCallDirect(
       instance: guest.instance
@@ -316,7 +360,7 @@ func hostedCall(
 
 # `bytes` written at `address` in the guest's memory: false outside it
 func hostedMemoryWrite(
-  guest: mod HostedGuest
+  guest: view HostedGuest
   address: view Int
   bytes: view List(UInt8)
 ) ret Bool {
@@ -446,13 +490,15 @@ func hostedGuestFrame(guest: mod HostedGuest, frame: view HostedFrame) ret Bool 
 func hostedRun(guest: mod HostedGuest, frame: view HostedFrame, entry: view String) ret Bool {
   # the host's messages for this call, in the guest's inbox (room made by the guest)
   if guest.inbox.length > 0 {
-    let sizes: List(Int) = { guest.inbox.length }
-    let room: HostedCallResult = hostedCall(guest: guest, entry: "guestInbox", args: sizes)
-    let inbox: List(UInt8) = guest.inbox
+    let room: HostedCallResult = hostedCallWith(
+      guest: guest
+      entry: "guestInbox"
+      argument: guest.inbox.length
+    )
     if not room.ok or room.value <= 0 or not hostedMemoryWrite(
       guest: guest
       address: room.value
-      bytes: inbox
+      bytes: guest.inbox
     ) {
       guest.error = "the guest's inbox could not be written ({room.failure})"
       guest.running = false
@@ -461,8 +507,7 @@ func hostedRun(guest: mod HostedGuest, frame: view HostedFrame, entry: view Stri
     guest.inbox.clear()
   }
   hostedWriteBlock(guest: guest, frame: frame)
-  let block: List(UInt8) = guest.block
-  if not hostedMemoryWrite(guest: guest, address: guest.frameIn, bytes: block) {
+  if not hostedMemoryWrite(guest: guest, address: guest.frameIn, bytes: guest.block) {
     guest.error = "the guest's frame block at {guest.frameIn} is outside its memory"
     guest.running = false
     ret false

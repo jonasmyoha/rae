@@ -258,10 +258,12 @@ func hostedTakeList(guest: view HostedGuest, assets: mod HostedAssets) {
   }
   assets.hasList = false
   assets.listRevision = assets.revision
-  var list: RenderList = {}
+  # the kept list filled again in place: its arrays keep their room, so a steady frame allocates
+  # none of them
+  var list: RenderList = own assets.list
   if hostedGuestListInto(guest: guest, list: list) {
     hostedMapList(list: list, assets: assets)
-    assets.list = own list
     assets.hasList = true
   }
+  assets.list = own list
 }

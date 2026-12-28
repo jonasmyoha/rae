@@ -4,6 +4,18 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.359, 2026-12-28: a host's frame of a guest allocates less
+
+- A host drawing a hosted guest at rest (a post to it, its frame, its list taken) allocated 12
+  times a frame with a native guest and 6 with a module; now 0 and 5. hostedTakeList fills the kept
+  `HostedAssets.list` in place, so its arrays keep their room; a native guest's functions are looked
+  up once and kept on the HostedGuest (`symbolNames`, `symbols`); hostedRun writes the inbox and the
+  frame block straight from the guest and calls `guestInbox` with its one argument
+  (`hostedCallWith`); hostedGuestPost writes a message straight into the inbox. A module's 5 are
+  lib/wasm's direct calls (each call's result list, an export name's C text when it is not the
+  last one called). compiler/tests/hostedDrawHost (in hosted-check) holds a steady frame to 1
+  allocation from a native guest and 5 from a module.
+
 ## 0.4.358, 2026-12-28: a host lets go of a guest's GPU resources
 
 - `hostedGpuRelease(gpu, canvas)` (lib/hosted/HostGpu): the submissions in flight waited for, every

@@ -5,11 +5,18 @@
 # images the guest named, holding a box batch (its clear and its shapes) and text; its atlases'
 # files must be the guest's. Then a press and a release over the point RAE_HOSTED_PRESS ("x,y")
 # reach the guest as frame input: what it draws at rest afterwards must differ from before (or,
-# with RAE_HOSTED_EXPECT=same, a tap where there is nothing must leave it as it was).
+# with RAE_HOSTED_EXPECT=same, a tap where there is nothing must leave it as it was). Last, 100
+# frames at rest as a host draws them (a message posted to the guest each frame, its list kept in
+# HostedAssets) allocate at most 1 a frame from a native library and 5 from a module (lib/wasm's
+# direct calls: each call's result list, and the C text of an export name that is not the last
+# one called): Sys.threadAllocationCount of each frame.
 import Sys
 open hosted/Guest
 open hosted/Host
 open hosted/HostDraw
+open hosted/HostMessages
+open hosted/HostReplay
+open hosted/Messages
 open Gpu2dRenderList
 
 func surface() ret GuestSurface {
@@ -176,6 +183,32 @@ func main() ret Int {
         name: "RAE_HOSTED_EXPECT"
       )}); the guest said: {hostedGuestTakeLog(guest: guest).trim()}"
     )
+    ret 1
+  }
+  # a host's steady frames: a post, the frame, its list taken into the kept assets
+  var assets: HostedAssets = {}
+  let message: HostedMessage = { kind: 99, bytes: { 1, 2, 3, 4 } }
+  var most: Int = 0
+  loop var i: Int = 0, i < 200, ++i {
+    frame.seconds = frame.seconds + 0.016
+    frame.wallMs = frame.wallMs + 16.0
+    frame.input = HostedInput { pointerX: 3.0, pointerY: 3.0 }
+    let start: Int = Sys.threadAllocationCount()
+    hostedGuestPost(guest: guest, message: message)
+    let stillGoing: Bool = hostedGuestFrame(guest: guest, frame: frame)
+    hostedTakeList(guest: guest, assets: assets)
+    let used: Int = Sys.threadAllocationCount() - start
+    if i >= 100 and used > most {
+      most = used
+    }
+  }
+  var budget: Int = 5
+  if hostedIsNative(guest: guest) {
+    budget = 1
+  }
+  log("a host's frame at rest allocates at most {most} (budget {budget})")
+  if most > budget {
+    log("HOSTED DRAW FAILED: a host's frame at rest allocates {most}, over its budget of {budget}")
     ret 1
   }
   hostedGuestClose(guest: guest)
