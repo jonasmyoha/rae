@@ -1,0 +1,44 @@
+# lib/Speech with no window, as a command-line program: the access reads (its value is the
+# machine's) and combines speech recognition with the microphone, nothing has changed, asking and
+# listening are refused and say why (on macOS: this program's Info.plist does not say why it
+# listens, so it may not ask), there is no result, and stopping and cancelling do nothing; every
+# answer is the same on every machine, and nothing asks for the microphone.
+open Speech
+
+func main() ret Int {
+  let access: SpeechAccess = speechAccess()
+  log(
+    "the access reads: {access is SpeechAccess.notAsked or access is SpeechAccess.restricted or access is SpeechAccess.denied or access is SpeechAccess.allowed or access is SpeechAccess.unavailable}"
+  )
+  log(
+    "both allowed: {speechAccessOf(recognition: 3, microphone: 3) is SpeechAccess.allowed}, one not asked: {speechAccessOf(
+      recognition: 3
+      microphone: 0
+    ) is SpeechAccess.notAsked}"
+  )
+  log(
+    "a microphone denied: {speechAccessOf(recognition: 3, microphone: 2) is SpeechAccess.denied}, recognition restricted: {speechAccessOf(
+      recognition: 2
+      microphone: 3
+    ) is SpeechAccess.restricted}, none: {speechAccessOf(recognition: -1, microphone: 3) is SpeechAccess.unavailable}"
+  )
+  var watch: SpeechWatch = createSpeechWatch()
+  log("changed with no answer: {speechChanged(watch: watch)}")
+  log("asked: {speechAskAccess()}")
+  let started: SpeechStartResult = speechStart(
+    options: SpeechOptions { locale: "en-US", hints: { "Clo", "Stop all" } }
+  )
+  log(
+    "listening here: {started is SpeechStartResult.started}, \"{speechStartResultText(
+      result: started
+    )}\""
+  )
+  let heard: SpeechResult = speechResult()
+  log(
+    "listening: {speechListening()}, heard: \"{heard.text}\", final: {heard.final}, error: \"{heard.error}\""
+  )
+  speechStop()
+  speechCancel()
+  log("stopped: {speechListening() is false}, changed: {speechChanged(watch: watch)}")
+  ret 0
+}

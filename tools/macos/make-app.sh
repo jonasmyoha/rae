@@ -18,6 +18,9 @@
 #   RAE_MACOS_ENV=<file>                NAME=value lines the launcher exports (no other shell)
 #   RAE_MACOS_LOG=<file>                when not started from a terminal, its output goes here
 #   RAE_MACOS_ICON=<file.icns>          the Dock's icon
+#   RAE_MACOS_MICROPHONE_USAGE=<words>  why it listens (NSMicrophoneUsageDescription: lib/Speech)
+#   RAE_MACOS_SPEECH_USAGE=<words>      why it recognizes speech (NSSpeechRecognitionUsageDescription)
+#   RAE_MACOS_CAMERA_USAGE=<words>      why it uses the camera (NSCameraUsageDescription: lib/Camera)
 set -eu
 die() { echo "make-app: $*" >&2; exit 1; }
 program="${RAE_MACOS_PROGRAM:-}"; app="${RAE_MACOS_APP:-}"; bundleId="${RAE_MACOS_BUNDLE_ID:-}"
@@ -66,6 +69,13 @@ if [ -n "${RAE_MACOS_ICON:-}" ]; then
   cp "$RAE_MACOS_ICON" "$app/Contents/Resources/app.icns"
   icon="<key>CFBundleIconFile</key><string>app</string>"
 fi
+usages=""
+for pair in "NSMicrophoneUsageDescription=${RAE_MACOS_MICROPHONE_USAGE:-}" "NSSpeechRecognitionUsageDescription=${RAE_MACOS_SPEECH_USAGE:-}" "NSCameraUsageDescription=${RAE_MACOS_CAMERA_USAGE:-}"; do
+  key="${pair%%=*}"; words="${pair#*=}"
+  [ -n "$words" ] || continue
+  case "$words" in *'<'*|*'>'*|*'&'*) die "a purpose string may not contain < > &: $words" ;; esac
+  usages="$usages<key>$key</key><string>$words</string>"
+done
 urls=""
 if [ -n "$scheme" ]; then
   urls="<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>$bundleId</string><key>CFBundleURLSchemes</key><array><string>$scheme</string></array></dict></array>"
@@ -82,7 +92,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>NSHighResolutionCapable</key><true/>
-$icon$urls
+$icon$urls$usages
 </dict></plist>
 PLIST
 plutil -lint -s "$app/Contents/Info.plist" || die "the Info.plist does not read"

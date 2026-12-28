@@ -1,0 +1,321 @@
+cheader "runtime_speech_apple.h"
+
+# Speech — the microphone's words as text (docs/speech.md).
+#
+#     var watch: SpeechWatch = createSpeechWatch()
+#     if speechAccess() is SpeechAccess.notAsked { speechAskAccess() }    # the person answers
+#     let started: SpeechStartResult = speechStart(options: SpeechOptions { hints: { "Stop", "Clo"
+#     } })
+#     ...                                                                    # each frame:
+#     if speechChanged(watch: watch) {                                       # a result, an answer
+#       let heard: SpeechResult = speechResult()                             # partial, then final
+#       if heard.final { log(heard.text) }
+#     }
+#     speechStop()                                                           # the final text
+#     follows
+#
+# While it listens the text grows as the person speaks (a partial result each time it changes);
+# when they stop (speechStop) or it ends by itself, one final result comes, with its text or the
+# error that ended it. `speechChanged` is true once for every answer since it was last asked (the
+# access answered, a new result); each also wakes the frame loop (EventLoop.wake), so an idle loop
+# runs no frames while it waits. Hint words (names, commands) make those words more likely.
+#
+# On iOS and macOS this is Speech.framework (SFSpeechRecognizer) fed by AVAudioEngine's microphone
+# (runtime_speech_apple.h), on the device where the recognizer supports it (`onDevice`; else
+# Apple's servers). Asking ends a program whose Info.plist does not say why it listens, so nothing
+# is asked or started (SpeechStartResult.notDeclared) unless it has
+# NSSpeechRecognitionUsageDescription
+# and NSMicrophoneUsageDescription (tools/ios: RAE_IOS_SPEECH_USAGE and RAE_IOS_MICROPHONE_USAGE;
+# tools/macos/make-app.sh: RAE_MACOS_SPEECH_USAGE and RAE_MACOS_MICROPHONE_USAGE). On iOS other
+# audio is ducked while it listens. Elsewhere speech recognition is `unavailable`.
+const hasSpeech: Bool = Target.os is Os.ios or Target.os is Os.macos
+
+when hasSpeech {
+  func rae_ext_Speech_recognitionAccess() unsafe extern("rae_ext_Speech_recognitionAccess") ret Int
+
+  func rae_ext_Speech_microphoneAccess() unsafe extern("rae_ext_Speech_microphoneAccess") ret Int
+
+  func rae_ext_Speech_askAccess() unsafe extern("rae_ext_Speech_askAccess") ret Int
+
+  func rae_ext_Speech_events() unsafe extern("rae_ext_Speech_events") ret Int
+
+  func rae_ext_Speech_onDeviceSupported(
+    locale: Buffer(UInt8)
+    localeLength: Int
+  ) unsafe extern("rae_ext_Speech_onDeviceSupported") ret Int
+
+  func rae_ext_Speech_start(
+    locale: Buffer(UInt8)
+    localeLength: Int
+    hints: Buffer(UInt8)
+    hintsLength: Int
+    hintCount: Int
+    onDevice: Int
+  ) unsafe extern("rae_ext_Speech_start") ret Int
+
+  func rae_ext_Speech_stop() unsafe extern("rae_ext_Speech_stop") ret Int
+
+  func rae_ext_Speech_cancel() unsafe extern("rae_ext_Speech_cancel") ret Int
+
+  func rae_ext_Speech_listening() unsafe extern("rae_ext_Speech_listening") ret Int
+
+  func rae_ext_Speech_final() unsafe extern("rae_ext_Speech_final") ret Int
+
+  func rae_ext_Speech_textLength() unsafe extern("rae_ext_Speech_textLength") ret Int
+
+  func rae_ext_Speech_textByte(index: Int) unsafe extern("rae_ext_Speech_textByte") ret Int
+
+  func rae_ext_Speech_errorLength() unsafe extern("rae_ext_Speech_errorLength") ret Int
+
+  func rae_ext_Speech_errorByte(index: Int) unsafe extern("rae_ext_Speech_errorByte") ret Int
+}
+
+# Whether the program may recognize speech: both speech recognition and the microphone
+enum SpeechAccess {
+  # one of them not asked yet: speechAskAccess asks the person
+  notAsked
+  # not allowed by a policy (parental controls, a profile): the person cannot change it
+  restricted
+  # the person said no to one of them: only the system's Settings change it
+  denied
+  allowed
+  # no speech recognition here
+  unavailable
+}
+
+enum SpeechStartResult {
+  started
+  unavailable
+  # the program's Info.plist does not say why it listens: it may not ask
+  notDeclared
+  notAllowed
+  # the recognizer is not available now (its language, or the network it needs)
+  recognizerUnavailable
+  # the microphone did not start (another app holds it, or there is none)
+  microphoneFailed
+}
+
+# How to listen: the language (a locale id such as "en-US"; "" the device's), hint words that are
+# more likely (names, commands), and on the device when the recognizer supports it
+type SpeechOptions {
+  locale: String = ""
+  hints: List(String) = {}
+  onDevice: Bool = true
+}
+
+# What was heard: the text so far (or the final text), whether it is final, and when final, the
+# error that ended it ("" none)
+type SpeechResult {
+  text: String = ""
+  final: Bool = false
+  error: String = ""
+}
+
+type SpeechWatch {
+  seen: Int
+}
+
+func speechAccessOf(recognition: view Int, microphone: view Int) ret SpeechAccess {
+  if recognition < 0 or microphone < 0 {
+    ret SpeechAccess.unavailable
+  }
+  # recognition: 1 denied, 2 restricted; the microphone: 1 restricted, 2 denied
+  if recognition is 2 or microphone is 1 {
+    ret SpeechAccess.restricted
+  }
+  if recognition is 1 or microphone is 2 {
+    ret SpeechAccess.denied
+  }
+  if recognition is 0 or microphone is 0 {
+    ret SpeechAccess.notAsked
+  }
+  ret SpeechAccess.allowed
+}
+
+func speechAccess() ret SpeechAccess {
+  var recognition: Int = -1
+  var microphone: Int = -1
+  when hasSpeech {
+    unsafe {
+      recognition = rae_ext_Speech_recognitionAccess()
+      microphone = rae_ext_Speech_microphoneAccess()
+    }
+  }
+  ret speechAccessOf(recognition: recognition, microphone: microphone)
+}
+
+# Ask the person for speech recognition and the microphone; each answer comes as a change
+# (speechChanged). False when it cannot be asked here
+func speechAskAccess() ret Bool {
+  when hasSpeech {
+    unsafe {
+      ret rae_ext_Speech_askAccess() is 1
+    }
+  }
+  ret false
+}
+
+func speechEvents() ret Int {
+  when hasSpeech {
+    unsafe {
+      ret rae_ext_Speech_events()
+    }
+  }
+  ret 0
+}
+
+func createSpeechWatch() ret SpeechWatch {
+  ret SpeechWatch { seen: speechEvents() }
+}
+
+# True once for every answer since the last call: the access answered, a new result
+func speechChanged(watch: mod SpeechWatch) ret Bool {
+  let now: Int = speechEvents()
+  if now is watch.seen {
+    ret false
+  }
+  watch.seen = now
+  ret true
+}
+
+func speechBytes(text: view String) ret List(UInt8) {
+  var bytes: List(UInt8) = List.create(UInt8, cap: text.length() + 1)
+  loop var i: Int = 0, i < text.length(), ++i {
+    bytes.add(value: text.byteAt(index: i) as UInt8)
+  }
+  ret bytes
+}
+
+# Whether `locale`'s recognizer ("" the device's) recognizes on the device, with no network
+func speechOnDeviceSupported(locale: view String) ret Bool {
+  var locales: List(UInt8) = speechBytes(text: locale)
+  locales.add(value: 0)
+  when hasSpeech {
+    unsafe {
+      ret rae_ext_Speech_onDeviceSupported(locale: locales.data, localeLength: locale.length()) is 1
+    }
+  }
+  ret false
+}
+
+# Listen and recognize until speechStop (or until it ends by itself); a session that runs is
+# replaced
+func speechStart(options: view SpeechOptions) ret SpeechStartResult {
+  var locale: List(UInt8) = speechBytes(text: options.locale)
+  locale.add(value: 0)
+  var hints: List(UInt8) = List.create(UInt8, cap: 64)
+  var count: Int = 0
+  loop let hint: view String in options.hints {
+    if hint.length() > 0 {
+      loop var i: Int = 0, i < hint.length(), ++i {
+        hints.add(value: hint.byteAt(index: i) as UInt8)
+      }
+      hints.add(value: 0)
+      count = count + 1
+    }
+  }
+  hints.add(value: 0)
+  var onDevice: Int = 0
+  if options.onDevice {
+    onDevice = 1
+  }
+  var raw: Int = 1
+  when hasSpeech {
+    unsafe {
+      raw = rae_ext_Speech_start(
+        locale: locale.data
+        localeLength: options.locale.length()
+        hints: hints.data
+        hintsLength: hints.length
+        hintCount: count
+        onDevice: onDevice
+      )
+    }
+  }
+  if raw is 0 {
+    ret SpeechStartResult.started
+  }
+  if raw is 2 {
+    ret SpeechStartResult.notDeclared
+  }
+  if raw is 3 {
+    ret SpeechStartResult.notAllowed
+  }
+  if raw is 4 {
+    ret SpeechStartResult.recognizerUnavailable
+  }
+  if raw is 5 {
+    ret SpeechStartResult.microphoneFailed
+  }
+  ret SpeechStartResult.unavailable
+}
+
+# Stop listening: the final result follows as a change
+func speechStop() {
+  when hasSpeech {
+    unsafe {
+      let stopped: Int = rae_ext_Speech_stop()
+    }
+  }
+}
+
+# Stop and forget: no final result follows
+func speechCancel() {
+  when hasSpeech {
+    unsafe {
+      let cancelled: Int = rae_ext_Speech_cancel()
+    }
+  }
+}
+
+func speechListening() ret Bool {
+  when hasSpeech {
+    unsafe {
+      ret rae_ext_Speech_listening() is 1
+    }
+  }
+  ret false
+}
+
+# The newest result of the session (partial while it listens, then final)
+func speechResult() ret SpeechResult {
+  var result: SpeechResult = {}
+  when hasSpeech {
+    unsafe {
+      let length: Int = rae_ext_Speech_textLength()
+      var bytes: List(UInt8) = List.create(UInt8, cap: length)
+      loop var i: Int = 0, i < length, ++i {
+        bytes.add(value: rae_ext_Speech_textByte(index: i) as UInt8)
+      }
+      result.text = String.fromBytes(bytes: bytes, count: bytes.length)
+      result.final = rae_ext_Speech_final() is 1
+      let errorLength: Int = rae_ext_Speech_errorLength()
+      var errorBytes: List(UInt8) = List.create(UInt8, cap: errorLength)
+      loop var i: Int = 0, i < errorLength, ++i {
+        errorBytes.add(value: rae_ext_Speech_errorByte(index: i) as UInt8)
+      }
+      result.error = String.fromBytes(bytes: errorBytes, count: errorBytes.length)
+    }
+  }
+  ret result
+}
+
+# What a start's result means, for a person
+func speechStartResultText(result: view SpeechStartResult) ret String {
+  if result is SpeechStartResult.started {
+    ret "Listening"
+  }
+  if result is SpeechStartResult.notDeclared {
+    ret "This program does not say why it listens, so it may not ask for the microphone here"
+  }
+  if result is SpeechStartResult.notAllowed {
+    ret "Speech recognition or the microphone is not allowed: allow them in Settings"
+  }
+  if result is SpeechStartResult.recognizerUnavailable {
+    ret "Speech recognition is not available now (its language, or the network)"
+  }
+  if result is SpeechStartResult.microphoneFailed {
+    ret "The microphone could not be opened"
+  }
+  ret "There is no speech recognition here"
+}

@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.344, 2026-12-28: lib/Speech, the microphone's words as text
+
+- lib/Speech (docs/speech.md): speech recognition on iOS and macOS (SFSpeechRecognizer fed by
+  AVAudioEngine's microphone): the access (speech recognition and the microphone, asked once),
+  partial results while the person speaks and a final one, hint words, on the device where the
+  language supports it; every answer wakes the frame loop, as lib/Camera's do. On iOS other audio
+  ducks while it listens. Nothing is asked without the purpose strings: tools/ios's
+  `RAE_IOS_SPEECH_USAGE` (required, and Speech.framework linked, for an app that uses it);
+  tools/macos/make-app.sh writes `RAE_MACOS_MICROPHONE_USAGE`, `RAE_MACOS_SPEECH_USAGE` and
+  `RAE_MACOS_CAMERA_USAGE`. Case 1801.
 ## 0.4.343, 2026-12-28: a view call forwarded or copied, for a number too
 
 - A function that returns `view T` may return another call that returns `view T`, directly, with

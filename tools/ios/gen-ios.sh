@@ -209,6 +209,26 @@ if [ -n "$location_usage" ]; then
   extra_plist="$extra_plist<key>NSLocationWhenInUseUsageDescription</key><string>$location_usage</string>"
 fi
 
+# Speech recognition (lib/Speech, docs/speech.md): iOS ends an app that asks without
+# NSSpeechRecognitionUsageDescription (and NSMicrophoneUsageDescription, written above), so an app
+# whose C includes the shim must set RAE_IOS_SPEECH_USAGE (plain text: why it recognizes speech),
+# and links Speech.
+speech_usage=${RAE_IOS_SPEECH_USAGE:-}
+speech_link=""
+if grep -q 'runtime_speech_apple.h' "$gen/app.c"; then
+  if [ -z "$speech_usage" ]; then
+    echo "error: the app uses lib/Speech: set RAE_IOS_SPEECH_USAGE to the words iOS shows when it asks (why the app recognizes speech)" >&2
+    exit 1
+  fi
+  speech_link=' "-framework Speech"'
+fi
+if [ -n "$speech_usage" ]; then
+  case "$speech_usage" in
+    *'<'*|*'>'*|*'&'*|*'"'*) echo "error: a purpose string may not contain < > & or \": $speech_usage" >&2; exit 1 ;;
+  esac
+  extra_plist="$extra_plist<key>NSSpeechRecognitionUsageDescription</key><string>$speech_usage</string>"
+fi
+
 # App Tracking Transparency (lib/AppTracking, docs/app-tracking.md): iOS ends an app
 # that asks without NSUserTrackingUsageDescription, so an app whose C includes the shim
 # must set RAE_IOS_TRACKING_USAGE (plain text: what the tracking is for), and links
@@ -486,7 +506,7 @@ target_link_libraries(\${APP}
   "-framework AVFoundation" "-framework AudioToolbox" "-framework CoreHaptics"
   "-framework CoreText" "-framework UniformTypeIdentifiers"
   "-framework CoreBluetooth" "-framework CoreMedia" "-framework CoreVideo"
-  "-framework OpenGLES" "-framework Security"$location_link$notification_link$tracking_link)
+  "-framework OpenGLES" "-framework Security"$location_link$notification_link$tracking_link$speech_link)
 
 # A real Info.plist (with UILaunchScreen for native resolution + portrait lock);
 # CMake's INFOPLIST_KEY_* build settings do not apply to a MACOSX_BUNDLE target.

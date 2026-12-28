@@ -3550,11 +3550,14 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
    * includes its shim (runtime_battery_apple.h) */
   /* lib/Camera: AVFoundation (the capture session, its preview layer) and QuartzCore, for a
    * program whose C includes its shim (runtime_camera_apple.h) */
-  char network_flags[260];
-  snprintf(network_flags, sizeof network_flags, "%s%s%s%s", network_only_flags,
+  /* lib/Speech: Speech.framework and AVFoundation (the audio engine's microphone), for a program
+   * whose C includes its shim (runtime_speech_apple.h) */
+  char network_flags[360];
+  snprintf(network_flags, sizeof network_flags, "%s%s%s%s%s", network_only_flags,
            c_output_includes(c_path, "runtime_location_apple.h") ? " -framework CoreLocation" : "",
            c_output_includes(c_path, "runtime_battery_apple.h") ? " -framework IOKit" : "",
-           c_output_includes(c_path, "runtime_camera_apple.h") ? " -framework AVFoundation -framework CoreMedia -framework QuartzCore" : "");
+           c_output_includes(c_path, "runtime_camera_apple.h") ? " -framework AVFoundation -framework CoreMedia -framework QuartzCore" : "",
+           c_output_includes(c_path, "runtime_speech_apple.h") ? " -framework Speech -framework AVFoundation" : "");
 #else
   const char* network_flags = "";
 #endif
