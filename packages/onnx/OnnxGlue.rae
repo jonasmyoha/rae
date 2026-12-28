@@ -1,0 +1,62 @@
+cheader "rae_onnx.h"
+
+# The bindings to native/rae_onnx_glue.c (docs/onnx.md): one ONNX Runtime call each, no policy.
+# The rules (the errors as values, the shapes) are in onnx/Onnx. A program that imports this links
+# the glue, which loads ONNX Runtime at run time (native/build.sh fetches it).
+func rae_onnx_open() unsafe extern("rae_onnx_open") ret Int
+
+func rae_onnx_version_length() unsafe extern("rae_onnx_version_length") ret Int
+
+func rae_onnx_version_copy(into: Buffer(UInt8)) unsafe extern("rae_onnx_version_copy")
+
+func rae_onnx_session_open(
+  pathZ: Buffer(UInt8)
+  threads: Int
+) unsafe extern("rae_onnx_session_open") ret Int
+
+func rae_onnx_session_close(session: Int) unsafe extern("rae_onnx_session_close")
+
+func rae_onnx_input_float(
+  session: Int
+  nameZ: Buffer(UInt8)
+  data: Buffer(Float)
+  count: Int
+  shape: Buffer(Int)
+  rank: Int
+) unsafe extern("rae_onnx_input_float") ret Int
+
+func rae_onnx_input_int64(
+  session: Int
+  nameZ: Buffer(UInt8)
+  data: Buffer(Int)
+  count: Int
+  shape: Buffer(Int)
+  rank: Int
+) unsafe extern("rae_onnx_input_int64") ret Int
+
+func rae_onnx_run(
+  session: Int
+  namesZ: Buffer(UInt8)
+  outputCount: Int
+) unsafe extern("rae_onnx_run") ret Int
+
+func rae_onnx_output_count(session: Int, output: Int) unsafe extern("rae_onnx_output_count") ret Int
+
+func rae_onnx_output_rank(session: Int, output: Int) unsafe extern("rae_onnx_output_rank") ret Int
+
+func rae_onnx_output_dimension(
+  session: Int
+  output: Int
+  index: Int
+) unsafe extern("rae_onnx_output_dimension") ret Int
+
+func rae_onnx_output_float(
+  session: Int
+  output: Int
+  into: Buffer(Float)
+  capacity: Int
+) unsafe extern("rae_onnx_output_float") ret Int
+
+func rae_onnx_error_length() unsafe extern("rae_onnx_error_length") ret Int
+
+func rae_onnx_error_copy(into: Buffer(UInt8)) unsafe extern("rae_onnx_error_copy")

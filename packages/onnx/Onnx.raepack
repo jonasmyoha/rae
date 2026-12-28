@@ -1,0 +1,17 @@
+pack Onnx {
+  format: "raepack"
+  version: 1
+  meta: {
+    version: "0.1.0"
+  }
+  rae: {
+    version: "0.4.344"
+  }
+  native: {
+    build: "native/build.sh"
+    header: "rae_onnx.h"
+    include: "include"
+    link: "lib/librae_onnx.a"
+    linkLinux: "-ldl -lpthread"
+  }
+}

@@ -1,0 +1,54 @@
+# packages/onnx: a tiny model (add.onnx: C = A + B, D = Cast(I) from int64 to float) run by ONNX
+# Runtime through the package's glue: float and int64 tensors in, two float outputs and their
+# shapes out; a shape that does not hold its data, an unknown output and a missing model each
+# answered as an error, and the session closed.
+open onnx/Onnx
+
+func main() ret Int {
+  log("loaded: {onnxOpen().length() is 0}, a version: {onnxVersion().length() > 0}")
+  let session: OnnxSession = onnxSessionOpen(path: "tests/cases/1811_onnx/add.onnx", threads: 1)
+  log("session: {session.id > 0} \"{session.error}\"")
+  let a: String = onnxInputFloat(
+    session: session
+    name: "A"
+    data: { 1.0, 2.0, 3.5 }
+    shape: { 3 }
+  )
+  let b: String = onnxInputFloat(
+    session: session
+    name: "B"
+    data: { 10.0, 20.0, 30.0 }
+    shape: { 3 }
+  )
+  let i: String = onnxInputInt64(
+    session: session
+    name: "I"
+    data: { 7, -1, 40000 }
+    shape: { 3 }
+  )
+  log("inputs queued: {a.length() is 0 and b.length() is 0 and i.length() is 0}")
+  log("ran: \"{onnxRun(session: session, outputs: { "C", "D" })}\"")
+  let c: List(Float) = onnxOutputFloat(session: session, output: 0)
+  let d: List(Float) = onnxOutputFloat(session: session, output: 1)
+  log(
+    "C = {c.copyAtDefault(index: 0)} {c.copyAtDefault(index: 1)} {c.copyAtDefault(index: 2)}, its shape {onnxOutputShape(
+      session: session
+      output: 0
+    ).copyAtDefault(index: 0)}"
+  )
+  log("D = {d.copyAtDefault(index: 0)} {d.copyAtDefault(index: 1)} {d.copyAtDefault(index: 2)}")
+  log("no third output: {onnxOutputFloat(session: session, output: 2).length is 0}")
+  let wrong: String = onnxInputFloat(
+    session: session
+    name: "A"
+    data: { 1.0, 2.0 }
+    shape: { 3 }
+  )
+  log("a shape that does not hold its data: \"{wrong}\"")
+  let unknown: String = onnxRun(session: session, outputs: { "Z" })
+  log("an unknown output is an error: {unknown.length() > 0}")
+  onnxSessionClose(session: session)
+  let missing: OnnxSession = onnxSessionOpen(path: "no-such-model.onnx")
+  log("a missing model: {missing.id is 0}, it says so: {missing.error.length() > 0}")
+  ret 0
+}

@@ -1,0 +1,177 @@
+# ONNX Runtime for a Rae program (docs/onnx.md): a model file run on the CPU, float and int64
+# tensors in, float tensors out. macOS (arm64) and Linux (x86-64, arm64).
+#
+#     let session: OnnxSession = onnxSessionOpen(path: "model.onnx")
+#     if session.error.length() > 0 { log(session.error) }
+#     onnxInputFloat(session: session, name: "x", data: { 1.0, 2.0 }, shape: { 2 })
+#     let ran: String = onnxRun(session: session, outputs: { "y" })        # "" when it ran
+#     let y: List(Float) = onnxOutputFloat(session: session, output: 0)
+#     onnxSessionClose(session: session)
+#
+# ONNX Runtime is loaded the first time it is needed, from the library the package's native step
+# installed (RAE_ONNX_LIBRARY names another). Errors are values: a String, "" when it went well.
+open onnx/OnnxGlue
+
+type OnnxSession {
+  id: Int = 0
+  # why it did not open ("" when it did)
+  error: String = ""
+}
+
+func onnxZ(text: view String) ret List(UInt8) {
+  var bytes: List(UInt8) = List.create(UInt8, cap: text.length() + 1)
+  loop var i: Int = 0, i < text.length(), ++i {
+    bytes.add(value: text.byteAt(index: i) as UInt8)
+  }
+  bytes.add(value: 0)
+  ret bytes
+}
+
+# The last error's text
+func onnxError() ret String {
+  unsafe {
+    let length: Int = rae_onnx_error_length()
+    var bytes: List(UInt8) = List.create(UInt8, cap: length)
+    bytes.addDefaults(count: length)
+    rae_onnx_error_copy(into: bytes.data)
+    ret String.fromBytes(bytes: bytes, count: length)
+  }
+}
+
+# Load ONNX Runtime: "" when ready, else why not
+func onnxOpen() ret String {
+  unsafe {
+    if rae_onnx_open() is 0 {
+      ret ""
+    }
+  }
+  ret onnxError()
+}
+
+# ONNX Runtime's version ("" before it loaded)
+func onnxVersion() ret String {
+  unsafe {
+    let length: Int = rae_onnx_version_length()
+    var bytes: List(UInt8) = List.create(UInt8, cap: length)
+    bytes.addDefaults(count: length)
+    rae_onnx_version_copy(into: bytes.data)
+    ret String.fromBytes(bytes: bytes, count: length)
+  }
+}
+
+# A session of the model at `path`, run with `threads` threads (0: ONNX Runtime's choice)
+func onnxSessionOpen(path: view String, threads: view Int = 0) ret OnnxSession {
+  var pathZ: List(UInt8) = onnxZ(text: path)
+  var id: Int = 0
+  unsafe {
+    id = rae_onnx_session_open(pathZ: pathZ.data, threads: threads)
+  }
+  if id is 0 {
+    ret OnnxSession { error: onnxError() }
+  }
+  ret OnnxSession { id: id }
+}
+
+func onnxSessionClose(session: view OnnxSession) {
+  if session.id > 0 {
+    unsafe {
+      rae_onnx_session_close(session: session.id)
+    }
+  }
+}
+
+# A float input for the next run: its name, its elements, its shape. "" when queued, else why not
+func onnxInputFloat(
+  session: view OnnxSession
+  name: view String
+  data: view List(Float)
+  shape: view List(Int)
+) ret String {
+  var nameZ: List(UInt8) = onnxZ(text: name)
+  unsafe {
+    if rae_onnx_input_float(
+      session: session.id
+      nameZ: nameZ.data
+      data: data.data
+      count: data.length
+      shape: shape.data
+      rank: shape.length
+    ) is 0 {
+      ret ""
+    }
+  }
+  ret onnxError()
+}
+
+# An int64 input for the next run (token ids, a speaker's index)
+func onnxInputInt64(
+  session: view OnnxSession
+  name: view String
+  data: view List(Int)
+  shape: view List(Int)
+) ret String {
+  var nameZ: List(UInt8) = onnxZ(text: name)
+  unsafe {
+    if rae_onnx_input_int64(
+      session: session.id
+      nameZ: nameZ.data
+      data: data.data
+      count: data.length
+      shape: shape.data
+      rank: shape.length
+    ) is 0 {
+      ret ""
+    }
+  }
+  ret onnxError()
+}
+
+# Run with the inputs queued, keeping the named outputs: "" when it ran, else why not
+func onnxRun(session: view OnnxSession, outputs: view List(String)) ret String {
+  var names: List(UInt8) = List.create(UInt8, cap: 64)
+  loop let output: view String in outputs {
+    loop var i: Int = 0, i < output.length(), ++i {
+      names.add(value: output.byteAt(index: i) as UInt8)
+    }
+    names.add(value: 0)
+  }
+  names.add(value: 0)
+  unsafe {
+    if rae_onnx_run(session: session.id, namesZ: names.data, outputCount: outputs.length) is 0 {
+      ret ""
+    }
+  }
+  ret onnxError()
+}
+
+# An output of the last run: its floats (none when there is no such output)
+func onnxOutputFloat(session: view OnnxSession, output: view Int) ret List(Float) {
+  var values: List(Float) = {}
+  unsafe {
+    let count: Int = rae_onnx_output_count(session: session.id, output: output)
+    if count <= 0 {
+      ret values
+    }
+    values = List.create(Float, cap: count)
+    values.addDefaults(count: count)
+    let got: Int = rae_onnx_output_float(
+      session: session.id
+      output: output
+      into: values.data
+      capacity: count
+    )
+  }
+  ret values
+}
+
+# An output's shape: its dimensions (none when there is no such output)
+func onnxOutputShape(session: view OnnxSession, output: view Int) ret List(Int) {
+  var shape: List(Int) = {}
+  unsafe {
+    let rank: Int = rae_onnx_output_rank(session: session.id, output: output)
+    loop var i: Int = 0, i < rank, ++i {
+      shape.add(value: rae_onnx_output_dimension(session: session.id, output: output, index: i))
+    }
+  }
+  ret shape
+}
