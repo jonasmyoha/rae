@@ -807,8 +807,9 @@ func hostedGpuRetireDone(gpu: mod HostedGpu, resources: mod GpuResources) {
 }
 
 # A host lets go of its guest's GPU resources when it closes the guest: the submissions in flight
-# waited for (a bounded wait, RAE_GPU_WAIT_SECONDS), then every buffer, pipeline and bind group
-# retired, the color and depth textures retired and the picture's image released. The HostedGpu is
+# waited for (a bounded wait, RAE_GPU_WAIT_SECONDS), then every buffer, pipeline, bind group,
+# texture (with its view) and sampler retired, the color and depth textures retired and the
+# picture's image released. The HostedGpu is
 # empty after, as a new one is; its error and frame count stay for a host to read.
 func hostedGpuRelease(gpu: mod HostedGpu, canvas: mod Gpu2dCanvas) {
   if let resources: mod GpuResources = canvas.gpuResources {
@@ -826,6 +827,13 @@ func hostedGpuRelease(gpu: mod HostedGpu, canvas: mod Gpu2dCanvas) {
     loop let group: view HostedGpuBindGroup in gpu.bindGroups {
       let retired: Bool = retireBindGroup(resources: resources, id: group.id)
     }
+    loop let texture: view HostedGpuTexture in gpu.textures {
+      let viewRetired: Bool = retireTextureView(resources: resources, id: texture.textureView)
+      let retired: Bool = retireTexture(resources: resources, id: texture.id)
+    }
+    loop let sampler: view HostedGpuSampler in gpu.samplers {
+      let retired: Bool = retireSampler(resources: resources, id: sampler.id)
+    }
     hostedGpuReleaseTarget(gpu: gpu, canvas: canvas, resources: resources)
   } else if gpu.image > 0 {
     canvasReleaseImage(canvas: canvas, handle: gpu.image)
@@ -836,9 +844,12 @@ func hostedGpuRelease(gpu: mod HostedGpu, canvas: mod Gpu2dCanvas) {
   gpu.shaders = {}
   gpu.pipelines = {}
   gpu.bindGroups = {}
+  gpu.textures = {}
+  gpu.samplers = {}
   gpu.pending = {}
   gpu.frameBytes = {}
   gpu.frameNew = false
+  gpu.framePasses = false
   gpu.width = 0
   gpu.height = 0
 }

@@ -1,8 +1,10 @@
 # Hardware check that a host lets go of a guest's GPU resources (hosted/HostGpu hostedGpuRelease):
-# a guest's command list (a buffer of three vertices, a uniform buffer, a shader, a pipeline and a
-# bind group) is drawn for 20 frames into its HostedGpu and released, twice, as a host opens and
+# a guest's command list (a buffer of three vertices, a uniform buffer, a shader, a pipeline, a
+# bind group, a texture with its pixels, a target texture with its depth texture and a sampler) is
+# drawn for 20 frames into its HostedGpu and released, twice, as a host opens and
 # closes a 3D surface app twice. After each release the GPU manager's live buffers, pipelines, bind
-# groups, textures and texture views, and those retired but still pinned, are where they were
+# groups, textures, texture views and samplers, and those retired but still pinned, are where they
+# were
 # before the first opening. Exit code 0 = passed.
 import Gpu2d
 open gpu/GpuResources
@@ -20,6 +22,7 @@ type Counts {
   bindGroups: Int = -1
   textures: Int = -1
   views: Int = -1
+  samplers: Int = -1
   pending: Int = -1
 }
 
@@ -31,6 +34,7 @@ func countsOf(canvas: view Gpu2dCanvas) ret Counts {
       bindGroups: liveBindGroupCount(resources: resources)
       textures: liveTextureCount(resources: resources)
       views: liveTextureViewCount(resources: resources)
+      samplers: liveSamplerCount(resources: resources)
       pending: pendingCount(table: resources.buffers, capacity: resources.capacity) + pendingCount(
         table: resources.bindGroups
         capacity: resources.capacity
@@ -41,11 +45,11 @@ func countsOf(canvas: view Gpu2dCanvas) ret Counts {
 }
 
 func countsText(counts: view Counts) ret String {
-  ret "buffers {counts.buffers}, pipelines {counts.pipelines}, bind groups {counts.bindGroups}, textures {counts.textures}, views {counts.views}, retired but pinned {counts.pending}"
+  ret "buffers {counts.buffers}, pipelines {counts.pipelines}, bind groups {counts.bindGroups}, textures {counts.textures}, views {counts.views}, samplers {counts.samplers}, retired but pinned {counts.pending}"
 }
 
 func sameCounts(a: view Counts, b: view Counts) ret Bool {
-  ret a.buffers is b.buffers and a.pipelines is b.pipelines and a.bindGroups is b.bindGroups and a.textures is b.textures and a.views is b.views and a.pending is b.pending
+  ret a.buffers is b.buffers and a.pipelines is b.pipelines and a.bindGroups is b.bindGroups and a.textures is b.textures and a.views is b.views and a.samplers is b.samplers and a.pending is b.pending
 }
 
 # A plain frame of the host's own: the canvas only
@@ -96,6 +100,35 @@ func openDrawRelease(canvas: mod Gpu2dCanvas) ret String {
     indices: { 0, 1, 2 }
   )
   let uniforms: Int = gpuCreateBuffer(list: list, size: 16, usage: gpuUsageUniform)
+  # textures and a sampler it makes, which the release lets go of too: a texture with its pixels,
+  # a target and its depth texture
+  let picture: Int = gpuCreateTexture(
+    list: list
+    width: 2
+    height: 2
+    format: gpuTextureRgba8
+    target: false
+  )
+  var pixels: List(UInt8) = {}
+  loop var i: Int = 0, i < 16, ++i {
+    pixels.add(value: 200 as UInt8)
+  }
+  gpuWriteTexture(list: list, texture: picture, pixels: pixels)
+  let target: Int = gpuCreateTexture(
+    list: list
+    width: 64
+    height: 64
+    format: gpuTextureRgba8
+    target: true
+  )
+  let targetDepth: Int = gpuCreateTexture(
+    list: list
+    width: 64
+    height: 64
+    format: gpuTextureDepth
+    target: true
+  )
+  let sampler: Int = gpuCreateSampler(list: list, repeat: true)
   let triangle: Shader = shader(files: ["triangle.wgsl"])
   let shaderHandle: Int = gpuCreateShader(list: list, wgsl: triangle.text)
   var attributes: List(GpuVertexAttribute) = {}
