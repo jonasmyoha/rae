@@ -475,3 +475,29 @@ func writeWavFile(
     dither: false
   )
 }
+
+# The engine's capture (its output, frame after frame) as a 32-bit float WAV file at `path`; a file
+# that cannot be written is said on the log
+func writeCaptureWav(
+  path: view String
+  capture: view List(Float)
+  channels: view Int
+  sampleRate: view Int
+) {
+  let samples: Buffer(Float) = createSampleBuffer(count: capture.length())
+  loop var i: Int = 0, i < capture.length(), ++i {
+    setSampleAt(samples: samples, index: i, value: capture.copyAtFallback(index: i, fallback: 0.0))
+  }
+  if not writeWavFile(
+    path: path
+    samples: samples
+    frameCount: capture.length() / channels
+    channels: channels
+    sampleRate: sampleRate
+  ) {
+    log("[audio] could not write the capture {path}")
+  }
+  unsafe {
+    rae_ext_rae_buf_free(buf: samples)
+  }
+}

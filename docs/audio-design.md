@@ -172,6 +172,11 @@ is Rae. The engine is never miniaudio's `ma_engine`.
 | **streaming ("butler")** | the engine, ordinary priority | file reads, decoding, resampling of streams, refilling ring buffers | yes | yes |
 | **reclaim** | the main thread's frame | frees plans, sounds and buffers the audio thread has let go of | yes | yes (frees) |
 
+`stopAudio` ends the engine's threads (the render thread and the butler) and frees what they used.
+An engine dropped while it still runs (a `List(AudioEngine)` going out of scope at the program's
+end) is stopped the same way by its `drop` (audio 0.32.0); before that, the drop waited for the
+butler, which only `stopAudio` ends, and the program never ended.
+
 ### 4.2 Where the Rae render code runs (two stages)
 
 Today Rae has no way to hand a Rae function to C as a callback

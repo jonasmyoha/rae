@@ -144,6 +144,8 @@ type AudioEngine {
   mix: GraphRenderer
   # the output tap (AudioSettings.outputTap, takeOutput)
   tap: AudioOutputTap
+  # started and not stopped yet: a drop then stops it (drop below)
+  live: Bool = false
 }
 
 func audioOfflineWanted() ret Bool {
@@ -334,6 +336,7 @@ func audioStart(settings: view AudioSettings) ret AudioEngine {
     }
   }
   ret AudioEngine {
+    live: true
     offline: device is 0
     device: device
     sampleRate: sampleRate
@@ -779,6 +782,7 @@ func deviceCallbacks(this: view AudioEngine) ret Int {
 
 # Stop the device and the render thread, write the capture, free every sound
 func stopAudio(this: mod AudioEngine) ret Int {
+  this.live = false
   # the device first, so it never reads a ring nobody fills any more (a guest has none)
   when not Target.hostedGuest {
     if this.device is not 0 {
@@ -826,27 +830,12 @@ func stopAudio(this: mod AudioEngine) ret Int {
   this.update()
   when not Target.hostedGuest {
     if this.capturePath.length() > 0 {
-      let frames: Int = this.capture.length() / this.channels
-      let samples: Buffer(Float) = createSampleBuffer(count: this.capture.length())
-      loop var i: Int = 0, i < this.capture.length(), ++i {
-        setSampleAt(
-          samples: samples
-          index: i
-          value: this.capture.copyAtFallback(index: i, fallback: 0.0)
-        )
-      }
-      if not writeWavFile(
+      writeCaptureWav(
         path: this.capturePath
-        samples: samples
-        frameCount: frames
+        capture: this.capture
         channels: this.channels
         sampleRate: this.sampleRate
-      ) {
-        log("[audio] could not write the capture {this.capturePath}")
-      }
-      unsafe {
-        rae_ext_rae_buf_free(buf: samples)
-      }
+      )
     }
   }
   loop var i: Int = 0, i < this.sounds.length(), ++i {
@@ -875,6 +864,14 @@ func stopAudio(this: mod AudioEngine) ret Int {
   freeSignal(this: this.wake)
   freeAtomic(this: this.running)
   ret blocks
+}
+
+# An engine dropped while it runs is stopped as stopAudio stops it: its threads end, so the drop
+# does not wait for them forever
+func drop(this: mod AudioEngine) {
+  if this.live {
+    let blocks: Int = stopAudio(this: this)
+  }
 }
 
 # The engine's clock in milliseconds: rendered frames offline (so a test is
