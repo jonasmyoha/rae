@@ -76,7 +76,8 @@ func checkFoliageLayout(
   store: mod MeshStore
   settings: view ImpostorSettings
   plain: view List(Float)
-  images: view SurfaceImages
+  images: mod SurfaceImages
+  largeImages: mod SurfaceImages
   folder: view String
 ) ret Int {
   var subjects: List(ImpostorSubject) = List.create(ImpostorSubject, cap: lowPolySpeciesCount)
@@ -116,6 +117,7 @@ func checkFoliageLayout(
     settings: settings
     cutoff: spriteCutoff
     images: images
+    largeImages: largeImages
   )
   let shares: List(Float) = levelZeroCoverage(
     resources: resources
@@ -402,6 +404,8 @@ func main() ret Int {
   if var resources: GpuResources = GpuResources.create(issuer: issuer, capacity: 256) {
     # the cut-out test's picture (layer 1: a leaf spray with an alpha cut)
     var images: SurfaceImages = {}
+    # no large pictures here
+    var large: SurfaceImages = {}
     let paths: List(String) = {
       "lib/assets/trees/birchBark.png"
       "lib/assets/trees/birchSpray.png"
@@ -410,7 +414,12 @@ func main() ret Int {
       ret 1
     }
     var store: MeshStore = createMeshStore()
-    failures = failures + checkCutout(resources: resources, store: store, images: images)
+    failures = failures + checkCutout(
+      resources: resources
+      store: store
+      images: images
+      largeImages: large
+    )
     var subjects: List(ImpostorSubject) = List.create(ImpostorSubject, cap: lowPolySpeciesCount)
     loop var species: Int = 0, species < lowPolySpeciesCount, ++species {
       let meshes: List(MeshData) = speciesLevelMeshes(
@@ -443,6 +452,7 @@ func main() ret Int {
       settings: settings
       cutoff: spriteCutoff
       images: images
+      largeImages: large
     )
     let milliseconds: Int = nowMs() - started
     if atlas.layers is not lowPolySpeciesCount {
@@ -527,12 +537,14 @@ func main() ret Int {
       settings: settings
       plain: plain
       images: images
+      largeImages: large
       folder: folder
     )
     log("pictures written to {folder}")
     retireImpostorAtlas(atlas: atlas, resources: resources)
     meshStoreShutdown(store: store, resources: resources)
     retireSurfaceImages(images: images, resources: resources)
+    retireSurfaceImages(images: large, resources: resources)
     shutdown(resources: resources)
   }
   if failures > 0 {
@@ -548,7 +560,8 @@ func main() ret Int {
 func checkCutout(
   resources: mod GpuResources
   store: mod MeshStore
-  images: view SurfaceImages
+  images: mod SurfaceImages
+  largeImages: mod SurfaceImages
 ) ret Int {
   let mesh: MeshData = makePlane(size: 2.0)
   let handle: MeshHandle = meshStoreUpload(
@@ -573,6 +586,7 @@ func checkCutout(
     settings: settings
     cutoff: 0.5
     images: images
+    largeImages: largeImages
   )
   let shares: List(Float) = levelZeroCoverage(
     resources: resources

@@ -436,6 +436,10 @@ func addReferenceKind(
   # solid tiers have no leaf picture
   var leafLayer: Int = images.leafLayer
   var impostorLeafLayer: Int = images.impostorLeafLayer
+  # crown cards show a whole leaf mass each: the impostor has their own picture, as the mesh does
+  if cards.style is TreeCardStyle.crown {
+    impostorLeafLayer = images.leafLayer
+  }
   if treeKind.foliage is TreeFoliage.skirts {
     leafLayer = -1
     impostorLeafLayer = -1

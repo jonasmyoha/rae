@@ -33,12 +33,20 @@ struct SpriteShadowU { a: vec4<f32> };
 // radius over the prop's height, its page (texture layer, origin u, v, size)
 // and its framing (impostorExtents) (an unread buffer otherwise)
 @group(0) @binding(5) var<storage, read> impostorFrames: array<vec4<f32>>;
+// Impostor mode: the atlas's normal and depth (the plain pictures again otherwise)
+@group(0) @binding(6) var impostorNormalDepth: texture_2d_array<f32>;
+// How far behind its surface an impostor casts from (over its radius): the surface it shows is
+// another view's, a little off the sun's, and must not lie in its own caster's shadow
+const impostorCasterBehind: f32 = 0.06;
 
 struct VsOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) uv: vec2<f32>,
   @location(1) @interpolate(flat) layer: i32,
   @location(2) @interpolate(flat) fade: vec4<f32>,
+  // Impostor mode: the light's depth over a depth unit toward the view's eye, and the casting
+  // distance behind; 0 for a plain picture
+  @location(3) @interpolate(flat) depthPer: vec2<f32>,
 };
 
 @vertex
@@ -62,6 +70,7 @@ fn vs(@builtin(instance_index) ii: u32, @builtin(vertex_index) vi: u32) -> VsOut
   var uv = vec2<f32>(c.x, 1.0 - c.y);
   var layer = i32(max(extra.x, 0.0));
   let views = P.a.z;
+  var depthPer = vec2<f32>(0.0);
   if (views > 0.5) {
     let subject = u32(max(extra.x, 0.0));
     let frame = impostorFrames[subject * 3u];
@@ -81,12 +90,13 @@ fn vs(@builtin(instance_index) ii: u32, @builtin(vertex_index) vi: u32) -> VsOut
     let local = c * 2.0 - vec2<f32>(1.0);
     let extents = impostorExtents(viewDirection, box);
     let offset = impostorRight(viewDirection) * (local.x * extents.x) + impostorUp(viewDirection) * (local.y * extents.y);
-    // The plane stands at the sphere's back, away from the sun, not through
-    // its center: through the center, the front half of the surface the
-    // impostor shows lay behind its own caster and was shadowed by it, a
-    // hard line across the prop. Moved along the sun's rays, the plane
-    // throws the same shadow on everything outside the sphere.
-    world = center + impostorTurn(offset, yaw) * radius - normalize(towardSun) * radius;
+    // The view's plane through the center; each fragment casts from the prop's surface there (fs),
+    // so the shadow starts at the prop's foot
+    world = center + impostorTurn(offset, yaw) * radius;
+    let lightDepth = vec3<f32>(S.lightViewProj[0].z, S.lightViewProj[1].z, S.lightViewProj[2].z);
+    depthPer = vec2<f32>(
+      dot(lightDepth, impostorTurn(viewDirection, yaw)) * radius * extents.z,
+      length(lightDepth) * radius * impostorCasterBehind);
     uv = impostorPageUv(pageOf.yzw, impostorAtlasUv(cell, views, local));
   }
   var o: VsOut;
@@ -94,14 +104,20 @@ fn vs(@builtin(instance_index) ii: u32, @builtin(vertex_index) vi: u32) -> VsOut
   // The picture's top row (v = 0) is the prop's top
   o.uv = uv;
   o.layer = layer;
+  o.depthPer = depthPer;
   o.fade = vec4<f32>(extra.y, extra.z, extra.w, 0.0);
   return o;
 }
 
 @fragment
-fn fs(in: VsOut) {
+fn fs(in: VsOut) -> @builtin(frag_depth) f32 {
   let texel = textureSampleLevel(spriteTex, spriteSamp, in.uv, in.layer, 0.0);
   if (texel.a < P.a.y || !fadeKeeps(in.fade, in.pos.xy, vec2<f32>(0.0))) {
     discard;
   }
+  if (P.a.z < 0.5) {
+    return in.pos.z;
+  }
+  let normalDepth = textureSampleLevel(impostorNormalDepth, spriteSamp, in.uv, in.layer, 0.0);
+  return clamp(in.pos.z + impostorDepthOf(normalDepth, texel.a) * in.depthPer.x + in.depthPer.y, 0.0, 1.0);
 }

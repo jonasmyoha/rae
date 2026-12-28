@@ -328,6 +328,7 @@ struct ImpostorTap {
   albedo: vec4<f32>,
   normal: vec3<f32>,
   position: vec3<f32>,
+  surface: vec2<f32>,
 };
 fn impostorTap(
   cell: vec2<f32>, local: vec2<f32>, planeAlpha: f32, eye: vec3<f32>, layer: i32, page: vec4<f32>,
@@ -347,6 +348,7 @@ fn impostorTap(
   // Off the view's picture (a box framed view is smaller than the quad):
   // nothing there, not the next view's picture
   tap.albedo.a = tap.albedo.a * impostorOnPicture(local);
+  tap.surface = impostorSurfaceOf(normalDepth, tap.albedo.a);
   tap.normal = impostorNormalAt(uv, layer, impostorLod(uv));
   tap.position = impostorViewPosition(moved, impostorDepthOf(normalDepth, tap.albedo.a), viewDirection, extents);
   return tap;
@@ -492,6 +494,27 @@ fn impostorMarch(
   return tap;
 }
 
+// An impostor's fragment: its albedo, its normal and point in the prop's frame, and its
+// (roughness, metalness); sets the depth of that point
+fn impostorOut(in: VsOut, albedo: vec3<f32>, normal: vec3<f32>, position: vec3<f32>, surface: vec2<f32>) -> FsOut {
+  let yaw = in.eyeYaw.w;
+  let worldNormal = impostorTurn(normal / max(length(normal), 0.0001), yaw);
+  let world = in.centerRadius.xyz + impostorTurn(position, yaw) * in.centerRadius.w;
+  let clip = F.viewProj * vec4<f32>(world, 1.0);
+  surfaceDepth = clamp(clip.z / clip.w, 0.0, 1.0);
+  let oct = octEncode(worldNormal);
+  let now = in.clipNow.xy / in.clipNow.w;
+  let prev = in.clipPrev.xy / in.clipPrev.w;
+  let motion = (now - prev) * vec2<f32>(0.5, -0.5);
+  let mEnc = clamp(motion, vec2<f32>(-0.5), vec2<f32>(0.5)) + vec2<f32>(0.50196078);
+  var o: FsOut;
+  o.gba = vec4<f32>(oct.x, oct.y, select(0.5, 0.1, in.emissive < 0.0), in.mode);
+  // snow on the up-facing parts (lib/snow.wgsl), as on the near trees
+  o.gbb = vec4<f32>(snowOnTop(albedo, worldNormal, F.scene.x), surface.x);
+  o.gbc = vec4<f32>(mEnc.x, mEnc.y, surface.y, abs(in.emissive));
+  return o;
+}
+
 // A marched subject's surface: the prop's where the view marched finds it
 // on the eye's ray (marched, the views agree on where the trees are, so a
 // vote of three changes almost nothing; checks/canopyCoverage)
@@ -528,24 +551,7 @@ fn impostorMarchSurface(in: VsOut) -> FsOut {
   if (tap.albedo.a < 0.5 || !fadeKeeps(in.fade, in.pos.xy, fadeFrameOffset(F.jitter.xy))) {
     discard;
   }
-  let albedo = tap.albedo.rgb;
-  let normal = tap.normal;
-  let position = tap.position;
-  let worldNormal = impostorTurn(normal / max(length(normal), 0.0001), yaw);
-  let world = in.centerRadius.xyz + impostorTurn(position, yaw) * radius;
-  let clip = F.viewProj * vec4<f32>(world, 1.0);
-  surfaceDepth = clamp(clip.z / clip.w, 0.0, 1.0);
-  let oct = octEncode(worldNormal);
-  let now = in.clipNow.xy / in.clipNow.w;
-  let prev = in.clipPrev.xy / in.clipPrev.w;
-  let motion = (now - prev) * vec2<f32>(0.5, -0.5);
-  let mEnc = clamp(motion, vec2<f32>(-0.5), vec2<f32>(0.5)) + vec2<f32>(0.50196078);
-  var o: FsOut;
-  o.gba = vec4<f32>(oct.x, oct.y, select(0.5, 0.1, in.emissive < 0.0), in.mode);
-  // snow on the up-facing parts (lib/snow.wgsl), as on the near trees
-  o.gbb = vec4<f32>(snowOnTop(albedo, worldNormal, F.scene.x), 1.0);
-  o.gbc = vec4<f32>(mEnc.x, mEnc.y, 0.0, abs(in.emissive));
-  return o;
+  return impostorOut(in, tap.albedo.rgb, tap.normal, tap.position, vec2<f32>(1.0, 0.0));
 }
 
 // An impostor's surface: its views blended by weight and alpha
@@ -588,22 +594,8 @@ fn impostorSurface(in: VsOut) -> FsOut {
   let albedo = (first.albedo.rgb * share.x + second.albedo.rgb * share.y + third.albedo.rgb * share.z) / total;
   let normal = first.normal * share.x + second.normal * share.y + third.normal * share.z;
   let position = (first.position * share.x + second.position * share.y + third.position * share.z) / total;
-  let worldNormal = impostorTurn(normal / max(length(normal), 0.0001), yaw);
-  let world = in.centerRadius.xyz + impostorTurn(position, yaw) * in.centerRadius.w;
-  let clip = F.viewProj * vec4<f32>(world, 1.0);
-  surfaceDepth = clamp(clip.z / clip.w, 0.0, 1.0);
-  let oct = octEncode(worldNormal);
-  let now = in.clipNow.xy / in.clipNow.w;
-  let prev = in.clipPrev.xy / in.clipPrev.w;
-  let motion = (now - prev) * vec2<f32>(0.5, -0.5);
-  let mEnc = clamp(motion, vec2<f32>(-0.5), vec2<f32>(0.5)) + vec2<f32>(0.50196078);
-  var o: FsOut;
-  o.gba = vec4<f32>(oct.x, oct.y, select(0.5, 0.1, in.emissive < 0.0), in.mode);
-  // The foliage the impostors stand for is fully rough (GroveTrees); snow on
-  // its up-facing parts (lib/snow.wgsl), as on the near trees
-  o.gbb = vec4<f32>(snowOnTop(albedo, worldNormal, F.scene.x), 1.0);
-  o.gbc = vec4<f32>(mEnc.x, mEnc.y, 0.0, abs(in.emissive));
-  return o;
+  let surface = (first.surface * share.x + second.surface * share.y + third.surface * share.z) / total;
+  return impostorOut(in, albedo, normal, position, surface);
 }
 
 // The surface at this fragment, in the G-buffer encoding: the G-buffer entry

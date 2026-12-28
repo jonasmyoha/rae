@@ -1,0 +1,340 @@
+# The impostor test's subject (tools/impostorTest/Main.rae): its meshes and impostors, each a prop
+# field of its own holding the one prop at the origin
+import Vec3
+import Math
+open Gltf
+open Json
+open Scene3d
+open Mesh3d
+open Math3d
+open RendererDeferred
+open RendererImages
+open GbufferSprite
+open ImpostorAtlas
+open ImpostorBake
+open gpu/GpuResources
+open app3d/GltfLevel
+open app3d/PropField
+open treeGen/TreeKind
+open stylizedTrees/StylizedTrees
+open stylizedTrees/ReferenceTrees
+open stylizedTrees/StylizedKinds
+open TestRequest
+
+const testCutoff: Float = 0.5
+
+# Always this level, however far
+const testReach: Float = 100000.0
+
+type TestDraw {
+  name: String
+  field: PropField
+  sprites: SpriteCache
+}
+
+# The subject as the bake takes it, and the sphere the view test needs
+type TestBuilt {
+  subject: ImpostorSubject
+  height: Float
+}
+
+func testField(request: view TestRequest) ret PropField {
+  let size: Float = Math.max(a: 100.0, b: request.side.toFloat() * request.spacing + 10.0)
+  ret createPropField(
+    originX: size * -0.5
+    originY: size * -0.5
+    size: size
+    cellSize: size * 0.1
+  )
+}
+
+# The prop at the origin, or `request.side` x `request.side` of it round there, each turned its own
+# way
+func placeTestProps(field: mod PropField, request: view TestRequest) {
+  let middle: Float = (request.side - 1).toFloat() * 0.5
+  loop var i: Int = 0, i < request.side * request.side, ++i {
+    addPropPlacement(
+      field: field
+      placement: {
+        kind: 0
+        position: Vec3.create(
+          x: ((i % request.side).toFloat() - middle) * request.spacing
+          y: ((i / request.side).toFloat() - middle) * request.spacing
+          z: 0.0
+        )
+        yaw: i.toFloat() * 2.4
+        scale: 1.0
+      }
+    )
+  }
+  finishPropField(field: field)
+}
+
+# The metallic factor of material `name` in `glb`
+func testMetallic(glb: view Glb, name: view String) ret Float {
+  let materials: JsonValue = arrayField(glb: glb, obj: root(doc: glb.doc), key: "materials")
+  loop var i: Int = 0, i < arrayLen(this: materials), ++i {
+    let material: JsonValue = arrayAt(doc: glb.doc, this: materials, idx: i)
+    if jsonString(this: objField(glb: glb, obj: material, key: "name"), fallback: "") is name {
+      let surface: JsonValue = objField(glb: glb, obj: material, key: "pbrMetallicRoughness")
+      ret jsonFloat(this: objField(glb: glb, obj: surface, key: "metallicFactor"), fallback: 1.0)
+    }
+  }
+  ret 0.0
+}
+
+# A model's parts in `path` as the one kind of a field, stood on the ground over the origin, and
+# as an impostor's subject; height 0 when it could not be read
+func addTestModel(
+  field: mod PropField
+  renderer: mod DeferredRenderer
+  path: view String
+  colorLayer: view Int
+  detailLayer: view Int
+) ret TestBuilt {
+  let read: LevelRead = readGltfLevel(path: path, placement: mat4RotateX(angle: Math.pi / 2.0))
+  let glb: Glb = loadGlb(path: path)
+  var meshes: List(MeshData) = List.create(MeshData, cap: 4)
+  loop let item: view LevelItem in read.items {
+    meshes.add(value: item.mesh)
+  }
+  if not read.ok or meshes.length is 0 {
+    log("{path}: {read.error}")
+    ret TestBuilt { subject: impostorSubject(parts: {}, meshes: {}, albedos: {}), height: 0.0 }
+  }
+  # stood on the ground, its middle over the origin
+  var low: Vec3 = Vec3.create(x: 1000000.0, y: 1000000.0, z: 1000000.0)
+  var high: Vec3 = Vec3.create(x: -1000000.0, y: -1000000.0, z: -1000000.0)
+  loop let mesh: view MeshData in meshes {
+    let bounds: List(Float) = meshBounds(meshData: mesh)
+    low = Vec3.create(
+      x: Math.min(a: low.x, b: bounds.copyAtDefault(index: 0))
+      y: Math.min(a: low.y, b: bounds.copyAtDefault(index: 1))
+      z: Math.min(a: low.z, b: bounds.copyAtDefault(index: 2))
+    )
+    high = Vec3.create(
+      x: Math.max(a: high.x, b: bounds.copyAtDefault(index: 3))
+      y: Math.max(a: high.y, b: bounds.copyAtDefault(index: 4))
+      z: Math.max(a: high.z, b: bounds.copyAtDefault(index: 5))
+    )
+  }
+  let toGround: Mat4 = mat4Translate(
+    x: (low.x + high.x) * -0.5
+    y: (low.y + high.y) * -0.5
+    z: low.z * -1.0
+  )
+  var parts: List(PropPart) = List.create(PropPart, cap: 4)
+  var handles: List(MeshHandle) = List.create(MeshHandle, cap: 4)
+  var materials: List(Material3d) = List.create(Material3d, cap: 4)
+  var triangles: Int = 0
+  loop var i: Int = 0, i < meshes.length, ++i {
+    if let mesh: mod MeshData = meshes.modAt(index: i) {
+      levelBakeMesh(mesh: mesh, matrix: toGround)
+      triangles = triangles + mesh.indices.length / 3
+      let handle: MeshHandle = uploadMesh(
+        renderer: renderer
+        verts: mesh.verts
+        vertCount: mesh.vertCount
+        indices: mesh.indices
+      )
+      if let item: view LevelItem = read.items.viewAt(index: i) {
+        let metallic: Float = testMetallic(glb: glb, name: item.materialName)
+        let material: Material3d = {
+          colorTextureLayer: colorLayer
+          normalTextureLayer: detailLayer
+          baseColor: item.color
+          metallic: metallic
+          roughness: 1.0
+          emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+          toon: false
+        }
+        parts.add(value: { mesh: handle, material: material })
+        handles.add(value: handle)
+        materials.add(value: material)
+      }
+    }
+  }
+  let height: Float = high.z - low.z
+  let reach: Float = Vec3.vlen(a: Vec3.vsub(a: high, b: low))
+  var lods: List(PropLod) = List.create(PropLod, cap: 1)
+  lods.add(
+    value: { parts: own parts, maxDistance: testReach, castsShadow: true, facesCamera: false }
+  )
+  let unusedKind: Int = addPropKind(
+    field: field
+    kind: { lods: own lods, radius: reach, centerHeight: height * 0.5 }
+  )
+  log("[impostorTest] {path}: {triangles} triangles, {height} m tall")
+  let subject: ImpostorSubject = impostorSubjectOf(
+    parts: meshes
+    meshes: handles
+    materials: materials
+  )
+  ret TestBuilt { subject: own subject, height: height }
+}
+
+# The prop as an impostor baked with `impostor`'s settings
+func addTestImpostor(
+  renderer: mod DeferredRenderer
+  subject: view ImpostorSubject
+  request: view TestRequest
+  impostor: view TestImpostor
+  draws: mod List(TestDraw)
+) {
+  var field: PropField = testField(request: request)
+  var sprites: SpriteCache = createSpriteCache()
+  var lods: List(PropLod) = List.create(PropLod, cap: 1)
+  lods.add(
+    value: {
+      parts: List.create(PropPart, cap: 0)
+      maxDistance: testReach
+      castsShadow: true
+      facesCamera: true
+    }
+  )
+  let kind: Int = addPropKind(
+    field: field
+    kind: { lods: own lods, radius: subject.radius * 2.0, centerHeight: subject.center.z }
+  )
+  setPropKindSprite(
+    field: field
+    kind: kind
+    layer: 0
+    height: subject.height
+  )
+  setPropKindSpriteRim(field: field, kind: kind, rimLight: false)
+  placeTestProps(field: field, request: request)
+  if let resources: mod GpuResources = renderer.gpuResources {
+    spriteSetParams(
+      cache: sprites
+      resources: resources
+      heightK: 1.0
+      aspect: 1.0
+      cutoff: testCutoff
+      time: 0.0
+      tilt: 0.0
+    )
+    let atlas: ImpostorAtlas = bakeTexturedImpostorAtlas(
+      resources: resources
+      meshes: renderer.passes.gbuffer.meshes
+      subjects: List(ImpostorSubject) { subject }
+      settings: impostor.settings
+      cutoff: testCutoff
+      images: renderer.passes.gbuffer.surfaceImages
+      largeImages: renderer.passes.gbuffer.surfaceImagesLarge
+    )
+    log("[impostorTest] {impostor.name}: {impostorAtlasBytes(atlas: atlas) / 1024} KB")
+    setSpriteImpostors(cache: sprites, resources: resources, atlas: atlas)
+  }
+  draws.add(value: { name: copy impostor.name, field: own field, sprites: own sprites })
+}
+
+# The requested tree species at its near level (`middle` false) or its middle one
+func addTestTree(
+  renderer: mod DeferredRenderer
+  request: view TestRequest
+  middle: view Bool
+  draws: mod List(TestDraw)
+) ret TestBuilt {
+  var field: PropField = testField(request: request)
+  var ends: Vec3 = Vec3.create(x: testReach, y: testReach, z: testReach)
+  var name: String = "mesh"
+  if middle {
+    ends = Vec3.create(x: -1.0, y: testReach, z: testReach)
+    name = "level1"
+  }
+  let subject: ImpostorSubject = addStylizedNewKind(
+    field: field
+    renderer: renderer
+    species: request.tree
+    ends: ends
+    cards: treeCardsDefault()
+  )
+  placeTestProps(field: field, request: request)
+  draws.add(value: { name: own name, field: own field, sprites: createSpriteCache() })
+  let height: Float = subject.height
+  ret TestBuilt { subject: own subject, height: height }
+}
+
+# Everything `request` asks to draw, the mesh first ("mesh", then "level1", ...); the subject's
+# height (m), 0 when it could not be made
+func buildTestDraws(
+  renderer: mod DeferredRenderer
+  request: view TestRequest
+  draws: mod List(TestDraw)
+) ret Float {
+  ensureRendererResources(renderer: renderer)
+  var built: TestBuilt = {
+    subject: impostorSubject(parts: {}, meshes: {}, albedos: {})
+    height: 0.0
+  }
+  if request.tree >= 0 {
+    built = addTestTree(
+      renderer: renderer
+      request: request
+      middle: false
+      draws: draws
+    )
+    let unusedMiddle: TestBuilt = addTestTree(
+      renderer: renderer
+      request: request
+      middle: true
+      draws: draws
+    )
+  } else {
+    var colorLayer: Int = -1
+    if request.color.length() > 0 {
+      colorLayer = rendererQueueSurfaceImageLarge(renderer: renderer, path: request.color)
+    }
+    var detailLayer: Int = -1
+    if request.detail.length() > 0 {
+      detailLayer = rendererQueueSurfaceDataImage(
+        renderer: renderer
+        path: request.detail
+        large: true
+      )
+    }
+    var field: PropField = testField(request: request)
+    built = addTestModel(
+      field: field
+      renderer: renderer
+      path: request.model
+      colorLayer: colorLayer
+      detailLayer: detailLayer
+    )
+    if built.height <= 0.0 {
+      ret 0.0
+    }
+    placeTestProps(field: field, request: request)
+    draws.add(value: { name: "mesh", field: own field, sprites: createSpriteCache() })
+    loop var level: Int = 0, level < request.levels.length, ++level {
+      var levelField: PropField = testField(request: request)
+      let unusedBuilt: TestBuilt = addTestModel(
+        field: levelField
+        renderer: renderer
+        path: request.levels.copyAtDefault(index: level)
+        colorLayer: colorLayer
+        detailLayer: detailLayer
+      )
+      placeTestProps(field: levelField, request: request)
+      draws.add(
+        value: { name: "level{level + 1}", field: own levelField, sprites: createSpriteCache() }
+      )
+    }
+  }
+  rendererFlushSurfaceImages(renderer: renderer)
+  # the ground alone, for the subject's outline in the pictures
+  var empty: PropField = testField(request: request)
+  finishPropField(field: empty)
+  draws.add(value: { name: "empty", field: own empty, sprites: createSpriteCache() })
+  loop let impostor: view TestImpostor in request.impostors {
+    addTestImpostor(
+      renderer: renderer
+      subject: built.subject
+      request: request
+      impostor: impostor
+      draws: draws
+    )
+  }
+  ret built.height
+}

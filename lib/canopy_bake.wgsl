@@ -102,12 +102,14 @@ fn fs(in: VsOut) -> FsOut {
   if (albedo.a < U.a.z || abs(in.local.x) > 1.0 || abs(in.local.y) > 1.0) {
     discard;
   }
+  let treeDepth = impostorDepthOf(normalDepth, albedo.a);
   // The point's depth toward the cluster view's eye: the tree's plane, moved
   // by the tree's baked depth (its own view is within a few degrees)
-  let depth = clamp(in.depthRadius.x + impostorDepthOf(normalDepth, albedo.a) * in.depthRadius.y, -1.0, 1.0);
+  let depth = clamp(in.depthRadius.x + treeDepth * in.depthRadius.y, -1.0, 1.0);
   let normal = impostorTurn(impostorUnpackNormal(normalDepth.xy), in.yaw);
-  // The tree's depth behind its surface there, in the cluster's units
-  let behind = impostorThicknessOf(normalDepth, albedo.a) * in.depthRadius.y;
+  // The tree's depth behind its surface there (its mirror about the sphere's center: about the
+  // crown's depth, nothing at the trunk), in the cluster's units
+  let behind = 2.0 * max(treeDepth, 0.0) * in.depthRadius.y;
   var o: FsOut;
   o.albedo = vec4<f32>(albedo.rgb, 1.0);
   o.normalDepth = vec4<f32>(impostorPackNormal(normal), clamp(behind * 0.5, 0.0, 1.0), 0.5 + 0.5 * depth);

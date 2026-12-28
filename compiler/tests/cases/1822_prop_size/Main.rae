@@ -1,0 +1,94 @@
+# app3d/PropSize: a kind's levels end at a size on the screen, whatever the prop's height, the
+# picture's height or the view's angle
+import Math
+open app3d/PropField
+open app3d/PropFade
+open app3d/PropSize
+
+func plainLod(maxDistance: view Float) ret PropLod {
+  ret PropLod {
+    parts: List.create(PropPart, cap: 0)
+    maxDistance: maxDistance
+    castsShadow: false
+    facesCamera: false
+  }
+}
+
+func levelNow(field: view PropField, distance: view Float) ret Int {
+  if let kind: view PropKind = field.kinds.viewAt(index: 0) {
+    ret propLodLevelAt(maxDistances: kind.lodEnds, distance: distance)
+  }
+  ret -2
+}
+
+func rounded(value: view Float) ret Int {
+  ret Math.floor(x: value + 0.5).toInt()
+}
+
+func main() ret Int {
+  # 1 m tall and 77 pixels: 20 m away; ten times the height, ten times as far
+  let small: Float = propSizeDistance(
+    height: 1.0
+    pixels: 77.2
+    pictureHeight: 1440.0
+    fovYDeg: 50.0
+  )
+  let tall: Float = propSizeDistance(
+    height: 10.0
+    pixels: 77.2
+    pictureHeight: 1440.0
+    fovYDeg: 50.0
+  )
+  log("1 m: {rounded(value: small)} m, 10 m: {rounded(value: tall)} m")
+  var field: PropField = createPropField(
+    originX: -50.0
+    originY: -50.0
+    size: 100.0
+    cellSize: 50.0
+  )
+  let kind: Int = addPropKind(
+    field: field
+    kind: {
+      lods: { plainLod(maxDistance: 5.0), plainLod(maxDistance: 10.0) }
+      radius: 5.0
+      centerHeight: 5.0
+    }
+  )
+  # a 10 m tree: its mesh down to 128 pixels, its impostor down to 8
+  let set: Bool = setPropKindSizes(
+    field: field
+    kind: kind
+    height: 10.0
+    sizes: List(Float) { 128.0, 8.0 }
+    pictureHeight: 1440.0
+    fovYDeg: 50.0
+  )
+  log(
+    "set {set}: at 100 m level {levelNow(field: field, distance: 100.0)}, at 140 m {levelNow(
+      field: field
+      distance: 140.0
+    )}, at 2000 m {levelNow(field: field, distance: 2000.0)}"
+  )
+  # the gather looks as far as the last level, and its fade band
+  log("looks {rounded(value: field.drawDistance)} m far")
+  # a picture half as high: the same size is half as far
+  let again: Bool = setPropKindSizes(
+    field: field
+    kind: kind
+    height: 10.0
+    sizes: List(Float) { 128.0, 8.0 }
+    pictureHeight: 720.0
+    fovYDeg: 50.0
+  )
+  log("half as high {again}: at 100 m level {levelNow(field: field, distance: 100.0)}")
+  let wrong: Bool = setPropKindSizes(
+    field: field
+    kind: kind
+    height: 10.0
+    sizes: List(Float) { 128.0 }
+    pictureHeight: 720.0
+    fovYDeg: 50.0
+  )
+  log("one size for two levels: {wrong}")
+  ret 0
+}

@@ -11,7 +11,9 @@ struct BakeU {
 };
 @group(0) @binding(0) var<uniform> U: BakeU;
 // Per part (by instance / views^2): its albedo and the layer it bakes into
-struct Part { albedoLayer: vec4<f32>, surface: vec4<f32> };
+// (its image code, 1 for camera-facing cards, its leaf loss), and its material (its normal
+// picture's layer or -1, its roughness, 1 for a metal)
+struct Part { albedoLayer: vec4<f32>, surface: vec4<f32>, material: vec4<f32> };
 @group(0) @binding(1) var<storage, read> parts: array<Part>;
 // Per layer: the bounding sphere's center (mesh units) and radius
 @group(0) @binding(2) var<storage, read> frames: array<vec4<f32>>;
@@ -40,6 +42,11 @@ struct VsOut {
   @location(5) @interpolate(flat) imageCode: f32,
   // 1: a leaf card whose normal turns toward the eye where it faces away
   @location(6) @interpolate(flat) cardToEye: f32,
+  // A round card's place on its ball (leaf_round.wgsl), 0 for anything else
+  @location(7) cardBend: vec3<f32>,
+  // Its place on the mesh (mesh units), and its material (Part)
+  @location(8) place: vec3<f32>,
+  @location(9) @interpolate(flat) material: vec4<f32>,
 };
 
 fn bakeVertex(ii: u32, position: vec3<f32>, normal: vec3<f32>, imageUv: vec2<f32>, pivot: vec4<f32>,
@@ -65,12 +72,18 @@ fn bakeVertex(ii: u32, position: vec3<f32>, normal: vec3<f32>, imageUv: vec2<f32
   // Nearer the eye is a smaller depth (cleared to 1, test Less)
   o.pos = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5 - 0.5 * depth, 1.0);
   o.normal = normal;
+  o.place = posed;
+  o.material = part.material;
   o.albedo = part.albedoLayer.xyz;
   o.uv = imageUv;
   o.imageCode = part.surface.x;
   // a camera-facing card's (surface.y); fixed cards keep their normals, as
-  // the near pass draws them (a conifer's shelves)
-  o.cardToEye = select(0.0, part.surface.y, card.w > 0.0);
+  // the near pass draws them (a conifer's shelves), and round ones are bent over their ball
+  o.cardToEye = select(0.0, part.surface.y, card.w > 0.0 && card.w < 1.5);
+  o.cardBend = vec3<f32>(0.0);
+  if (card.w > 1.5) {
+    o.cardBend = leafRoundBend(position - card.xyz, impostorRight(direction), impostorUp(direction));
+  }
   o.direction = direction;
   o.depth = depth;
   // a card the season has dropped (surface.z: the part's leaf loss,
@@ -98,8 +111,7 @@ struct FsOut {
   // The albedo, unlit, and alpha 1 where the prop is
   @location(0) albedo: vec4<f32>,
   // The normal (object space), turned to the eye (leaves are two-sided),
-  // the depth behind it (its mirror about the sphere's center: about the
-  // crown's depth, nothing at the trunk) and the depth (0.5 + 0.5 * depth:
+  // its roughness and metalness (impostorPackSurface) and the depth (0.5 + 0.5 * depth:
   // 1 at the sphere's front); impostorPackNormal's layout
   @location(1) normalDepth: vec4<f32>,
 };
@@ -109,13 +121,14 @@ fn fs(in: VsOut) -> FsOut {
   let uvDx = dpdx(in.uv);
   let uvDy = dpdy(in.uv);
   var albedo = in.albedo;
+  var roughness = in.material.y;
   if (in.imageCode < -0.5) {
     let image = surfaceImageRef(in.imageCode, in.uv);
     let texel = bakePictureGrad(image.layer, image.uv, uvDx * image.scale, uvDy * image.scale);
     if (texel.a < 0.5) { discard; }
     albedo *= texel.rgb;
   }
-  var n = normalize(in.normal);
+  var n = leafRoundNormal(normalize(in.normal), in.cardBend);
   if (in.imageCode >= -0.5 && dot(n, in.direction) < 0.0) {
     n = -n;
   }
@@ -128,9 +141,16 @@ fn fs(in: VsOut) -> FsOut {
     let away = dot(n, in.direction);
     if (away < 0.6) { n = normalize(n + in.direction * (0.6 - away)); }
   }
+  // the material's own normal and roughness picture, as the mesh pass reads it
+  // (gbuffer_static_surface.wgsl surfaceNormalOnto)
+  if (in.material.x > -0.5) {
+    let packed = bakePictureGrad(i32(round(in.material.x)), in.uv, uvDx, uvDy);
+    n = surfaceBendAlong(n, in.uv, in.place, packed.xy * 2.0 - vec2<f32>(1.0));
+    roughness = clamp(roughness * packed.z * 2.0, 0.045, 1.0);
+  }
   var o: FsOut;
   o.albedo = vec4<f32>(albedo, 1.0);
   o.normalDepth = vec4<f32>(
-    impostorPackNormal(n), clamp(in.depth, 0.0, 1.0), clamp(0.5 + 0.5 * in.depth, 0.0, 1.0));
+    impostorPackNormal(n), impostorPackSurface(roughness, in.material.z), clamp(0.5 + 0.5 * in.depth, 0.0, 1.0));
   return o;
 }

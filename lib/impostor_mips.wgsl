@@ -139,6 +139,33 @@ fn chooseScale(@builtin(global_invocation_id) gid: vec3<u32>) {
   scales[cell] = U.b.x / threshold;
 }
 
+// A block's color, normal, depth and packed surface summed, each weighted by alpha: a see-through
+// texel holds none of them
+struct BlockSum {
+  albedo: vec3<f32>,
+  normal: vec3<f32>,
+  behind: f32,
+  depth: f32,
+  sum: f32,
+};
+fn blockSum(texel: vec2<u32>, layer: u32) -> BlockSum {
+  let blockWidth = blockSize();
+  var result: BlockSum;
+  for (var y = 0u; y < blockWidth; y = y + 1u) {
+    for (var x = 0u; x < blockWidth; x = x + 1u) {
+      let source = vec2<i32>(texel * blockWidth + vec2<u32>(x, y));
+      let color = textureLoad(sourceAlbedo, source, i32(layer), 0);
+      let normalDepth = textureLoad(sourceNormalDepth, source, i32(layer), 0);
+      result.albedo = result.albedo + color.rgb * color.a;
+      result.normal = result.normal + impostorUnpackNormal(normalDepth.xy) * color.a;
+      result.behind = result.behind + normalDepth.z * color.a;
+      result.depth = result.depth + normalDepth.w * color.a;
+      result.sum = result.sum + color.a;
+    }
+  }
+  return result;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn writeLevel(@builtin(global_invocation_id) gid: vec3<u32>) {
   let size = levelSize();
@@ -147,38 +174,38 @@ fn writeLevel(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   let texel = gid.xy;
   let layer = gid.z;
-  let blockWidth = blockSize();
-  // The block's color, normal and depth, each weighted by alpha: a
-  // see-through texel holds none of them
-  var albedo = vec3<f32>(0.0);
-  var normal = vec3<f32>(0.0);
-  var behind = 0.0;
-  var depth = 0.0;
-  var sum = 0.0;
-  for (var y = 0u; y < blockWidth; y = y + 1u) {
-    for (var x = 0u; x < blockWidth; x = x + 1u) {
-      let source = vec2<i32>(texel * blockWidth + vec2<u32>(x, y));
-      let color = textureLoad(sourceAlbedo, source, i32(layer), 0);
-      let normalDepth = textureLoad(sourceNormalDepth, source, i32(layer), 0);
-      albedo = albedo + color.rgb * color.a;
-      normal = normal + impostorUnpackNormal(normalDepth.xy) * color.a;
-      behind = behind + normalDepth.z * color.a;
-      depth = depth + normalDepth.w * color.a;
-      sum = sum + color.a;
-    }
-  }
+  let block = blockSum(texel, layer);
   let destination = vec2<i32>(texel);
-  if (sum <= 0.0) {
-    textureStore(targetAlbedo, destination, i32(layer), vec4<f32>(0.0));
-    textureStore(targetNormalDepth, destination, i32(layer), vec4<f32>(0.5, 0.5, 0.0, 0.0));
+  if (block.sum <= 0.0) {
+    // Nothing here: alpha 0, in the color and normal of what is beside it in its cell, so a filtered
+    // read at the prop's edge does not darken toward black or turn toward the sky
+    var beside: BlockSum;
+    for (var side = 0; side < 9; side = side + 1) {
+      let next = vec2<i32>(texel) + vec2<i32>(side % 3 - 1, side / 3 - 1);
+      if (any(next < vec2<i32>(0)) || any(next >= vec2<i32>(size)) || cellOf(vec2<u32>(next), layer) != cellOf(texel, layer)) {
+        continue;
+      }
+      let neighbor = blockSum(vec2<u32>(next), layer);
+      beside.albedo = beside.albedo + neighbor.albedo;
+      beside.normal = beside.normal + neighbor.normal;
+      beside.sum = beside.sum + neighbor.sum;
+    }
+    if (beside.sum <= 0.0) {
+      textureStore(targetAlbedo, destination, i32(layer), vec4<f32>(0.0));
+      textureStore(targetNormalDepth, destination, i32(layer), vec4<f32>(0.5, 0.5, 0.0, 0.0));
+      return;
+    }
+    let toward = impostorPackNormal(beside.normal / max(length(beside.normal), 0.0001));
+    textureStore(targetAlbedo, destination, i32(layer), vec4<f32>(beside.albedo / beside.sum, 0.0));
+    textureStore(targetNormalDepth, destination, i32(layer), vec4<f32>(toward, 0.0, 0.0));
     return;
   }
-  let count = f32(blockWidth * blockWidth);
-  let key = alphaKey(sum, count, texel, layer);
+  let count = f32(blockSize() * blockSize());
+  let key = alphaKey(block.sum, count, texel, layer);
   let alpha = clamp(key * scales[cellOf(texel, layer)], 0.0, 1.0);
-  var n = normal / max(length(normal), 0.0001);
-  textureStore(targetAlbedo, destination, i32(layer), vec4<f32>(albedo / sum, alpha));
+  let n = block.normal / max(length(block.normal), 0.0001);
+  textureStore(targetAlbedo, destination, i32(layer), vec4<f32>(block.albedo / block.sum, alpha));
   textureStore(
     targetNormalDepth, destination, i32(layer),
-    vec4<f32>(impostorPackNormal(n), behind / sum * alpha, depth / sum * alpha));
+    vec4<f32>(impostorPackNormal(n), block.behind / block.sum * alpha, block.depth / block.sum * alpha));
 }

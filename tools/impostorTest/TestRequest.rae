@@ -1,0 +1,105 @@
+# What the impostor test is asked to draw (tools/impostorTest/Main.rae): its options
+import Sys
+open ImpostorAtlas
+
+# An impostor to bake: its name in the pictures' files, and its settings
+type TestImpostor {
+  name: String
+  settings: ImpostorSettings
+}
+
+type TestRequest {
+  folder: String = ""
+  sizes: List(Int) = List.create(Int, cap: 8)
+  # A stylized tree species, or -1 for `model`
+  tree: Int = -1
+  model: String = ""
+  color: String = ""
+  detail: String = ""
+  levels: List(String) = List.create(String, cap: 4)
+  impostors: List(TestImpostor) = List.create(TestImpostor, cap: 8)
+  # Time a field of `side` x `side` of the subject, `spacing` meters apart, and keep no pictures
+  side: Int = 1
+  spacing: Float = 1.0
+  ok: Bool = true
+}
+
+# One setting of an impostor, "cell=256"
+func applyImpostorSetting(settings: mod ImpostorSettings, setting: view String) ret Bool {
+  let sides: List(String) = setting.split(sep: "=")
+  let name: String = sides.copyAtDefault(index: 0)
+  let value: Int = sides.copyAtDefault(index: 1).toInt()
+  if name is "views" {
+    settings.viewsPerSide = value
+  } else if name is "cell" {
+    settings.cellSize = value
+  } else if name is "mips" {
+    settings.mips = value
+  } else if name is "blend" {
+    settings.blendViews = value is 1
+  } else {
+    ret false
+  }
+  ret true
+}
+
+# "name:setting=value,setting=value" over the PC's settings; "name" alone is those settings
+func readTestImpostor(text: view String, request: mod TestRequest) {
+  let sides: List(String) = text.split(sep: ":")
+  var impostor: TestImpostor = {
+    name: sides.copyAtDefault(index: 0)
+    settings: impostorPcSettings()
+  }
+  if sides.length > 1 {
+    loop let setting: view String in sides.copyAtDefault(index: 1).split(sep: ",") {
+      if not applyImpostorSetting(settings: impostor.settings, setting: setting) {
+        log("{setting}: not an impostor setting")
+        request.ok = false
+      }
+    }
+  }
+  request.impostors.add(value: own impostor)
+}
+
+func readTestRequest() ret TestRequest {
+  var request: TestRequest = {}
+  loop var i: Int = 0, i + 1 < Sys.argCount(), i += 2 {
+    let option: String = Sys.argAt(index: i)
+    let value: String = Sys.argAt(index: i + 1)
+    if option is "--out" {
+      request.folder = value
+    } else if option is "--sizes" {
+      loop let size: view String in value.split(sep: ",") {
+        request.sizes.add(value: size.toInt())
+      }
+    } else if option is "--tree" {
+      request.tree = value.toInt()
+    } else if option is "--model" {
+      request.model = value
+    } else if option is "--color" {
+      request.color = value
+    } else if option is "--detail" {
+      request.detail = value
+    } else if option is "--level" {
+      request.levels.add(value: value)
+    } else if option is "--side" {
+      request.side = value.toInt()
+    } else if option is "--spacing" {
+      request.spacing = value.toFloat()
+    } else if option is "--impostor" {
+      readTestImpostor(text: value, request: request)
+    } else {
+      log("{option}: not an option")
+      request.ok = false
+    }
+  }
+  if request.folder.length() is 0 or request.sizes.length is 0 {
+    log("the test needs --out and --sizes")
+    request.ok = false
+  }
+  if request.tree < 0 and request.model.length() is 0 {
+    log("the test needs --tree or --model")
+    request.ok = false
+  }
+  ret request
+}

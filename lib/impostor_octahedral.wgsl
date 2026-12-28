@@ -88,6 +88,18 @@ fn impostorDepthOf(normalDepth: vec4<f32>, alpha: f32) -> f32 {
 fn impostorThicknessOf(normalDepth: vec4<f32>, alpha: f32) -> f32 {
   return clamp(normalDepth.z / max(alpha, 0.001), 0.0, 1.0) * 2.0;
 }
+// A prop's own atlas (not a canopy's) has its roughness and metalness in .z instead: a prop's
+// depth behind its surface follows from .w. One number for both, so it costs no texture: 0 .. 0.5
+// is a roughness of 0 .. 1 of a surface that is no metal, 1 .. 0.5 the same of a metal. The two
+// meet at rough, so a read between a metal and something else is a matt surface, never a shiny one.
+fn impostorPackSurface(roughness: f32, metallic: f32) -> f32 {
+  let half = 0.5 * clamp(roughness, 0.0, 1.0);
+  return select(half, 1.0 - half, metallic > 0.5);
+}
+fn impostorSurfaceOf(normalDepth: vec4<f32>, alpha: f32) -> vec2<f32> {
+  let packed = clamp(normalDepth.z / max(alpha, 0.001), 0.0, 1.0);
+  return vec2<f32>(1.0 - abs(packed * 2.0 - 1.0), select(0.0, 1.0, packed > 0.52));
+}
 fn impostorPackNormal(normal: vec3<f32>) -> vec2<f32> {
   let n = normal / max(abs(normal.x) + abs(normal.y) + abs(normal.z), 0.000001);
   var p = n.xy;

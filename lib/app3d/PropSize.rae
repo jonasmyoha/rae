@@ -1,0 +1,68 @@
+# A kind's levels of detail by its size on the screen, in pixels, not by meters. A 1 m prop at 20 m
+# is 77 pixels tall in a 1440 pixel high picture of 50 degrees, a 10 m tree at 40 m is 386: one
+# distance cannot suit both, and a phone's lower picture or a narrower view moves it again.
+#
+# A size is turned into the distance it is seen at (propSizeDistance), so the cross-fade
+# (app3d/PropFade) stays as it is: call setPropKindSizes again when the picture's height or the
+# view's angle changes. Which sizes are right is measured by tools/impostorTest
+# (docs/impostor-quality.md): an impostor stands for its mesh once the prop is no more pixels tall
+# than one of its views is texels (ImpostorSettings cellSize).
+import Math
+open app3d/PropField
+open app3d/PropFade
+
+# The distance (m) at which something `height` meters tall is `pixels` pixels tall in a picture
+# `pictureHeight` pixels high whose vertical view angle is `fovYDeg` degrees
+func propSizeDistance(
+  height: view Float
+  pixels: view Float
+  pictureHeight: view Float
+  fovYDeg: view Float
+) ret Float {
+  let halfTangent: Float = Math.tan(x: fovYDeg * Math.pi / 360.0)
+  ret height * pictureHeight / (2.0 * halfTangent * Math.max(a: pixels, b: 0.001))
+}
+
+# Make each level of kind `kind` end where a prop `height` meters tall (at scale 1) is `sizes`
+# pixels tall, one size a level, nearest level first (so the largest first). False when there is no
+# such kind, or not one size a level.
+func setPropKindSizes(
+  field: mod PropField
+  kind: view Int
+  height: view Float
+  sizes: view List(Float)
+  pictureHeight: view Float
+  fovYDeg: view Float
+) ret Bool {
+  if let held: mod PropKind = field.kinds.modAt(index: kind) {
+    if held.lods.length is not sizes.length {
+      ret false
+    }
+    held.lodEnds.clear()
+    loop var level: Int = 0, level < sizes.length, ++level {
+      let distance: Float = propSizeDistance(
+        height: height
+        pixels: sizes.copyAtDefault(index: level)
+        pictureHeight: pictureHeight
+        fovYDeg: fovYDeg
+      )
+      if let lod: mod PropLod = held.lods.modAt(index: level) {
+        lod.maxDistance = distance
+      }
+      held.lodEnds.add(value: distance)
+    }
+  } else {
+    ret false
+  }
+  # how far the gather looks: the farthest any kind is drawn, to the end of its fade band
+  field.drawDistance = 0.0
+  loop let each: view PropKind in field.kinds {
+    loop let end: view Float in each.lodEnds {
+      field.drawDistance = Math.max(
+        a: field.drawDistance
+        b: end + propFadeWidth(maxDistance: end) * 0.5
+      )
+    }
+  }
+  ret true
+}

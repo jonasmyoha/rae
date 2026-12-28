@@ -114,6 +114,11 @@ type ImpostorSubject {
   leafPartsFrom: Int = 1
   leafTint: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
   leafLoss: Float = 0.0
+  # Its parts' own materials (one a part; none: rough, no metal): the layer of the normal and
+  # roughness picture (Material3d normalTextureLayer, -1 none), the roughness, the metalness
+  normalLayers: List(Int) = List.create(Int, cap: 0)
+  roughnesses: List(Float) = List.create(Float, cap: 0)
+  metallics: List(Float) = List.create(Float, cap: 0)
   center: Vec3
   radius: Float
   height: Float

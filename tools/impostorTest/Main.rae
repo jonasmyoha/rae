@@ -1,0 +1,317 @@
+# Impostors against the mesh they stand for, by size on screen (docs/impostor-quality.md): one
+# subject, a tree of Rae's own or a glTF model, drawn as its LOD0, as its other LODs and as an
+# impostor baked with each of the given settings, at each height in pixels, seen from the same
+# directions, one picture each. tools/impostorTest/compare.py measures the pictures.
+#
+#   ./rae run --release tools/impostorTest/Main.rae -- --out folder --sizes 256,128,64
+#     (--tree 0 | --model near.glb [--color color.png] [--detail detail.png])
+#     [--level lod1.glb ...] [--impostor name:cell=256 ...]
+#
+# With --side 20 --spacing 8 it times a field of 20 x 20 of the subject instead, its center one at
+# each size, and logs the GPU's milliseconds a frame, the bare ground's ("empty") too (a rough
+# measure: the
+# time between a frame's first and last mark, RendererPassTiming: set RAE_GPU_PASS_TIMING=1).
+#
+# A model's pictures are 2048 x 2048 PNGs: its color, and its normal and roughness packed as
+# Material3d normalTextureLayer takes them; each material's metallicFactor is its own. The window
+# stays hidden with RAE_SDL_HEADLESS_MS set.
+import Sys
+import Math
+import Vec3
+import Gpu2d
+open Scene3d
+open Mesh3d
+open Math3d
+open Gbuffer
+open GbufferWorld
+open Sky
+open RendererDeferred
+open RendererDeferredShadow
+open RendererImages
+open Rendergraph
+open Shadow3d
+open GbufferSprite
+open ImpostorAtlas
+open ImpostorBake
+open gpu/GpuResources
+open ecs/Entity
+open app3d/PropField
+open app3d/PropFieldFrame
+open TestRequest
+open TestSubject
+
+# The pictures' vertical size and view angle in the game's terms: a 1440 pixel high picture of 50
+# degrees; this window is lower and its angle narrower, so a pixel spans the same angle
+const gamePixelsHigh: Float = 1440.0
+
+const gameHalfAngle: Float = 0.4363
+
+# Frames drawn before one is kept (what the renderer carries from frame to frame settles)
+const settleFrames: Int = 3
+
+# Frames drawn for a time (--side)
+const timedFrames: Int = 80
+
+# The directions a subject is seen from: turned about it, and how high over it (radians). Between
+# the baked views as often as on them, low as a player sees a prop, and two from above
+func testDirections() ret List(Vec3) {
+  ret List(Vec3) {
+    Vec3.create(x: 0.05, y: 0.10, z: 0.0)
+    Vec3.create(x: 0.92, y: 0.14, z: 0.0)
+    Vec3.create(x: 1.72, y: 0.07, z: 0.0)
+    Vec3.create(x: 3.44, y: 0.17, z: 0.0)
+    Vec3.create(x: 4.55, y: 0.42, z: 0.0)
+    Vec3.create(x: 5.65, y: 0.70, z: 0.0)
+  }
+}
+
+func drawFrame(
+  renderer: mod DeferredRenderer
+  ground: view World3d
+  shown: mod TestDraw
+  camera: view Camera3d
+  light: view Light3d
+) {
+  let aspect: Float = Gpu2d.windowWidth().toFloat() / Gpu2d.windowHeight().toFloat()
+  let propView: PropView = propViewOf(camera: camera, aspect: aspect)
+  gatherPropField(
+    field: shown.field
+    propView: propView
+    toon: false
+    deltaTime: 1.0
+  )
+  gpuPassTimingBegin(renderer: renderer)
+  loop var passIndex: Int = 0, passIndex < deferredOrderLength(renderer: renderer), ++passIndex {
+    let tag: Int = deferredTagAt(renderer: renderer, i: passIndex)
+    gpuPassMark(renderer: renderer, tag: tag)
+    if tag is RenderTag.shadow {
+      let reach: Float = Vec3.vlen(a: Vec3.vsub(a: camera.position, b: camera.target)) * 2.0
+      beginShadowPass(
+        renderer: renderer
+        c: fitShadowCascades(
+          camPos: camera.position
+          camTarget: camera.target
+          fovYDeg: camera.fovYDeg
+          aspect: aspect
+          near: camera.nearZ
+          far: reach + 10.0
+          sunDir: light.sunDir
+          count: 3
+          resolution: 2048
+          lambda: 0.7
+          backExtent: 45.0
+        )
+      )
+      drawPropFieldShadows(renderer: renderer, field: shown.field)
+      drawPropFieldSpriteShadows(
+        renderer: renderer
+        field: shown.field
+        aspect: 1.0
+        cutoff: testCutoff
+        impostors: shown.sprites.impostors.binding
+      )
+      endShadowPass(renderer: renderer)
+    } else if tag is RenderTag.gbuffer {
+      ensureRendererResources(renderer: renderer)
+      if let resources: mod GpuResources = renderer.gpuResources {
+        Gbuffer.beginPass(
+          cache: renderer.passes.gbuffer
+          resources: resources
+          camera: camera
+          light: light
+          aspect: aspect
+        )
+        renderSceneWorld(cache: renderer.passes.gbuffer, resources: resources, world: ground)
+        drawPropField(cache: renderer.passes.gbuffer, resources: resources, field: shown.field)
+        drawPropFieldSprites(
+          cache: renderer.passes.gbuffer
+          resources: resources
+          field: shown.field
+          sprites: shown.sprites
+        )
+        Gbuffer.endPass(cache: renderer.passes.gbuffer, resources: resources)
+      }
+    } else {
+      renderDeferredPass(
+        renderer: renderer
+        tag: tag
+        camera: camera
+        light: light
+        aspect: aspect
+      )
+    }
+  }
+  gpuPassTimingEnd(renderer: renderer)
+}
+
+# The camera that sees a subject `height` tall as `pixels` pixels, from direction `direction`
+func testCamera(height: view Float, pixels: view Int, direction: view Vec3) ret Camera3d {
+  var camera: Camera3d = defaultCamera3d()
+  let windowPixels: Float = Gpu2d.windowHeight().toFloat()
+  let halfTangent: Float = Math.tan(x: gameHalfAngle) * windowPixels / gamePixelsHigh
+  camera.fovYDeg = 2.0 * Math.atan2(y: halfTangent, x: 1.0) * 180.0 / Math.pi
+  let distance: Float = height * windowPixels / (2.0 * pixels.toFloat() * halfTangent)
+  camera.nearZ = 0.05
+  camera.farZ = 2000.0
+  camera.target = Vec3.create(x: 0.0, y: 0.0, z: height * 0.5)
+  camera.position = Vec3.create(
+    x: Math.cos(x: direction.x) * Math.cos(x: direction.y) * distance
+    y: Math.sin(x: direction.x) * Math.cos(x: direction.y) * distance
+    z: height * 0.5 + Math.sin(x: direction.y) * distance
+  )
+  ret camera
+}
+
+func groundWorld(renderer: mod DeferredRenderer) ret World3d {
+  var world: World3d = createWorld3d()
+  let plane: MeshData = makePlane(size: 3000.0)
+  let unusedEntityId: EntityId = world3dAddMeshInstance(
+    world: world
+    mesh: uploadMesh(
+      renderer: renderer
+      verts: plane.verts
+      vertCount: plane.vertCount
+      indices: plane.indices
+    )
+    material: Material3d {
+      baseColor: Vec3.create(x: 0.22, y: 0.24, z: 0.17)
+      metallic: 0.0
+      roughness: 1.0
+      emission: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+      toon: false
+    }
+    position: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    rotation: Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+    scale: Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  )
+  ret world
+}
+
+# The GPU's milliseconds a frame for `shown` seen by `camera`: the middle one of the frames read
+# back
+func timeTestDraw(
+  renderer: mod DeferredRenderer
+  ground: view World3d
+  shown: mod TestDraw
+  camera: view Camera3d
+  light: view Light3d
+) ret Float {
+  var times: List(Int) = List.create(Int, cap: timedFrames)
+  var samples: Int = 0
+  loop var frame: Int = 0, frame < timedFrames, ++frame {
+    let unusedClose: Bool = Gpu2d.pollClose()
+    if Gpu2d.renderGate() {
+      drawFrame(
+        renderer: renderer
+        ground: ground
+        shown: shown
+        camera: camera
+        light: light
+      )
+    }
+    if renderer.passTiming.samples > samples and frame > timedFrames / 4 {
+      var total: Int = 0
+      loop let span: view Int in renderer.passTiming.lastMicroseconds {
+        total = total + span
+      }
+      times.add(value: total)
+    }
+    samples = renderer.passTiming.samples
+  }
+  times.sort()
+  ret times.copyAtDefault(index: times.length / 2).toFloat() / 1000.0
+}
+
+func timeTestDraws(
+  renderer: mod DeferredRenderer
+  ground: view World3d
+  request: view TestRequest
+  draws: mod List(TestDraw)
+  height: view Float
+  light: view Light3d
+) {
+  loop let pixels: view Int in request.sizes {
+    let camera: Camera3d = testCamera(
+      height: height
+      pixels: pixels
+      direction: Vec3.create(x: 4.55, y: 0.25, z: 0.0)
+    )
+    loop let shown: mod TestDraw in draws {
+      let milliseconds: Float = timeTestDraw(
+        renderer: renderer
+        ground: ground
+        shown: shown
+        camera: camera
+        light: light
+      )
+      log("[impostorTest] {pixels} px {shown.name}: {milliseconds} ms")
+    }
+  }
+}
+
+func main() ret Int {
+  let request: TestRequest = readTestRequest()
+  if not request.ok {
+    ret 1
+  }
+  Gpu2d.initWindow(width: 640, height: 480, title: "Impostor test")
+  var renderer: DeferredRenderer = createDeferredRenderer()
+  var light: Light3d = defaultLight3d()
+  light.sunDir = Vec3.vnorm(a: Vec3.create(x: -0.55, y: 0.35, z: -0.75))
+  setRendererSky(
+    renderer: renderer
+    sky: createSkyProcedural(sunDir: light.sunDir, sunColor: light.sunColor, turbidity: 3.0)
+  )
+  var draws: List(TestDraw) = List.create(TestDraw, cap: 8)
+  let height: Float = buildTestDraws(renderer: renderer, request: request, draws: draws)
+  if height <= 0.0 {
+    ret 1
+  }
+  let ground: World3d = groundWorld(renderer: renderer)
+  let graphStatus: Int = compileDeferred(renderer: renderer)
+  if graphStatus is not 0 {
+    log("deferred graph invalid: {statusName(status: graphStatus)}")
+    ret 1
+  }
+  if request.side > 1 {
+    timeTestDraws(
+      renderer: renderer
+      ground: ground
+      request: request
+      draws: draws
+      height: height
+      light: light
+    )
+    ret 0
+  }
+  let directions: List(Vec3) = testDirections()
+  loop let shown: mod TestDraw in draws {
+    loop let pixels: view Int in request.sizes {
+      loop var direction: Int = 0, direction < directions.length, ++direction {
+        let camera: Camera3d = testCamera(
+          height: height
+          pixels: pixels
+          direction: directions.copyAtDefault(index: direction)
+        )
+        Sys.setEnv(
+          name: "RAE_GPU2D_SCREENSHOT"
+          value: "{request.folder}/{shown.name}_{pixels}_{direction}.bmp"
+        )
+        loop var frame: Int = 0, frame < settleFrames, ++frame {
+          let unusedClose: Bool = Gpu2d.pollClose()
+          if Gpu2d.renderGate() {
+            drawFrame(
+              renderer: renderer
+              ground: ground
+              shown: shown
+              camera: camera
+              light: light
+            )
+          }
+        }
+      }
+    }
+    log("[impostorTest] {shown.name} drawn")
+  }
+  ret 0
+}

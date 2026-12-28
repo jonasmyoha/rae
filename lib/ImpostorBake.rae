@@ -85,6 +85,28 @@ func impostorSubject(
   }
 }
 
+# A prop kind to bake in its own materials (their color and its picture, their normal picture,
+# roughness and metalness), so its impostor takes the light as its meshes do: parts, meshes and
+# materials in the same order
+func impostorSubjectOf(
+  parts: view List(MeshData)
+  meshes: view List(MeshHandle)
+  materials: view List(Material3d)
+) ret ImpostorSubject {
+  var albedos: List(Vec3) = List.create(Vec3, cap: materials.length)
+  loop let material: view Material3d in materials {
+    albedos.add(value: material.baseColor)
+  }
+  var subject: ImpostorSubject = impostorSubject(parts: parts, meshes: meshes, albedos: albedos)
+  loop let material: view Material3d in materials {
+    subject.imageLayers.add(value: material.colorTextureLayer)
+    subject.normalLayers.add(value: material.normalTextureLayer)
+    subject.roughnesses.add(value: material.roughness)
+    subject.metallics.add(value: material.metallic)
+  }
+  ret subject
+}
+
 # A vertex's position (8 floats per vertex: position, normal, uv)
 func meshPoint(mesh: view MeshData, vertex: view Int) ret Vec3 {
   let base: Int = vertex * 8
@@ -197,14 +219,11 @@ func bakeTexturedImpostorAtlas(
   subjects: view List(ImpostorSubject)
   settings: view ImpostorSettings
   cutoff: view Float
-  images: view SurfaceImages
+  images: mod SurfaceImages
   largeImages: mod SurfaceImages
 ) ret ImpostorAtlas {
   var atlas: ImpostorAtlas = noImpostorAtlas()
-  if subjects.length < 1 or settings.viewsPerSide < 2 or settings.cellSize < 1 or settings.mips < 1 or not isValidTextureView(
-    resources: resources
-    id: images.textureView
-  ) or not isValidSampler(resources: resources, id: images.sampler) {
+  if subjects.length < 1 or settings.viewsPerSide < 2 or settings.cellSize < 1 or settings.mips < 1 {
     ret atlas
   }
   createImpostorTextures(
@@ -260,7 +279,7 @@ func recordImpostorBake(
   subjects: view List(ImpostorSubject)
   atlas: view ImpostorAtlas
   cutoff: view Float
-  images: view SurfaceImages
+  images: mod SurfaceImages
   largeImages: mod SurfaceImages
 ) ret Bool {
   var scratch: GpuScratch = createGpuScratch()
@@ -305,7 +324,7 @@ func rebakeImpostorAtlas(
   resources: mod GpuResources
   meshes: view MeshStore
   cutoff: view Float
-  images: view SurfaceImages
+  images: mod SurfaceImages
   largeImages: mod SurfaceImages
 ) ret Bool {
   if atlas.bakedSubjects.length < 1 {
@@ -413,7 +432,7 @@ func recordImpostorViews(
   subjects: view List(ImpostorSubject)
   atlas: view ImpostorAtlas
   scratch: mod GpuScratch
-  images: view SurfaceImages
+  images: mod SurfaceImages
   largeImages: mod SurfaceImages
 ) ret Bool {
   let views: Int = atlas.settings.viewsPerSide
@@ -468,6 +487,13 @@ func recordImpostorViews(
           z: leafLoss
           w: 0.0
         )
+        pushVec4F(
+          writer: parts
+          x: subject.normalLayers.copyAtFallback(index: part, fallback: -1).toFloat()
+          y: subject.roughnesses.copyAtFallback(index: part, fallback: 1.0)
+          z: subject.metallics.copyAtFallback(index: part, fallback: 0.0)
+          w: 0.0
+        )
       }
     }
   }
@@ -513,14 +539,14 @@ func recordImpostorViews(
     var made: RenderPipelineId = noRenderPipelineId()
     if let created: RenderPipelineId = createRenderPipeline(
       resources: resources
-      shader: shader(
-        files: [
-          "lib/wind.wgsl"
-          "lib/impostor_octahedral.wgsl"
-          "lib/surface_image_code.wgsl"
-          "lib/impostor_bake.wgsl"
-        ]
-      )
+      shader: shader(files: [
+        "lib/wind.wgsl"
+        "lib/impostor_octahedral.wgsl"
+        "lib/surface_image_code.wgsl"
+        "lib/leaf_round.wgsl"
+        "lib/surface_bend.wgsl"
+        "lib/impostor_bake.wgsl"
+      ])
       vertexEntry: entry
       fragmentEntry: "fs"
       spec: impostorBakePipelineSpec(vertexStride: stride)
@@ -532,8 +558,7 @@ func recordImpostorViews(
     entries.add(value: bufferRef(id: uniformBuffer))
     entries.add(value: bufferRef(id: partsBuffer))
     entries.add(value: bufferRef(id: framesBuffer))
-    entries.add(value: textureViewRef(id: images.textureView))
-    entries.add(value: samplerRef(id: images.sampler))
+    surfaceImageEntries(images: images, resources: resources, entries: entries)
     # the large pictures at surfaceLargeBinding (SurfaceImages surfaceImageLargeEntries)
     surfaceImageLargeEntries(large: largeImages, resources: resources, entries: entries)
     var group: BindGroupId = noBindGroupId()

@@ -4,6 +4,19 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.355, 2026-12-28: impostors that look like their meshes
+
+- Every impostor: a tree's is baked with its crown cards' own leaf picture and round shading (it was
+  a blurred picture, lit flat); a model with only large pictures no longer bakes an empty atlas; the
+  shadow starts at the prop's foot; no dark edge from empty texels.
+- `impostorSubjectOf` bakes a prop's normal picture, roughness and metalness too.
+  docs/impostor-quality.md has what was wrong and what it measures now.
+- `app3d/PropSize setPropKindSizes` switches a kind's levels by its size on the screen in pixels,
+  not by meters. Case 1822.
+- `tools/impostorTest` draws a tree or a .glb as its LODs and its impostors at
+  each size in pixels, measures them against the mesh, and times a field of them.
+- Changed: `bakeTexturedImpostorAtlas` and `rebakeImpostorAtlas` take `images` as `mod`.
+
 ## 0.4.354, 2026-12-28: Android builds again
 
 - Every Android build since 0.4.339 stopped with "call to undeclared function

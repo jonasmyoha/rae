@@ -253,7 +253,7 @@ func shadowSpritePrepare(shadow: mod ShadowCache, resources: mod GpuResources) r
       resources: resources
       id: shadow.sprites.binds.copyAtFallback(index: c, fallback: noBindGroupId())
     ) {
-      var entries: List(ResourceRef) = List.create(ResourceRef, cap: 5)
+      var entries: List(ResourceRef) = List.create(ResourceRef, cap: 7)
       entries.add(
         value: bufferRef(
           id: shadow.cascadeUniforms.copyAtFallback(index: c, fallback: noBufferId())
@@ -269,8 +269,10 @@ func shadowSpritePrepare(shadow: mod ShadowCache, resources: mod GpuResources) r
       entries.add(value: samplerRef(id: shadow.sprites.sampler))
       if shadow.sprites.impostors.viewsPerSide > 0 {
         entries.add(value: bufferRef(id: shadow.sprites.impostors.frames))
+        entries.add(value: textureViewRef(id: shadow.sprites.impostors.normalDepth))
       } else {
         entries.add(value: bufferRef(id: shadow.sprites.unusedFrames))
+        entries.add(value: externalRef(id: shadow.sprites.arrayView))
       }
       if let bind: BindGroupId = createRenderBindGroup(
         resources: resources

@@ -63,9 +63,6 @@ struct VsOut {
   // every other surface
   @location(7) cardBend: vec3<f32>,
 };
-// How far a round leaf card's normal turns toward its edge (1: a whole ball,
-// the card's edge lit as a ball's rim)
-const leafCardRoundness: f32 = 0.85;
 // (roughnessCut: how much less rough than the material the surface is here, a
 // surface detail's; 0 as the material, negative rougher)
 // (relief: how steeply a normal picture or surface detail tilts it here, 0 flat .. 1;
@@ -76,29 +73,6 @@ struct BrickOut { albedo: vec3<f32>, nrm: vec3<f32>, roughnessCut: f32, relief: 
 // band changes only where the bent normal crosses its edge, deferred_shade.wgsl)
 fn toonReliefShade(relief: f32) -> f32 {
   return 1.0 - F.jitter.w * smoothstep(0.2, 0.6, relief);
-}
-// The normal `n` bent by `bend` along a picture's u and v at `uv` (a normal
-// map's red and green, -1..1): the frame of the surface's directions along u
-// and v from the screen's derivatives of the coordinates and of the position
-// (no mesh tangents), scaled alike so the picture's own proportions stay
-fn surfaceBendAlong(n: vec3<f32>, uv: vec2<f32>, wpos: vec3<f32>, bend: vec2<f32>) -> vec3<f32> {
-  let gx = dpdx(uv);
-  let gy = dpdy(uv);
-  let px = dpdx(wpos);
-  let py = dpdy(wpos);
-  // (the cotangent frame as in GLSL, turned round: WGSL's dpdy runs down the screen,
-  // which turns it; before 0.4.320 a picture's normals were bent the wrong way)
-  let pyPerp = cross(n, py);
-  let pxPerp = cross(px, n);
-  let alongU = pyPerp * gx.x + pxPerp * gy.x;
-  let alongV = pyPerp * gx.y + pxPerp * gy.y;
-  let size = max(dot(alongU, alongU), dot(alongV, alongV));
-  if (size <= 1e-20) {
-    return n;
-  }
-  let scale = inverseSqrt(size);
-  let up = sqrt(max(1.0 - dot(bend, bend), 0.0));
-  return normalize(alongU * scale * bend.x + alongV * scale * bend.y + n * up);
 }
 // A static draw's shading mode and its material's normal picture (GbufferRecord
 // setInstanceNormalPicture): the record's params.z is the mode (0..1) plus 2 x
@@ -334,10 +308,7 @@ fn staticVertex(ii: u32, p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, pivot: vec4<
     (d.prevModel * vec4<f32>(pivot.xyz, 1.0)).xyz, d.prevModel[3].xyz, flexibility, F.previousWind, gust);
   o.cardBend = vec3<f32>(0.0);
   if (card.w > 1.5) {
-    let corner = p - card.xyz;
-    let side = max(max(abs(corner.x), abs(corner.z)), 1e-6);
-    o.cardBend = leafCameraRight(F.viewProj) * (corner.x / side)
-      + leafCameraUp(F.viewProj) * (corner.z / side);
+    o.cardBend = leafRoundBend(p - card.xyz, leafCameraRight(F.viewProj), leafCameraUp(F.viewProj));
   }
   if (card.w > 0.0) {
     current.position += leafCardOffset(p, card.xyz, vec2<f32>(length(d.model[0].xyz), length(d.model[2].xyz)),
@@ -377,18 +348,7 @@ fn vsFoliage(@builtin(instance_index) ii: u32,
 }
 // The pattern-modified albedo and normal of a static draw at this fragment
 fn staticSurface(in: VsOut, d: DrawU) -> BrickOut {
-  var n = normalize(in.nrm);
-  // A round leaf card (a crown card, standing for a cluster of leaf masses):
-  // its normal bent over a ball, the card's own at its middle and turned out
-  // toward its edge, so its leaves are lit and shadowed in a round gradation
-  // as the full cards' masses are (each card of those takes its mass's
-  // ellipsoid normal)
-  let bendSize = dot(in.cardBend, in.cardBend);
-  if (bendSize > 0.0) {
-    let out = in.cardBend * leafCardRoundness;
-    let facing = sqrt(max(1.0 - min(dot(out, out), 1.0), 0.0));
-    n = normalize(n * facing + out);
-  }
+  let n = leafRoundNormal(normalize(in.nrm), in.cardBend);
   var o: BrickOut;
   o.albedo = d.albedoMetallic.rgb;
   o.nrm = n;
