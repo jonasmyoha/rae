@@ -496,6 +496,21 @@ func sceneReferences(scene: view Scene) ret List(String) {
         component: listView
         fieldName: "errorSceneId"
       )
+      # each row kind's scene (`rowScenes`: { "kind": "SceneId", ... }), registered as the item
+      # scene is, so a row of that kind finds it
+      let rowScenesIdx: Int = Json.field(doc: scene.doc, this: listView, key: "rowScenes")
+      if rowScenesIdx >= 0 {
+        let rowScenes: JsonValue = Json.jsonValueAt(doc: scene.doc, idx: rowScenesIdx)
+        loop var k: Int = 0, k < Json.objectLen(this: rowScenes), ++k {
+          let sceneId: String = Json.jsonString(
+            this: Json.objectValueAt(doc: scene.doc, this: rowScenes, idx: k)
+            fallback: ""
+          )
+          if sceneId.length() > 0 and not references.contains(value: sceneId) {
+            references.add(value: sceneId)
+          }
+        }
+      }
     }
   }
   ret references

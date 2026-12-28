@@ -1,0 +1,13 @@
+# ui/SceneImports sceneReferences: a ListView's row kinds' scenes (`rowScenes`) are among the
+# scenes it references, beside its item, loading, empty and error scenes, so a screen registers
+# them and a row of each kind finds its scene (before, only `itemSceneId` was: rows of the other
+# kinds found none)
+open ui/Scene
+open ui/SceneImports
+
+func main() {
+  let source: String = "\{\"type\":\"Scene\",\"version\":2,\"root\":\"List\",\"nodes\":\{\"List\":\{\"ListView\":\{\"itemSceneId\":\"Words\",\"rowKindField\":\"kind\",\"rowScenes\":\{\"mine\":\"Mine\",\"tool\":\"Tool\",\"again\":\"Mine\"\},\"emptySceneId\":\"Empty\"\}\}\}\}"
+  let scene: Scene = parseScene(source: source)
+  log("parsed {scene.ok}")
+  log("references: {sceneReferences(scene: scene).join(sep: ", ")}")
+}
