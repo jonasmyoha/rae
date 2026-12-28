@@ -24,6 +24,10 @@ const hostedGpuResources: Int = 30
 
 const hostedGpuFrame: Int = 31
 
+# A frame of several passes (into textures, then the surface: a shadow map first); a frame of one
+# pass into the surface goes as hostedGpuFrame, which a host of 0.4.356 reads
+const hostedGpuPasses: Int = 32
+
 # Resource commands
 const gpuCommandCreateBuffer: Int = 1
 
@@ -36,6 +40,31 @@ const gpuCommandCreatePipeline: Int = 4
 const gpuCommandCreateBindGroup: Int = 5
 
 const gpuCommandDestroy: Int = 6
+
+const gpuCommandCreateTexture: Int = 7
+
+const gpuCommandWriteTexture: Int = 8
+
+const gpuCommandCreateSampler: Int = 9
+
+const gpuCommandCreateBindGroupWith: Int = 10
+
+# A texture's format: RGBA8 (colors, a packed depth), or depth (a pass's depth target only)
+const gpuTextureRgba8: Int = 1
+
+const gpuTextureDepth: Int = 2
+
+# What a bind group's entry is (binding i of group 0)
+const gpuBindUniform: Int = 1
+
+const gpuBindTexture: Int = 2
+
+const gpuBindSampler: Int = 3
+
+type GpuBinding {
+  kind: Int = gpuBindUniform
+  handle: Int = 0
+}
 
 # A buffer's use, added up: vertices, indices, uniforms
 const gpuUsageVertex: Int = 1
@@ -90,13 +119,27 @@ type GpuDraw {
   instances: Int = 1
 }
 
-# A frame's pass: cleared to a color (depth to 1), then its draws in order
+# A pass: into the surface (colorTarget 0, with the surface's own depth) or into a texture made as
+# a target (with a depth texture of its size), cleared to a color (depth to 1), then its draws
+type GpuPass {
+  colorTarget: Int = 0
+  depthTarget: Int = 0
+  red: Float64 = 0.0
+  green: Float64 = 0.0
+  blue: Float64 = 0.0
+  alpha: Float64 = 1.0
+  draws: List(GpuDraw) = {}
+}
+
+# A frame's pass into the surface: cleared to a color (depth to 1), then its draws in order; and the
+# passes before it (into textures), when there are any
 type GpuFrame {
   red: Float64 = 0.0
   green: Float64 = 0.0
   blue: Float64 = 0.0
   alpha: Float64 = 1.0
   draws: List(GpuDraw) = {}
+  before: List(GpuPass) = {}
 }
 
 type GpuList {
@@ -230,6 +273,71 @@ func gpuCreateBindGroup(list: mod GpuList, pipeline: view Int, buffers: view Lis
   ret handle
 }
 
+# A texture of width x height pixels: RGBA8 (sampled by shaders; with `target`, also a pass's color
+# target) or depth (a pass's depth target)
+func gpuCreateTexture(
+  list: mod GpuList
+  width: view Int
+  height: view Int
+  format: view Int
+  target: view Bool
+) ret Int {
+  let handle: Int = gpuNewHandle(list: list)
+  messageInt(bytes: list.resources, value: gpuCommandCreateTexture, count: 4)
+  messageInt(bytes: list.resources, value: handle)
+  messageInt(bytes: list.resources, value: width)
+  messageInt(bytes: list.resources, value: height)
+  messageInt(bytes: list.resources, value: format)
+  var asTarget: Int = 0
+  if target {
+    asTarget = 1
+  }
+  messageInt(bytes: list.resources, value: asTarget)
+  ret handle
+}
+
+# An RGBA8 texture's pixels, row by row, 4 bytes each (its whole picture)
+func gpuWriteTexture(list: mod GpuList, texture: view Int, pixels: view List(UInt8)) {
+  messageInt(bytes: list.resources, value: gpuCommandWriteTexture, count: 4)
+  messageInt(bytes: list.resources, value: texture)
+  messageInt(bytes: list.resources, value: pixels.length)
+  loop let byte: view UInt8 in pixels {
+    list.resources.add(value: byte)
+  }
+}
+
+# A linear sampler; `repeat` tiles a texture past its edges, else it clamps
+func gpuCreateSampler(list: mod GpuList, repeat: view Bool) ret Int {
+  let handle: Int = gpuNewHandle(list: list)
+  messageInt(bytes: list.resources, value: gpuCommandCreateSampler, count: 4)
+  messageInt(bytes: list.resources, value: handle)
+  var tiled: Int = 0
+  if repeat {
+    tiled = 1
+  }
+  messageInt(bytes: list.resources, value: tiled)
+  ret handle
+}
+
+# A bind group of `pipeline`'s group 0: binding i is entries[i], a uniform buffer, a texture or a
+# sampler
+func gpuCreateBindGroupWith(
+  list: mod GpuList
+  pipeline: view Int
+  entries: view List(GpuBinding)
+) ret Int {
+  let handle: Int = gpuNewHandle(list: list)
+  messageInt(bytes: list.resources, value: gpuCommandCreateBindGroupWith, count: 4)
+  messageInt(bytes: list.resources, value: handle)
+  messageInt(bytes: list.resources, value: pipeline)
+  messageInt(bytes: list.resources, value: entries.length)
+  loop let entry: view GpuBinding in entries {
+    messageInt(bytes: list.resources, value: entry.kind)
+    messageInt(bytes: list.resources, value: entry.handle)
+  }
+  ret handle
+}
+
 func gpuDestroy(list: mod GpuList, handle: view Int) {
   messageInt(bytes: list.resources, value: gpuCommandDestroy, count: 4)
   messageInt(bytes: list.resources, value: handle)
@@ -247,20 +355,104 @@ func gpuBeginFrame(
   list.frameChanged = true
 }
 
+# A pass into a texture before the frame's pass into the surface (a shadow map): its draws are added
+# with gpuDrawIndexedInto; call it after gpuBeginFrame, in the order the passes run
+func gpuBeginPassInto(
+  list: mod GpuList
+  colorTarget: view Int
+  depthTarget: view Int
+  red: view Float64
+  green: view Float64
+  blue: view Float64
+  alpha: view Float64
+) {
+  list.frame.before.add(value: GpuPass {
+    colorTarget: colorTarget
+    depthTarget: depthTarget
+    red: red
+    green: green
+    blue: blue
+    alpha: alpha
+  })
+  list.frameChanged = true
+}
+
+# A draw of the last pass begun with gpuBeginPassInto
+func gpuDrawIndexedInto(list: mod GpuList, draw: view GpuDraw) {
+  let last: Int = list.frame.before.length - 1
+  if let pass: mod GpuPass = list.frame.before.modAt(index: last) {
+    pass.draws.add(value: draw)
+  }
+  list.frameChanged = true
+}
+
 func gpuDrawIndexed(list: mod GpuList, draw: view GpuDraw) {
   list.frame.draws.add(value: draw)
   list.frameChanged = true
 }
 
+# A pass's target, clear and draws, into a message's bytes
+func gpuPassBytes(bytes: mod List(UInt8), pass: view GpuPass) {
+  messageInt(bytes: bytes, value: pass.colorTarget)
+  messageInt(bytes: bytes, value: pass.depthTarget)
+  gpuClearAndDrawsBytes(
+    bytes: bytes
+    red: pass.red
+    green: pass.green
+    blue: pass.blue
+    alpha: pass.alpha
+    draws: pass.draws
+  )
+}
+
+# The frame's passes (hostedGpuPasses): the ones into textures, then the surface's
+func gpuPassesBytes(frame: view GpuFrame) ret List(UInt8) {
+  var bytes: List(UInt8) = {}
+  messageInt(bytes: bytes, value: frame.before.length + 1)
+  loop let pass: view GpuPass in frame.before {
+    gpuPassBytes(bytes: bytes, pass: pass)
+  }
+  gpuPassBytes(
+    bytes: bytes
+    pass: GpuPass {
+      red: frame.red
+      green: frame.green
+      blue: frame.blue
+      alpha: frame.alpha
+      draws: frame.draws
+    }
+  )
+  ret bytes
+}
+
 # A frame's pass as a message's bytes
 func gpuFrameBytes(frame: view GpuFrame) ret List(UInt8) {
   var bytes: List(UInt8) = {}
-  messageFloat64(bytes: bytes, value: frame.red)
-  messageFloat64(bytes: bytes, value: frame.green)
-  messageFloat64(bytes: bytes, value: frame.blue)
-  messageFloat64(bytes: bytes, value: frame.alpha)
-  messageInt(bytes: bytes, value: frame.draws.length)
-  loop let draw: view GpuDraw in frame.draws {
+  gpuClearAndDrawsBytes(
+    bytes: bytes
+    red: frame.red
+    green: frame.green
+    blue: frame.blue
+    alpha: frame.alpha
+    draws: frame.draws
+  )
+  ret bytes
+}
+
+func gpuClearAndDrawsBytes(
+  bytes: mod List(UInt8)
+  red: view Float64
+  green: view Float64
+  blue: view Float64
+  alpha: view Float64
+  draws: view List(GpuDraw)
+) {
+  messageFloat64(bytes: bytes, value: red)
+  messageFloat64(bytes: bytes, value: green)
+  messageFloat64(bytes: bytes, value: blue)
+  messageFloat64(bytes: bytes, value: alpha)
+  messageInt(bytes: bytes, value: draws.length)
+  loop let draw: view GpuDraw in draws {
     messageInt(bytes: bytes, value: draw.pipeline)
     messageInt(bytes: bytes, value: draw.bindGroup)
     messageInt(bytes: bytes, value: draw.vertexBuffer)
@@ -268,7 +460,6 @@ func gpuFrameBytes(frame: view GpuFrame) ret List(UInt8) {
     messageInt(bytes: bytes, value: draw.count)
     messageInt(bytes: bytes, value: draw.instances)
   }
-  ret bytes
 }
 
 # What is to be sent now: the resource commands recorded since the last call, and the frame when it
@@ -281,9 +472,15 @@ func gpuTakeMessages(list: mod GpuList) ret List(HostedMessage) {
     list.sentResources = list.sentResources + 1
   }
   if list.frameChanged {
-    messages.add(
-      value: HostedMessage { kind: hostedGpuFrame, bytes: gpuFrameBytes(frame: list.frame) }
-    )
+    if list.frame.before.length > 0 {
+      messages.add(
+        value: HostedMessage { kind: hostedGpuPasses, bytes: gpuPassesBytes(frame: list.frame) }
+      )
+    } else {
+      messages.add(
+        value: HostedMessage { kind: hostedGpuFrame, bytes: gpuFrameBytes(frame: list.frame) }
+      )
+    }
     list.frameChanged = false
   }
   ret messages

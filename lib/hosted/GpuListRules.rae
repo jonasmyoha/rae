@@ -16,7 +16,14 @@
 open hosted/Messages
 open hosted/GpuList
 
-enum GpuResourceKind { buffer, shader, pipeline, bindGroup }
+enum GpuResourceKind {
+  buffer
+  shader
+  pipeline
+  bindGroup
+  texture
+  sampler
+}
 
 type GpuLimits {
   resources: Int = 1024
@@ -28,6 +35,9 @@ type GpuLimits {
   bindings: Int = 8
   draws: Int = 4096
   instances: Int = 65536
+  textureSide: Int = 4096
+  allTextureBytes: Int = 268435456
+  passes: Int = 8
 }
 
 type GpuModelEntry {
@@ -39,11 +49,18 @@ type GpuModelEntry {
   stride: Int = 0
   # a bind group's pipeline
   pipeline: Int = 0
+  # a texture's size, format and whether it may be a pass's target; a bind group's textures
+  width: Int = 0
+  height: Int = 0
+  format: Int = 0
+  target: Bool = false
+  textures: List(Int) = {}
 }
 
 type GpuModel {
   entries: List(GpuModelEntry) = {}
   bufferBytes: Int = 0
+  textureBytes: Int = 0
 }
 
 # A resource command as read
@@ -57,6 +74,12 @@ type GpuCommand {
   text: String = ""
   pipeline: GpuPipelineDescription = {}
   buffers: List(Int) = {}
+  # a texture's size and format, whether it may be a target; a bind group's typed entries
+  width: Int = 0
+  height: Int = 0
+  format: Int = 0
+  target: Bool = false
+  bindings: List(GpuBinding) = {}
 }
 
 type GpuCommandsRead {
@@ -97,6 +120,12 @@ func gpuKindName(kind: view GpuResourceKind) ret String {
   }
   if kind is GpuResourceKind.bindGroup {
     ret "bind group"
+  }
+  if kind is GpuResourceKind.texture {
+    ret "texture"
+  }
+  if kind is GpuResourceKind.sampler {
+    ret "sampler"
   }
   ret "buffer"
 }
@@ -172,6 +201,35 @@ func gpuReadResources(bytes: view List(UInt8)) ret GpuCommandsRead {
       if count > 64 {
         reader.ok = false
       }
+    } else if command.kind is gpuCommandCreateTexture {
+      command.width = readerInt(reader: reader)
+      command.height = readerInt(reader: reader)
+      command.format = readerInt(reader: reader)
+      command.target = readerInt(reader: reader) is 1
+    } else if command.kind is gpuCommandWriteTexture {
+      let length: Int = readerInt(reader: reader)
+      if length < 0 or reader.at + length > bytes.length {
+        reader.ok = false
+      } else {
+        command.bytes = List.create(UInt8, cap: length)
+        loop var i: Int = 0, i < length, ++i {
+          command.bytes.add(value: bytes.copyAtDefault(index: reader.at + i))
+        }
+        reader.at = reader.at + length
+      }
+    } else if command.kind is gpuCommandCreateSampler {
+      command.target = readerInt(reader: reader) is 1
+    } else if command.kind is gpuCommandCreateBindGroupWith {
+      command.offset = readerInt(reader: reader)
+      let count: Int = readerInt(reader: reader)
+      loop var i: Int = 0, i < count and i < 64 and reader.ok, ++i {
+        let bindingKind: Int = readerInt(reader: reader)
+        let handle: Int = readerInt(reader: reader)
+        command.bindings.add(value: GpuBinding { kind: bindingKind, handle: handle })
+      }
+      if count > 64 {
+        reader.ok = false
+      }
     } else if command.kind is not gpuCommandDestroy {
       ret GpuCommandsRead { ok: false, error: "an unknown GPU command {command.kind}" }
     }
@@ -183,6 +241,70 @@ func gpuReadResources(bytes: view List(UInt8)) ret GpuCommandsRead {
     ret GpuCommandsRead { ok: false, error: "a GPU command was cut short" }
   }
   ret read
+}
+
+# A pass's clear and draws from `reader`; false when they are too many or cut short
+func gpuReadClearAndDraws(
+  reader: mod MessageReader
+  pass: mod GpuPass
+  limits: view GpuLimits
+) ret Bool {
+  pass.red = readerFloat64(reader: reader)
+  pass.green = readerFloat64(reader: reader)
+  pass.blue = readerFloat64(reader: reader)
+  pass.alpha = readerFloat64(reader: reader)
+  let count: Int = readerInt(reader: reader)
+  if count < 0 or count > limits.draws {
+    ret false
+  }
+  loop var i: Int = 0, i < count and reader.ok, ++i {
+    var draw: GpuDraw = {}
+    draw.pipeline = readerInt(reader: reader)
+    draw.bindGroup = readerInt(reader: reader)
+    draw.vertexBuffer = readerInt(reader: reader)
+    draw.indexBuffer = readerInt(reader: reader)
+    draw.count = readerInt(reader: reader)
+    draw.instances = readerInt(reader: reader)
+    pass.draws.add(value: draw)
+  }
+  ret reader.ok
+}
+
+# A frame of passes (hostedGpuPasses): the ones into textures first, the surface's last
+func gpuReadPasses(bytes: view List(UInt8), limits: view GpuLimits) ret GpuFrameRead {
+  var reader: MessageReader = { bytes: bytes }
+  let count: Int = readerInt(reader: reader)
+  if count < 1 or count > limits.passes {
+    ret GpuFrameRead { ok: false, error: "{count} passes in a frame (1 to {limits.passes})" }
+  }
+  var frame: GpuFrame = {}
+  loop var i: Int = 0, i < count, ++i {
+    var pass: GpuPass = {}
+    pass.colorTarget = readerInt(reader: reader)
+    pass.depthTarget = readerInt(reader: reader)
+    if gpuReadClearAndDraws(reader: reader, pass: pass, limits: limits) is false {
+      ret GpuFrameRead { ok: false, error: "a GPU pass was cut short or had too many draws" }
+    }
+    if i < count - 1 {
+      if pass.colorTarget is 0 {
+        ret GpuFrameRead { ok: false, error: "only the last pass draws into the surface" }
+      }
+      frame.before.add(value: own pass)
+    } else {
+      if pass.colorTarget is not 0 {
+        ret GpuFrameRead { ok: false, error: "the last pass draws into the surface" }
+      }
+      frame.red = pass.red
+      frame.green = pass.green
+      frame.blue = pass.blue
+      frame.alpha = pass.alpha
+      frame.draws = own pass.draws
+    }
+  }
+  if reader.at is not bytes.length {
+    ret GpuFrameRead { ok: false, error: "a GPU frame was too long" }
+  }
+  ret GpuFrameRead { frame: own frame }
 }
 
 func gpuReadFrame(bytes: view List(UInt8), limits: view GpuLimits) ret GpuFrameRead {
@@ -245,6 +367,21 @@ func gpuCheckCommand(
     }
     ret ""
   }
+  if kind is gpuCommandWriteTexture {
+    let problem: String = gpuHandleOf(
+      model: model
+      handle: command.handle
+      kind: GpuResourceKind.texture
+    )
+    if problem.length() > 0 {
+      ret "a texture write: {problem}"
+    }
+    let texture: GpuModelEntry = gpuModelEntry(model: model, handle: command.handle)
+    if texture.format is not gpuTextureRgba8 or command.bytes.length is not texture.width * texture.height * 4 {
+      ret "a write of {command.bytes.length} bytes to texture {command.handle} of {texture.width} x {texture.height} (its whole picture, 4 bytes a pixel, RGBA8 only)"
+    }
+    ret ""
+  }
   if kind is gpuCommandDestroy {
     let index: Int = gpuModelIndex(model: model, handle: command.handle)
     if index < 0 {
@@ -253,6 +390,9 @@ func gpuCheckCommand(
     let entry: GpuModelEntry = model.entries.copyAtDefault(index: index)
     if entry.kind is GpuResourceKind.buffer {
       model.bufferBytes = model.bufferBytes - entry.size
+    }
+    if entry.kind is GpuResourceKind.texture {
+      model.textureBytes = model.textureBytes - entry.size
     }
     model.entries.removeAt(index: index)
     ret ""
@@ -352,6 +492,83 @@ func gpuCheckCommand(
     }
     entry.kind = GpuResourceKind.bindGroup
     entry.pipeline = command.offset
+  } else if kind is gpuCommandCreateTexture {
+    if command.width < 1 or command.height < 1 or command.width > limits.textureSide or command.height > limits.textureSide {
+      ret "a texture of {command.width} x {command.height} (1 to {limits.textureSide} a side)"
+    }
+    if command.format is not gpuTextureRgba8 and command.format is not gpuTextureDepth {
+      ret "a texture's format {command.format}"
+    }
+    if command.format is gpuTextureDepth and command.target is false {
+      ret "a depth texture is a pass's depth target only"
+    }
+    let bytes: Int = command.width * command.height * 4
+    if model.textureBytes + bytes > limits.allTextureBytes {
+      ret "more than {limits.allTextureBytes} bytes of textures"
+    }
+    entry.kind = GpuResourceKind.texture
+    entry.size = bytes
+    entry.width = command.width
+    entry.height = command.height
+    entry.format = command.format
+    entry.target = command.target
+    model.textureBytes = model.textureBytes + bytes
+  } else if kind is gpuCommandCreateSampler {
+    entry.kind = GpuResourceKind.sampler
+  } else if kind is gpuCommandCreateBindGroupWith {
+    let problem: String = gpuHandleOf(
+      model: model
+      handle: command.offset
+      kind: GpuResourceKind.pipeline
+    )
+    if problem.length() > 0 {
+      ret "a bind group's pipeline: {problem}"
+    }
+    if command.bindings.length < 1 or command.bindings.length > limits.bindings {
+      ret "a bind group of {command.bindings.length} entries (1 to {limits.bindings})"
+    }
+    loop let binding: view GpuBinding in command.bindings {
+      if binding.kind is gpuBindUniform {
+        let bufferProblem: String = gpuHandleOf(
+          model: model
+          handle: binding.handle
+          kind: GpuResourceKind.buffer
+        )
+        if bufferProblem.length() > 0 {
+          ret "a bind group's buffer: {bufferProblem}"
+        }
+        let bound: GpuModelEntry = gpuModelEntry(model: model, handle: binding.handle)
+        if bound.usage % 8 < gpuUsageUniform or bound.size < 16 {
+          ret "buffer {binding.handle} is no uniform buffer of 16 bytes or more"
+        }
+      } else if binding.kind is gpuBindTexture {
+        let textureProblem: String = gpuHandleOf(
+          model: model
+          handle: binding.handle
+          kind: GpuResourceKind.texture
+        )
+        if textureProblem.length() > 0 {
+          ret "a bind group's texture: {textureProblem}"
+        }
+        if gpuModelEntry(model: model, handle: binding.handle).format is not gpuTextureRgba8 {
+          ret "texture {binding.handle} is a depth texture: it cannot be sampled"
+        }
+        entry.textures.add(value: binding.handle)
+      } else if binding.kind is gpuBindSampler {
+        let samplerProblem: String = gpuHandleOf(
+          model: model
+          handle: binding.handle
+          kind: GpuResourceKind.sampler
+        )
+        if samplerProblem.length() > 0 {
+          ret "a bind group's sampler: {samplerProblem}"
+        }
+      } else {
+        ret "a bind group's entry kind {binding.kind}"
+      }
+    }
+    entry.kind = GpuResourceKind.bindGroup
+    entry.pipeline = command.offset
   } else {
     ret "an unknown GPU command {kind}"
   }
@@ -359,12 +576,62 @@ func gpuCheckCommand(
   ret ""
 }
 
-# "" when every draw of `frame` may run, else why the frame may not
+# "" when every pass of `frame` and every draw may run, else why the frame may not
 func gpuCheckFrame(model: view GpuModel, frame: view GpuFrame, limits: view GpuLimits) ret String {
-  if frame.draws.length > limits.draws {
-    ret "{frame.draws.length} draws (at most {limits.draws})"
+  if frame.before.length + 1 > limits.passes {
+    ret "{frame.before.length + 1} passes (at most {limits.passes})"
   }
-  loop let draw: view GpuDraw in frame.draws {
+  loop let pass: view GpuPass in frame.before {
+    let colorProblem: String = gpuHandleOf(
+      model: model
+      handle: pass.colorTarget
+      kind: GpuResourceKind.texture
+    )
+    if colorProblem.length() > 0 {
+      ret "a pass's target: {colorProblem}"
+    }
+    let color: GpuModelEntry = gpuModelEntry(model: model, handle: pass.colorTarget)
+    if color.format is not gpuTextureRgba8 or color.target is false {
+      ret "texture {pass.colorTarget} was not made as an RGBA8 target"
+    }
+    let depthProblem: String = gpuHandleOf(
+      model: model
+      handle: pass.depthTarget
+      kind: GpuResourceKind.texture
+    )
+    if depthProblem.length() > 0 {
+      ret "a pass's depth target: {depthProblem}"
+    }
+    let depth: GpuModelEntry = gpuModelEntry(model: model, handle: pass.depthTarget)
+    if depth.format is not gpuTextureDepth or depth.width is not color.width or depth.height is not color.height {
+      ret "a pass's depth target {pass.depthTarget} is no depth texture of {color.width} x {color.height}"
+    }
+    let drawsProblem: String = gpuCheckDraws(model: model, draws: pass.draws, limits: limits)
+    if drawsProblem.length() > 0 {
+      ret drawsProblem
+    }
+    # a texture a pass draws into cannot be sampled in it
+    loop let draw: view GpuDraw in pass.draws {
+      if gpuModelEntry(model: model, handle: draw.bindGroup).textures.contains(
+        value: pass.colorTarget
+      ) {
+        ret "a draw samples texture {pass.colorTarget}, which its pass draws into"
+      }
+    }
+  }
+  ret gpuCheckDraws(model: model, draws: frame.draws, limits: limits)
+}
+
+# "" when every draw may run, else why not
+func gpuCheckDraws(
+  model: view GpuModel
+  draws: view List(GpuDraw)
+  limits: view GpuLimits
+) ret String {
+  if draws.length > limits.draws {
+    ret "{draws.length} draws (at most {limits.draws})"
+  }
+  loop let draw: view GpuDraw in draws {
     let pipelineProblem: String = gpuHandleOf(
       model: model
       handle: draw.pipeline

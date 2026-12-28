@@ -1,0 +1,602 @@
+# 163: a cube over a checked ground, lit by the sun, with its shadow: a GPU command list
+# (hosted/GpuList, docs/hosted-target.md "Raw GPU: textures and passes") with a texture of the
+# guest's (the ground's checks, its pixels sent once) and a repeating sampler, a shadow map (an
+# RGBA8
+# texture made as a target, with a depth texture of its size) and two passes a frame: the cube's
+# depth seen from the sun into the map, then the scene into the surface, which reads the map
+# (shadow.wgsl). Natively it replays its own list (hostedGpuPresent); built hosted it sends the
+# list to its host, which checks it, replays it and draws it under the guest's render list (the bar
+# at the bottom). One source, the same picture.
+#
+#   compiler/bin/rae run examples/163_gpu_shadow/Main.rae
+#
+# RAE_GPU_SHADOW_ANGLE fixes the cube's turn (radians) for a picture to compare; checks/hostedGpu
+# compares the native picture with the hosted one.
+import Gpu2d
+import Math
+import Sys
+open hosted/Guest
+open hosted/GpuList
+open hosted/HostGpu
+open Math3d
+open Gpu2dCanvas
+
+# The shadow map's side, in texels
+const shadowSide: Int = 1024
+
+# The ground's checks: its side in texels, and a check's
+const groundSide: Int = 64
+
+const checkSide: Int = 8
+
+type ShadowApp {
+  canvas: Gpu2dCanvas
+  list: GpuList
+  gpu: HostedGpu
+  cubeUniforms: Int
+  groundUniforms: Int
+  shadowPipeline: Int
+  scenePipeline: Int
+  cubeShadowGroup: Int
+  cubeGroup: Int
+  groundGroup: Int
+  cubeVertices: Int
+  cubeIndices: Int
+  groundVertices: Int
+  groundIndices: Int
+  shadowMap: Int
+  shadowDepth: Int
+  started: Float64
+  # a fixed turn (RAE_GPU_SHADOW_ANGLE), or -1 to spin
+  angle: Float
+}
+
+# One vertex: its place, its normal and its texture coordinate, 8 floats
+func addVertex(
+  values: mod List(Float)
+  place: view Vec3
+  normal: view Vec3
+  u: view Float
+  v: view Float
+) {
+  values.add(value: place.x)
+  values.add(value: place.y)
+  values.add(value: place.z)
+  values.add(value: normal.x)
+  values.add(value: normal.y)
+  values.add(value: normal.z)
+  values.add(value: u)
+  values.add(value: v)
+}
+
+func vec(x: view Float, y: view Float, z: view Float) ret Vec3 {
+  ret Vec3 { x: x, y: y, z: z }
+}
+
+func along(
+  a: view Vec3
+  b: view Vec3
+  c: view Vec3
+  sb: view Float
+  sc: view Float
+) ret Vec3 {
+  ret vec(x: a.x + b.x * sb + c.x * sc, y: a.y + b.y * sb + c.y * sc, z: a.z + b.z * sb + c.z * sc)
+}
+
+# A face of the unit cube: its normal `n` and two edges `u`, `v` with u x v = n, so its corners
+# go counter-clockwise seen from outside
+func addFace(
+  values: mod List(Float)
+  n: view Vec3
+  u: view Vec3
+  v: view Vec3
+) {
+  addVertex(
+    values: values
+    place: along(
+      a: n
+      b: u
+      c: v
+      sb: -1.0
+      sc: -1.0
+    )
+    normal: n
+    u: 0.0
+    v: 0.0
+  )
+  addVertex(
+    values: values
+    place: along(
+      a: n
+      b: u
+      c: v
+      sb: 1.0
+      sc: -1.0
+    )
+    normal: n
+    u: 1.0
+    v: 0.0
+  )
+  addVertex(
+    values: values
+    place: along(
+      a: n
+      b: u
+      c: v
+      sb: 1.0
+      sc: 1.0
+    )
+    normal: n
+    u: 1.0
+    v: 1.0
+  )
+  addVertex(
+    values: values
+    place: along(
+      a: n
+      b: u
+      c: v
+      sb: -1.0
+      sc: 1.0
+    )
+    normal: n
+    u: 0.0
+    v: 1.0
+  )
+}
+
+func cubeVertices() ret List(Float) {
+  var values: List(Float) = List.create(Float, cap: 192)
+  let x: Vec3 = vec(x: 1.0, y: 0.0, z: 0.0)
+  let y: Vec3 = vec(x: 0.0, y: 1.0, z: 0.0)
+  let z: Vec3 = vec(x: 0.0, y: 0.0, z: 1.0)
+  let minusX: Vec3 = vec(x: -1.0, y: 0.0, z: 0.0)
+  let minusY: Vec3 = vec(x: 0.0, y: -1.0, z: 0.0)
+  let minusZ: Vec3 = vec(x: 0.0, y: 0.0, z: -1.0)
+  addFace(
+    values: values
+    n: z
+    u: x
+    v: y
+  )
+  addFace(
+    values: values
+    n: minusZ
+    u: y
+    v: x
+  )
+  addFace(
+    values: values
+    n: x
+    u: y
+    v: z
+  )
+  addFace(
+    values: values
+    n: minusX
+    u: z
+    v: y
+  )
+  addFace(
+    values: values
+    n: y
+    u: z
+    v: x
+  )
+  addFace(
+    values: values
+    n: minusY
+    u: x
+    v: z
+  )
+  ret values
+}
+
+# The ground: a square 20 wide at z 0, its texture repeated 5 times across
+func groundVertices() ret List(Float) {
+  var values: List(Float) = List.create(Float, cap: 32)
+  let up: Vec3 = vec(x: 0.0, y: 0.0, z: 1.0)
+  addVertex(
+    values: values
+    place: vec(x: -10.0, y: -10.0, z: 0.0)
+    normal: up
+    u: 0.0
+    v: 0.0
+  )
+  addVertex(
+    values: values
+    place: vec(x: 10.0, y: -10.0, z: 0.0)
+    normal: up
+    u: 5.0
+    v: 0.0
+  )
+  addVertex(
+    values: values
+    place: vec(x: 10.0, y: 10.0, z: 0.0)
+    normal: up
+    u: 5.0
+    v: 5.0
+  )
+  addVertex(
+    values: values
+    place: vec(x: -10.0, y: 10.0, z: 0.0)
+    normal: up
+    u: 0.0
+    v: 5.0
+  )
+  ret values
+}
+
+# Two triangles a face of four vertices
+func faceIndices(faces: view Int) ret List(Int) {
+  var indices: List(Int) = List.create(Int, cap: faces * 6)
+  loop var face: Int = 0, face < faces, ++face {
+    let first: Int = face * 4
+    indices.add(value: first)
+    indices.add(value: first + 1)
+    indices.add(value: first + 2)
+    indices.add(value: first)
+    indices.add(value: first + 2)
+    indices.add(value: first + 3)
+  }
+  ret indices
+}
+
+# The ground's checks, RGBA8: light and a little darker
+func groundPixels() ret List(UInt8) {
+  var pixels: List(UInt8) = List.create(UInt8, cap: groundSide * groundSide * 4)
+  loop var y: Int = 0, y < groundSide, ++y {
+    loop var x: Int = 0, x < groundSide, ++x {
+      var shade: Int = 235
+      if (x / checkSide + y / checkSide) % 2 is 1 {
+        shade = 175
+      }
+      pixels.add(value: shade as UInt8)
+      pixels.add(value: shade as UInt8)
+      pixels.add(value: shade as UInt8)
+      pixels.add(value: 255 as UInt8)
+    }
+  }
+  ret pixels
+}
+
+func createShadowApp() ret ShadowApp {
+  Gpu2d.initWindow(width: 440, height: 880, title: "163 GPU shadow")
+  var list: GpuList = createGpuList()
+  let cubeVertexBuffer: Int = gpuCreateBuffer(list: list, size: 24 * 32, usage: gpuUsageVertex)
+  gpuWriteFloats(
+    list: list
+    buffer: cubeVertexBuffer
+    offset: 0
+    values: cubeVertices()
+  )
+  let cubeIndexBuffer: Int = gpuCreateBuffer(list: list, size: 36 * 4, usage: gpuUsageIndex)
+  gpuWriteIndices(
+    list: list
+    buffer: cubeIndexBuffer
+    offset: 0
+    indices: faceIndices(faces: 6)
+  )
+  let groundVertexBuffer: Int = gpuCreateBuffer(list: list, size: 4 * 32, usage: gpuUsageVertex)
+  gpuWriteFloats(
+    list: list
+    buffer: groundVertexBuffer
+    offset: 0
+    values: groundVertices()
+  )
+  let groundIndexBuffer: Int = gpuCreateBuffer(list: list, size: 6 * 4, usage: gpuUsageIndex)
+  gpuWriteIndices(
+    list: list
+    buffer: groundIndexBuffer
+    offset: 0
+    indices: faceIndices(faces: 1)
+  )
+  let cubeUniforms: Int = gpuCreateBuffer(list: list, size: 256, usage: gpuUsageUniform)
+  let groundUniforms: Int = gpuCreateBuffer(list: list, size: 256, usage: gpuUsageUniform)
+  let ground: Int = gpuCreateTexture(
+    list: list
+    width: groundSide
+    height: groundSide
+    format: gpuTextureRgba8
+    target: false
+  )
+  gpuWriteTexture(list: list, texture: ground, pixels: groundPixels())
+  let sampler: Int = gpuCreateSampler(list: list, repeat: true)
+  let shadowMap: Int = gpuCreateTexture(
+    list: list
+    width: shadowSide
+    height: shadowSide
+    format: gpuTextureRgba8
+    target: true
+  )
+  let shadowDepth: Int = gpuCreateTexture(
+    list: list
+    width: shadowSide
+    height: shadowSide
+    format: gpuTextureDepth
+    target: true
+  )
+  let sceneShader: Shader = shader(files: ["shadow.wgsl"])
+  let shaderHandle: Int = gpuCreateShader(list: list, wgsl: sceneShader.text)
+  var placeOnly: List(GpuVertexAttribute) = {}
+  placeOnly.add(value: GpuVertexAttribute { format: gpuFormatFloat3, offset: 0, location: 0 })
+  let shadowPipeline: Int = gpuCreatePipeline(
+    list: list
+    description: GpuPipelineDescription {
+      shader: shaderHandle
+      vertexEntry: "vsShadow"
+      fragmentEntry: "fsShadow"
+      stride: 32
+      attributes: own placeOnly
+    }
+  )
+  var attributes: List(GpuVertexAttribute) = {}
+  attributes.add(value: GpuVertexAttribute { format: gpuFormatFloat3, offset: 0, location: 0 })
+  attributes.add(value: GpuVertexAttribute { format: gpuFormatFloat3, offset: 12, location: 1 })
+  attributes.add(value: GpuVertexAttribute { format: gpuFormatFloat2, offset: 24, location: 2 })
+  let scenePipeline: Int = gpuCreatePipeline(
+    list: list
+    description: GpuPipelineDescription {
+      shader: shaderHandle
+      stride: 32
+      attributes: own attributes
+    }
+  )
+  let cubeShadowGroup: Int = gpuCreateBindGroupWith(
+    list: list
+    pipeline: shadowPipeline
+    entries: { GpuBinding { kind: gpuBindUniform, handle: cubeUniforms } }
+  )
+  let cubeGroup: Int = gpuCreateBindGroupWith(
+    list: list
+    pipeline: scenePipeline
+    entries: {
+      GpuBinding { kind: gpuBindUniform, handle: cubeUniforms }
+      GpuBinding { kind: gpuBindTexture, handle: ground }
+      GpuBinding { kind: gpuBindSampler, handle: sampler }
+      GpuBinding { kind: gpuBindTexture, handle: shadowMap }
+    }
+  )
+  let groundGroup: Int = gpuCreateBindGroupWith(
+    list: list
+    pipeline: scenePipeline
+    entries: {
+      GpuBinding { kind: gpuBindUniform, handle: groundUniforms }
+      GpuBinding { kind: gpuBindTexture, handle: ground }
+      GpuBinding { kind: gpuBindSampler, handle: sampler }
+      GpuBinding { kind: gpuBindTexture, handle: shadowMap }
+    }
+  )
+  var angle: Float = -1.0
+  when not Target.hostedGuest {
+    let fixed: String = Sys.getEnv(name: "RAE_GPU_SHADOW_ANGLE")
+    if fixed.length() > 0 {
+      angle = fixed.toFloat()
+    }
+  }
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  var app: ShadowApp = {
+    canvas: canvas
+    list: own list
+    gpu: createHostedGpu(trusted: true)
+    cubeUniforms: cubeUniforms
+    groundUniforms: groundUniforms
+    shadowPipeline: shadowPipeline
+    scenePipeline: scenePipeline
+    cubeShadowGroup: cubeShadowGroup
+    cubeGroup: cubeGroup
+    groundGroup: groundGroup
+    cubeVertices: cubeVertexBuffer
+    cubeIndices: cubeIndexBuffer
+    groundVertices: groundVertexBuffer
+    groundIndices: groundIndexBuffer
+    shadowMap: shadowMap
+    shadowDepth: shadowDepth
+    started: Gpu2d.nowSeconds()
+    angle: angle
+  }
+  ret app
+}
+
+func matrixValues(matrix: view Mat4, values: mod List(Float)) {
+  loop var i: Int = 0, i < 16, ++i {
+    values.add(value: mat4Get(m: matrix, i: i))
+  }
+}
+
+# A uniform block: the camera's and the sun's matrices, the model's, the tint (w 1: textured)
+func uniformValues(
+  camera: view Mat4
+  light: view Mat4
+  model: view Mat4
+  tint: view List(Float)
+) ret List(Float) {
+  var values: List(Float) = List.create(Float, cap: 52)
+  matrixValues(matrix: camera, values: values)
+  matrixValues(matrix: light, values: values)
+  matrixValues(matrix: model, values: values)
+  loop let component: Float in tint {
+    values.add(value: component)
+  }
+  ret values
+}
+
+func shadowFrame(app: mod ShadowApp) ret Bool {
+  if Gpu2d.pollClose() {
+    canvasShutdown(canvas: app.canvas)
+    Gpu2d.closeWindow()
+    ret false
+  }
+  let width: Float = Gpu2d.designWidth()
+  let height: Float = Gpu2d.designHeight()
+  var angle: Float = app.angle
+  if angle < 0.0 {
+    angle = ((Gpu2d.nowSeconds() - app.started) as Float) * 0.6
+  }
+  let model: Mat4 = mat4Mul(
+    a: mat4Translate(x: 0.0, y: 0.0, z: 2.2)
+    b: mat4Mul(a: mat4RotateZ(angle: angle), b: mat4RotateX(angle: angle * 0.7))
+  )
+  let camera: Mat4 = mat4Mul(
+    a: mat4Perspective(
+      fovYDeg: 45.0
+      aspect: width / max(a: 1.0, b: height)
+      near: 0.5
+      far: 60.0
+    )
+    b: mat4LookAt(
+      eyeX: 0.0
+      eyeY: -15.0
+      eyeZ: 9.0
+      atX: 0.0
+      atY: 0.0
+      atZ: 1.0
+      upX: 0.0
+      upY: 0.0
+      upZ: 1.0
+    )
+  )
+  # the sun: far along shadow.wgsl's `sun`, an orthographic view over the ground
+  let light: Mat4 = mat4Mul(
+    a: mat4Ortho(
+      left: -9.0
+      right: 9.0
+      bottom: -9.0
+      top: 9.0
+      near: 1.0
+      far: 40.0
+    )
+    b: mat4LookAt(
+      eyeX: 9.0
+      eyeY: -6.0
+      eyeZ: 16.8
+      atX: 0.0
+      atY: 0.0
+      atZ: 0.0
+      upX: 0.0
+      upY: 0.0
+      upZ: 1.0
+    )
+  )
+  gpuWriteFloats(
+    list: app.list
+    buffer: app.cubeUniforms
+    offset: 0
+    values: uniformValues(
+      camera: camera
+      light: light
+      model: model
+      tint: { 0.85, 0.42, 0.28, 0.0 }
+    )
+  )
+  gpuWriteFloats(
+    list: app.list
+    buffer: app.groundUniforms
+    offset: 0
+    values: uniformValues(
+      camera: camera
+      light: light
+      model: mat4Identity()
+      tint: { 0.78, 0.86, 0.9, 1.0 }
+    )
+  )
+  gpuBeginFrame(
+    list: app.list
+    red: 0.04
+    green: 0.07
+    blue: 0.1
+    alpha: 1.0
+  )
+  # the cube's depth from the sun; cleared to the farthest depth (every channel 1)
+  gpuBeginPassInto(
+    list: app.list
+    colorTarget: app.shadowMap
+    depthTarget: app.shadowDepth
+    red: 1.0
+    green: 1.0
+    blue: 1.0
+    alpha: 1.0
+  )
+  gpuDrawIndexedInto(
+    list: app.list
+    draw: GpuDraw {
+      pipeline: app.shadowPipeline
+      bindGroup: app.cubeShadowGroup
+      vertexBuffer: app.cubeVertices
+      indexBuffer: app.cubeIndices
+      count: 36
+    }
+  )
+  gpuDrawIndexed(
+    list: app.list
+    draw: GpuDraw {
+      pipeline: app.scenePipeline
+      bindGroup: app.groundGroup
+      vertexBuffer: app.groundVertices
+      indexBuffer: app.groundIndices
+      count: 6
+    }
+  )
+  gpuDrawIndexed(
+    list: app.list
+    draw: GpuDraw {
+      pipeline: app.scenePipeline
+      bindGroup: app.cubeGroup
+      vertexBuffer: app.cubeVertices
+      indexBuffer: app.cubeIndices
+      count: 36
+    }
+  )
+  # see-through: the scene under it is its host's (or, natively, its own replay)
+  Gpu2d.beginFrame(
+    canvas: app.canvas
+    r: 0.0
+    g: 0.0
+    b: 0.0
+    a: 0.0
+  )
+  let refused: String = hostedGpuPresent(
+    list: app.list
+    gpu: app.gpu
+    canvas: app.canvas
+    x: 0.0
+    y: 0.0
+    w: width
+    h: height
+  )
+  if refused.length() > 0 {
+    log("[163] FAIL {refused}")
+  }
+  # the render list over the scene: a bar near the bottom
+  Gpu2d.drawRoundedRect(
+    canvas: app.canvas
+    x: 24.0
+    y: height - 96.0
+    w: width - 48.0
+    h: 56.0
+    radius: 28.0
+    color: 0xCC1E2A38
+  )
+  Gpu2d.drawRoundedRect(
+    canvas: app.canvas
+    x: 44.0
+    y: height - 76.0
+    w: 120.0
+    h: 16.0
+    radius: 8.0
+    color: 0xFF6FE3D5
+  )
+  Gpu2d.endFrame(canvas: app.canvas)
+  let unusedWoke: Bool = Gpu2d.waitEvents(timeoutSeconds: 0.0)
+  ret true
+}
+
+func main() ret Int {
+  var app: ShadowApp = createShadowApp()
+  mainLoop app {
+    if shadowFrame(app: app) is false {
+      break
+    }
+  }
+  ret 0
+}

@@ -1,0 +1,229 @@
+# hosted/GpuList and GpuListRules, textures and passes: a list with a texture and its pixels, a
+# sampler, a shadow map (an RGBA8 target and a depth texture of its size) drawn in a pass before the
+# surface's, and a bind group of a uniform, a texture and a sampler is read back and passes the
+# checks; each kind of fault is refused with its reason
+open hosted/Messages
+open hosted/GpuList
+open hosted/GpuListRules
+
+func check(model: mod GpuModel, bytes: view List(UInt8), limits: view GpuLimits) ret String {
+  let read: GpuCommandsRead = gpuReadResources(bytes: bytes)
+  if read.ok is false {
+    ret read.error
+  }
+  loop let command: view GpuCommand in read.commands {
+    let problem: String = gpuCheckCommand(model: model, command: command, limits: limits)
+    if problem.length() > 0 {
+      ret problem
+    }
+  }
+  ret "ok"
+}
+
+func verdict(problem: view String) ret String {
+  if problem.length() is 0 {
+    ret "ok"
+  }
+  ret problem
+}
+
+func main() {
+  let limits: GpuLimits = {}
+  var list: GpuList = createGpuList()
+  let vertices: Int = gpuCreateBuffer(list: list, size: 96, usage: gpuUsageVertex)
+  let indices: Int = gpuCreateBuffer(list: list, size: 24, usage: gpuUsageIndex)
+  let uniforms: Int = gpuCreateBuffer(list: list, size: 64, usage: gpuUsageUniform)
+  let ground: Int = gpuCreateTexture(
+    list: list
+    width: 2
+    height: 2
+    format: gpuTextureRgba8
+    target: false
+  )
+  var pixels: List(UInt8) = {}
+  loop var i: Int = 0, i < 16, ++i {
+    pixels.add(value: (i * 16) as UInt8)
+  }
+  gpuWriteTexture(list: list, texture: ground, pixels: pixels)
+  let sampler: Int = gpuCreateSampler(list: list, repeat: true)
+  let shadow: Int = gpuCreateTexture(
+    list: list
+    width: 512
+    height: 512
+    format: gpuTextureRgba8
+    target: true
+  )
+  let shadowDepth: Int = gpuCreateTexture(
+    list: list
+    width: 512
+    height: 512
+    format: gpuTextureDepth
+    target: true
+  )
+  let shader: Int = gpuCreateShader(
+    list: list
+    wgsl: "@vertex fn vs() -> @builtin(position) vec4<f32> \{ return vec4<f32>(0.0); \}"
+  )
+  var attributes: List(GpuVertexAttribute) = {}
+  attributes.add(value: GpuVertexAttribute { format: gpuFormatFloat3, offset: 0, location: 0 })
+  let pipeline: Int = gpuCreatePipeline(
+    list: list
+    description: GpuPipelineDescription { shader: shader, stride: 12, attributes: own attributes }
+  )
+  let shadowGroup: Int = gpuCreateBindGroupWith(
+    list: list
+    pipeline: pipeline
+    entries: { GpuBinding { kind: gpuBindUniform, handle: uniforms } }
+  )
+  let sceneGroup: Int = gpuCreateBindGroupWith(
+    list: list
+    pipeline: pipeline
+    entries: {
+      GpuBinding { kind: gpuBindUniform, handle: uniforms }
+      GpuBinding { kind: gpuBindTexture, handle: ground }
+      GpuBinding { kind: gpuBindTexture, handle: shadow }
+      GpuBinding { kind: gpuBindSampler, handle: sampler }
+    }
+  )
+  let draw: GpuDraw = {
+    pipeline: pipeline
+    bindGroup: shadowGroup
+    vertexBuffer: vertices
+    indexBuffer: indices
+    count: 6
+  }
+  gpuBeginFrame(
+    list: list
+    red: 0.1
+    green: 0.2
+    blue: 0.3
+    alpha: 1.0
+  )
+  gpuBeginPassInto(
+    list: list
+    colorTarget: shadow
+    depthTarget: shadowDepth
+    red: 1.0
+    green: 1.0
+    blue: 1.0
+    alpha: 1.0
+  )
+  gpuDrawIndexedInto(list: list, draw: draw)
+  gpuDrawIndexed(
+    list: list
+    draw: GpuDraw {
+      pipeline: pipeline
+      bindGroup: sceneGroup
+      vertexBuffer: vertices
+      indexBuffer: indices
+      count: 6
+    }
+  )
+  let messages: List(HostedMessage) = gpuTakeMessages(list: list)
+  log(
+    "messages {messages.length}: kinds {messages.copyAtDefault(index: 0).kind} and {messages.copyAtDefault(
+      index: 1
+    ).kind}"
+  )
+  var model: GpuModel = {}
+  log(
+    "the list: {check(model: model, bytes: messages.copyAtDefault(index: 0).bytes, limits: limits)}, {model.entries.length} resources, {model.textureBytes} texture bytes"
+  )
+  let read: GpuFrameRead = gpuReadPasses(
+    bytes: messages.copyAtDefault(index: 1).bytes
+    limits: limits
+  )
+  log(
+    "the frame: {read.ok}, {read.frame.before.length} pass before the surface's, into {read.frame.before.copyAtDefault(
+      index: 0
+    ).colorTarget}, then {read.frame.draws.length} draw: {verdict(
+      problem: gpuCheckFrame(model: model, frame: read.frame, limits: limits)
+    )}"
+  )
+  # a frame of one pass still goes as before (a 0.4.356 host reads it)
+  var plain: GpuList = createGpuList()
+  gpuBeginFrame(
+    list: plain
+    red: 0.0
+    green: 0.0
+    blue: 0.0
+    alpha: 1.0
+  )
+  log("one pass: kind {gpuTakeMessages(list: plain).copyAtDefault(index: 0).kind}")
+  # faults
+  var faults: GpuList = { nextHandle: 40 }
+  gpuWriteTexture(list: faults, texture: ground, pixels: { 1, 2, 3, 4 })
+  log("a picture of the wrong size: {check(model: model, bytes: faults.resources, limits: limits)}")
+  faults.resources = {}
+  let huge: Int = gpuCreateTexture(
+    list: faults
+    width: 8192
+    height: 8
+    format: gpuTextureRgba8
+    target: false
+  )
+  log("a texture too wide: {check(model: model, bytes: faults.resources, limits: limits)}")
+  faults.resources = {}
+  let loose: Int = gpuCreateTexture(
+    list: faults
+    width: 8
+    height: 8
+    format: gpuTextureDepth
+    target: false
+  )
+  log(
+    "a depth texture not a target: {check(model: model, bytes: faults.resources, limits: limits)}"
+  )
+  faults.resources = {}
+  let depthBound: Int = gpuCreateBindGroupWith(
+    list: faults
+    pipeline: pipeline
+    entries: { GpuBinding { kind: gpuBindTexture, handle: shadowDepth } }
+  )
+  log("a depth texture sampled: {check(model: model, bytes: faults.resources, limits: limits)}")
+  faults.resources = {}
+  let wrongKind: Int = gpuCreateBindGroupWith(
+    list: faults
+    pipeline: pipeline
+    entries: { GpuBinding { kind: gpuBindSampler, handle: ground } }
+  )
+  log("a texture as a sampler: {check(model: model, bytes: faults.resources, limits: limits)}")
+  var selfSampled: GpuFrame = { before: { GpuPass {
+    colorTarget: shadow
+    depthTarget: shadowDepth
+    draws: { GpuDraw {
+      pipeline: pipeline
+      bindGroup: sceneGroup
+      vertexBuffer: vertices
+      indexBuffer: indices
+      count: 6
+    } }
+  } } }
+  log(
+    "a pass sampling its own target: {verdict(
+      problem: gpuCheckFrame(model: model, frame: selfSampled, limits: limits)
+    )}"
+  )
+  var notTarget: GpuFrame = {
+    before: { GpuPass { colorTarget: ground, depthTarget: shadowDepth } }
+  }
+  log(
+    "a pass into a texture not made as a target: {verdict(
+      problem: gpuCheckFrame(model: model, frame: notTarget, limits: limits)
+    )}"
+  )
+  var noDepth: GpuFrame = { before: { GpuPass { colorTarget: shadow, depthTarget: ground } } }
+  log(
+    "a pass with no depth texture: {verdict(
+      problem: gpuCheckFrame(model: model, frame: noDepth, limits: limits)
+    )}"
+  )
+  log(
+    "the model after the faults: {model.entries.length} resources, {model.textureBytes} texture bytes"
+  )
+  var destroy: GpuList = {}
+  gpuDestroy(list: destroy, handle: shadow)
+  log(
+    "destroy the shadow map: {check(model: model, bytes: destroy.resources, limits: limits)}, then {model.textureBytes} texture bytes"
+  )
+}

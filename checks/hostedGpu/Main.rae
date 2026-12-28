@@ -1,11 +1,15 @@
-# checks/hostedGpu (run by run.sh): the pictures of examples/162_gpu_cube, natively and hosted, and
-# the host's shader check.
+# checks/hostedGpu (run by run.sh): the pictures of examples/162_gpu_cube and 163_gpu_shadow,
+# natively and hosted, and the host's shader check.
 #
 #   - native (RAE_GPU_CHECK_NATIVE: its own window, 880 x 1760 headless): the pass's clear in a
 #   corner, the cube in the
 #     middle (another color, lit: not the clear), the render list's bar over the bottom;
 #   - hosted (RAE_GPU_CHECK_HOSTED, examples/156_hosted_host with the cube's native library on the
 #     left and its WASM module on the right): the same in each half;
+#   - the shadow scene (RAE_GPU_CHECK_SHADOW_NATIVE, RAE_GPU_CHECK_SHADOW_HOSTED, the same
+#     halves): the ground's texture (both shades of its checks in a row near the bottom) and the
+#     cube's shadow on it (ground much darker than the lit ground around it), drawn by a pass into
+#     a texture before the scene's;
 #   - a guest's shader that naga refuses stops its GPU drawing with naga's words; one it takes does
 #     not (hosted/HostGpu hostedGpuTake, untrusted).
 #
@@ -101,6 +105,45 @@ func checkCube(
   ret ""
 }
 
+func brightest(color: view Int) ret Int {
+  ret max(a: color / 65536, b: max(a: (color / 256) % 256, b: color % 256))
+}
+
+# The ground's colors are bluish (the clear is too, but it is above the horizon); the cube's red
+func groundColor(color: view Int) ret Bool {
+  ret color % 256 >= color / 65536
+}
+
+# One shadow scene picture whose top left is at `left` (pixels), 2 pixels to a unit, 440 x 880
+# units: "" or what is wrong
+func checkShadow(picture: view Picture, left: view Int, name: view String) ret String {
+  var light: Int = 0
+  var dark: Int = 255
+  loop var x: Int = 10, x < 430, x += 2 {
+    let shade: Int = brightest(color: pixelAt(picture: picture, x: left + x * 2, y: 740 * 2))
+    light = max(a: light, b: shade)
+    dark = min(a: dark, b: shade)
+  }
+  if light - dark < 25 {
+    ret "{name}: no checks on the ground near the bottom ({dark} to {light})"
+  }
+  var lit: Int = 0
+  var shadowed: Int = 255
+  loop var y: Int = 400, y < 640, y += 3 {
+    loop var x: Int = 10, x < 430, x += 3 {
+      let color: Int = pixelAt(picture: picture, x: left + x * 2, y: y * 2)
+      if groundColor(color: color) {
+        lit = max(a: lit, b: brightest(color: color))
+        shadowed = min(a: shadowed, b: brightest(color: color))
+      }
+    }
+  }
+  if lit < 120 or shadowed * 100 > lit * 45 {
+    ret "{name}: no shadow on the ground (its darkest {shadowed}, its lightest {lit})"
+  }
+  ret ""
+}
+
 func checkShaders() ret String {
   var gpu: HostedGpu = createHostedGpu(trusted: false)
   var good: GpuList = createGpuList()
@@ -139,7 +182,7 @@ func main() ret Int {
       value: "pictures of {native.width} and {hosted.width} pixels wide, not 880 and 1760"
     )
   } else {
-    let problems: List(String) = {
+    var problems: List(String) = {
       checkCube(
         picture: native
         left: 0
@@ -165,6 +208,23 @@ func main() ret Int {
         name: "hosted, its WASM module"
       )
     }
+    let shadowNative: Picture = pictureOf(path: Sys.getEnv(name: "RAE_GPU_CHECK_SHADOW_NATIVE"))
+    let shadowHosted: Picture = pictureOf(path: Sys.getEnv(name: "RAE_GPU_CHECK_SHADOW_HOSTED"))
+    problems.add(value: checkShadow(picture: shadowNative, left: 0, name: "the shadow, native"))
+    problems.add(
+      value: checkShadow(
+        picture: shadowHosted
+        left: 0
+        name: "the shadow, hosted, its native library"
+      )
+    )
+    problems.add(
+      value: checkShadow(
+        picture: shadowHosted
+        left: 880
+        name: "the shadow, hosted, its WASM module"
+      )
+    )
     loop let problem: view String in problems {
       if problem.length() > 0 {
         failures.add(value: "{problem}")
@@ -181,6 +241,8 @@ func main() ret Int {
   if failures.length > 0 {
     ret 1
   }
-  log("hostedGpu: ok, the cube natively and hosted (native library and WASM) under its render list")
+  log(
+    "hostedGpu: ok, the cube and the shadow scene natively and hosted (native library and WASM) under their render lists"
+  )
   ret 0
 }

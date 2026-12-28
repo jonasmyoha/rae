@@ -293,8 +293,21 @@ docs/GAME_HOST_PLAN.md, as data rather than a few hundred WebGPU imports):
   examples/156_hosted_host from its native library and its WASM module (RAE_HOSTED_HELLO,
   RAE_HOSTED_COUNTER). checks/hostedGpu: its picture natively and hosted (both runtimes), and naga
   refusing a guest's shader.
-- **Not yet:** textures and samplers in a list, more than one vertex buffer, compute, and the
-  iPhone (naga is a desktop program: a host without it refuses a guest's shaders).
+- **Textures and passes.** A list also makes textures (`gpuCreateTexture`: RGBA8, or depth; a
+  target one can be drawn into) and fills them (`gpuWriteTexture`, the whole texture's pixels),
+  samplers (`gpuCreateSampler`: repeating or clamped, linear), and bind groups of any of them in
+  binding order (`gpuCreateBindGroupWith`, `GpuBinding`). A frame can draw passes into textures
+  before the surface's (`gpuBeginPassInto` a color target with a depth texture of its size, then
+  `gpuDrawIndexedInto`); such a frame is message kind `hostedGpuPasses` (32). The host checks
+  them too (case 1825): a texture's side (4096) and all textures' bytes (256 MB), a write of
+  exactly its pixels, a pass's targets (an RGBA8 target with a depth texture of its size), at most
+  8 passes, and no draw that samples its own pass's target. It replays the passes in their order in
+  one recording, then the surface's.
+- **examples/163_gpu_shadow**: a cube over a checked ground with its shadow: the ground's texture
+  and a repeating sampler, a shadow map (the depth seen from the sun packed into an RGBA8 target)
+  drawn in a pass before the scene's. checks/hostedGpu runs it natively and hosted too.
+- **Not yet:** more than one vertex buffer, compute, a pass's draws into several color targets,
+  and the iPhone (naga is a desktop program: a host without it refuses a guest's shaders).
 
 
 

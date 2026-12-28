@@ -30,6 +30,7 @@ open hosted/Messages
 open hosted/GuestMessages
 open hosted/GpuList
 open hosted/GpuListRules
+open gpu/GpuRenderTransfer
 
 type HostedGpuBuffer {
   handle: Int = 0
@@ -51,6 +52,17 @@ type HostedGpuBindGroup {
   id: BindGroupId
 }
 
+type HostedGpuTexture {
+  handle: Int = 0
+  id: TextureId
+  textureView: TextureViewId
+}
+
+type HostedGpuSampler {
+  handle: Int = 0
+  id: SamplerId
+}
+
 type HostedGpu {
   # a native program's own list: its shaders were checked when it was built
   trusted: Bool = false
@@ -60,10 +72,14 @@ type HostedGpu {
   shaders: List(HostedGpuShader) = {}
   pipelines: List(HostedGpuPipeline) = {}
   bindGroups: List(HostedGpuBindGroup) = {}
+  textures: List(HostedGpuTexture) = {}
+  samplers: List(HostedGpuSampler) = {}
   # the resource messages not applied yet, and the latest frame's bytes
   pending: List(List(UInt8)) = {}
   frameBytes: List(UInt8) = {}
   frameNew: Bool = false
+  # the latest frame came as passes (hostedGpuPasses), not as one pass into the surface
+  framePasses: Bool = false
   # the texture the frames are drawn into, its depth, its image on the canvas, its size in pixels
   color: List(TextureId) = {}
   colorView: List(TextureViewId) = {}
@@ -91,9 +107,10 @@ func hostedGpuKeep(gpu: mod HostedGpu, messages: view List(HostedMessage)) {
   loop let message: view HostedMessage in messages {
     if message.kind is hostedGpuResources {
       gpu.pending.add(value: message.bytes)
-    } else if message.kind is hostedGpuFrame {
+    } else if message.kind is hostedGpuFrame or message.kind is hostedGpuPasses {
       gpu.frameBytes = message.bytes
       gpu.frameNew = true
+      gpu.framePasses = message.kind is hostedGpuPasses
     }
   }
 }
@@ -226,6 +243,24 @@ func hostedGpuBindGroup(gpu: view HostedGpu, handle: view Int) ret opt BindGroup
   loop let group: view HostedGpuBindGroup in gpu.bindGroups {
     if group.handle is handle {
       ret group.id
+    }
+  }
+  ret none
+}
+
+func hostedGpuTexture(gpu: view HostedGpu, handle: view Int) ret opt HostedGpuTexture {
+  loop let texture: view HostedGpuTexture in gpu.textures {
+    if texture.handle is handle {
+      ret texture
+    }
+  }
+  ret none
+}
+
+func hostedGpuSampler(gpu: view HostedGpu, handle: view Int) ret opt SamplerId {
+  loop let sampler: view HostedGpuSampler in gpu.samplers {
+    if sampler.handle is handle {
+      ret sampler.id
     }
   }
   ret none
@@ -371,7 +406,106 @@ func hostedGpuApply(
     }
     ret "the host could not make bind group {command.handle}"
   }
+  if command.kind is gpuCommandCreateTexture {
+    var format: Int32 = WGPUTextureFormat_RGBA8Unorm
+    var usage: UInt64 = WGPUTextureUsage_TextureBinding + WGPUTextureUsage_CopyDst
+    if command.format is gpuTextureDepth {
+      format = WGPUTextureFormat_Depth24Plus
+      usage = WGPUTextureUsage_RenderAttachment
+    } else if command.target {
+      usage = usage + WGPUTextureUsage_RenderAttachment
+    }
+    if let id: TextureId = createTexture(
+      resources: resources
+      width: command.width
+      height: command.height
+      format: format
+      usage: usage
+    ) {
+      if let textureView: TextureViewId = createTextureView(resources: resources, texture: id) {
+        gpu.textures.add(
+          value: HostedGpuTexture { handle: command.handle, id: id, textureView: textureView }
+        )
+        ret ""
+      }
+      let retired: Bool = retireTexture(resources: resources, id: id)
+    }
+    ret "the host could not make texture {command.handle} of {command.width} x {command.height}"
+  }
+  if command.kind is gpuCommandWriteTexture {
+    if let texture: HostedGpuTexture = hostedGpuTexture(gpu: gpu, handle: command.handle) {
+      let entry: GpuModelEntry = gpuModelEntry(model: gpu.model, handle: command.handle)
+      if writeTexture(
+        resources: resources
+        texture: texture.id
+        bytes: command.bytes
+        bytesPerRow: entry.width * 4
+      ) {
+        ret ""
+      }
+    }
+    ret "the write to texture {command.handle} failed"
+  }
+  if command.kind is gpuCommandCreateSampler {
+    var address: Int32 = WGPUAddressMode_ClampToEdge
+    if command.target {
+      address = WGPUAddressMode_Repeat
+    }
+    if let id: SamplerId = createSamplerWith(resources: resources, addressMode: address) {
+      gpu.samplers.add(value: HostedGpuSampler { handle: command.handle, id: id })
+      ret ""
+    }
+    ret "the host could not make sampler {command.handle}"
+  }
+  if command.kind is gpuCommandCreateBindGroupWith {
+    if let pipeline: RenderPipelineId = hostedGpuPipeline(gpu: gpu, handle: command.offset) {
+      var entries: List(ResourceRef) = List.create(ResourceRef, cap: command.bindings.length)
+      loop let binding: view GpuBinding in command.bindings {
+        if binding.kind is gpuBindUniform {
+          if let id: BufferId = hostedGpuBuffer(gpu: gpu, handle: binding.handle) {
+            entries.add(value: bufferRef(id: id))
+          }
+        } else if binding.kind is gpuBindTexture {
+          if let texture: HostedGpuTexture = hostedGpuTexture(gpu: gpu, handle: binding.handle) {
+            entries.add(value: textureViewRef(id: texture.textureView))
+          }
+        } else if let sampler: SamplerId = hostedGpuSampler(gpu: gpu, handle: binding.handle) {
+          entries.add(value: samplerRef(id: sampler))
+        }
+      }
+      if entries.length is command.bindings.length {
+        if let id: BindGroupId = createRenderBindGroup(
+          resources: resources
+          pipeline: pipeline
+          entries: entries
+        ) {
+          gpu.bindGroups.add(value: HostedGpuBindGroup { handle: command.handle, id: id })
+          ret ""
+        }
+      }
+    }
+    ret "the host could not make bind group {command.handle}"
+  }
   if command.kind is gpuCommandDestroy {
+    loop var i: Int = 0, i < gpu.textures.length, ++i {
+      if let texture: HostedGpuTexture = gpu.textures.copyAt(index: i) {
+        if texture.handle is command.handle {
+          let viewRetired: Bool = retireTextureView(resources: resources, id: texture.textureView)
+          let retired: Bool = retireTexture(resources: resources, id: texture.id)
+          gpu.textures.removeAt(index: i)
+          ret ""
+        }
+      }
+    }
+    loop var i: Int = 0, i < gpu.samplers.length, ++i {
+      if let sampler: HostedGpuSampler = gpu.samplers.copyAt(index: i) {
+        if sampler.handle is command.handle {
+          let retired: Bool = retireSampler(resources: resources, id: sampler.id)
+          gpu.samplers.removeAt(index: i)
+          ret ""
+        }
+      }
+    }
     loop var i: Int = 0, i < gpu.buffers.length, ++i {
       let buffer: HostedGpuBuffer = gpu.buffers.copyAtFallback(
         index: i
@@ -512,9 +646,89 @@ func hostedGpuTarget(
   ret false
 }
 
-# The latest frame's pass into the target; "" or why not
+# One pass's draws into `target`, in `recording`; "" or why not
+func hostedGpuRecordPass(
+  gpu: view HostedGpu
+  resources: mod GpuResources
+  recording: mod Recording
+  target: view RenderTarget
+  draws: view List(GpuDraw)
+) ret String {
+  unsafe {
+    let pass: Ptr = beginRenderPass(recording: recording, resources: resources, target: target)
+    loop let draw: view GpuDraw in draws {
+      var drew: Bool = false
+      if let pipeline: RenderPipelineId = hostedGpuPipeline(gpu: gpu, handle: draw.pipeline) {
+        if let group: BindGroupId = hostedGpuBindGroup(gpu: gpu, handle: draw.bindGroup) {
+          if draw.indexBuffer is 0 {
+            drew = recordDrawInPass(
+              resources: resources
+              pass: pass
+              pipeline: pipeline
+              bindGroup: group
+              vertexCount: draw.count
+              instanceCount: draw.instances
+            )
+          } else {
+            if let vertices: BufferId = hostedGpuBuffer(gpu: gpu, handle: draw.vertexBuffer) {
+              if let indices: BufferId = hostedGpuBuffer(gpu: gpu, handle: draw.indexBuffer) {
+                drew = recordDrawIndexedInPass(
+                  resources: resources
+                  pass: pass
+                  pipeline: pipeline
+                  bindGroup: group
+                  vertexBuffer: refHandle(resources: resources, ref: bufferRef(id: vertices))
+                  indexBuffer: refHandle(resources: resources, ref: bufferRef(id: indices))
+                  indexCount: draw.count
+                  instanceCount: draw.instances
+                  firstInstance: 0
+                )
+              }
+            }
+          }
+        }
+      }
+      if drew is false and draw.count > 0 {
+        endRenderPass(pass: pass)
+        ret "a draw of pipeline {draw.pipeline} could not be recorded"
+      }
+    }
+    endRenderPass(pass: pass)
+  }
+  ret ""
+}
+
+func hostedGpuTargetOf(
+  colorView: view TextureViewId
+  depthView: view TextureViewId
+  red: view Float64
+  green: view Float64
+  blue: view Float64
+  alpha: view Float64
+) ret RenderTarget {
+  var target: RenderTarget = renderTargetWithDepth(
+    colorView: textureViewRef(id: colorView)
+    clear: true
+    r: red as Float
+    g: green as Float
+    b: blue as Float
+    a: alpha as Float
+    depthView: textureViewRef(id: depthView)
+    depthReadOnly: false
+  )
+  target.clearDepth = true
+  ret target
+}
+
+# The latest frame's passes: the ones into textures in their order, then the surface's; "" or why
+# not
 func hostedGpuReplayFrame(gpu: mod HostedGpu, resources: mod GpuResources) ret String {
-  let read: GpuFrameRead = gpuReadFrame(bytes: gpu.frameBytes, limits: gpu.limits)
+  var read: GpuFrameRead = {}
+  if gpu.framePasses {
+    read = gpuReadPasses(bytes: gpu.frameBytes, limits: gpu.limits)
+  } else {
+    read = gpuReadFrame(bytes: gpu.frameBytes, limits: gpu.limits)
+  }
   if read.ok is false {
     ret read.error
   }
@@ -523,60 +737,50 @@ func hostedGpuReplayFrame(gpu: mod HostedGpu, resources: mod GpuResources) ret S
   if refused.length() > 0 {
     ret refused
   }
-  let colorView: TextureViewId = gpu.colorView.copyAtFallback(index: 0, fallback: noTextureViewId())
-  let depthView: TextureViewId = gpu.depthView.copyAtFallback(index: 0, fallback: noTextureViewId())
-  var target: RenderTarget = renderTargetWithDepth(
-    colorView: textureViewRef(id: colorView)
-    clear: true
-    r: frame.red as Float
-    g: frame.green as Float
-    b: frame.blue as Float
-    a: frame.alpha as Float
-    depthView: textureViewRef(id: depthView)
-    depthReadOnly: false
-  )
-  target.clearDepth = true
   if var recording: Recording = beginRecordingNamed(resources: resources, label: "hosted GPU frame") {
-    unsafe {
-      let pass: Ptr = beginRenderPass(recording: recording, resources: resources, target: target)
-      loop let draw: view GpuDraw in frame.draws {
-        var drew: Bool = false
-        if let pipeline: RenderPipelineId = hostedGpuPipeline(gpu: gpu, handle: draw.pipeline) {
-          if let group: BindGroupId = hostedGpuBindGroup(gpu: gpu, handle: draw.bindGroup) {
-            if draw.indexBuffer is 0 {
-              drew = recordDrawInPass(
-                resources: resources
-                pass: pass
-                pipeline: pipeline
-                bindGroup: group
-                vertexCount: draw.count
-                instanceCount: draw.instances
-              )
-            } else {
-              if let vertices: BufferId = hostedGpuBuffer(gpu: gpu, handle: draw.vertexBuffer) {
-                if let indices: BufferId = hostedGpuBuffer(gpu: gpu, handle: draw.indexBuffer) {
-                  drew = recordDrawIndexedInPass(
-                    resources: resources
-                    pass: pass
-                    pipeline: pipeline
-                    bindGroup: group
-                    vertexBuffer: refHandle(resources: resources, ref: bufferRef(id: vertices))
-                    indexBuffer: refHandle(resources: resources, ref: bufferRef(id: indices))
-                    indexCount: draw.count
-                    instanceCount: draw.instances
-                    firstInstance: 0
-                  )
-                }
-              }
-            }
-          }
-        }
-        if drew is false and draw.count > 0 {
-          endRenderPass(pass: pass)
-          ret "a draw of pipeline {draw.pipeline} could not be recorded"
-        }
+    loop let pass: view GpuPass in frame.before {
+      var colorView: TextureViewId = noTextureViewId()
+      var depthView: TextureViewId = noTextureViewId()
+      if let color: HostedGpuTexture = hostedGpuTexture(gpu: gpu, handle: pass.colorTarget) {
+        colorView = color.textureView
       }
-      endRenderPass(pass: pass)
+      if let depth: HostedGpuTexture = hostedGpuTexture(gpu: gpu, handle: pass.depthTarget) {
+        depthView = depth.textureView
+      }
+      let recorded: String = hostedGpuRecordPass(
+        gpu: gpu
+        resources: resources
+        recording: recording
+        target: hostedGpuTargetOf(
+          colorView: colorView
+          depthView: depthView
+          red: pass.red
+          green: pass.green
+          blue: pass.blue
+          alpha: pass.alpha
+        )
+        draws: pass.draws
+      )
+      if recorded.length() > 0 {
+        ret recorded
+      }
+    }
+    let recorded: String = hostedGpuRecordPass(
+      gpu: gpu
+      resources: resources
+      recording: recording
+      target: hostedGpuTargetOf(
+        colorView: gpu.colorView.copyAtFallback(index: 0, fallback: noTextureViewId())
+        depthView: gpu.depthView.copyAtFallback(index: 0, fallback: noTextureViewId())
+        red: frame.red
+        green: frame.green
+        blue: frame.blue
+        alpha: frame.alpha
+      )
+      draws: frame.draws
+    )
+    if recorded.length() > 0 {
+      ret recorded
     }
     if let submission: SubmissionId = submit(resources: resources, recording: recording) {
       gpu.submissions.add(value: submission)

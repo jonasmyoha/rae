@@ -1,0 +1,14 @@
+messages 2: kinds 30 and 32
+the list: ok, 11 resources, 2097168 texture bytes
+the frame: true, 1 pass before the surface's, into 6, then 1 draw: ok
+one pass: kind 31
+a picture of the wrong size: a write of 4 bytes to texture 4 of 2 x 2 (its whole picture, 4 bytes a pixel, RGBA8 only)
+a texture too wide: a texture of 8192 x 8 (1 to 4096 a side)
+a depth texture not a target: a depth texture is a pass's depth target only
+a depth texture sampled: texture 7 is a depth texture: it cannot be sampled
+a texture as a sampler: a bind group's sampler: 4 is a texture, not a sampler
+a pass sampling its own target: a draw samples texture 6, which its pass draws into
+a pass into a texture not made as a target: texture 4 was not made as an RGBA8 target
+a pass with no depth texture: a pass's depth target 4 is no depth texture of 512 x 512
+the model after the faults: 11 resources, 2097168 texture bytes
+destroy the shadow map: ok, then 1048592 texture bytes

@@ -129,7 +129,8 @@ func createRun(run: mod GuestRun) {
 func stepRun(run: mod GuestRun, input: view HostedInput) {
   if run.guest.running {
     let going: Bool = hostedGuestFrame(guest: run.guest, frame: hostFrame(run: run, input: input))
-    # a guest that draws in 3D: its GPU command list (examples/162_gpu_cube built hosted)
+    # a guest that draws in 3D: its GPU command list (examples/162_gpu_cube or 163_gpu_shadow built
+    # hosted)
     hostedAssetsTakeGpu(assets: run.assets, messages: hostedGuestMessages(guest: run.guest))
     sayLog(run: run)
     if not going and run.guest.error.length() > 0 {
