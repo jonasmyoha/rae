@@ -1,46 +1,36 @@
-# The model files text to speech runs (docs/text-to-speech.md): fetched with their hashes into the
-# user's cache, never into a repository. A file that is there and was checked once (a marker
-# beside it holds its hash) is used as it is; a missing one is downloaded (curl, through
-# lib/Process) and checked (the system's SHA-256: shasum or sha256sum) before it is used. A wrong
-# file is an error that names it, never used and never silently fetched again.
+# The model files text to speech runs (docs/text-to-speech.md), fetched with their hashes into the
+# user's cache by packages/modelFiles, never into a repository:
 #
 #   OpenPhonemizer en-US (BSD-3-Clause-Clear): its ONNX model and its JSON (dictionary, tokens)
 #   Kokoro-82M v1.0 (Apache-2.0, its voices Apache-2.0): the ONNX model and the voices
 #
 # RAE_TTS_MODELS names the folder (else the user's cache: ~/Library/Caches/rae/textToSpeech on
-# macOS, $XDG_CACHE_HOME or ~/.cache/rae/textToSpeech on Linux).
+# macOS, $XDG_CACHE_HOME or ~/.cache/rae/textToSpeech on Linux), as before 0.3.0, so the files
+# fetched then are used as they are.
 import Sys
-open Time
-open Process
+open modelFiles/ModelFiles
 
-type SpeechModelFile {
-  name: String = ""
-  url: String = ""
-  size: Int = 0
-  sha256: String = ""
-}
-
-func speechModelFiles() ret List(SpeechModelFile) {
-  ret List(SpeechModelFile) {
-    SpeechModelFile {
+func speechModelFiles() ret List(ModelFile) {
+  ret List(ModelFile) {
+    ModelFile {
       name: "openphonemizer-en_us-fp16.onnx"
       url: "https://huggingface.co/nekwo/openphonemizer-en-us-onnx/resolve/main/openphonemizer-en_us-fp16.onnx"
       size: 30977712
       sha256: "a77b17647a02cb9ac42025cfc60c8e83c70f36785183a4388f17722fb1c7dc9b"
     }
-    SpeechModelFile {
+    ModelFile {
       name: "openphonemizer-en_us.json"
       url: "https://huggingface.co/nekwo/openphonemizer-en-us-onnx/resolve/main/openphonemizer-en_us.json"
       size: 9223033
       sha256: "36dda6260c7e560a4d846528387fd07ababcd1012a52b530063fefadd5987db0"
     }
-    SpeechModelFile {
+    ModelFile {
       name: "kokoro-v1.0.onnx"
       url: "https://github.com/mzdk100/kokoro/releases/download/V1.0/kokoro-v1.0.onnx"
       size: 325532387
       sha256: "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
     }
-    SpeechModelFile {
+    ModelFile {
       name: "voices.bin"
       url: "https://github.com/mzdk100/kokoro/releases/download/V1.0/voices.bin"
       size: 28311781
@@ -51,135 +41,7 @@ func speechModelFiles() ret List(SpeechModelFile) {
 
 # The folder the models are kept in
 func speechModelFolder() ret String {
-  let named: String = getEnv(name: "RAE_TTS_MODELS")
-  if named.length() > 0 {
-    ret named
-  }
-  let home: String = getEnv(name: "HOME")
-  when Target.os is Os.macos {
-    ret "{home}/Library/Caches/rae/textToSpeech"
-  }
-  let xdg: String = getEnv(name: "XDG_CACHE_HOME")
-  if xdg.length() > 0 {
-    ret "{xdg}/rae/textToSpeech"
-  }
-  ret "{home}/.cache/rae/textToSpeech"
-}
-
-# A program's output, waiting for it to end (at most `timeoutMs`); its exit code, -1 when it did
-# not end in time
-type SpeechCommand {
-  code: Int = -1
-  output: List(String) = {}
-  errors: List(String) = {}
-}
-
-func speechRun(
-  program: view String
-  arguments: view List(String)
-  timeoutMs: view Int
-) ret SpeechCommand {
-  var result: SpeechCommand = {}
-  let started: ProcessStart = processStart(program: program, arguments: arguments)
-  if started.ok is false {
-    result.errors.add(value: "{started.error}")
-    ret result
-  }
-  var process: Process = started.process
-  let deadline: Int = nowMs() + timeoutMs
-  loop nowMs() < deadline {
-    loop let line: view String in processReadLines(process: process, stream: ProcessStream.output) {
-      result.output.add(value: "{line}")
-    }
-    loop let line: view String in processReadLines(process: process, stream: ProcessStream.errors) {
-      result.errors.add(value: "{line}")
-    }
-    if process.outputEnded and process.errorsEnded and processExited(process: process) {
-      result.code = process.exitCode
-      processClose(process: process)
-      ret result
-    }
-    sleep(ms: 20)
-  }
-  let killed: Bool = processKill(process: process)
-  processClose(process: process)
-  result.errors.add(value: "{program} did not end in {timeoutMs / 1000} s")
-  ret result
-}
-
-# The file's SHA-256 (hex), from the system's tool; "" when there is none
-func speechSha256(path: view String) ret String {
-  var command: SpeechCommand = speechRun(
-    program: "shasum"
-    arguments: { "-a", "256", path }
-    timeoutMs: 300000
-  )
-  if command.code is not 0 {
-    command = speechRun(program: "sha256sum", arguments: { path }, timeoutMs: 300000)
-  }
-  if command.code is not 0 {
-    ret ""
-  }
-  let line: String = command.output.copyAtDefault(index: 0)
-  if let space: Int = line.indexOf(sub: " ") {
-    ret line.sub(start: 0, len: space)
-  }
-  ret ""
-}
-
-# The path of a model file, fetched and checked when it is not there: "" with `error` when it could
-# not be had
-type SpeechModelPath {
-  path: String = ""
-  error: String = ""
-}
-
-func speechModelPath(file: view SpeechModelFile) ret SpeechModelPath {
-  let folder: String = speechModelFolder()
-  let made: Bool = makeDir(path: folder)
-  let path: String = "{folder}/{file.name}"
-  let marker: String = "{path}.sha256"
-  var checked: String = ""
-  if let text: String = Sys.readFile(path: marker) {
-    checked = text.trim()
-  }
-  if Sys.exists(path: path) and checked is file.sha256 {
-    ret SpeechModelPath { path: own path }
-  }
-  if Sys.exists(path: path) is false {
-    speechNote(text: "fetching {file.name} ({file.size / 1000000} MB) into {folder}")
-    let part: String = "{path}.part"
-    let fetched: SpeechCommand = speechRun(
-      program: "curl"
-      arguments: {
-        "-sSfL"
-        "--retry"
-        "2"
-        "-o"
-        part
-        file.url
-      }
-      timeoutMs: 1800000
-    )
-    if fetched.code is not 0 {
-      let deleted: Bool = Sys.delete(path: part)
-      ret SpeechModelPath {
-        error: "{file.name} could not be fetched from {file.url}: {fetched.errors.join(sep: " ")}"
-      }
-    }
-    let renamed: Bool = Sys.rename(oldPath: part, newPath: path)
-  }
-  let hash: String = speechSha256(path: path)
-  if hash.length() is 0 {
-    ret SpeechModelPath { error: "{file.name}: no SHA-256 tool (shasum or sha256sum) to check it" }
-  }
-  if hash is not file.sha256 {
-    ret SpeechModelPath {
-      error: "{path} has SHA-256 {hash}, expected {file.sha256}: it is not used (delete it to fetch it again)"
-    }
-  }
-  let wrote: Bool = Sys.writeFile(path: marker, content: "{hash}\n")
-  ret SpeechModelPath { path: own path }
+  ret modelFolder(variable: "RAE_TTS_MODELS", name: "textToSpeech")
 }
 
 # Progress for the person running it, on stderr (a program's own output stays its own)

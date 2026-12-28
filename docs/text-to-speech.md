@@ -28,7 +28,10 @@ repository: OpenPhonemizer's ONNX model and JSON (huggingface.co/nekwo/openphone
 Kokoro's ONNX model and voices (github.com/mzdk100/kokoro, release V1.0), 394 MB together. Each is
 pinned to its size and SHA-256: a missing file is downloaded (curl) and checked (shasum or
 sha256sum), and a marker beside it records the check, so a 325 MB file is not hashed at every
-start. A wrong file is an error that names it. They run on packages/onnx (ONNX Runtime).
+start. A wrong file is an error that names it. Since 0.3.0 the fetching and checking is
+packages/modelFiles (as for packages/whisper; `RAE_MODEL_FILES_QUIET=1` silences its fetch line),
+with the same folder and markers, so files fetched before are used as they are. They run on
+packages/onnx (ONNX Runtime).
 
 ## The normaliser
 

@@ -12,6 +12,7 @@
 import Sys
 open textToSpeech/TextNormalize
 open textToSpeech/SpeechModels
+open modelFiles/ModelFiles
 open textToSpeech/Phonemizer
 open textToSpeech/Kokoro
 
@@ -33,8 +34,9 @@ type SpeechAudio {
 # The models fetched (and checked) when missing, then loaded
 func textToSpeechOpen() ret TextToSpeech {
   var paths: List(String) = {}
-  loop let file: view SpeechModelFile in speechModelFiles() {
-    let found: SpeechModelPath = speechModelPath(file: file)
+  let folder: String = speechModelFolder()
+  loop let file: view ModelFile in speechModelFiles() {
+    let found: ModelFilePath = modelFilePath(file: file, folder: folder)
     if found.error.length() > 0 {
       ret TextToSpeech { error: found.error }
     }
