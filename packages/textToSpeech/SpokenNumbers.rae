@@ -1,0 +1,383 @@
+# Numbers as a voice says them (TextNormalize uses them; docs/text-to-speech.md): cardinals,
+# ordinals, digits one by one, decimals, a thousands comma, clock times, versions, currency after
+# the amount, units after a number. Pure.
+const spokenOnes: String = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen"
+
+const spokenTens: String = "_ _ twenty thirty forty fifty sixty seventy eighty ninety"
+
+func spokenWord(list: view String, index: view Int) ret String {
+  ret list.split(sep: " ").copyAtDefault(index: index)
+}
+
+func spokenIsDigit(byte: view Int) ret Bool {
+  ret byte >= 48 and byte <= 57
+}
+
+# Whether `text` is digits only (and not empty)
+func spokenAllDigits(text: view String) ret Bool {
+  if text.length() is 0 {
+    ret false
+  }
+  loop var i: Int = 0, i < text.length(), ++i {
+    if spokenIsDigit(byte: text.byteAt(index: i)) is false {
+      ret false
+    }
+  }
+  ret true
+}
+
+func spokenBelowThousand(value: view Int) ret String {
+  var parts: List(String) = {}
+  var rest: Int = value
+  if rest >= 100 {
+    parts.add(value: "{spokenWord(list: spokenOnes, index: rest / 100)} hundred")
+    rest = rest % 100
+  }
+  if rest >= 20 {
+    var tens: String = spokenWord(list: spokenTens, index: rest / 10)
+    if rest % 10 > 0 {
+      tens = "{tens} {spokenWord(list: spokenOnes, index: rest % 10)}"
+    }
+    parts.add(value: tens)
+  } else if rest > 0 {
+    parts.add(value: spokenWord(list: spokenOnes, index: rest))
+  }
+  ret parts.join(sep: " ")
+}
+
+# A whole number in words: 1204 is "one thousand two hundred four"
+func spokenCardinal(value: view Int) ret String {
+  if value is 0 {
+    ret "zero"
+  }
+  if value < 0 {
+    ret "minus {spokenCardinal(value: 0 - value)}"
+  }
+  let scales: List(String) = {
+    ""
+    "thousand"
+    "million"
+    "billion"
+    "trillion"
+  }
+  var groups: List(Int) = {}
+  var rest: Int = value
+  loop rest > 0 {
+    groups.add(value: rest % 1000)
+    rest = rest / 1000
+  }
+  var parts: List(String) = {}
+  loop var i: Int = groups.length - 1, i >= 0, --i {
+    let group: Int = groups.copyAtDefault(index: i)
+    if group > 0 {
+      let words: String = spokenBelowThousand(value: group)
+      if i > 0 {
+        parts.add(value: "{words} {scales.copyAtDefault(index: i)}")
+      } else {
+        parts.add(value: words)
+      }
+    }
+  }
+  ret parts.join(sep: " ")
+}
+
+# An ordinal in words: 21 is "twenty first"
+func spokenOrdinal(value: view Int) ret String {
+  let words: String = spokenCardinal(value: value)
+  let last: List(String) = words.split(sep: " ")
+  let tail: String = last.copyAtDefault(index: last.length - 1)
+  let head: String = words.sub(start: 0, len: words.length() - tail.length())
+  var ordinal: String = "{tail}th"
+  if tail is "one" {
+    ordinal = "first"
+  } else if tail is "two" {
+    ordinal = "second"
+  } else if tail is "three" {
+    ordinal = "third"
+  } else if tail is "five" {
+    ordinal = "fifth"
+  } else if tail is "eight" {
+    ordinal = "eighth"
+  } else if tail is "nine" {
+    ordinal = "ninth"
+  } else if tail is "twelve" {
+    ordinal = "twelfth"
+  } else if tail.endsWith(suffix: "y") {
+    ordinal = "{tail.sub(start: 0, len: tail.length() - 1)}ieth"
+  }
+  ret "{head}{ordinal}"
+}
+
+# Digits one by one: "007" is "zero zero seven"
+func spokenDigits(digits: view String) ret String {
+  var parts: List(String) = {}
+  loop var i: Int = 0, i < digits.length(), ++i {
+    let byte: Int = digits.byteAt(index: i)
+    if spokenIsDigit(byte: byte) {
+      parts.add(value: spokenWord(list: spokenOnes, index: byte - 48))
+    }
+  }
+  ret parts.join(sep: " ")
+}
+
+# A run of digits: a cardinal, or digit by digit when it starts with a zero or is longer than 12
+func spokenDigitRun(digits: view String) ret String {
+  if digits.length() > 12 or (digits.length() > 1 and digits.byteAt(index: 0) is 48) {
+    ret spokenDigits(digits: digits)
+  }
+  ret spokenCardinal(value: digits.toInt())
+}
+
+# Whether a token is a number this file says: digits with at most commas, dots, a colon
+func spokenLooksNumeric(token: view String) ret Bool {
+  if token.length() is 0 or spokenIsDigit(byte: token.byteAt(index: 0)) is false {
+    ret false
+  }
+  loop var i: Int = 0, i < token.length(), ++i {
+    let byte: Int = token.byteAt(index: i)
+    if spokenIsDigit(byte: byte) is false and byte is not 44 and byte is not 46 and byte is not 58 {
+      ret false
+    }
+  }
+  ret true
+}
+
+# A thousands comma groups exactly three digits after it ("1,000"; "1,00" is no thousands comma)
+func spokenThousands(token: view String) ret Bool {
+  let parts: List(String) = token.split(sep: ",")
+  if parts.length < 2 or parts.copyAtDefault(index: 0).length() > 3 {
+    ret false
+  }
+  loop var i: Int = 1, i < parts.length, ++i {
+    if parts.copyAtDefault(index: i).length() is not 3 or spokenAllDigits(
+      text: parts.copyAtDefault(index: i)
+    ) is false {
+      ret false
+    }
+  }
+  ret spokenAllDigits(text: parts.copyAtDefault(index: 0))
+}
+
+# A clock time "3:30" is "three thirty", "3:05" "three oh five", "3:00" "three o'clock"
+func spokenClock(token: view String) ret String {
+  let parts: List(String) = token.split(sep: ":")
+  let hours: String = spokenCardinal(value: parts.copyAtDefault(index: 0).toInt())
+  let minutes: Int = parts.copyAtDefault(index: 1).toInt()
+  if minutes is 0 {
+    ret "{hours} o'clock"
+  }
+  if minutes < 10 {
+    ret "{hours} oh {spokenCardinal(value: minutes)}"
+  }
+  ret "{hours} {spokenCardinal(value: minutes)}"
+}
+
+# A number token (digits, commas, dots, a colon) in words
+func spokenNumber(token: view String) ret String {
+  if token.contains(sub: ":") {
+    let parts: List(String) = token.split(sep: ":")
+    if parts.length is 2 and parts.copyAtDefault(index: 1).length() is 2 and parts.copyAtDefault(
+      index: 0
+    ).length() <= 2 and spokenAllDigits(text: parts.copyAtDefault(index: 0)) and spokenAllDigits(
+      text: parts.copyAtDefault(index: 1)
+    ) {
+      ret spokenClock(token: token)
+    }
+    # a port or a ratio: each side a number, the colon a word
+    var sides: List(String) = {}
+    loop let side: view String in parts {
+      sides.add(value: spokenNumber(token: side))
+    }
+    ret sides.join(sep: " colon ")
+  }
+  if token.contains(sub: ",") {
+    if spokenThousands(token: token) {
+      ret spokenDigitRun(digits: token.replace(old: ",", new: ""))
+    }
+    var pieces: List(String) = {}
+    loop let piece: view String in token.split(sep: ",") {
+      if piece.length() > 0 {
+        pieces.add(value: spokenNumber(token: piece))
+      }
+    }
+    ret pieces.join(sep: ", ")
+  }
+  let dots: List(String) = token.split(sep: ".")
+  if dots.length is 2 and dots.copyAtDefault(index: 1).length() > 0 {
+    # a decimal: its fraction digit by digit
+    ret "{spokenDigitRun(digits: dots.copyAtDefault(index: 0))} point {spokenDigits(
+      digits: dots.copyAtDefault(index: 1)
+    )}"
+  }
+  if dots.length > 2 {
+    # a version: piece by piece
+    var pieces: List(String) = {}
+    loop let piece: view String in dots {
+      if piece.length() > 0 {
+        pieces.add(value: spokenDigitRun(digits: piece))
+      }
+    }
+    ret pieces.join(sep: " point ")
+  }
+  ret spokenDigitRun(digits: dots.copyAtDefault(index: 0))
+}
+
+# An ordinal written with digits ("1st", "22nd", "103rd", "4th"); "" when the token is none
+func spokenDigitOrdinal(token: view String) ret String {
+  if token.length() < 3 {
+    ret ""
+  }
+  let suffix: String = token.sub(start: token.length() - 2, len: 2).toLower()
+  let digits: String = token.sub(start: 0, len: token.length() - 2)
+  if spokenAllDigits(text: digits) is false {
+    ret ""
+  }
+  if suffix is "st" or suffix is "nd" or suffix is "rd" or suffix is "th" {
+    ret spokenOrdinal(value: digits.toInt())
+  }
+  ret ""
+}
+
+# A unit's words after a number ("ms" milliseconds); "" when it is none. "m" is not one: it is
+# too often a word or a variable
+func spokenUnit(unit: view String, plural: view Bool) ret String {
+  var one: String = ""
+  var many: String = ""
+  if unit is "ms" {
+    one = "millisecond"
+    many = "milliseconds"
+  } else if unit is "s" or unit is "sec" {
+    one = "second"
+    many = "seconds"
+  } else if unit is "min" {
+    one = "minute"
+    many = "minutes"
+  } else if unit is "h" or unit is "hr" {
+    one = "hour"
+    many = "hours"
+  } else if unit is "Hz" {
+    one = "hertz"
+    many = "hertz"
+  } else if unit is "kHz" {
+    one = "kilohertz"
+    many = "kilohertz"
+  } else if unit is "MHz" {
+    one = "megahertz"
+    many = "megahertz"
+  } else if unit is "GHz" {
+    one = "gigahertz"
+    many = "gigahertz"
+  } else if unit is "B" {
+    one = "byte"
+    many = "bytes"
+  } else if unit is "KB" or unit is "kB" {
+    one = "kilobyte"
+    many = "kilobytes"
+  } else if unit is "MB" {
+    one = "megabyte"
+    many = "megabytes"
+  } else if unit is "GB" {
+    one = "gigabyte"
+    many = "gigabytes"
+  } else if unit is "TB" {
+    one = "terabyte"
+    many = "terabytes"
+  } else if unit is "px" {
+    one = "pixel"
+    many = "pixels"
+  } else if unit is "km" {
+    one = "kilometer"
+    many = "kilometers"
+  } else if unit is "cm" {
+    one = "centimeter"
+    many = "centimeters"
+  } else if unit is "mm" {
+    one = "millimeter"
+    many = "millimeters"
+  } else if unit is "kg" {
+    one = "kilogram"
+    many = "kilograms"
+  } else if unit is "°C" {
+    one = "degree Celsius"
+    many = "degrees Celsius"
+  } else if unit is "°F" {
+    one = "degree Fahrenheit"
+    many = "degrees Fahrenheit"
+  } else if unit is "°" {
+    one = "degree"
+    many = "degrees"
+  } else if unit is "%" {
+    one = "percent"
+    many = "percent"
+  } else if unit is "fps" {
+    one = "frame a second"
+    many = "frames a second"
+  } else if unit is "x" {
+    one = "times"
+    many = "times"
+  }
+  if plural {
+    ret many
+  }
+  ret one
+}
+
+# A number with its unit written on it ("20ms", "22°C", "50%"); "" when the token is none
+func spokenNumberWithUnit(token: view String) ret String {
+  var end: Int = 0
+  loop end < token.length() and (spokenIsDigit(byte: token.byteAt(index: end)) or token.byteAt(
+    index: end
+  ) is 46 or token.byteAt(index: end) is 44) {
+    end = end + 1
+  }
+  if end is 0 or end is token.length() {
+    ret ""
+  }
+  let number: String = token.sub(start: 0, len: end)
+  let unit: String = token.sub(start: end, len: token.length() - end)
+  let words: String = spokenUnit(unit: unit, plural: number is not "1")
+  if words.length() is 0 or spokenLooksNumeric(token: number) is false {
+    ret ""
+  }
+  ret "{spokenNumber(token: number)} {words}"
+}
+
+# An amount with its currency before it ("$5", "€3.50", "£20"): the currency after it; "" when
+# the token is none
+func spokenCurrency(token: view String) ret String {
+  var symbol: String = ""
+  var one: String = ""
+  var many: String = ""
+  if token.startsWith(prefix: "$") {
+    symbol = "$"
+    one = "dollar"
+    many = "dollars"
+  } else if token.startsWith(prefix: "€") {
+    symbol = "€"
+    one = "euro"
+    many = "euros"
+  } else if token.startsWith(prefix: "£") {
+    symbol = "£"
+    one = "pound"
+    many = "pounds"
+  } else {
+    ret ""
+  }
+  let amount: String = token.sub(start: symbol.length(), len: token.length() - symbol.length())
+  if spokenLooksNumeric(token: amount) is false {
+    ret ""
+  }
+  let dots: List(String) = amount.replace(old: ",", new: "").split(sep: ".")
+  let whole: String = dots.copyAtDefault(index: 0)
+  var words: String = many
+  if whole is "1" {
+    words = one
+  }
+  var spoken: String = "{spokenDigitRun(digits: whole)} {words}"
+  if dots.length is 2 and dots.copyAtDefault(index: 1).length() is 2 and dots.copyAtDefault(
+    index: 1
+  ) is not "00" {
+    spoken = "{spoken} {spokenCardinal(value: dots.copyAtDefault(index: 1).toInt())}"
+  }
+  ret spoken
+}

@@ -1,0 +1,597 @@
+# Text made speakable before it is spoken (docs/text-to-speech.md): what a voice would read
+# wrongly ("star star" for bold, "one point two point three" for a version, "u r l") written as
+# it should sound. textNormalize does every step in order; each step is a function of its own,
+# with its unit test (case 1810). Pure: no espeak-ng and no other phonemizer here.
+open textToSpeech/SpokenNumbers
+
+func textIsLetter(byte: view Int) ret Bool {
+  ret (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122)
+}
+
+func textIsUpper(byte: view Int) ret Bool {
+  ret byte >= 65 and byte <= 90
+}
+
+func textCollapseSpaces(text: view String) ret String {
+  var bytes: List(UInt8) = List.create(UInt8, cap: text.length())
+  var space: Bool = true
+  loop var i: Int = 0, i < text.length(), ++i {
+    let byte: Int = text.byteAt(index: i)
+    if byte is 32 or byte is 9 {
+      if space is false {
+        bytes.add(value: 32)
+      }
+      space = true
+    } else {
+      bytes.add(value: byte as UInt8)
+      space = byte is 10
+    }
+  }
+  ret String.fromBytes(bytes: bytes, count: bytes.length).trim()
+}
+
+# A fenced code block is not read: "code block, 12 lines" in its place
+func textCodeBlocks(text: view String) ret String {
+  var out: List(String) = {}
+  var inBlock: Bool = false
+  var lines: Int = 0
+  loop let line: view String in text.split(sep: "\n") {
+    if line.trim().startsWith(prefix: "```") {
+      if inBlock {
+        if lines is 1 {
+          out.add(value: "Code block, 1 line.")
+        } else {
+          out.add(value: "Code block, {lines} lines.")
+        }
+      }
+      inBlock = inBlock is false
+      lines = 0
+    } else if inBlock {
+      lines = lines + 1
+    } else {
+      out.add(value: "{line}")
+    }
+  }
+  ret out.join(sep: "\n")
+}
+
+# A numbered list's marker is said as a number and a pause: "1. Build" is "One, Build"
+func textListMarker(line: view String) ret String {
+  let trimmed: String = line.trim()
+  var digits: Int = 0
+  loop digits < trimmed.length() and spokenIsDigit(byte: trimmed.byteAt(index: digits)) {
+    digits = digits + 1
+  }
+  if digits > 0 and digits < 4 and digits + 1 < trimmed.length() and (trimmed.byteAt(index: digits) is 46 or trimmed.byteAt(
+    index: digits
+  ) is 41) and trimmed.byteAt(index: digits + 1) is 32 {
+    let number: String = spokenCardinal(value: trimmed.sub(start: 0, len: digits).toInt())
+    let rest: String = trimmed.sub(start: digits + 2, len: trimmed.length() - digits - 2)
+    ret "{number.sub(start: 0, len: 1).toUpper()}{number.sub(start: 1, len: number.length() - 1)}, {rest}"
+  }
+  ret "{line}"
+}
+
+# A line's markdown: a heading's #, a quote's >, a bullet's - * +, a numbered list's marker
+func textMarkdownLine(line: view String) ret String {
+  var text: String = line.trim()
+  loop text.startsWith(prefix: "#") or text.startsWith(prefix: ">") {
+    text = text.sub(start: 1, len: text.length() - 1).trim()
+  }
+  if text.startsWith(prefix: "- ") or text.startsWith(prefix: "* ") or text.startsWith(prefix: "+ ") {
+    text = text.sub(start: 2, len: text.length() - 2)
+  }
+  ret textListMarker(line: text)
+}
+
+# Inline markdown: a link reads its text, `code` its words, **bold** and __bold__ their words, a
+# * touching a letter goes
+func textMarkdownInline(text: view String) ret String {
+  var out: List(UInt8) = List.create(UInt8, cap: text.length())
+  var i: Int = 0
+  loop i < text.length() {
+    let byte: Int = text.byteAt(index: i)
+    # [text](url): the text
+    if byte is 91 {
+      if let close: Int = text.sub(start: i, len: text.length() - i).indexOf(sub: "](") {
+        let end: Int = i + close
+        if let paren: Int = text.sub(start: end + 2, len: text.length() - end - 2).indexOf(sub: ")") {
+          loop var k: Int = i + 1, k < end, ++k {
+            out.add(value: text.byteAt(index: k) as UInt8)
+          }
+          i = end + 2 + paren + 1
+          continue
+        }
+      }
+    }
+    if byte is 96 {
+      i = i + 1
+      continue
+    }
+    if (byte is 42 or byte is 95) and i + 1 < text.length() and text.byteAt(index: i + 1) is byte {
+      i = i + 2
+      continue
+    }
+    if byte is 42 {
+      let before: Bool = i > 0 and textIsLetter(byte: text.byteAt(index: i - 1))
+      let after: Bool = i + 1 < text.length() and textIsLetter(byte: text.byteAt(index: i + 1))
+      if before or after {
+        i = i + 1
+        continue
+      }
+    }
+    out.add(value: byte as UInt8)
+    i = i + 1
+  }
+  ret String.fromBytes(bytes: out, count: out.length)
+}
+
+func textStripMarkdown(text: view String) ret String {
+  var lines: List(String) = {}
+  loop let line: view String in textCodeBlocks(text: text).split(sep: "\n") {
+    lines.add(value: textMarkdownInline(text: textMarkdownLine(line: line)))
+  }
+  ret lines.join(sep: "\n")
+}
+
+# Curly quotes straightened (a contraction's ’ is a plain apostrophe), and emoji dropped
+func textQuotesAndEmoji(text: view String) ret String {
+  var out: List(UInt8) = List.create(UInt8, cap: text.length())
+  var i: Int = 0
+  loop i < text.length() {
+    let byte: Int = text.byteAt(index: i)
+    # U+2018 U+2019 (E2 80 98/99) and U+201C U+201D (E2 80 9C/9D)
+    if byte is 226 and i + 2 < text.length() and text.byteAt(index: i + 1) is 128 {
+      let third: Int = text.byteAt(index: i + 2)
+      if third is 152 or third is 153 {
+        out.add(value: 39)
+        i = i + 3
+        continue
+      }
+      if third is 156 or third is 157 {
+        out.add(value: 34)
+        i = i + 3
+        continue
+      }
+    }
+    # emoji: four-byte characters (F0..F4) and the symbols block U+2600..U+27BF (E2 98..9E)
+    if byte >= 240 and byte <= 244 {
+      i = i + 4
+      continue
+    }
+    if byte is 226 and i + 1 < text.length() and text.byteAt(index: i + 1) >= 152 and text.byteAt(
+      index: i + 1
+    ) <= 158 {
+      i = i + 3
+      continue
+    }
+    # the variation selector U+FE0F (EF B8 8F) after an emoji
+    if byte is 239 and i + 2 < text.length() and text.byteAt(index: i + 1) is 184 and text.byteAt(
+      index: i + 2
+    ) is 143 {
+      i = i + 3
+      continue
+    }
+    out.add(value: byte as UInt8)
+    i = i + 1
+  }
+  ret String.fromBytes(bytes: out, count: out.length)
+}
+
+# Brackets are a pause: "the tests (all 12) pass" is "the tests, all 12, pass"
+func textBrackets(text: view String) ret String {
+  var out: List(UInt8) = List.create(UInt8, cap: text.length() + 8)
+  loop var i: Int = 0, i < text.length(), ++i {
+    let byte: Int = text.byteAt(index: i)
+    if byte is 40 or byte is 91 or byte is 123 {
+      loop out.length > 0 and out.copyAtDefault(index: out.length - 1) is 32 {
+        out.removeLast()
+      }
+      if out.length > 0 and out.copyAtDefault(index: out.length - 1) is not 44 {
+        out.add(value: 44)
+      }
+      out.add(value: 32)
+    } else if byte is 41 or byte is 93 or byte is 125 {
+      let next: Int = text.byteAt(index: i + 1)
+      if i + 1 >= text.length() or next is 46 or next is 44 or next is 33 or next is 63 {
+        continue
+      }
+      out.add(value: 44)
+    } else {
+      out.add(value: byte as UInt8)
+    }
+  }
+  ret String.fromBytes(bytes: out, count: out.length)
+}
+
+# Abbreviations as words; "No." stays a word, "St." is Saint before a capital, else street
+func textAbbreviation(token: view String, next: view String) ret String {
+  if token is "e.g." {
+    ret "for example"
+  }
+  if token is "i.e." {
+    ret "that is"
+  }
+  if token is "etc." or token is "etc" {
+    ret "et cetera"
+  }
+  if token is "vs." or token is "vs" {
+    ret "versus"
+  }
+  if token is "Mr." {
+    ret "Mister"
+  }
+  if token is "Mrs." {
+    ret "Missus"
+  }
+  if token is "Dr." {
+    ret "Doctor"
+  }
+  if token is "a.m." {
+    ret "a m"
+  }
+  if token is "p.m." {
+    ret "p m"
+  }
+  if token is "St." {
+    if next.length() > 0 and textIsUpper(byte: next.byteAt(index: 0)) {
+      ret "Saint"
+    }
+    ret "street"
+  }
+  ret ""
+}
+
+# The letters a voice spells (its name each), for the initialisms it would say wrongly
+const textSpelledWords: String = " API APIs CPU CPUs GPU GPUs URL URLs UI UX ID IDs JSON HTML CSS SQL HTTP HTTPS SSH TLS DNS IP USB PDF CLI SDK AI LLM OS PR PRs CI VM VMs RAM SSD UTC "
+
+const textLetterNames: String = "ay bee see dee ee ef jee aitch eye jay kay el em en oh pee cue ar ess tee you vee double-you ex why zee"
+
+func textLetterName(byte: view Int) ret String {
+  var index: Int = byte - 97
+  if textIsUpper(byte: byte) {
+    index = byte - 65
+  }
+  ret textLetterNames.split(sep: " ").copyAtDefault(index: index)
+}
+
+func textHasVowel(token: view String) ret Bool {
+  let lower: String = token.toLower()
+  ret lower.contains(sub: "a") or lower.contains(sub: "e") or lower.contains(sub: "i") or lower.contains(
+    sub: "o"
+  ) or lower.contains(sub: "u") or lower.contains(sub: "y")
+}
+
+# An initialism spelled ("API" is "A P I", a plural keeps its s: "APIs" is "A P I s"); "" when the
+# token is said as a word. Spelled: the known list, and capitals with no vowel ("HTTP", "SVG")
+func textSpelled(token: view String) ret String {
+  var letters: String = "{token}"
+  var plural: Bool = false
+  if token.length() > 2 and token.endsWith(suffix: "s") and textIsUpper(
+    byte: token.byteAt(index: token.length() - 2)
+  ) {
+    letters = token.sub(start: 0, len: token.length() - 1)
+    plural = true
+  }
+  var allCaps: Bool = letters.length() > 1
+  loop var i: Int = 0, i < letters.length(), ++i {
+    if textIsUpper(byte: letters.byteAt(index: i)) is false {
+      allCaps = false
+    }
+  }
+  let known: Bool = textSpelledWords.contains(sub: " {token} ")
+  if known is false and (allCaps is false or textHasVowel(token: letters)) {
+    ret ""
+  }
+  var parts: List(String) = {}
+  loop var i: Int = 0, i < letters.length(), ++i {
+    parts.add(value: letters.sub(start: i, len: 1))
+  }
+  if plural {
+    parts.add(value: "s")
+  }
+  ret parts.join(sep: " ")
+}
+
+# Symbols as words: & and, @ at, + plus, = equals, % percent, # hash, / slash, ~ tilde, < less
+# than, > greater than, | bar
+func textSymbolWord(byte: view Int) ret String {
+  if byte is 38 {
+    ret "and"
+  }
+  if byte is 64 {
+    ret "at"
+  }
+  if byte is 43 {
+    ret "plus"
+  }
+  if byte is 61 {
+    ret "equals"
+  }
+  if byte is 37 {
+    ret "percent"
+  }
+  if byte is 35 {
+    ret "hash"
+  }
+  if byte is 47 {
+    ret "slash"
+  }
+  if byte is 126 {
+    ret "tilde"
+  }
+  if byte is 60 {
+    ret "less than"
+  }
+  if byte is 62 {
+    ret "greater than"
+  }
+  if byte is 124 {
+    ret "bar"
+  }
+  ret ""
+}
+
+func textSymbols(token: view String) ret String {
+  var parts: List(String) = {}
+  var word: List(UInt8) = {}
+  loop var i: Int = 0, i < token.length(), ++i {
+    let byte: Int = token.byteAt(index: i)
+    let name: String = textSymbolWord(byte: byte)
+    if name.length() > 0 {
+      if word.length > 0 {
+        parts.add(value: String.fromBytes(bytes: word, count: word.length))
+        word = {}
+      }
+      parts.add(value: name)
+    } else {
+      word.add(value: byte as UInt8)
+    }
+  }
+  if word.length > 0 {
+    parts.add(value: String.fromBytes(bytes: word, count: word.length))
+  }
+  ret parts.join(sep: " ")
+}
+
+# A path or a URL read: the scheme spelled, "." dot, "/" slash, ":" colon
+func textPathWords(token: view String) ret String {
+  var rest: String = "{token}"
+  var head: String = ""
+  if let scheme: Int = token.indexOf(sub: "://") {
+    head = "{textSpelled(token: token.sub(start: 0, len: scheme).toUpper())}, "
+    rest = token.sub(start: scheme + 3, len: token.length() - scheme - 3)
+  }
+  var parts: List(String) = {}
+  var word: List(UInt8) = {}
+  loop var i: Int = 0, i < rest.length(), ++i {
+    let byte: Int = rest.byteAt(index: i)
+    var name: String = ""
+    if byte is 46 {
+      name = "dot"
+    } else if byte is 47 {
+      name = "slash"
+    } else if byte is 58 {
+      name = "colon"
+    } else if byte is 95 {
+      name = "underscore"
+    } else if byte is 45 {
+      name = "dash"
+    }
+    if name.length() > 0 {
+      if word.length > 0 {
+        parts.add(value: textWordOrNumber(word: String.fromBytes(bytes: word, count: word.length)))
+        word = {}
+      }
+      parts.add(value: name)
+    } else {
+      word.add(value: byte as UInt8)
+    }
+  }
+  if word.length > 0 {
+    parts.add(value: textWordOrNumber(word: String.fromBytes(bytes: word, count: word.length)))
+  }
+  ret "{head}{parts.join(sep: " ")}"
+}
+
+func textWordOrNumber(word: view String) ret String {
+  if spokenAllDigits(text: word) {
+    ret spokenDigits(digits: word)
+  }
+  ret "{word}"
+}
+
+func textIsPath(token: view String) ret Bool {
+  if token.contains(sub: "://") or token.startsWith(prefix: "www.") {
+    ret true
+  }
+  if token.length() < 3 or token.contains(sub: "/") is false {
+    ret false
+  }
+  # a fraction or a ratio of numbers is not a path ("1/2")
+  var letters: Int = 0
+  loop var i: Int = 0, i < token.length(), ++i {
+    if textIsLetter(byte: token.byteAt(index: i)) {
+      letters = letters + 1
+    }
+  }
+  ret letters > 0 and token.contains(sub: " ") is false
+}
+
+# Letters then digits ("x86", "mp3", "v2"): the letters spelled or said, the number after
+func textMixed(token: view String) ret String {
+  var split: Int = 0
+  loop split < token.length() and textIsLetter(byte: token.byteAt(index: split)) {
+    split = split + 1
+  }
+  if split is 0 or split is token.length() or spokenAllDigits(
+    text: token.sub(start: split, len: token.length() - split)
+  ) is false {
+    ret ""
+  }
+  let letters: String = token.sub(start: 0, len: split)
+  var spoken: String = "{letters}"
+  if letters.length() is 1 {
+    spoken = textLetterName(byte: letters.byteAt(index: 0))
+  } else if textHasVowel(token: letters) is false {
+    var names: List(String) = {}
+    loop var i: Int = 0, i < letters.length(), ++i {
+      names.add(value: letters.sub(start: i, len: 1))
+    }
+    spoken = names.join(sep: " ")
+  }
+  ret "{spoken} {spokenDigitRun(digits: token.sub(start: split, len: token.length() - split))}"
+}
+
+# Words joined by a hyphen are said apart, but a few are said whole ("read-only")
+const textHyphenWhole: String = " read-only read-write built-in log-in e-mail co-op "
+
+# One token (no spaces) as it is said
+func textToken(token: view String, next: view String) ret String {
+  let abbreviation: String = textAbbreviation(token: token, next: next)
+  if abbreviation.length() > 0 {
+    ret abbreviation
+  }
+  # its punctuation at the end stays after what it says
+  var core: String = "{token}"
+  var tail: String = ""
+  loop core.length() > 0 {
+    let last: Int = core.byteAt(index: core.length() - 1)
+    if last is 46 or last is 44 or last is 59 or last is 58 or last is 33 or last is 63 or last is 34 or last is 39 {
+      tail = "{core.sub(start: core.length() - 1, len: 1)}{tail}"
+      core = core.sub(start: 0, len: core.length() - 1)
+    } else {
+      break
+    }
+  }
+  if core.length() is 0 {
+    ret "{token}"
+  }
+  ret "{textCore(core: core)}{tail}"
+}
+
+func textCore(core: view String) ret String {
+  if textIsPath(token: core) {
+    ret textPathWords(token: core)
+  }
+  let currency: String = spokenCurrency(token: core)
+  if currency.length() > 0 {
+    ret currency
+  }
+  let ordinal: String = spokenDigitOrdinal(token: core)
+  if ordinal.length() > 0 {
+    ret ordinal
+  }
+  let withUnit: String = spokenNumberWithUnit(token: core)
+  if withUnit.length() > 0 {
+    ret withUnit
+  }
+  if spokenLooksNumeric(token: core) {
+    ret spokenNumber(token: core)
+  }
+  if core.startsWith(prefix: "-") and core.length() > 1 and spokenLooksNumeric(
+    token: core.sub(start: 1, len: core.length() - 1)
+  ) {
+    ret "minus {spokenNumber(token: core.sub(start: 1, len: core.length() - 1))}"
+  }
+  # a host and its port ("localhost:8080"): the port digit by digit
+  if let colon: Int = core.indexOf(sub: ":") {
+    let port: String = core.sub(start: colon + 1, len: core.length() - colon - 1)
+    if colon > 0 and port.length() >= 2 and spokenAllDigits(text: port) {
+      ret "{textCore(core: core.sub(start: 0, len: colon))} port {spokenDigits(digits: port)}"
+    }
+  }
+  if core.contains(sub: "-") and core.startsWith(prefix: "-") is false {
+    if textHyphenWhole.contains(sub: " {core.toLower()} ") {
+      ret "{core}"
+    }
+    var parts: List(String) = {}
+    loop let part: view String in core.split(sep: "-") {
+      if part.length() > 0 {
+        parts.add(value: textCore(core: part))
+      }
+    }
+    ret parts.join(sep: " ")
+  }
+  let mixed: String = textMixed(token: core)
+  if mixed.length() > 0 {
+    ret mixed
+  }
+  let spelled: String = textSpelled(token: core)
+  if spelled.length() > 0 {
+    ret spelled
+  }
+  ret textSymbols(token: core)
+}
+
+# A number then its unit as a word ("5 ms", "3 GB"): the unit said
+func textUnitWords(words: mod List(String)) {
+  loop var i: Int = 1, i < words.length, ++i {
+    let previous: String = words.copyAtDefault(index: i - 1)
+    let word: String = words.copyAtDefault(index: i)
+    if spokenLooksNumeric(token: previous) {
+      let unit: String = spokenUnit(unit: word, plural: previous is not "1")
+      if unit.length() > 0 {
+        words.set(index: i, value: unit)
+      }
+    }
+  }
+}
+
+# Heteronyms by their neighbours: "read" after have, has, had or was is "red"; "live" before a
+# show, a stream or music is "lyve"
+func textHeteronyms(words: mod List(String)) {
+  loop var i: Int = 0, i < words.length, ++i {
+    let word: String = words.copyAtDefault(index: i)
+    let lower: String = word.toLower()
+    if lower is "read" and i > 0 {
+      let before: String = words.copyAtDefault(index: i - 1).toLower()
+      if before is "have" or before is "has" or before is "had" or before is "was" or before is "been" {
+        words.set(index: i, value: "red")
+      }
+    }
+    if lower is "live" and i + 1 < words.length {
+      let after: String = words.copyAtDefault(index: i + 1).toLower()
+      if after.startsWith(prefix: "stream") or after.startsWith(prefix: "show") or after.startsWith(
+        prefix: "music"
+      ) or after.startsWith(prefix: "demo") {
+        words.set(index: i, value: "lyve")
+      }
+    }
+  }
+}
+
+# Every step, in order: the text a voice can say
+func textNormalize(text: view String) ret String {
+  let plain: String = textBrackets(text: textQuotesAndEmoji(text: textStripMarkdown(text: text)))
+  var lines: List(String) = {}
+  loop let line: view String in plain.split(sep: "\n") {
+    var words: List(String) = {}
+    let tokens: List(String) = textCollapseSpaces(text: line).split(sep: " ")
+    loop var i: Int = 0, i < tokens.length, ++i {
+      let token: String = tokens.copyAtDefault(index: i)
+      if token.length() > 0 {
+        words.add(value: "{token}")
+      }
+    }
+    textUnitWords(words: words)
+    textHeteronyms(words: words)
+    var spoken: List(String) = {}
+    loop var i: Int = 0, i < words.length, ++i {
+      spoken.add(
+        value: textToken(
+          token: words.copyAtDefault(index: i)
+          next: words.copyAtDefault(index: i + 1)
+        )
+      )
+    }
+    let said: String = textCollapseSpaces(text: spoken.join(sep: " ")).replace(old: " ,", new: ",").replace(
+      old: ",,"
+      new: ","
+    )
+    if said.length() > 0 {
+      lines.add(value: said)
+    }
+  }
+  ret lines.join(sep: "\n")
+}

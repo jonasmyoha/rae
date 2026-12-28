@@ -1,0 +1,165 @@
+# packages/textToSpeech's normaliser (TextNormalize, SpokenNumbers): one check for each rule a
+# voice needs (docs/text-to-speech.md), each printed as its rule and whether it held, so a failing
+# rule names itself.
+open textToSpeech/TextNormalize
+open textToSpeech/SpokenNumbers
+
+func rule(name: view String, said: view String, want: view String) {
+  if said is want {
+    log("ok {name}")
+  } else {
+    log("FAIL {name}: got \"{said}\", want \"{want}\"")
+  }
+}
+
+func main() ret Int {
+  # markdown stripped first
+  rule(name: "a heading's #", said: textNormalize(text: "## Results"), want: "Results")
+  rule(name: "a quote's >", said: textNormalize(text: "> it works"), want: "it works")
+  rule(name: "a bullet", said: textNormalize(text: "- one thing"), want: "one thing")
+  rule(name: "backticks", said: textNormalize(text: "run `make`"), want: "run make")
+  rule(name: "bold", said: textNormalize(text: "this is **important**"), want: "this is important")
+  rule(
+    name: "a star touching a letter"
+    said: textNormalize(text: "*really* done")
+    want: "really done"
+  )
+  rule(
+    name: "a link reads its text"
+    said: textNormalize(text: "see [the docs](https://x.org/a)")
+    want: "see the docs"
+  )
+  rule(
+    name: "a code block is not read"
+    said: textNormalize(text: "Look:\n```\na\nb\n```")
+    want: "Look:\nCode block, two lines."
+  )
+  # lists and brackets
+  rule(name: "a numbered list", said: textNormalize(text: "1. Build it"), want: "One, Build it")
+  rule(
+    name: "brackets are a pause"
+    said: textNormalize(text: "the tests (all of them) pass")
+    want: "the tests, all of them, pass"
+  )
+  # numbers
+  rule(
+    name: "a cardinal"
+    said: textNormalize(text: "1204 files")
+    want: "one thousand two hundred four files"
+  )
+  rule(name: "an ordinal", said: textNormalize(text: "the 22nd try"), want: "the twenty second try")
+  rule(
+    name: "a decimal digit by digit"
+    said: textNormalize(text: "3.14")
+    want: "three point one four"
+  )
+  rule(
+    name: "a thousands comma"
+    said: textNormalize(text: "1,000 rows")
+    want: "one thousand rows"
+  )
+  rule(
+    name: "no thousands comma before two digits"
+    said: textNormalize(text: "1,00")
+    want: "one, zero zero"
+  )
+  rule(name: "a clock time", said: textNormalize(text: "at 3:30"), want: "at three thirty")
+  rule(
+    name: "a clock time on the hour"
+    said: textNormalize(text: "at 9:00")
+    want: "at nine o'clock"
+  )
+  rule(
+    name: "a version piece by piece"
+    said: textNormalize(text: "Rae 0.4.344")
+    want: "Rae zero point four point three hundred forty four"
+  )
+  rule(
+    name: "a leading zero digit by digit"
+    said: textNormalize(text: "code 007")
+    want: "code zero zero seven"
+  )
+  rule(
+    name: "more than 12 digits digit by digit"
+    said: textNormalize(text: "1234567890123")
+    want: "one two three four five six seven eight nine zero one two three"
+  )
+  rule(name: "a mixed token", said: textNormalize(text: "x86"), want: "ex eighty six")
+  rule(
+    name: "a port digit by digit"
+    said: textNormalize(text: "localhost:8080")
+    want: "localhost port eight zero eight zero"
+  )
+  rule(name: "a negative number", said: textNormalize(text: "-5"), want: "minus five")
+  # currency and units
+  rule(name: "currency after the amount", said: textNormalize(text: "$5"), want: "five dollars")
+  rule(name: "cents", said: textNormalize(text: "€3.50"), want: "three euros fifty")
+  rule(
+    name: "a unit written on a number"
+    said: textNormalize(text: "20ms")
+    want: "twenty milliseconds"
+  )
+  rule(name: "a unit after a number", said: textNormalize(text: "3 GB"), want: "three gigabytes")
+  rule(name: "one of a unit", said: textNormalize(text: "1 MB"), want: "one megabyte")
+  rule(name: "degrees", said: textNormalize(text: "22°C"), want: "twenty two degrees Celsius")
+  rule(name: "m is no unit", said: textNormalize(text: "5 m"), want: "five m")
+  # symbols
+  rule(name: "symbols as words", said: textNormalize(text: "a&b"), want: "a and b")
+  rule(name: "an equals sign", said: textNormalize(text: "x=1"), want: "x equals 1")
+  rule(name: "percent", said: textNormalize(text: "50%"), want: "fifty percent")
+  # abbreviations
+  rule(
+    name: "e.g."
+    said: textNormalize(text: "fruit, e.g. apples")
+    want: "fruit, for example apples"
+  )
+  rule(name: "etc", said: textNormalize(text: "and so on, etc."), want: "and so on, et cetera")
+  rule(name: "Dr.", said: textNormalize(text: "Dr. Smith"), want: "Doctor Smith")
+  rule(
+    name: "St. before a capital is Saint"
+    said: textNormalize(text: "St. Louis")
+    want: "Saint Louis"
+  )
+  rule(name: "St. otherwise is street", said: textNormalize(text: "Main St."), want: "Main street")
+  rule(name: "No. stays a word", said: textNormalize(text: "No. I won't"), want: "No. I won't")
+  # letters
+  rule(name: "an initialism spelled", said: textNormalize(text: "the API"), want: "the A P I")
+  rule(
+    name: "a plural initialism keeps its s"
+    said: textNormalize(text: "two APIs")
+    want: "two A P I s"
+  )
+  rule(
+    name: "capitals with no vowel spelled"
+    said: textNormalize(text: "an SVG")
+    want: "an S V G"
+  )
+  rule(name: "capitals with a vowel said", said: textNormalize(text: "NASA"), want: "NASA")
+  # hyphens, paths, URLs
+  rule(name: "hyphenated parts apart", said: textNormalize(text: "well-known"), want: "well known")
+  rule(name: "read-only whole", said: textNormalize(text: "read-only"), want: "read-only")
+  rule(
+    name: "a path read"
+    said: textNormalize(text: "./src/main.rae")
+    want: "dot slash src slash main dot rae"
+  )
+  rule(
+    name: "a URL read, its scheme spelled"
+    said: textNormalize(text: "https://example.com")
+    want: "H T T P S, example dot com"
+  )
+  # quotes, contractions, emoji
+  rule(name: "curly quotes straightened", said: textNormalize(text: "it’s done"), want: "it's done")
+  rule(name: "emoji dropped", said: textNormalize(text: "done 🎉"), want: "done")
+  # heteronyms by their neighbours
+  rule(name: "read after have", said: textNormalize(text: "I have read it"), want: "I have red it")
+  rule(
+    name: "live before a stream"
+    said: textNormalize(text: "a live stream")
+    want: "a lyve stream"
+  )
+  # the numbers themselves
+  rule(name: "a big cardinal", said: spokenCardinal(value: 2000001), want: "two million one")
+  rule(name: "an ordinal ending in y", said: spokenOrdinal(value: 20), want: "twentieth")
+  ret 0
+}
