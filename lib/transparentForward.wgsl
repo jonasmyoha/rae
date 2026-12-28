@@ -9,7 +9,8 @@
 // It reads the SAME Frame uniform and DrawU records as the G-buffer geometry pass
 // (group 0, bindings 0/1), so a record packed for one pass can go to either.
 // On this pass albedoMetallic.w is the instance ALPHA (there is no metallic on
-// an unlit blend). params.x selects a style: 0 plain (the original unlit color
+// an unlit blend). params.x selects a style (5 a rain streak: app3d/Precipitation drawRain):
+// 0 plain (the original unlit color
 // and alpha), 1 an opt-in rounded water-drop impostor, 2 a soft puff of smoke
 // or dust (it thins toward its silhouette and is lit from above), 3 a soft glow
 // (it thins toward its silhouette, with a hot core): lib/Explosions, 4 a
@@ -102,6 +103,17 @@ fn vs(@builtin(instance_index) ii: u32,
 fn fs(i: VsOut) -> @location(0) vec4<f32> {
   let d = draws[i.inst];
   let style = d.params.x;
+  if (style > 4.5) {
+    // A rain streak (app3d/Precipitation drawRain): a quad facing the eye, u across and v along
+    // its fall. Soft across (a thread of light, not a stick's hard edge), tapered at both ends
+    // (a drop's blur, longest in its middle), a little brighter down its core.
+    let across = abs(i.uv.x * 2.0 - 1.0);
+    let along = i.uv.y * 2.0 - 1.0;
+    let core = 1.0 - smoothstep(0.0, 1.0, across);
+    let taper = 1.0 - along * along * along * along;
+    let streakAlpha = d.albedoMetallic.w * core * core * taper;
+    return vec4<f32>(d.albedoMetallic.rgb * (0.8 + 0.5 * core) * streakAlpha, streakAlpha);
+  }
   if (style > 3.5) {
     return shimmer(d, i);
   }

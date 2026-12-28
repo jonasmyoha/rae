@@ -397,6 +397,10 @@ func settingsWeatherMist(override: view SettingsWeather, factor: view Float) ret
   if override is SettingsWeather.mist {
     ret 6.0
   }
+  # rain greys the distance: a veil of falling water, not a clear view through it
+  if override is SettingsWeather.rain {
+    ret 2.2
+  }
   ret 1.0
 }
 

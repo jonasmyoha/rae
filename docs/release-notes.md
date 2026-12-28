@@ -4,6 +4,27 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.362, 2026-12-29: rain as streaks of light (app3d/Precipitation drawRain)
+
+- `drawRain` draws the rain into the transparent pass at the transparentForward tag. It is made of
+  faint streaks, not the solid sticks drawPrecipitation drew in the open pass:
+  - A streak is as long as a drop falls while a frame is seen (9 m/s), and leans along its path in
+    the wind.
+  - It turns to face the eye about its own axis. It is never thinner than about two pixels there,
+    and its alpha is cut as it is widened, so a far one is a faint thread, not a flickering dash.
+  - A near box of drops, and a wider, taller, sparser one beyond it, so the rain reads in depth as
+    a grey veil.
+  - The near drops splash where they meet the ground: a small puff that spreads and fades, on the
+    heights an app gives round the eye (`PrecipitationGround`, `precipitationGroundAround`).
+  - The drops' places are fixed at the start, so a frame only moves them. `share` scales how many
+    are drawn, for a phone's lower presets.
+- TransparentForward's style 5 is a rain streak: soft across, tapered at its ends. The renderer's
+  transparent batch holds 6144 instances (it held 256).
+- `Precipitation.rainInGbuffer` (true by default) keeps drawPrecipitation's rain for an app that
+  has not moved to drawRain; the snow stays there.
+- The walker apps (WalkerMarks walkerRain, WalkerRenderWalk) draw their rain with drawRain.
+- The Rain weather button greys the distance: its mist factor is 2.2 (it was the scene's own, 1).
+
 ## 0.4.361, 2026-12-29: levels of detail without picking triangle counts
 
 - `tools/meshLod` finds each level's triangle count itself: the fewest triangles with which the model

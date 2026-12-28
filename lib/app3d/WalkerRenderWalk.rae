@@ -508,6 +508,18 @@ func renderWalkerApp(
             }
           }
         }
+        # The rain's streaks and splashes (WalkerMarks walkerRain, app3d/Precipitation drawRain)
+        walkerRain(
+          walkerMarks: walkerMarks
+          terrainSystem: terrainSystem
+          transparent: renderSystem.renderer.passes.transparent
+          windX: windMetersPerSecond(sway: renderSystem.renderer.passes.gbuffer.windX)
+          windY: windMetersPerSecond(sway: renderSystem.renderer.passes.gbuffer.windY)
+          daylight: waterDaylight(
+            sky: renderSystem.renderer.sky
+            hasSky: renderSystem.renderer.hasSky
+          )
+        )
         # Splash droplets fade by alpha through the transparent pass (#844).
         if let splash: view WadeSplash = wadeSplash {
           drawWadeSplash(
