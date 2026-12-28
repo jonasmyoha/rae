@@ -1,0 +1,152 @@
+# Text to speech (docs/text-to-speech.md): text to 24 kHz mono samples, a sentence at a time, with
+# the normaliser (TextNormalize), OpenPhonemizer (Phonemizer) and Kokoro-82M v1.0 (Kokoro) on
+# ONNX Runtime (packages/onnx). macOS and Linux.
+#
+#     var tts: TextToSpeech = textToSpeechOpen()          # fetches the models the first time
+#     if tts.error.length() > 0 { log(tts.error) }
+#     loop let sentence: view String in textToSpeechSentences(text: reply) {
+#       let audio: SpeechAudio = textToSpeechSpeak(tts: tts, sentence: sentence, voice: "af_heart",
+#       speed: 1.0)
+#       ...                                              # play audio.samples at 24 000 a second
+#     }
+import Sys
+open textToSpeech/TextNormalize
+open textToSpeech/SpeechModels
+open textToSpeech/Phonemizer
+open textToSpeech/Kokoro
+
+type TextToSpeech {
+  phonemizer: Phonemizer = {}
+  kokoro: Kokoro = {}
+  # why it cannot speak ("" when it can)
+  error: String = ""
+}
+
+type SpeechAudio {
+  samples: List(Float) = {}
+  sampleRate: Int = kokoroSampleRate
+  # the phonemes Kokoro spoke (for a person checking a word)
+  phonemes: String = ""
+  error: String = ""
+}
+
+# The models fetched (and checked) when missing, then loaded
+func textToSpeechOpen() ret TextToSpeech {
+  var paths: List(String) = {}
+  loop let file: view SpeechModelFile in speechModelFiles() {
+    let found: SpeechModelPath = speechModelPath(file: file)
+    if found.error.length() > 0 {
+      ret TextToSpeech { error: found.error }
+    }
+    paths.add(value: found.path)
+  }
+  var tts: TextToSpeech = {
+    phonemizer: phonemizerOpen(
+      modelPath: paths.copyAtDefault(index: 0)
+      dataPath: paths.copyAtDefault(index: 1)
+    )
+  }
+  if tts.phonemizer.error.length() > 0 {
+    tts.error = tts.phonemizer.error
+    ret tts
+  }
+  tts.kokoro = kokoroOpen(
+    modelPath: paths.copyAtDefault(index: 2)
+    voicesPath: paths.copyAtDefault(index: 3)
+  )
+  tts.error = tts.kokoro.error
+  ret tts
+}
+
+# Text as the sentences it is spoken in: normalised (textNormalize), then split after . ! ? and at
+# each line's end; a sentence keeps its mark
+func textToSpeechSentences(text: view String) ret List(String) {
+  var sentences: List(String) = {}
+  loop let line: view String in textNormalize(text: text).split(sep: "\n") {
+    var start: Int = 0
+    loop var i: Int = 0, i < line.length(), ++i {
+      let byte: Int = line.byteAt(index: i)
+      let ends: Bool = byte is 46 or byte is 33 or byte is 63
+      let atEnd: Bool = i + 1 >= line.length() or line.byteAt(index: i + 1) is 32
+      if ends and atEnd {
+        let sentence: String = line.sub(start: start, len: i + 1 - start).trim()
+        if sentence.length() > 0 {
+          sentences.add(value: sentence)
+        }
+        start = i + 1
+      }
+    }
+    let rest: String = line.sub(start: start, len: line.length() - start).trim()
+    if rest.length() > 0 {
+      sentences.add(value: rest)
+    }
+  }
+  ret sentences
+}
+
+# One sentence (already normalised: textToSpeechSentences) spoken in a Kokoro voice ("af_heart",
+# "bm_george"...) at a speed (1.0 its own)
+func textToSpeechSpeak(
+  tts: mod TextToSpeech
+  sentence: view String
+  voice: view String
+  speed: view Float
+) ret SpeechAudio {
+  if tts.error.length() > 0 {
+    ret SpeechAudio { error: tts.error }
+  }
+  let phonemes: String = phonemizerSentence(phonemizer: tts.phonemizer, sentence: sentence)
+  let audio: KokoroAudio = kokoroSpeak(
+    kokoro: tts.kokoro
+    phonemes: phonemes
+    voice: voice
+    speed: speed
+  )
+  ret SpeechAudio { samples: audio.samples, phonemes: own phonemes, error: audio.error }
+}
+
+# Samples as a WAV file's bytes (16-bit PCM, mono), to listen to or to keep
+func speechWavBytes(samples: view List(Float), sampleRate: view Int) ret List(UInt8) {
+  var bytes: List(UInt8) = List.create(UInt8, cap: 44 + samples.length * 2)
+  let dataBytes: Int = samples.length * 2
+  speechWavText(bytes: bytes, text: "RIFF")
+  speechWavInt(bytes: bytes, value: 36 + dataBytes, count: 4)
+  speechWavText(bytes: bytes, text: "WAVEfmt ")
+  speechWavInt(bytes: bytes, value: 16, count: 4)
+  speechWavInt(bytes: bytes, value: 1, count: 2)
+  speechWavInt(bytes: bytes, value: 1, count: 2)
+  speechWavInt(bytes: bytes, value: sampleRate, count: 4)
+  speechWavInt(bytes: bytes, value: sampleRate * 2, count: 4)
+  speechWavInt(bytes: bytes, value: 2, count: 2)
+  speechWavInt(bytes: bytes, value: 16, count: 2)
+  speechWavText(bytes: bytes, text: "data")
+  speechWavInt(bytes: bytes, value: dataBytes, count: 4)
+  loop let sample: view Float in samples {
+    var clipped: Float = sample
+    if clipped > 1.0 {
+      clipped = 1.0
+    } else if clipped < -1.0 {
+      clipped = -1.0
+    }
+    var value: Int = (clipped * 32767.0) as Int
+    if value < 0 {
+      value = value + 65536
+    }
+    speechWavInt(bytes: bytes, value: value, count: 2)
+  }
+  ret bytes
+}
+
+func speechWavText(bytes: mod List(UInt8), text: view String) {
+  loop var i: Int = 0, i < text.length(), ++i {
+    bytes.add(value: text.byteAt(index: i) as UInt8)
+  }
+}
+
+func speechWavInt(bytes: mod List(UInt8), value: view Int, count: view Int) {
+  var rest: Int = value
+  loop var i: Int = 0, i < count, ++i {
+    bytes.add(value: (rest % 256) as UInt8)
+    rest = rest / 256
+  }
+}

@@ -1,0 +1,280 @@
+# OpenPhonemizer (BSD-3-Clause-Clear) for text to speech (docs/text-to-speech.md): a word's
+# phonemes from its dictionary (275 000 words), else from its ONNX model. No espeak-ng.
+#
+# The model's input is [start, each letter's id repeated `charRepeats` times, end] (int64, its
+# input "text"); its output is a row of scores for each input position. The best token of each row
+# is taken, a repeat of the one before is dropped, the blank (0) and the start are skipped, the
+# end stops the word: the greedy decode of this model's shape.
+#
+# kokoroFitPhonemes then maps the phonemes Kokoro does not know (Kokoro drops an unknown one
+# silently): g is its ɡ, ɝ is ɜɹ, ʏ is ɪ, and the marks it has no token for (', a tie bar, the
+# combining marks) go.
+import Sys
+import Json
+open collections/StringMap
+open onnx/Onnx
+open textToSpeech/SpeechModels
+
+type Phonemizer {
+  session: OnnxSession = {}
+  dictionary: StringMap(String) = createStringMap(String, cap: 16)
+  # a letter's token id (the text tokens of one character)
+  letters: StringMap(Int) = createStringMap(Int, cap: 64)
+  # a phoneme token's symbol, by id
+  symbols: List(String) = {}
+  charRepeats: Int = 1
+  startIndex: Int = 1
+  endIndex: Int = 2
+  error: String = ""
+}
+
+func phonemizerText(
+  doc: view Json.JsonDoc
+  object: view Json.JsonValue
+  key: view String
+) ret Json.JsonValue {
+  let index: Int = Json.field(doc: doc, this: object, key: key)
+  if index < 0 {
+    ret Json.jsonNull()
+  }
+  ret Json.jsonValueAt(doc: doc, idx: index)
+}
+
+# The phonemizer from its model and its data (SpeechModels' files)
+func phonemizerOpen(modelPath: view String, dataPath: view String) ret Phonemizer {
+  var phonemizer: Phonemizer = {}
+  var text: String = ""
+  if let read: String = Sys.readFile(path: dataPath) {
+    text = read
+  } else {
+    phonemizer.error = "the phonemizer's data could not be read: {dataPath}"
+    ret phonemizer
+  }
+  let doc: Json.JsonDoc = Json.parseJson(source: text)
+  if doc.ok is false {
+    phonemizer.error = "the phonemizer's data is not JSON: {dataPath}"
+    ret phonemizer
+  }
+  let top: Json.JsonValue = Json.root(doc: doc)
+  phonemizer.charRepeats = Json.jsonInt(
+    this: phonemizerText(doc: doc, object: top, key: "char_repeats")
+    fallback: 1
+  )
+  phonemizer.startIndex = Json.jsonInt(
+    this: phonemizerText(doc: doc, object: top, key: "start_index")
+    fallback: 1
+  )
+  phonemizer.endIndex = Json.jsonInt(
+    this: phonemizerText(doc: doc, object: top, key: "end_index")
+    fallback: 2
+  )
+  let dictionary: Json.JsonValue = phonemizerText(doc: doc, object: top, key: "dictionary")
+  let count: Int = Json.objectLen(this: dictionary)
+  phonemizer.dictionary = createStringMap(String, cap: count * 2)
+  loop var i: Int = 0, i < count, ++i {
+    phonemizer.dictionary.set(
+      k: Json.objectKeyAt(doc: doc, this: dictionary, idx: i)
+      value: Json.jsonString(
+        this: Json.objectValueAt(doc: doc, this: dictionary, idx: i)
+        fallback: ""
+      )
+    )
+  }
+  let letters: Json.JsonValue = phonemizerText(doc: doc, object: top, key: "text_tokens")
+  loop var i: Int = 0, i < Json.objectLen(this: letters), ++i {
+    phonemizer.letters.set(
+      k: Json.objectKeyAt(doc: doc, this: letters, idx: i)
+      value: Json.jsonInt(this: Json.objectValueAt(doc: doc, this: letters, idx: i), fallback: 0)
+    )
+  }
+  let symbols: Json.JsonValue = phonemizerText(doc: doc, object: top, key: "phoneme_tokens")
+  var highest: Int = 0
+  loop var i: Int = 0, i < Json.objectLen(this: symbols), ++i {
+    let id: Int = Json.objectKeyAt(doc: doc, this: symbols, idx: i).toInt()
+    if id > highest {
+      highest = id
+    }
+  }
+  phonemizer.symbols = List.create(String, cap: highest + 1)
+  loop var i: Int = 0, i <= highest, ++i {
+    phonemizer.symbols.add(value: "")
+  }
+  loop var i: Int = 0, i < Json.objectLen(this: symbols), ++i {
+    let id: Int = Json.objectKeyAt(doc: doc, this: symbols, idx: i).toInt()
+    phonemizer.symbols.set(
+      index: id
+      value: Json.jsonString(
+        this: Json.objectValueAt(doc: doc, this: symbols, idx: i)
+        fallback: ""
+      )
+    )
+  }
+  phonemizer.session = onnxSessionOpen(path: modelPath, threads: 1)
+  if phonemizer.session.error.length() > 0 {
+    phonemizer.error = "the phonemizer's model: {phonemizer.session.error}"
+  }
+  ret phonemizer
+}
+
+# A word in the dictionary as written, in lower case, or with a capital first letter ("" when not)
+func phonemizerLookUp(phonemizer: view Phonemizer, word: view String) ret String {
+  if let found: String = phonemizer.dictionary.get(k: word) {
+    ret found
+  }
+  let lower: String = word.toLower()
+  if let found: String = phonemizer.dictionary.get(k: lower) {
+    ret found
+  }
+  if lower.length() > 0 {
+    let capital: String = "{lower.sub(start: 0, len: 1).toUpper()}{lower.sub(
+      start: 1
+      len: lower.length() - 1
+    )}"
+    if let found: String = phonemizer.dictionary.get(k: capital) {
+      ret found
+    }
+  }
+  ret ""
+}
+
+# A word's phonemes from the model (a word the dictionary does not have)
+func phonemizerPredict(phonemizer: view Phonemizer, word: view String) ret String {
+  let lower: String = word.toLower()
+  var ids: List(Int) = { phonemizer.startIndex }
+  loop var i: Int = 0, i < lower.charCount(), ++i {
+    if let id: Int = phonemizer.letters.get(k: lower.charSub(start: i, count: 1)) {
+      loop var r: Int = 0, r < phonemizer.charRepeats, ++r {
+        ids.add(value: id)
+      }
+    }
+  }
+  if ids.length is 1 {
+    ret ""
+  }
+  ids.add(value: phonemizer.endIndex)
+  let queued: String = onnxInputInt64(
+    session: phonemizer.session
+    name: "text"
+    data: ids
+    shape: { 1, ids.length }
+  )
+  let ran: String = onnxRun(session: phonemizer.session, outputs: { "logits" })
+  if queued.length() > 0 or ran.length() > 0 {
+    speechNote(text: "the phonemizer failed on \"{word}\": {queued}{ran}")
+    ret ""
+  }
+  let scores: List(Float) = onnxOutputFloat(session: phonemizer.session, output: 0)
+  let shape: List(Int) = onnxOutputShape(session: phonemizer.session, output: 0)
+  let classes: Int = shape.copyAtDefault(index: shape.length - 1)
+  if classes <= 0 {
+    ret ""
+  }
+  var out: String = ""
+  var previous: Int = -1
+  loop var row: Int = 0, row * classes < scores.length, ++row {
+    var best: Int = 0
+    var bestScore: Float = scores.copyAtDefault(index: row * classes)
+    loop var k: Int = 1, k < classes, ++k {
+      let score: Float = scores.copyAtDefault(index: row * classes + k)
+      if score > bestScore {
+        best = k
+        bestScore = score
+      }
+    }
+    if best is 0 or best is previous {
+      continue
+    }
+    previous = best
+    if best is phonemizer.endIndex {
+      break
+    }
+    if best is phonemizer.startIndex {
+      continue
+    }
+    let symbol: String = phonemizer.symbols.copyAtDefault(index: best)
+    if symbol.startsWith(prefix: "<") is false and symbol is not "_" {
+      out = "{out}{symbol}"
+    }
+  }
+  ret out
+}
+
+# A word's phonemes: the dictionary, else its parts across a hyphen, else the model
+func phonemizerWord(phonemizer: view Phonemizer, word: view String) ret String {
+  let found: String = phonemizerLookUp(phonemizer: phonemizer, word: word)
+  if found.length() > 0 {
+    ret found
+  }
+  if word.contains(sub: "-") {
+    var parts: List(String) = {}
+    loop let part: view String in word.split(sep: "-") {
+      if part.length() > 0 {
+        parts.add(value: phonemizerWord(phonemizer: phonemizer, word: part))
+      }
+    }
+    ret parts.join(sep: " ")
+  }
+  ret phonemizerPredict(phonemizer: phonemizer, word: word)
+}
+
+# Phonemes Kokoro knows: the ones it does not mapped or dropped
+func kokoroFitPhonemes(phonemes: view String) ret String {
+  var out: String = ""
+  loop var i: Int = 0, i < phonemes.charCount(), ++i {
+    let c: String = phonemes.charSub(start: i, count: 1)
+    if c is "g" {
+      out = "{out}ɡ"
+    } else if c is "ɝ" {
+      out = "{out}ɜɹ"
+    } else if c is "ʏ" {
+      out = "{out}ɪ"
+    } else if c is "'" or c is "͡" or c is "̃" or c is "̍" or c is "̥" or c is "̩" or c is "̯" {
+      continue
+    } else {
+      out = "{out}{c}"
+    }
+  }
+  ret out
+}
+
+func phonemizerIsWordChar(c: view String) ret Bool {
+  if c.length() > 1 {
+    ret true
+  }
+  let byte: Int = c.byteAt(index: 0)
+  ret (byte >= 97 and byte <= 122) or (byte >= 65 and byte <= 90) or (byte >= 48 and byte <= 57) or byte is 39 or byte is 45
+}
+
+# A sentence's phonemes for Kokoro: each word's, its punctuation kept between them (, . ! ? ; :
+# are Kokoro's own tokens, and they shape how it says the words)
+func phonemizerSentence(phonemizer: view Phonemizer, sentence: view String) ret String {
+  var out: String = ""
+  var word: String = ""
+  let count: Int = sentence.charCount()
+  loop var i: Int = 0, i <= count, ++i {
+    var c: String = " "
+    if i < count {
+      c = sentence.charSub(start: i, count: 1)
+    }
+    if i < count and phonemizerIsWordChar(c: c) {
+      word = "{word}{c}"
+      continue
+    }
+    if word.length() > 0 {
+      let phonemes: String = kokoroFitPhonemes(
+        phonemes: phonemizerWord(phonemizer: phonemizer, word: word)
+      )
+      if phonemes.length() > 0 {
+        if out.length() > 0 and out.endsWith(suffix: " ") is false {
+          out = "{out} "
+        }
+        out = "{out}{phonemes}"
+      }
+      word = ""
+    }
+    if c is "," or c is "." or c is "!" or c is "?" or c is ";" or c is ":" {
+      out = "{out}{c}"
+    }
+  }
+  ret out.trim()
+}

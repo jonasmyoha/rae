@@ -1,0 +1,54 @@
+# packages/textToSpeech end to end: the models (fetched with their hashes when missing, into the
+# user's cache), a sentence's phonemes (OpenPhonemizer: the dictionary and the model for a word it
+# does not have, the phonemes Kokoro does not know mapped), and Kokoro's samples in a voice: about
+# as long as the sentence takes to say (24 000 a second), and not silent. The sentence is written
+# to /tmp/rae-text-to-speech.wav to listen to. Sentences come after the normaliser.
+import Sys
+import Math
+open textToSpeech/TextToSpeech
+open textToSpeech/Phonemizer
+
+func main() ret Int {
+  let sentences: List(String) = textToSpeechSentences(
+    text: "**Done.** All 12 tests pass! Shall I go on?"
+  )
+  log("sentences: {sentences.length}: {sentences.join(sep: " | ")}")
+  log("fitted: {kokoroFitPhonemes(phonemes: "gʊd t͡ʃɝ")}")
+  var tts: TextToSpeech = textToSpeechOpen()
+  log("opened: \"{tts.error}\"")
+  let audio: SpeechAudio = textToSpeechSpeak(
+    tts: tts
+    sentence: "Hello from Rae, the agents are done."
+    voice: "af_heart"
+    speed: 1.0
+  )
+  log("error: \"{audio.error}\", phonemes: {audio.phonemes.length() > 10}")
+  log(
+    "Rae predicted (not in the dictionary): {phonemizerWord(phonemizer: tts.phonemizer, word: "Rae").length() > 0}, agents from the dictionary: {phonemizerWord(
+      phonemizer: tts.phonemizer
+      word: "agents"
+    )}"
+  )
+  let seconds: Float = audio.samples.length.toFloat() / audio.sampleRate.toFloat()
+  var sum: Float = 0.0
+  loop let sample: view Float in audio.samples {
+    sum = sum + sample * sample
+  }
+  var rms: Float = 0.0
+  if audio.samples.length > 0 {
+    rms = Math.sqrt(x: sum / audio.samples.length.toFloat())
+  }
+  log(
+    "24 kHz: {audio.sampleRate is 24000}, a sentence's length (1 to 6 s): {seconds > 1.0 and seconds < 6.0}, not silent: {rms > 0.01}"
+  )
+  let wav: List(UInt8) = speechWavBytes(samples: audio.samples, sampleRate: audio.sampleRate)
+  log("written: {Sys.writeFileBytes(path: "/tmp/rae-text-to-speech.wav", bytes: wav)}")
+  let unknown: SpeechAudio = textToSpeechSpeak(
+    tts: tts
+    sentence: "Hi."
+    voice: "nobody"
+    speed: 1.0
+  )
+  log("an unknown voice: \"{unknown.error}\"")
+  ret 0
+}

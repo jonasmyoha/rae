@@ -1,0 +1,200 @@
+# Kokoro-82M v1.0 (Apache-2.0) for text to speech (docs/text-to-speech.md): phonemes (Kokoro's
+# vocabulary, KokoroVocab) to 24 kHz mono samples, in a voice and at a speed.
+#
+# Its model takes the token ids ("tokens": 0, the phonemes' ids, 0), the voice's style for that
+# many tokens ("style": 256 floats) and the speed ("speed"), and gives the samples ("audio").
+# The voices file holds every voice's styles: for each voice its name and 510 rows of 256 floats
+# (one row for each token count), as bincode with variable-length integers (a byte under 251, or
+# 251 and two bytes, 252 and four, 253 and eight, little-endian) and little-endian floats.
+import Sys
+import Math
+open collections/StringMap
+open onnx/Onnx
+
+const kokoroSampleRate: Int = 24000
+
+const kokoroStyleWidth: Int = 256
+
+type Kokoro {
+  session: OnnxSession = {}
+  vocab: StringMap(Int) = createStringMap(Int, cap: 256)
+  voicesPath: String = ""
+  # the voice loaded last: its name and its rows (510 x 256)
+  voice: String = ""
+  styles: List(Float) = {}
+  styleRows: Int = 0
+  error: String = ""
+}
+
+func kokoroOpen(modelPath: view String, voicesPath: view String) ret Kokoro {
+  var kokoro: Kokoro = { voicesPath: "{voicesPath}" }
+  let chars: List(String) = kokoroVocabChars.split(sep: " ")
+  let ids: List(String) = kokoroVocabIds.split(sep: " ")
+  loop var i: Int = 0, i < chars.length, ++i {
+    var c: String = chars.copyAtDefault(index: i)
+    if c is "␣" {
+      c = " "
+    }
+    kokoro.vocab.set(k: c, value: ids.copyAtDefault(index: i).toInt())
+  }
+  kokoro.session = onnxSessionOpen(path: modelPath, threads: 2)
+  if kokoro.session.error.length() > 0 {
+    kokoro.error = "Kokoro's model: {kokoro.session.error}"
+  }
+  ret kokoro
+}
+
+# A bincode variable-length integer at `at` in `bytes`: its value and where the next thing starts
+type KokoroVarint {
+  value: Int = 0
+  next: Int = 0
+}
+
+func kokoroByte(bytes: view String, at: view Int) ret Int {
+  ret bytes.byteAt(index: at)
+}
+
+func kokoroLittle(bytes: view String, at: view Int, count: view Int) ret Int {
+  var value: Int = 0
+  loop var i: Int = count - 1, i >= 0, --i {
+    value = value * 256 + kokoroByte(bytes: bytes, at: at + i)
+  }
+  ret value
+}
+
+func kokoroVarint(bytes: view String, at: view Int) ret KokoroVarint {
+  let first: Int = kokoroByte(bytes: bytes, at: at)
+  if first < 251 {
+    ret KokoroVarint { value: first, next: at + 1 }
+  }
+  if first is 251 {
+    ret KokoroVarint { value: kokoroLittle(bytes: bytes, at: at + 1, count: 2), next: at + 3 }
+  }
+  if first is 252 {
+    ret KokoroVarint { value: kokoroLittle(bytes: bytes, at: at + 1, count: 4), next: at + 5 }
+  }
+  ret KokoroVarint { value: kokoroLittle(bytes: bytes, at: at + 1, count: 8), next: at + 9 }
+}
+
+# The voice's styles read from the voices file: "" when loaded, else why not
+func kokoroLoadVoice(kokoro: mod Kokoro, voice: view String) ret String {
+  if kokoro.voice is voice and kokoro.styles.length > 0 {
+    ret ""
+  }
+  let size: Int = 28311781
+  let bytes: String = Sys.readFileTextRange(path: kokoro.voicesPath, offset: 0, len: size)
+  if bytes.length() < 16 {
+    ret "the voices file could not be read: {kokoro.voicesPath}"
+  }
+  let voices: KokoroVarint = kokoroVarint(bytes: bytes, at: 0)
+  var at: Int = voices.next
+  loop var v: Int = 0, v < voices.value, ++v {
+    let nameLength: KokoroVarint = kokoroVarint(bytes: bytes, at: at)
+    let name: String = bytes.sub(start: nameLength.next, len: nameLength.value)
+    at = nameLength.next + nameLength.value
+    let rows: KokoroVarint = kokoroVarint(bytes: bytes, at: at)
+    at = rows.next
+    let wanted: Bool = name is voice
+    var styles: List(Float) = {}
+    if wanted {
+      styles = List.create(Float, cap: rows.value * kokoroStyleWidth)
+    }
+    loop var r: Int = 0, r < rows.value, ++r {
+      let inner: KokoroVarint = kokoroVarint(bytes: bytes, at: at)
+      at = inner.next
+      loop var k: Int = 0, k < inner.value, ++k {
+        let width: KokoroVarint = kokoroVarint(bytes: bytes, at: at)
+        at = width.next
+        if wanted and k is 0 {
+          loop var f: Int = 0, f < width.value, ++f {
+            styles.add(
+              value: Math.floatFromBits(bits: kokoroLittle(bytes: bytes, at: at + f * 4, count: 4))
+            )
+          }
+        }
+        at = at + width.value * 4
+      }
+    }
+    if wanted {
+      kokoro.voice = "{voice}"
+      kokoro.styles = styles
+      kokoro.styleRows = rows.value
+      ret ""
+    }
+  }
+  ret "Kokoro has no voice '{voice}'"
+}
+
+# Phonemes as Kokoro's token ids (a character it has no id for is left out: kokoroFitPhonemes
+# mapped the ones that matter first)
+func kokoroTokens(kokoro: view Kokoro, phonemes: view String) ret List(Int) {
+  var ids: List(Int) = { 0 }
+  loop var i: Int = 0, i < phonemes.charCount(), ++i {
+    if let id: Int = kokoro.vocab.get(k: phonemes.charSub(start: i, count: 1)) {
+      ids.add(value: id)
+    }
+  }
+  ids.add(value: 0)
+  ret ids
+}
+
+# Speech samples (24 kHz, mono) of phonemes in a voice and at a speed (1.0 the voice's own)
+type KokoroAudio {
+  samples: List(Float) = {}
+  error: String = ""
+}
+
+func kokoroSpeak(
+  kokoro: mod Kokoro
+  phonemes: view String
+  voice: view String
+  speed: view Float
+) ret KokoroAudio {
+  let loaded: String = kokoroLoadVoice(kokoro: kokoro, voice: voice)
+  if loaded.length() > 0 {
+    ret KokoroAudio { error: loaded }
+  }
+  var tokens: List(Int) = kokoroTokens(kokoro: kokoro, phonemes: phonemes)
+  if tokens.length <= 2 {
+    ret KokoroAudio {}
+  }
+  # the style is the voice's row for this many phonemes; a longer line is cut to the rows it has
+  if tokens.length - 2 > kokoro.styleRows - 1 {
+    var cut: List(Int) = List.create(Int, cap: kokoro.styleRows)
+    loop var i: Int = 0, i < kokoro.styleRows - 1, ++i {
+      cut.add(value: tokens.copyAtDefault(index: i))
+    }
+    cut.add(value: 0)
+    tokens = cut
+  }
+  let row: Int = tokens.length - 2
+  var style: List(Float) = List.create(Float, cap: kokoroStyleWidth)
+  loop var i: Int = 0, i < kokoroStyleWidth, ++i {
+    style.add(value: kokoro.styles.copyAtDefault(index: row * kokoroStyleWidth + i))
+  }
+  var problem: String = onnxInputInt64(
+    session: kokoro.session
+    name: "tokens"
+    data: tokens
+    shape: { 1, tokens.length }
+  )
+  problem = "{problem}{onnxInputFloat(
+    session: kokoro.session
+    name: "style"
+    data: style
+    shape: { 1, kokoroStyleWidth }
+  )}"
+  problem = "{problem}{onnxInputFloat(
+    session: kokoro.session
+    name: "speed"
+    data: { speed }
+    shape: { 1 }
+  )}"
+  if problem.length() is 0 {
+    problem = onnxRun(session: kokoro.session, outputs: { "audio" })
+  }
+  if problem.length() > 0 {
+    ret KokoroAudio { error: "Kokoro: {problem}" }
+  }
+  ret KokoroAudio { samples: onnxOutputFloat(session: kokoro.session, output: 0) }
+}

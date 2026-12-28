@@ -1,9 +1,36 @@
 # Text to speech (packages/textToSpeech)
 
-`packages/textToSpeech` turns text into what a voice can say. Its first part is the normaliser:
-text written for reading made speakable, before a phonemizer and a voice model see it. Pure Rae:
-no espeak-ng (GPL) and no other C. Next come OpenPhonemizer (phonemes, BSD-3-Clause-Clear) and
-Kokoro-82M (Apache-2.0: 24 kHz samples a sentence) on packages/onnx (ONNX Runtime, MIT).
+`packages/textToSpeech` turns text into speech: 24 kHz mono samples, a sentence at a time, on
+macOS and Linux. Three steps, none of them espeak-ng (GPL):
+
+1. the normaliser (TextNormalize, below): text written for reading made speakable;
+2. OpenPhonemizer (Phonemizer, BSD-3-Clause-Clear): each word's phonemes from its dictionary
+   (275 000 words), else from its ONNX model; then the phonemes Kokoro does not know mapped
+   (`kokoroFitPhonemes`: g is ɡ, ɝ is ɜɹ, ʏ is ɪ, a tie bar and the combining marks go), because
+   Kokoro drops an unknown one silently; a sentence's punctuation kept between its words;
+3. Kokoro-82M v1.0 (Kokoro, Apache-2.0, its voices Apache-2.0): the phonemes' token ids, the
+   voice's style for that many tokens and the speed, to samples. Its 54 voices ("af_heart",
+   "bm_george", ...) come from its voices file.
+
+```
+var tts: TextToSpeech = textToSpeechOpen()          # the models fetched the first time
+loop let sentence: view String in textToSpeechSentences(text: reply) {
+  let audio: SpeechAudio = textToSpeechSpeak(tts: tts, sentence: sentence, voice: "af_heart", speed: 1.0)
+}
+```
+
+`textToSpeechSentences` normalises the text and splits it after `.`, `!` and `?` and at each
+line's end. `speechWavBytes` writes samples as a WAV file.
+
+The models (SpeechModels) are fetched into the user's cache (RAE_TTS_MODELS, else
+~/Library/Caches/rae/textToSpeech on macOS, ~/.cache/rae/textToSpeech on Linux), never into a
+repository: OpenPhonemizer's ONNX model and JSON (huggingface.co/nekwo/openphonemizer-en-us-onnx),
+Kokoro's ONNX model and voices (github.com/mzdk100/kokoro, release V1.0), 394 MB together. Each is
+pinned to its size and SHA-256: a missing file is downloaded (curl) and checked (shasum or
+sha256sum), and a marker beside it records the check, so a 325 MB file is not hashed at every
+start. A wrong file is an error that names it. They run on packages/onnx (ONNX Runtime).
+
+## The normaliser
 
 `textNormalize(text)` does every step in order; each step is a function of its own:
 
@@ -25,5 +52,6 @@ Kokoro-82M (Apache-2.0: 24 kHz samples a sentence) on packages/onnx (ONNX Runtim
 | quotes and emoji (`textQuotesAndEmoji`) | curly quotes straightened (a contraction's ’ is '); emoji dropped |
 | heteronyms (`textHeteronyms`) | by their neighbours: "have read" is "have red", "live stream" is "lyve stream" |
 
-Case 1810 checks each rule, one check a rule. The list is the one SUMU AI's voice needed
+Case 1810 checks each rule, one check a rule; case 1812 speaks a sentence (its length, that it is
+not silent, an unknown voice refused), on macOS and on Linux. The list is the one SUMU AI's voice needed
 (written anew here).
