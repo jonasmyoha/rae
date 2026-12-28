@@ -1,0 +1,78 @@
+# Splash: a picture on the window the moment it opens, before a program loads anything. A program
+# that takes seconds to start (a 3D game generating its world, loading its models and baking its
+# pictures) otherwise shows a black window all that time. Call showSplash right after
+# Gpu2d.initWindow, before anything else: it draws the picture on a canvas of its own, covering the
+# window (cropped to its shape, never stretched), presents it, and lets that canvas go. The
+# presented frame stays on the screen until the program presents its own first frame, however
+# long it loads, so no frame of it has to be drawn again. 2D and 3D programs alike: it needs only
+# the window. Example 161 is its fixture.
+#
+# Before the program even runs, the phone shows the same picture: tools/ios/gen-ios.sh's
+# RAE_IOS_LAUNCH_IMAGE makes it the app's launch screen, and tools/android/gen-android.sh's
+# RAE_ANDROID_LAUNCH_IMAGE its window's background. So it reads as one picture from the tap on the
+# icon to the first frame.
+import Gpu2d
+import Math
+open Gpu2dCanvas
+open Gpu2dCanvasImage
+
+# A splash: its picture's file (a PNG or a JPEG), and the color round it while it is not yet drawn,
+# linear RGB (0..1)
+type SplashScreen {
+  path: String
+  red: Float = 0.0
+  green: Float = 0.0
+  blue: Float = 0.0
+}
+
+# How many frames it tries to present: at the very start there may be no drawable yet
+# (Gpu2d.lastPresentOk), so it draws again until one is shown
+const splashTries: Int = 8
+
+# The splash drawn on the window now: false when its picture did not load (the window stays as it
+# was). Its log line says whether the frame reached the screen (a headless run has no drawable; its
+# screenshot is the splash's frame)
+func showSplash(splash: view SplashScreen) ret Bool {
+  let started: Float64 = Gpu2d.nowSeconds()
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  if Gpu2d.loadImageKey(canvas: canvas, key: "splash", path: splash.path) <= 0 {
+    log("[splash] {splash.path} did not load: no splash")
+    canvasShutdown(canvas: canvas)
+    ret false
+  }
+  var shown: Bool = false
+  var attempt: Int = 0
+  loop attempt < splashTries and not shown {
+    attempt = attempt + 1
+    # (the window's events taken, so the OS has given the window its drawable)
+    let unusedClose: Bool = Gpu2d.pollClose()
+    let width: Float = Gpu2d.windowWidth().toFloat()
+    let height: Float = Gpu2d.windowHeight().toFloat()
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: splash.red
+      g: splash.green
+      b: splash.blue
+    )
+    Gpu2d.drawImageKeyScaled(
+      canvas: canvas
+      key: "splash"
+      x: 0.0
+      y: 0.0
+      w: width
+      h: height
+      radius: 0.0
+      tint: 0xFFFFFFFF
+      scaleMode: 1
+    )
+    Gpu2d.endFrame(canvas: canvas)
+    shown = Gpu2d.lastPresentOk()
+  }
+  canvasShutdown(canvas: canvas)
+  log(
+    "[splash] {splash.path} drawn, on the screen: {shown} ({attempt} frames, {Math.round(
+      x: ((Gpu2d.nowSeconds() - started) * 1000.0) as Float
+    )} ms)"
+  )
+  ret true
+}

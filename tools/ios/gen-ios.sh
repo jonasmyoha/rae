@@ -59,6 +59,18 @@ icon=${RAE_IOS_ICON:-}
 if [ -n "$icon" ] && [ ! -f "$icon" ]; then
   echo "error: RAE_IOS_ICON is not a file: $icon" >&2; exit 1
 fi
+# The launch screen: RAE_IOS_LAUNCH_IMAGE names a PNG (lib/Splash's picture), which iOS shows from
+# the tap on the icon until the app's first frame, filling the screen (cropped to its shape, never
+# stretched), on RAE_IOS_LAUNCH_COLOR (hex RRGGBB, default black) round it. Unset, the launch
+# screen is black. iOS keeps an app's launch screen: a changed picture may show only after the app
+# is deleted and installed again.
+launch_image=${RAE_IOS_LAUNCH_IMAGE:-}
+if [ -n "$launch_image" ] && [ ! -f "$launch_image" ]; then
+  echo "error: RAE_IOS_LAUNCH_IMAGE is not a file: $launch_image" >&2; exit 1
+fi
+launch_color=${RAE_IOS_LAUNCH_COLOR:-000000}
+printf '%s' "$launch_color" | grep -Eq '^[0-9A-Fa-f]{6}$' \
+  || { echo "error: RAE_IOS_LAUNCH_COLOR is six hex digits (RRGGBB), not '$launch_color'" >&2; exit 1; }
 # The version the App Store shows (CFBundleShortVersionString, e.g. 0.1.0) and
 # the build number (CFBundleVersion), which must grow with every upload of the
 # same version.
@@ -420,11 +432,17 @@ mkdir -p "$gen/privacy"
 cp "$privacy_manifest" "$gen/privacy/PrivacyInfo.xcprivacy"
 resources="$gen/privacy/PrivacyInfo.xcprivacy"
 icon_source=""; icon_properties=""
-if [ -n "$icon" ]; then
-  catalog="$gen/Assets.xcassets"
-  rm -rf "$catalog"; mkdir -p "$catalog/AppIcon.appiconset"
-  cp "$icon" "$catalog/AppIcon.appiconset/AppIcon-1024.png"
+catalog="$gen/Assets.xcassets"
+rm -rf "$catalog"
+if [ -n "$icon" ] || [ -n "$launch_image" ]; then
+  mkdir -p "$catalog"
   printf '{ "info": { "author": "rae", "version": 1 } }\n' > "$catalog/Contents.json"
+  icon_source="  \"$catalog\"\n"
+  resources="$resources;$catalog"
+fi
+if [ -n "$icon" ]; then
+  mkdir -p "$catalog/AppIcon.appiconset"
+  cp "$icon" "$catalog/AppIcon.appiconset/AppIcon-1024.png"
   cat > "$catalog/AppIcon.appiconset/Contents.json" <<EOF
 {
   "images": [
@@ -433,10 +451,74 @@ if [ -n "$icon" ]; then
   "info": { "author": "rae", "version": 1 }
 }
 EOF
-  icon_source="  \"$catalog\"\n"
-  resources="$resources;$catalog"
   icon_properties="set_target_properties(\${APP} PROPERTIES
   XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME \"AppIcon\")\n"
+fi
+
+# The launch screen (RAE_IOS_LAUNCH_IMAGE): the picture as the catalog's LaunchImage, and a launch
+# storyboard whose one image view fills the screen with it (Xcode compiles the storyboard). Without
+# one the plist's empty UILaunchScreen stays (black; it also makes iOS draw at the device's native
+# resolution, as a launch storyboard does).
+launch_plist='<key>UILaunchScreen</key><dict/>'
+if [ -n "$launch_image" ]; then
+  mkdir -p "$catalog/LaunchImage.imageset"
+  cp "$launch_image" "$catalog/LaunchImage.imageset/LaunchImage.png"
+  cat > "$catalog/LaunchImage.imageset/Contents.json" <<EOF
+{
+  "images": [ { "filename": "LaunchImage.png", "idiom": "universal" } ],
+  "info": { "author": "rae", "version": 1 }
+}
+EOF
+  launch_width=$(sips -g pixelWidth "$launch_image" 2>/dev/null | awk '/pixelWidth/ {print $2}')
+  launch_height=$(sips -g pixelHeight "$launch_image" 2>/dev/null | awk '/pixelHeight/ {print $2}')
+  color=""
+  for part in red:1 green:3 blue:5; do
+    value=$(printf '%d' "0x$(printf '%s' "$launch_color" | cut -c${part#*:}-$((${part#*:} + 1)))")
+    color="$color ${part%%:*}=\"$(awk -v v="$value" 'BEGIN { printf "%.4f", v / 255 }')\""
+  done
+  mkdir -p "$gen/launch"
+  cat > "$gen/launch/LaunchScreen.storyboard" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="rae-launch-vc">
+  <device id="retina6_12" orientation="portrait" appearance="light"/>
+  <dependencies>
+    <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23506"/>
+    <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+  </dependencies>
+  <scenes>
+    <scene sceneID="rae-launch-scene">
+      <objects>
+        <viewController id="rae-launch-vc" sceneMemberID="viewController">
+          <view key="view" contentMode="scaleToFill" id="rae-launch-view">
+            <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+            <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+            <subviews>
+              <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFill" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="NO" id="rae-launch-image">
+                <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+              </imageView>
+            </subviews>
+            <color key="backgroundColor" $color alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+            <constraints>
+              <constraint firstItem="rae-launch-image" firstAttribute="top" secondItem="rae-launch-view" secondAttribute="top" id="rae-launch-top"/>
+              <constraint firstItem="rae-launch-image" firstAttribute="bottom" secondItem="rae-launch-view" secondAttribute="bottom" id="rae-launch-bottom"/>
+              <constraint firstItem="rae-launch-image" firstAttribute="leading" secondItem="rae-launch-view" secondAttribute="leading" id="rae-launch-leading"/>
+              <constraint firstItem="rae-launch-image" firstAttribute="trailing" secondItem="rae-launch-view" secondAttribute="trailing" id="rae-launch-trailing"/>
+            </constraints>
+          </view>
+        </viewController>
+        <placeholder placeholderIdentifier="IBFirstResponder" id="rae-launch-responder" sceneMemberID="firstResponder"/>
+      </objects>
+      <point key="canvasLocation" x="0" y="0"/>
+    </scene>
+  </scenes>
+  <resources>
+    <image name="LaunchImage" width="$launch_width" height="$launch_height"/>
+  </resources>
+</document>
+EOF
+  icon_source="$icon_source  \"$gen/launch/LaunchScreen.storyboard\"\n"
+  resources="$resources;$gen/launch/LaunchScreen.storyboard"
+  launch_plist='<key>UILaunchStoryboardName</key><string>LaunchScreen</string>'
 fi
 
 # The C options and definitions. With a Swift source they are limited to C and Objective-C (the
@@ -480,6 +562,7 @@ set(APP RaeApp)
 set(RAE_IOS_PHONE_ORIENTATIONS "$phone_orientations")
 set(RAE_IOS_PAD_ORIENTATIONS "$pad_orientations")
 set(RAE_IOS_EXTRA_PLIST "$extra_plist")
+set(RAE_IOS_LAUNCH_PLIST "$launch_plist")
 add_executable(\${APP} MACOSX_BUNDLE
   "$gen/app_ios.c"
   "$runtime_dir/rae_runtime.c"

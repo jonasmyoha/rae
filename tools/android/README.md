@@ -71,7 +71,10 @@ By hand, the same: `adb shell am start -n <package>/org.rae.app.RaeActivity
 `gen-android.sh` settings (environment variables): `RAE_ANDROID_PACKAGE` (the
 application id, default `com.rae.<name>`), `RAE_ANDROID_NAME` (the label),
 `RAE_ANDROID_ENTRY` (default `Main.rae` or `src/Main.rae`), `RAE_ANDROID_ICON`
-(default the project's `appIcon.png`), `RAE_ANDROID_ORIENTATION`
+(default the project's `appIcon.png`), `RAE_ANDROID_LAUNCH_IMAGE` (a PNG the
+window shows from the tap until the app's first frame, as its launch theme's
+background, on `RAE_ANDROID_LAUNCH_COLOR`; give it lib/Splash's picture),
+`RAE_ANDROID_ORIENTATION`
 (`any`, `landscape` or `portrait`), `RAE_ANDROID_VERSION` / `RAE_ANDROID_BUILD`,
 `RAE_ANDROID_KEYSTORE` (default `~/.android/debug.keystore`, made when
 missing), `RAE_ANDROID_API` (the oldest Android, default 28 = Android 9) and

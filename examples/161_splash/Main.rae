@@ -1,0 +1,74 @@
+# A splash at the start (lib/Splash): the window shows a picture the moment it opens, while the
+# program loads, instead of a black window. It opens the window, shows its splash
+# (assets/splash.png, made by makeSplash.py; a program's own picture in its place), then stands
+# for a program's slow start: two seconds of work that draw nothing. The splash stays on the
+# window all that time. Then the program draws its own frames, a card that grows.
+#
+#   RAE_SPLASH_TEST=1   the check: the splash shown, the start's work done, and the program ends
+#                       (with RAE_SDL_HEADLESS_MS and RAE_GPU2D_SCREENSHOT the picture is the
+#                       splash's frame)
+#
+# From the repository root:
+#   rae run examples/161_splash/Main.rae
+import Gpu2d
+import Math
+import Sys
+open Gpu2dCanvas
+open Splash
+
+const splashPath: String = "examples/161_splash/assets/splash.png"
+
+# A slow start's stand-in: `seconds` of work that draws nothing and takes no events
+func slowStart(seconds: view Float64) ret Int {
+  let until: Float64 = Gpu2d.nowSeconds() + seconds
+  var sum: Int = 0
+  loop Gpu2d.nowSeconds() < until {
+    loop var index: Int = 0, index < 100000, ++index {
+      sum = (sum + index * 7) % 1000003
+    }
+  }
+  ret sum
+}
+
+func main() ret Int {
+  Gpu2d.initWindow(width: 1280, height: 800, title: "161: a splash at the start")
+  # First, before anything else: the splash
+  let shown: Bool = showSplash(
+    splash: SplashScreen { path: splashPath, red: 0.05, green: 0.06, blue: 0.1 }
+  )
+  let loaded: Int = slowStart(seconds: 2.0)
+  log("[splashtest] shown={shown}, the start's work done ({loaded})")
+  if Sys.getEnv(name: "RAE_SPLASH_TEST").length() > 0 {
+    Gpu2d.closeWindow()
+    if shown {
+      ret 0
+    }
+    ret 1
+  }
+  var canvas: Gpu2dCanvas = createGpu2dCanvas()
+  let started: Float64 = Gpu2d.nowSeconds()
+  loop not Gpu2d.pollClose() {
+    let width: Float = Gpu2d.windowWidth().toFloat()
+    let height: Float = Gpu2d.windowHeight().toFloat()
+    let grown: Float = Math.min(a: 1.0, b: ((Gpu2d.nowSeconds() - started) as Float) / 0.6)
+    Gpu2d.beginFrame(
+      canvas: canvas
+      r: 0.05
+      g: 0.06
+      b: 0.1
+    )
+    Gpu2d.drawRoundedRect(
+      canvas: canvas
+      x: width * (0.5 - 0.3 * grown)
+      y: height * (0.5 - 0.2 * grown)
+      w: width * 0.6 * grown
+      h: height * 0.4 * grown
+      radius: 24.0
+      color: 0xFF263350
+    )
+    Gpu2d.endFrame(canvas: canvas)
+  }
+  canvasShutdown(canvas: canvas)
+  Gpu2d.closeWindow()
+  ret 0
+}

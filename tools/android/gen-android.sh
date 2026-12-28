@@ -17,6 +17,11 @@
 #   RAE_ANDROID_NAME      the label under the icon (default the dir name)
 #   RAE_ANDROID_ENTRY     the entry file (default Main.rae or src/Main.rae)
 #   RAE_ANDROID_ICON      a square PNG (default the project's appIcon.png)
+#   RAE_ANDROID_LAUNCH_IMAGE  a PNG (lib/Splash's picture) the window shows from
+#                         the tap on the icon until the app's first frame: the
+#                         launch theme's window background, at its own pixels in
+#                         the middle, on RAE_ANDROID_LAUNCH_COLOR (RRGGBB, default
+#                         000000). Unset, the window is black until then
 #   RAE_ANDROID_ORIENTATION  any (default) | landscape | portrait
 #   RAE_ANDROID_PARTS     parts of the app's packages to add, by name: a
 #                         package's android/parts/<name>/manifest.xml goes
@@ -72,6 +77,13 @@ case "${RAE_ANDROID_ORIENTATION:-any}" in
   *) echo "error: RAE_ANDROID_ORIENTATION is any, landscape or portrait" >&2; exit 1 ;;
 esac
 icon=${RAE_ANDROID_ICON:-$ex_dir/appIcon.png}
+launch_image=${RAE_ANDROID_LAUNCH_IMAGE:-}
+if [ -n "$launch_image" ] && [ ! -f "$launch_image" ]; then
+  echo "error: RAE_ANDROID_LAUNCH_IMAGE is not a file: $launch_image" >&2; exit 1
+fi
+launch_color=${RAE_ANDROID_LAUNCH_COLOR:-000000}
+printf '%s' "$launch_color" | grep -Eq '^[0-9A-Fa-f]{6}$' \
+  || { echo "error: RAE_ANDROID_LAUNCH_COLOR is six hex digits (RRGGBB), not '$launch_color'" >&2; exit 1; }
 entry=${RAE_ANDROID_ENTRY:-}
 if [ -z "$entry" ]; then
   if [ -f "$ex_dir/src/Main.rae" ]; then entry="$ex_dir/src/Main.rae"; else entry="$ex_dir/Main.rae"; fi
@@ -263,8 +275,33 @@ mkdir -p "$gen/res/mipmap"
 icon_attribute=""
 if [ -f "$icon" ]; then
   cp "$icon" "$gen/res/mipmap/ic_launcher.png"
-  "$build_tools/aapt2" compile -o "$gen/resources.zip" --dir "$gen/res"
   icon_attribute='android:icon="@mipmap/ic_launcher"'
+fi
+# The launch theme (RAE_ANDROID_LAUNCH_IMAGE): the activity's window background is the picture, so
+# Android draws it at the tap, before the app's code runs; the app's first frame covers it
+launch_theme='@android:style/Theme.NoTitleBar.Fullscreen'
+if [ -n "$launch_image" ]; then
+  mkdir -p "$gen/res/drawable-nodpi" "$gen/res/drawable" "$gen/res/values"
+  cp "$launch_image" "$gen/res/drawable-nodpi/rae_launch_image.png"
+  cat > "$gen/res/drawable/rae_launch.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+  <item><color android:color="#FF$launch_color" /></item>
+  <item><bitmap android:src="@drawable/rae_launch_image" android:gravity="center" /></item>
+</layer-list>
+EOF
+  cat > "$gen/res/values/rae_launch.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="RaeLaunch" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+    <item name="android:windowBackground">@drawable/rae_launch</item>
+  </style>
+</resources>
+EOF
+  launch_theme='@style/RaeLaunch'
+fi
+if [ -f "$icon" ] || [ -n "$launch_image" ]; then
+  "$build_tools/aapt2" compile -o "$gen/resources.zip" --dir "$gen/res"
 fi
 # The links that open this app (docs/app-links.md): one verified https filter
 # per RAE_APP_LINKS entry (host or host/pathPrefix), one for RAE_APP_SCHEME
@@ -334,7 +371,7 @@ cat > "$gen/AndroidManifest.xml" <<EOF
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.VIBRATE" />$extra_permissions
   <application android:label="$label" $icon_attribute
-      android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+      android:theme="$launch_theme"
       android:hardwareAccelerated="true"
       android:extractNativeLibs="true"
       android:enableOnBackInvokedCallback="false">

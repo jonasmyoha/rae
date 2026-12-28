@@ -4,6 +4,21 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.357, 2026-12-28: a splash at the start (lib/Splash)
+
+- `lib/Splash showSplash` puts a picture on the window the moment it opens, instead of a black
+  window while a program loads. Call it right after `Gpu2d.initWindow`, before anything else. It
+  draws the picture on a canvas of its own, covering the window (cropped, never stretched),
+  presents it, and lets the canvas go. The frame stays on the screen until the program presents
+  its own first frame, however long it loads. It works for 2D and 3D programs alike. On a Mac
+  window it is on the screen about 70 ms after the window opens. Example 161 is its fixture.
+- Before the program runs at all, the phone shows the same picture:
+  - `tools/ios/gen-ios.sh RAE_IOS_LAUNCH_IMAGE` makes it the launch screen: a launch storyboard
+    whose image view fills the screen with it, on `RAE_IOS_LAUNCH_COLOR`.
+  - `tools/android/gen-android.sh RAE_ANDROID_LAUNCH_IMAGE` makes it the launch theme's window
+    background, on `RAE_ANDROID_LAUNCH_COLOR`.
+
+  Unset, both are black, as before.
 ## 0.4.356, 2026-12-28: a GPU command list for hosted guests
 
 - A hosted guest draws in 3D with a command list (lib/hosted/GpuList): buffers, WGSL shaders,

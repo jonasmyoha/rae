@@ -1580,6 +1580,22 @@ sys.exit(0 if json.load(open(sys.argv[1]))==json.load(open(sys.argv[2])) else 1)
             cat "$TMP_OUT/render.log" "$TMP_OUT/shot.log" "$TMP_OUT/selftest.log" 2>/dev/null | sed 's/^/  /'
             ((FAILED++))
           fi
+        elif [ "$EXAMPLE_NAME" = "161_splash" ]; then
+          # A splash at the start (lib/Splash): the picture drawn the moment the
+          # window opens, and still the frame after two seconds of a start that
+          # draws nothing (the screenshot is the last frame drawn).
+          SHOT="$TMP_OUT/splash.bmp"
+          if (cd .. && RAE_SPLASH_TEST=1 RAE_SDL_HEADLESS_MS=6000 RAE_GPU2D_SCREENSHOT="$SHOT" \
+                perl -e 'alarm shift; exec @ARGV' 60 "$TMP_OUT/app") > "$TMP_OUT/render.log" 2>&1 \
+             && python3 tools/assert_nonblank_bmp.py "$SHOT" --min-colors=200 > "$TMP_OUT/shot.log" 2>&1 \
+             && grep -q "\[splashtest\] shown=true" "$TMP_OUT/render.log"; then
+            echo "PASS: $EXAMPLE_NAME (the splash drawn at once and held through a slow start)"
+            ((PASSED++))
+          else
+            echo "FAIL: $EXAMPLE_NAME (splash)"
+            cat "$TMP_OUT/render.log" "$TMP_OUT/shot.log" 2>/dev/null | sed 's/^/  /'
+            ((FAILED++))
+          fi
         elif [ "$EXAMPLE_NAME" = "160_part_models" ]; then
           # Models of named parts from glTF files (app3d/PartModel; the files
           # made by tools/models/exportPartModels.py): a shaded frame of the

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Info.plist template for generated Rae iOS apps (#520). CMake substitutes the
-     MACOSX_BUNDLE_* variables. UILaunchScreen (present, empty) makes iOS render
+     MACOSX_BUNDLE_* variables. The launch screen (gen-ios.sh RAE_IOS_LAUNCH_PLIST: an empty
+     UILaunchScreen, or a launch storyboard with RAE_IOS_LAUNCH_IMAGE) makes iOS render
      at the device's NATIVE resolution instead of a scaled compatibility canvas;
      UIRequiresFullScreen keeps the app full screen. The orientations come from
      gen-ios.sh (RAE_IOS_ORIENTATIONS: any by default, portrait or landscape). -->
@@ -18,7 +19,7 @@
   <key>LSApplicationQueriesSchemes</key>
   <array><string>http</string><string>https</string><string>itms-apps</string></array>
   <key>LSRequiresIPhoneOS</key><true/>
-  <key>UILaunchScreen</key><dict/>
+  ${RAE_IOS_LAUNCH_PLIST}
   <key>UIRequiresFullScreen</key><true/>
   <key>UIStatusBarHidden</key><true/>
   <key>UIViewControllerBasedStatusBarAppearance</key><false/>

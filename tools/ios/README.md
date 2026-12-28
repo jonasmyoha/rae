@@ -47,7 +47,10 @@ the device is held; `portrait` locks a phone upright; `landscape` locks a phone
 and an iPad on their side, either side up), `RAE_IOS_DEPLOYMENT_TARGET` (15.0),
 `RAE_IOS_ENTRY`, and `RAE_IOS_ICON=<square 1024x1024 opaque PNG>` — the app
 icon, made the AppIcon set of a generated asset catalog (single-size; Xcode
-makes the rest).
+makes the rest). `RAE_IOS_LAUNCH_IMAGE=<PNG>` is the launch screen: iOS shows it
+from the tap on the icon until the app's first frame, filling the screen
+(cropped, never stretched), on `RAE_IOS_LAUNCH_COLOR` (RRGGBB, default black).
+Give it lib/Splash's picture, so it reads as one picture until the first frame.
 
 **The iOS Simulator: `RAE_IOS_SDK=iphonesimulator`.** By default the project
 is for a device (`iphoneos`). gen-ios.sh links the xcframeworks' slice for that

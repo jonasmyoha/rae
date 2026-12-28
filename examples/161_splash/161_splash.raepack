@@ -1,0 +1,24 @@
+pack Splash {
+  format: "raepack"
+  version: 1
+  defaultTarget: compiled
+  name: "2D — A splash at the start"
+  description: "lib/Splash: the window shows a picture the moment it opens, while the program loads, instead of a black window; the picture stays until the program draws its own first frame. Two seconds of a slow start that draws nothing, then the program's own frames."
+  category: "2D"
+  display: {
+    width: 1280
+    height: 800
+  }
+  targets: {
+    target compiled: {
+      label: "Compiled"
+      entry: "Main.rae"
+      sources: {
+        source: {
+          path: "."
+          emit: compiled
+        }
+      }
+    }
+  }
+}
