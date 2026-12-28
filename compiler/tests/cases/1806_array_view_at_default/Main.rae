@@ -1,0 +1,61 @@
+# Array has the same read family as List: copyAtDefault, and the view twins viewAtFallback and
+# viewAtDefault, which lend the element, the caller's fallback or the type's zero value in one line
+# and with no copy.
+import Sys
+
+type Image {
+  path: String
+  pixels: List(Int)
+  width: Int
+  ready: Bool
+}
+
+func makeImage(name: view String, width: view Int) ret Image {
+  var pixels: List(Int) = {}
+  pixels.add(value: width)
+  pixels.add(value: width * 2)
+  ret Image { path: "images/{name}", pixels: own pixels, width: width, ready: true }
+}
+
+func describe(image: view Image) ret String {
+  ret "width {image.width}, ready {image.ready}, path '{image.path}', {image.pixels.length} pixels"
+}
+
+func main() {
+  var images: Array(Image, cap: 2) = Array(Image, cap: 2)
+  images.set(index: 0, value: makeImage(name: "a", width: 10))
+  images.set(index: 1, value: makeImage(name: "b", width: 20))
+  let noImage: Image = makeImage(name: "none", width: -1)
+  var counts: Array(Int, cap: 2) = Array(Int, cap: 2)
+  counts.set(index: 0, value: 4)
+  counts.set(index: 1, value: 5)
+
+  # one field, read in place: no allocation
+  let start: Int = Sys.allocationCount()
+  let second: Int = images.viewAtDefault(index: 1).width
+  let past: Int = images.viewAtDefault(index: 2).width
+  let negative: Int = images.viewAtDefault(index: -1).width
+  let pixelCount: Int = images.viewAtDefault(index: 0).pixels.length
+  let missingPixels: Int = images.viewAtDefault(index: 9).pixels.length
+  let fallbackWidth: Int = images.viewAtFallback(index: 7, fallback: noImage).width
+  let foundWidth: Int = images.viewAtFallback(index: 0, fallback: noImage).width
+  let count: view Int = counts.viewAtDefault(index: 1)
+  let noCount: view Int = counts.viewAtDefault(index: 5)
+  let allocations: Int = Sys.allocationCount() - start
+  log("allocations: {allocations}")
+  log("in range {second}, past the end {past}, negative {negative}")
+  log("pixels {pixelCount}, out of range {missingPixels}")
+  log("fallback {fallbackWidth}, found {foundWidth}; Int {count}, out of range {noCount}")
+  log("the zero value: {describe(image: images.viewAtDefault(index: 3))}")
+  log("an element: {describe(image: images.viewAtDefault(index: 0))}")
+
+  # copyAtDefault copies: the copy is its own
+  var copied: Image = images.copyAtDefault(index: 1)
+  copied.pixels.add(value: 99)
+  let zero: Image = images.copyAtDefault(index: 8)
+  log(
+    "copyAtDefault: {copied.pixels.length} pixels in the copy, {images.viewAtDefault(index: 1).pixels.length} in the array; out of range {describe(
+      image: zero
+    )}"
+  )
+}

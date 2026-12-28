@@ -206,9 +206,9 @@ The view reads are the copy reads' twins: `viewAt` / `copyAt`, `viewAtFallback` 
 `viewAtDefault` / `copyAtDefault`. Read one field with a view read: a copy read copies the whole
 element first, with every String and List in it.
 
-**`Array(T, cap: N)` has the same API and the same answers** (except `viewAtFallback` and
-`viewAtDefault`, which are List's only for now) — `copyAt` /
-`viewAt` / `modAt` return `none`, `copyAtFallback` returns the fallback,
+**`Array(T, cap: N)` has the same API and the same answers** — `copyAt` /
+`viewAt` / `modAt` return `none`, `copyAtFallback` / `viewAtFallback` give the fallback,
+`copyAtDefault` / `viewAtDefault` the type's zero value (since 0.4.346),
 `set` past the cap is ignored with `warning: Array.set: index 20 is out of
 range for length 16`, `length()` is the cap, and a collection loop iterates
 it in place. There is no `[]` on either collection (docs/array-vs-list-

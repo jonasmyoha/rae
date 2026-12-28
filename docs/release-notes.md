@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.346, 2026-12-28: Array gets copyAtDefault, viewAtFallback and viewAtDefault
+
+- `Array(T, cap: N)` has List's whole read family now: `copyAtDefault(index:)` (the element copied,
+  or the zero value), and the view twins `viewAtFallback(index:, fallback:)` and
+  `viewAtDefault(index:)`, which lend the element, the fallback or the type's zero value with no
+  copy. Array's methods are written by the compiler for each cap (compiler/src/array_methods.c),
+  which now fills in the cap with one loop instead of a counted argument list. Case 1806.
+
 ## 0.4.345, 2026-12-28: a raw slot read passed as an argument is borrowed
 
 - In unsafe code, `rae_ext_rae_buf_get(...)` is the slot's own value. Passed to a `view String`
