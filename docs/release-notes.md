@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.374, 2026-12-29: a splash that shows how far the loading is
+
+- **A splash with a progress bar and a line of text** (`lib/Splash`): `openLoadingSplash`, then
+  `loadingSplashStep` between the parts of the loading, then `closeLoadingSplash` before the
+  program's own first frame. Each step also takes the window's events, so Windows does not mark a
+  program that loads for long as not responding. Example 161 shows it.
+- **The stylized trees can be built a kind at a time** (`stylizedTrees/StylizedTrees`):
+  `createStylizedForestBuild`, `stylizedForestBuildPart` for each part, `stylizedForestBuildFinish`.
+  `addStylizedForestKinds` is still the same in one call.
+
 ## 0.4.373, 2026-12-29: Strings have an order
 
 - **`<`, `<=`, `>`, `>=` on two Strings compare their bytes**, the order `String.compare` gives
