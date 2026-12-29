@@ -25,6 +25,8 @@ open audio/Decoder
 open audio/Sound
 open collections/SpscRing
 open audio/EngineSession
+open ecs/ComponentTable
+open ecs/Entity
 
 func durationOf(decoder: view AudioDecoder) ret Float64 {
   if decoder.frameCount < 0 or decoder.sampleRate <= 0 {
@@ -75,7 +77,7 @@ func startStream(
   command.isStream = true
   command.stream = shared.ring
   command.streamFinished = shared.finished
-  this.liveVoices.add(value: { voiceId: mixerVoiceId, bus: bus })
+  this.addLiveVoice(voiceId: mixerVoiceId, bus: bus)
   this.lastSoundMs = this.audioNowMs()
   this.applySession()
   let sent: Bool = this.sendCommand(command: command)
@@ -173,26 +175,20 @@ func playStreamIntoSlotAt(
     atSample: atSample
   )
   closeAudioDecoder(this: decoder)
-  this.streams.add(value: record)
+  let unusedStream: EntityId = addStreamRecord(streams: this.streams, record: record)
   ret VoiceId { value: voiceId }
 }
 
-func streamIndexOf(this: view AudioEngine, voiceId: view VoiceId) ret Int {
-  loop var i: Int = 0, i < this.streams.length(), ++i {
-    if let record: view StreamRecord = this.streams.viewAt(index: i) {
-      if record.voiceId is voiceId.value {
-        ret i
-      }
-    }
-  }
-  ret -1
+# The stream a voice plays, by its VoiceId (noEntity(): none)
+func streamIndexOf(this: view AudioEngine, voiceId: view VoiceId) ret EntityId {
+  ret streamOfVoice(streams: this.streams, voiceId: voiceId.value)
 }
 
 # After the file the voice plays now, play `path` with no gap (same channel
 # count; the rate may differ). False when the file cannot be decoded.
 func queueNext(this: mod AudioEngine, voiceId: view VoiceId, path: view String) ret Bool {
-  let index: Int = this.streamIndexOf(voiceId: voiceId)
-  if index < 0 {
+  let index: EntityId = this.streamIndexOf(voiceId: voiceId)
+  if not this.streams.records.componentHas(entityId: index) {
     ret false
   }
   let decoder: AudioDecoder = openAudioDecoder(path: path)
@@ -200,7 +196,8 @@ func queueNext(this: mod AudioEngine, voiceId: view VoiceId, path: view String) 
     ret false
   }
   closeAudioDecoder(this: decoder)
-  if let record: mod StreamRecord = this.streams.modAt(index: index) {
+  if this.streams.records.componentHas(entityId: index) {
+    let record: mod StreamRecord = this.streams.records.componentMod(entityId: index)
     if record.channels is not decoder.channels {
       ret false
     }
@@ -263,16 +260,18 @@ func resumeVoice(this: mod AudioEngine, voiceId: view VoiceId) {
 }
 
 func markStreamPaused(this: mod AudioEngine, voiceId: view VoiceId, paused: view Bool) {
-  let index: Int = this.streamIndexOf(voiceId: voiceId)
-  if let record: mod StreamRecord = this.streams.modAt(index: index) {
+  let index: EntityId = this.streamIndexOf(voiceId: voiceId)
+  if this.streams.records.componentHas(entityId: index) {
+    let record: mod StreamRecord = this.streams.records.componentMod(entityId: index)
     record.paused = paused
   }
 }
 
 # Whether the stream is paused (pauseVoice, not yet resumeVoice)
 func streamIsPaused(this: view AudioEngine, voiceId: view VoiceId) ret Bool {
-  let index: Int = this.streamIndexOf(voiceId: voiceId)
-  if let record: view StreamRecord = this.streams.viewAt(index: index) {
+  let index: EntityId = this.streamIndexOf(voiceId: voiceId)
+  if this.streams.records.componentHas(entityId: index) {
+    let record: view StreamRecord = this.streams.records.componentView(entityId: index)
     ret record.paused
   }
   ret false
@@ -282,8 +281,9 @@ func streamIsPaused(this: view AudioEngine, voiceId: view VoiceId) ret Bool {
 # it, ...; from the seconds played and each file's length (a file whose
 # length is unknown is taken to last to the end)
 func streamFileIndex(this: view AudioEngine, voiceId: view VoiceId) ret Int {
-  let index: Int = this.streamIndexOf(voiceId: voiceId)
-  if let record: view StreamRecord = this.streams.viewAt(index: index) {
+  let index: EntityId = this.streamIndexOf(voiceId: voiceId)
+  if this.streams.records.componentHas(entityId: index) {
+    let record: view StreamRecord = this.streams.records.componentView(entityId: index)
     ret streamPlaceOf(record: record, sampleRate: this.sampleRate).file
   }
   ret 0
@@ -291,8 +291,9 @@ func streamFileIndex(this: view AudioEngine, voiceId: view VoiceId) ret Int {
 
 # Seconds into the file that is heard now (streamFileIndex)
 func streamFilePositionSeconds(this: view AudioEngine, voiceId: view VoiceId) ret Float64 {
-  let index: Int = this.streamIndexOf(voiceId: voiceId)
-  if let record: view StreamRecord = this.streams.viewAt(index: index) {
+  let index: EntityId = this.streamIndexOf(voiceId: voiceId)
+  if this.streams.records.componentHas(entityId: index) {
+    let record: view StreamRecord = this.streams.records.componentView(entityId: index)
     ret streamPlaceOf(record: record, sampleRate: this.sampleRate).seconds
   }
   ret 0.0
@@ -300,8 +301,9 @@ func streamFilePositionSeconds(this: view AudioEngine, voiceId: view VoiceId) re
 
 # The length of the file heard now, or -1 when its format does not say
 func streamFileDurationSeconds(this: view AudioEngine, voiceId: view VoiceId) ret Float64 {
-  let index: Int = this.streamIndexOf(voiceId: voiceId)
-  if let record: view StreamRecord = this.streams.viewAt(index: index) {
+  let index: EntityId = this.streamIndexOf(voiceId: voiceId)
+  if this.streams.records.componentHas(entityId: index) {
+    let record: view StreamRecord = this.streams.records.componentView(entityId: index)
     ret record.fileSeconds.copyAtFallback(
       index: this.streamFileIndex(voiceId: voiceId)
       fallback: -1.0
@@ -313,8 +315,9 @@ func streamFileDurationSeconds(this: view AudioEngine, voiceId: view VoiceId) re
 # Seconds into the stream: the lengths of the files before the one heard now
 # and the place in it (a seek counts; a file of unknown length counts 0)
 func positionSeconds(this: view AudioEngine, voiceId: view VoiceId) ret Float64 {
-  let index: Int = this.streamIndexOf(voiceId: voiceId)
-  if let record: view StreamRecord = this.streams.viewAt(index: index) {
+  let index: EntityId = this.streamIndexOf(voiceId: voiceId)
+  if this.streams.records.componentHas(entityId: index) {
+    let record: view StreamRecord = this.streams.records.componentView(entityId: index)
     let place: StreamPlace = streamPlaceOf(record: record, sampleRate: this.sampleRate)
     var position: Float64 = place.seconds
     loop var i: Int = 0, i < place.file, ++i {
@@ -330,8 +333,9 @@ func positionSeconds(this: view AudioEngine, voiceId: view VoiceId) ret Float64 
 
 # The first file's length in seconds, or -1 when the format does not say
 func durationSeconds(this: view AudioEngine, voiceId: view VoiceId) ret Float64 {
-  let index: Int = this.streamIndexOf(voiceId: voiceId)
-  if let record: view StreamRecord = this.streams.viewAt(index: index) {
+  let index: EntityId = this.streamIndexOf(voiceId: voiceId)
+  if this.streams.records.componentHas(entityId: index) {
+    let record: view StreamRecord = this.streams.records.componentView(entityId: index)
     ret record.fileSeconds.copyAtFallback(index: 0, fallback: -1.0)
   }
   ret -1.0
@@ -339,8 +343,9 @@ func durationSeconds(this: view AudioEngine, voiceId: view VoiceId) ret Float64 
 
 # Whether the stream still plays (or is paused): false once it has ended
 func streamIsPlaying(this: view AudioEngine, voiceId: view VoiceId) ret Bool {
-  let index: Int = this.streamIndexOf(voiceId: voiceId)
-  if let record: view StreamRecord = this.streams.viewAt(index: index) {
+  let index: EntityId = this.streamIndexOf(voiceId: voiceId)
+  if this.streams.records.componentHas(entityId: index) {
+    let record: view StreamRecord = this.streams.records.componentView(entityId: index)
     ret not record.voiceEnded
   }
   ret false
@@ -350,13 +355,14 @@ func streamIsPlaying(this: view AudioEngine, voiceId: view VoiceId) ret Bool {
 # playing voice fades out in 5 ms and a new one starts there, under the same
 # VoiceId, with the files queued after that one queued again
 func seek(this: mod AudioEngine, voiceId: view VoiceId, seconds: view Float64) ret Bool {
-  let index: Int = this.streamIndexOf(voiceId: voiceId)
-  if index < 0 {
+  let index: EntityId = this.streamIndexOf(voiceId: voiceId)
+  if not this.streams.records.componentHas(entityId: index) {
     ret false
   }
   var file: Int = 0
   var path: String = ""
-  if let found: view StreamRecord = this.streams.viewAt(index: index) {
+  if this.streams.records.componentHas(entityId: index) {
+    let found: view StreamRecord = this.streams.records.componentView(entityId: index)
     file = streamPlaceOf(record: found, sampleRate: this.sampleRate).file
     path = found.paths.copyAtFallback(index: file, fallback: "")
   }
@@ -376,7 +382,8 @@ func seek(this: mod AudioEngine, voiceId: view VoiceId, seconds: view Float64) r
   var oldMixerVoiceId: Int = 0
   var paths: List(String) = {}
   var fileSeconds: List(Float64) = {}
-  if let old: mod StreamRecord = this.streams.modAt(index: index) {
+  if this.streams.records.componentHas(entityId: index) {
+    let old: mod StreamRecord = this.streams.records.componentMod(entityId: index)
     # the old stream lives on, detached, until its voice has faded and the
     # butler has closed it (update frees it then)
     old.voiceId = -1
@@ -409,6 +416,6 @@ func seek(this: mod AudioEngine, voiceId: view VoiceId, seconds: view Float64) r
       path: paths.copyAtFallback(index: next, fallback: "")
     )
   }
-  this.streams.add(value: record)
+  let unusedStream: EntityId = addStreamRecord(streams: this.streams, record: record)
   ret true
 }

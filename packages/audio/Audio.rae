@@ -41,6 +41,7 @@ open Atomic
 open Realtime
 open Signal
 open audio/AudioButler
+open audio/AudioSlots
 open audio/AudioClock
 open audio/AudioDevice
 open audio/AudioGlue
@@ -55,6 +56,10 @@ open audio/GraphRender
 open audio/GraphTeam
 open audio/Sound
 open collections/SpscRing
+open collections/IntMap
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/World
 
 func defaultAudioSettings() ret AudioSettings {
   ret AudioSettings {
@@ -89,7 +94,12 @@ type AudioEngine {
   hostedSounds: List(String) = {}
   # the engine itself when offline; the render thread owns its own otherwise
   mixer: AudioMixer
-  sounds: List(SoundSlot)
+  # the sounds handed to the engine and the voices playing, a component each
+  # on an entity of their own, found by their ids (the main thread's alone:
+  # the audio thread has its own voices)
+  allocator: EntityAllocator
+  sounds: ComponentTable(SoundSlot)
+  soundsById: IntMap(EntityId)
   nextVoiceId: Int
   nextSoundId: Int
   voicesEnded: Int
@@ -99,7 +109,8 @@ type AudioEngine {
   capture: List(Float)
   # sound sample time of the offline driver
   renderedFrames: Int
-  liveVoices: List(LiveVoice)
+  liveVoices: ComponentTable(LiveVoice)
+  liveVoicesById: IntMap(EntityId)
   sessionKind: AudioSessionKind
   fakeSession: Bool
   sessionActive: Bool
@@ -136,7 +147,7 @@ type AudioEngine {
   perfNamesGeneration: Int = 0
   renderTeamTasks: List(Task(Int))
   renderWorkgroup: Int
-  streams: List(StreamRecord)
+  streams: StreamTable
   nextStreamId: Int
   # the program's ECS mix (audio/graphSystem): the renderer its plans,
   # parameters and meters go through, shared with the mixer that renders
@@ -357,7 +368,9 @@ func audioStart(settings: view AudioSettings) ret AudioEngine {
     running: running
     renderTask: own renderTask
     mixer: mixer
-    sounds: {}
+    allocator: createEntityAllocator()
+    sounds: createComponentTable(SoundSlot)
+    soundsById: createIntMap(EntityId, cap: 32)
     nextVoiceId: 1
     nextSoundId: 1
     voicesEnded: 0
@@ -365,7 +378,8 @@ func audioStart(settings: view AudioSettings) ret AudioEngine {
     capturePath: getEnv(name: "RAE_AUDIO_CAPTURE")
     capture: {}
     renderedFrames: 0
-    liveVoices: {}
+    liveVoices: createComponentTable(LiveVoice)
+    liveVoicesById: createIntMap(EntityId, cap: 32)
     sessionKind: settings.session
     fakeSession: fakeSession
     sessionActive: false
@@ -385,7 +399,7 @@ func audioStart(settings: view AudioSettings) ret AudioEngine {
     renderTeam: renderTeam
     renderTeamTasks: own renderTeamTasks
     renderWorkgroup: renderWorkgroup
-    streams: {}
+    streams: createStreamTable()
     nextStreamId: 1
     mix: mix
     tap: tap
@@ -454,7 +468,12 @@ func createSampleBufferHandle() ret Buffer(Float) {
 func addSound(this: mod AudioEngine, data: own SoundData) ret Sound {
   let soundId: Int = this.nextSoundId
   this.nextSoundId = this.nextSoundId + 1
-  this.sounds.add(value: { soundId: soundId, samples: data.samples, live: true, releasing: false })
+  let slotId: EntityId = this.allocator.allocEntity()
+  this.sounds.componentSet(
+    entityId: slotId
+    data: { soundId: soundId, samples: data.samples, live: true, releasing: false }
+  )
+  set(this: this.soundsById, k: soundId, value: slotId)
   ret Sound {
     soundId: soundId
     samples: data.samples
@@ -544,16 +563,15 @@ func playVoiceAt(
   command.looping = looping
   command.atSample = atSample
   command.startFrame = startFrame
-  loop let slot: view SoundSlot in this.sounds {
-    if slot.soundId is sound.soundId {
-      command.voiceLimit = slot.voiceLimit
-      command.stealQuietest = slot.stealQuietest
-    }
+  let slotId: EntityId = this.soundSlotOf(soundId: sound.soundId)
+  if this.sounds.componentHas(entityId: slotId) {
+    command.voiceLimit = this.sounds.componentView(entityId: slotId).voiceLimit
+    command.stealQuietest = this.sounds.componentView(entityId: slotId).stealQuietest
   }
   if this.offline {
     log("[audio] play voice {voiceId} sound {sound.soundId} {place} at {atSample}")
   }
-  this.liveVoices.add(value: { voiceId: voiceId, bus: command.bus })
+  this.addLiveVoice(voiceId: voiceId, bus: command.bus)
   this.lastSoundMs = this.audioNowMs()
   this.applySession()
   let sent: Bool = this.sendCommand(command: command)
@@ -629,29 +647,16 @@ func duckWhilePlaying(
 # Let go of a sound: its voices stop, and its samples are freed once the audio
 # thread has let them go (in a later update)
 func freeSound(this: mod AudioEngine, sound: view Sound) {
-  loop var i: Int = 0, i < this.sounds.length(), ++i {
-    if let slot: mod SoundSlot = this.sounds.modAt(index: i) {
-      if slot.soundId is sound.soundId and slot.live and not slot.releasing {
-        slot.releasing = true
-      }
+  let slotId: EntityId = this.soundSlotOf(soundId: sound.soundId)
+  if this.sounds.componentHas(entityId: slotId) {
+    let slot: mod SoundSlot = this.sounds.componentMod(entityId: slotId)
+    if slot.live and not slot.releasing {
+      slot.releasing = true
     }
   }
   var command: AudioCommand = emptyCommand(kind: AudioCommandKind.releaseSound)
   command.soundId = sound.soundId
   let sent: Bool = this.sendCommand(command: command)
-}
-
-func freeSoundSamples(this: mod AudioEngine, soundId: view Int) {
-  loop var i: Int = 0, i < this.sounds.length(), ++i {
-    if let slot: mod SoundSlot = this.sounds.modAt(index: i) {
-      if slot.soundId is soundId and slot.live {
-        slot.live = false
-        unsafe {
-          rae_ext_rae_buf_free(buf: slot.samples)
-        }
-      }
-    }
-  }
 }
 
 # Once per frame on the main thread: reads what the audio thread reported and
@@ -803,10 +808,7 @@ func stopAudio(this: mod AudioEngine) ret Int {
     butlerRounds = butlerThread.get()
   }
   freeButler(butler: this.butler)
-  loop let record: StreamRecord in this.streams {
-    freeStreamShared(shared: record.shared)
-  }
-  this.streams.clear()
+  freeStreamTable(streams: this.streams)
   when not Target.hostedGuest {
     if this.device is not 0 {
       unsafe {
@@ -838,13 +840,14 @@ func stopAudio(this: mod AudioEngine) ret Int {
       )
     }
   }
-  loop var i: Int = 0, i < this.sounds.length(), ++i {
-    if let slot: mod SoundSlot = this.sounds.modAt(index: i) {
-      if slot.live {
-        slot.live = false
-        unsafe {
-          rae_ext_rae_buf_free(buf: slot.samples)
-        }
+  loop var i: Int = 0, i < this.sounds.componentCount(), ++i {
+    let slot: mod SoundSlot = this.sounds.componentMod(
+      entityId: this.sounds.componentEntityAt(i: i)
+    )
+    if slot.live {
+      slot.live = false
+      unsafe {
+        rae_ext_rae_buf_free(buf: slot.samples)
       }
     }
   }
@@ -881,26 +884,6 @@ func audioNowMs(this: view AudioEngine) ret Int {
     ret this.renderedFrames * 1000 / this.sampleRate
   }
   ret nowNs() / 1000000
-}
-
-func forgetVoice(this: mod AudioEngine, voiceId: view Int) {
-  loop var i: Int = 0, i < this.liveVoices.length(), ++i {
-    if let live: LiveVoice = this.liveVoices.copyAt(index: i) {
-      if live.voiceId is voiceId {
-        this.liveVoices.removeAt(index: i)
-        ret
-      }
-    }
-  }
-}
-
-func busIsPlaying(this: view AudioEngine, bus: view AudioBusKind) ret Bool {
-  loop let live: LiveVoice in this.liveVoices {
-    if live.bus is busIndex(bus: bus) {
-      ret true
-    }
-  }
-  ret false
 }
 
 func sendBusCommand(this: view AudioEngine, kind: view AudioCommandKind, bus: view AudioBusKind) {

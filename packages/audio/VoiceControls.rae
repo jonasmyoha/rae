@@ -19,6 +19,8 @@
 #     audio.setSoundVoiceLimit(sound: gunshot, voiceLimit: 3, rule: AudioStealRule.oldest)
 import Math
 open audio/Audio
+open ecs/ComponentTable
+open ecs/Entity
 open audio/AudioButler
 open audio/AudioMixer
 
@@ -111,12 +113,10 @@ func setSoundVoiceLimit(
   voiceLimit: view Int
   rule: view AudioStealRule
 ) {
-  loop var i: Int = 0, i < this.sounds.length, ++i {
-    if let slot: mod SoundSlot = this.sounds.modAt(index: i) {
-      if slot.soundId is sound.soundId {
-        slot.voiceLimit = Math.max(a: 0, b: voiceLimit)
-        slot.stealQuietest = rule is AudioStealRule.quietest
-      }
-    }
+  let slotId: EntityId = this.soundSlotOf(soundId: sound.soundId)
+  if this.sounds.componentHas(entityId: slotId) {
+    let slot: mod SoundSlot = this.sounds.componentMod(entityId: slotId)
+    slot.voiceLimit = Math.max(a: 0, b: voiceLimit)
+    slot.stealQuietest = rule is AudioStealRule.quietest
   }
 }
