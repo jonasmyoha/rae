@@ -167,47 +167,98 @@ func stylizedForestKindsBuild(
   farDistance: view Float
   cards: view TreeCards
 ) ret List(ImpostorSubject) {
-  RendererDeferred.ensureRendererResources(renderer: renderer)
-  var subjects: List(ImpostorSubject) = List.create(ImpostorSubject, cap: stylizedSpeciesCount)
-  let warmEnds: Vec3 = referenceLevelEnds(midDistance: midDistance, farDistance: farDistance)
-  loop var species: Int = 0, species < stylizedSpeciesCount, ++species {
-    # a tree rebuilt in treeGen's technique (StylizedKinds)
-    subjects.add(value: addStylizedNewKind(
+  var build: StylizedForestBuild = createStylizedForestBuild()
+  loop var part: Int = 0, part < stylizedForestParts, ++part {
+    stylizedForestBuildPart(
+      build: build
       field: field
       renderer: renderer
-      species: species
-      ends: warmEnds
+      midDistance: midDistance
+      farDistance: farDistance
+      cards: cards
+      part: part
+    )
+  }
+  # the rebuilt kinds' pictures were queued (referenceImages): build once
+  rendererFlushSurfaceImages(renderer: renderer)
+  ret build.subjects
+}
+
+# How many parts the stylized set is built in: a kind each
+const stylizedForestParts: Int = stylizedSpeciesCount + stylizedWarmBroadleafVarieties + 1
+
+# The stylized set as it is built, a part at a time, for a program that shows its loading between
+# them (lib/Splash loadingSplashStep): stylizedForestBuildPart for each part from 0, in order, then
+# stylizedForestBuildFinish. addStylizedForestKinds is the same in one call
+type StylizedForestBuild {
+  subjects: List(ImpostorSubject)
+  # The warm broadleaf's pictures, from its first variety on
+  warmImages: opt ReferenceImages = none
+}
+
+func createStylizedForestBuild() ret StylizedForestBuild {
+  ret StylizedForestBuild { subjects: List.create(ImpostorSubject, cap: stylizedForestParts) }
+}
+
+func stylizedForestBuildPart(
+  build: mod StylizedForestBuild
+  field: mod PropField
+  renderer: mod DeferredRenderer
+  midDistance: view Float
+  farDistance: view Float
+  cards: view TreeCards
+  part: view Int
+) {
+  RendererDeferred.ensureRendererResources(renderer: renderer)
+  let ends: Vec3 = referenceLevelEnds(midDistance: midDistance, farDistance: farDistance)
+  if part < stylizedSpeciesCount {
+    # a tree rebuilt in treeGen's technique (StylizedKinds)
+    build.subjects.add(value: addStylizedNewKind(
+      field: field
+      renderer: renderer
+      species: part
+      ends: ends
       cards: cards
     ))
+    ret
+  }
+  let variety: Int = part - stylizedSpeciesCount
+  if variety >= stylizedWarmBroadleafVarieties {
+    # the bush (StylizedKinds), a kind after the trees'
+    build.subjects.add(value: addStylizedBushKind(
+      field: field
+      renderer: renderer
+      ends: ends
+      cards: cards
+    ))
+    ret
   }
   # the warm broadleaf's varieties (ReferenceTrees), their pictures in the
   # same atlas after the nine above
   let warmKind: TreeKind = warmBroadleafKind()
-  let warmImages: ReferenceImages = referenceImages(
-    renderer: renderer
-    treeKind: warmKind
-    cards: cards
-  )
-  loop var variety: Int = 0, variety < stylizedWarmBroadleafVarieties, ++variety {
-    subjects.add(value: addReferenceKind(
+  if build.warmImages is none {
+    build.warmImages = referenceImages(renderer: renderer, treeKind: warmKind, cards: cards)
+  }
+  if let warmImages: view ReferenceImages = build.warmImages {
+    build.subjects.add(value: addReferenceKind(
       field: field
       renderer: renderer
       treeKind: warmKind
       variety: variety
       layer: speciesWarmBroadleaf + variety
       images: warmImages
-      ends: warmEnds
+      ends: ends
       cards: cards
     ))
   }
-  # the bush (StylizedKinds), a kind after the trees'
-  subjects.add(value: addStylizedBushKind(
-    field: field
-    renderer: renderer
-    ends: warmEnds
-    cards: cards
-  ))
-  # the rebuilt kinds' pictures were queued (referenceImages): build once
+}
+
+# Every part built: their pictures made and their impostors baked into `sprites`' atlas
+func stylizedForestBuildFinish(
+  build: view StylizedForestBuild
+  renderer: mod DeferredRenderer
+  sprites: mod SpriteCache
+) {
   rendererFlushSurfaceImages(renderer: renderer)
-  ret subjects
+  bakeTreeSetPictures(renderer: renderer, sprites: sprites, subjects: build.subjects)
 }
