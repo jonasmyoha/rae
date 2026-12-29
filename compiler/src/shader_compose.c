@@ -221,6 +221,14 @@ bool shader_compose(Arena* arena,
   return true;
 }
 
+#ifdef _WIN32
+#define NAGA_PROGRAM "naga.exe"
+#define PATH_LIST_SEPARATOR ';'
+#else
+#define NAGA_PROGRAM "naga"
+#define PATH_LIST_SEPARATOR ':'
+#endif
+
 const char* shader_naga_path(void) {
   static char cached[4096];
   static int computed = 0;
@@ -233,11 +241,11 @@ const char* shader_naga_path(void) {
   if (path) {
     const char* start = path;
     while (*start) {
-      const char* end = strchr(start, ':');
+      const char* end = strchr(start, PATH_LIST_SEPARATOR);
       size_t n = end ? (size_t)(end - start) : strlen(start);
       if (n > 0 && n < 3900) {
         char probe[4096];
-        snprintf(probe, sizeof probe, "%.*s/naga", (int)n, start);
+        snprintf(probe, sizeof probe, "%.*s/" NAGA_PROGRAM, (int)n, start);
         if (access(probe, X_OK) == 0) { snprintf(cached, sizeof cached, "%s", probe); return cached; }
       }
       if (!end) break;
@@ -247,7 +255,7 @@ const char* shader_naga_path(void) {
   const char* home = getenv("HOME");
   if (home && home[0]) {
     char probe[4096];
-    snprintf(probe, sizeof probe, "%s/.cargo/bin/naga", home);
+    snprintf(probe, sizeof probe, "%s/.cargo/bin/" NAGA_PROGRAM, home);
     if (access(probe, X_OK) == 0) { snprintf(cached, sizeof cached, "%s", probe); return cached; }
   }
   return NULL;
