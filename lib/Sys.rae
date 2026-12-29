@@ -553,7 +553,7 @@ func fileModTime(path: view String) ret Float64 {
 # kernel. Useful for memory-leak regression tests and runtime
 # health checks. Returns -1 if the platform isn't supported.
 # Implementation: `task_info(MACH_TASK_BASIC_INFO)` on macOS,
-# `/proc/self/status` VmRSS line on Linux.
+# `/proc/self/status` VmRSS line on Linux, the working set on Windows.
 func processRssKb() ret Int {
   unsafe {
     ret rae_sys_rss_kb()
@@ -561,7 +561,8 @@ func processRssKb() ret Int {
 }
 
 # The memory the OS counts against this process, in KB, the GPU's memory among it: on Apple
-# phys_footprint (what iOS ends an app for; the resident size leaves the GPU out); on Android
+# phys_footprint (what iOS ends an app for; the resident size leaves the GPU out); on Windows the
+# committed private memory (the graphics card's own memory is not in it); on Android
 # and Linux the resident size (VmRSS), as they have no cheaper count that holds the GPU: on a
 # Redmi Note 9 5G (Android 10) VmRSS grew 230 -> 353 MB with 160 MB of textures, its smaps Pss
 # stayed at 58 MB, and Android's own total (dumpsys meminfo) went 133 -> 275 MB, so VmRSS counts

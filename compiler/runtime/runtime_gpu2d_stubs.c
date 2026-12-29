@@ -81,6 +81,7 @@ int64_t rae_ext_Gpu2d_presentTargetNs(void) { return 0; }
 int64_t rae_ext_Gpu2d_windowHeight(void) { return 0; }
 void rae_ext_Gpu2d_setWindowPosition(int64_t x, int64_t y) { (void)x; (void)y; }
 void rae_ext_Gpu2d_setWindowSize(int64_t w, int64_t h) { (void)w; (void)h; }
+int64_t rae_ext_Gpu2d_screenExtent(int64_t side) { (void)side; return 0; }
 static int g_g2d_fullscreen = 0;
 void rae_ext_Gpu2d_setWindowFullscreen(rae_Bool on) { g_g2d_fullscreen = on ? 1 : 0; }
 rae_Bool rae_ext_Gpu2d_isWindowFullscreen(void) { return (rae_Bool)g_g2d_fullscreen; }

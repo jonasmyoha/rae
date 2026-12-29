@@ -576,6 +576,23 @@ static void rae_g2d_ios_orientations_hint(void) {
 }
 #endif
 
+#ifdef _WIN32
+/* SDL's window units are physical pixels on Windows, as on Android, and the display's scale (150 %)
+ * is a number beside them: an app's sizes are in points, so they are multiplied by it. */
+static float rae_g2d_windows_scale(void) {
+    float scale = g_sdl_win ? SDL_GetWindowDisplayScale(g_sdl_win) : SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    return scale > 0.0f ? scale : 1.0f;
+}
+/* Windows may slow a process down to save power, and round its short sleeps up to 15.6 ms, while
+ * its window is not in front: an app that draws asks for neither. Platform reason: a system call. */
+static void rae_g2d_windows_full_speed(void) {
+    PROCESS_POWER_THROTTLING_STATE state; memset(&state, 0, sizeof(state));
+    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | 0x4 /* IGNORE_TIMER_RESOLUTION */;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
+}
+#endif
+
 void rae_ext_Gpu2d_initWindow(int64_t width, int64_t height, rae_String title) {
 #ifdef __ANDROID__
     /* The app's thread keeps running while Android has it paused, so a frame reads
@@ -591,6 +608,11 @@ void rae_ext_Gpu2d_initWindow(int64_t width, int64_t height, rae_String title) {
         fprintf(stderr, "[gpu2d] SDL init failed: %s\n", SDL_GetError());
         return;
     }
+#ifdef _WIN32
+    rae_g2d_windows_full_speed();
+    width = (int64_t)((float)width * rae_g2d_windows_scale());
+    height = (int64_t)((float)height * rae_g2d_windows_scale());
+#endif
     int headless = rae_g2d_headless_requested();
     const char* t = title.data ? (const char*)title.data : "Rae (GPU 2D)";
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -1599,7 +1621,26 @@ void rae_ext_Gpu2d_setWindowPosition(int64_t x, int64_t y) {
 void rae_ext_Gpu2d_setWindowSize(int64_t w, int64_t h) {
     if (!g_sdl_win) return;
     if (w <= 0 || h <= 0) return;
+#ifdef _WIN32
+    w = (int64_t)((float)w * rae_g2d_windows_scale());
+    h = (int64_t)((float)h * rae_g2d_windows_scale());
+#endif
     SDL_SetWindowSize(g_sdl_win, (int)w, (int)h);
+}
+/* The window's screen (before there is a window: the main one) in points, all of it: its width
+ * (side 0) or height (side 1); 0 not known.
+ * Platform reason: a system call, whose answer is in pixels on Windows and Android. */
+int64_t rae_ext_Gpu2d_screenExtent(int64_t side) {
+    if (!g_sdl_win && !SDL_Init(SDL_INIT_VIDEO)) return 0;
+    SDL_DisplayID display = g_sdl_win ? SDL_GetDisplayForWindow(g_sdl_win) : SDL_GetPrimaryDisplay();
+    SDL_Rect bounds;
+    if (!display || !SDL_GetDisplayBounds(display, &bounds)) return 0;
+    float scale = 1.0f;
+#if defined(_WIN32) || defined(__ANDROID__)
+    scale = SDL_GetDisplayContentScale(display);
+    if (scale <= 0.0f) scale = 1.0f;
+#endif
+    return (int64_t)((float)(side == 0 ? bounds.w : bounds.h) / scale + 0.5f);
 }
 /* Fullscreen: SDL3's borderless desktop fullscreen (no fullscreen mode set), which on macOS is
  * the native fullscreen Space. SDL keeps the windowed size and place and gives them back on the
@@ -1747,13 +1788,16 @@ int64_t rae_ext_Gpu2d_frameRateCap(void){
 }
 
 float rae_ext_Gpu2d_dpr(void){
-#ifdef __ANDROID__
-    /* SDL's window units are physical pixels on Android, so the ratio below is
+#if defined(__ANDROID__) || defined(_WIN32)
+    /* SDL's window units are physical pixels on Android and Windows, so the ratio below is
      * always 1, and a UI laid out in points came out at a third of its size. The
      * screen's density is the display scale there. */
     float density = g_sdl_win ? SDL_GetWindowDisplayScale(g_sdl_win) : 0.0f;
-    /* (under the render scale cap: the capped ratio, the surface's size over the window's) */
+#ifdef __ANDROID__
+    /* (under the render scale cap: the capped ratio, the surface's size over the window's. On
+     * Windows the surface is always the window's pixels, rae_g2d_cap_pixels) */
     if (density > 0.0f && g_g2d_render_scale_cap > 0.0f && density > g_g2d_render_scale_cap) return g_g2d_render_scale_cap;
+#endif
     if (density > 0.0f) return density;
 #endif
     int lw = 0, lh = 0; if (g_sdl_win) SDL_GetWindowSize(g_sdl_win, &lw, &lh);

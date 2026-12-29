@@ -132,6 +132,24 @@ static int rae_web_sleep_yields(void) {
 }
 #endif
 
+#ifdef _WIN32
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+/* One sleep on Windows' high resolution timer (Windows 10 1803 and later); 0 when there is none.
+ * Platform reason: the C library's sleeps end on the system's clock tick, so 0.25 ms took 10.5 ms
+ * on average (measured on Windows 11), and 0.6 ms this way. */
+static int rae_windows_sleep(int64_t ns) {
+  HANDLE timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+  if (!timer) return 0;
+  LARGE_INTEGER due;
+  due.QuadPart = -((ns + 99) / 100);
+  int slept = SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE) && WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0;
+  CloseHandle(timer);
+  return slept;
+}
+#endif
+
 void rae_ext_rae_sleep(int64_t ms) {
   if (ms > 0) {
 #if defined(__EMSCRIPTEN__)
@@ -139,6 +157,9 @@ void rae_ext_rae_sleep(int64_t ms) {
       emscripten_sleep((unsigned int)ms);
       return;
     }
+#endif
+#ifdef _WIN32
+    if (rae_windows_sleep(ms * 1000000)) return;
 #endif
     usleep((useconds_t)ms * 1000);
   }
@@ -156,6 +177,9 @@ int64_t rae_ext_Time_sleepNs(int64_t ns) {
     emscripten_sleep((unsigned int)((ns + 999999) / 1000000));
     return 0;
   }
+#endif
+#ifdef _WIN32
+  if (rae_windows_sleep(ns)) return 0;
 #endif
   struct timespec wait = { (time_t)(ns / 1000000000LL), (long)(ns % 1000000000LL) };
   return nanosleep(&wait, NULL) == 0 ? 0 : -errno;

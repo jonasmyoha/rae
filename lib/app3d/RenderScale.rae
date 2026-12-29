@@ -108,9 +108,23 @@ type RenderScaleController {
   # fps), so two runs compare at the same resolution whatever their frames do
   fixed: Bool
   lastThermal: Int  # the OS thermal state last logged (-1: none yet)
+  # Seconds the ladder still holds still, whatever the frames do (the start's loading)
+  holdSeconds: Float = 0.0
+  # Missed frames may lower the rate to 30 (createRenderScaleController)
+  rateDrops: Bool = true
 }
 
-func createRenderScaleController(targetFps: copy Float = 60.0) ret RenderScaleController {
+# `holdSeconds`: the ladder waits this long before it judges any frame. A start is full of slow
+# frames (uploads, first pipelines) that say nothing about the device.
+# `rateDrops: false`: missed frames lower the resolution, never the rate; only heat caps it at 30.
+# The 30 fps rung cools a phone. On a desktop that saves power by its load it can be a trap: half
+# the work lets the processor and the graphics card slow their clocks, so the frames at 60 it
+# tries again miss too, and it stays at 30 with most of the machine idle.
+func createRenderScaleController(
+  targetFps: copy Float = 60.0
+  holdSeconds: copy Float = 0.0
+  rateDrops: copy Bool = true
+) ret RenderScaleController {
   var fps: Float = targetFps
   if fps < 1.0 {
     fps = 60.0
@@ -139,6 +153,8 @@ func createRenderScaleController(targetFps: copy Float = 60.0) ret RenderScaleCo
     cappedFrames: 0
     fixed: Sys.getEnv(name: "RAE_DRS") is "off"
     lastThermal: -1
+    holdSeconds: holdSeconds
+    rateDrops: rateDrops
   }
 }
 
@@ -205,6 +221,16 @@ func stepRenderScale(drs: mod RenderScaleController, deltaTime: view Float, ther
   if therm >= 3 and drs.capFps > 30.0 {
     drs.capFps = 30.0
     drs.thermalCap = true
+  }
+
+  # (one long frame of loading counts as a quarter of a second at most)
+  if drs.holdSeconds > 0.0 {
+    var held: Float = deltaTime
+    if held > 0.25 {
+      held = 0.25
+    }
+    drs.holdSeconds = drs.holdSeconds - held
+    ret
   }
 
   # Under the cap, judge the frame by its work time, not by the padded dt
@@ -278,7 +304,7 @@ func stepRenderScale(drs: mod RenderScaleController, deltaTime: view Float, ther
         drs.scale = drs.minScale
       }
       noteDrop(drs: drs)
-    } else if drs.capFps > 30.0 {
+    } else if drs.capFps > 30.0 and drs.rateDrops {
       drs.capFps = 30.0  # bottom rung: cap to 30
       drs.cappedFrames = 0
       noteDrop(drs: drs)
