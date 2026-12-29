@@ -30,6 +30,9 @@ struct Frame {
   // the air's drift (m) now (xy) and last frame (zw): the gust field's
   // (lib/wind.wgsl windGustAt), for the shimmer on the painted grass
   windDrift: vec4<f32>,
+  // the rain's rings (lib/rain_ripples.wgsl, Gbuffer setGbufferRain): x how hard it rains (0 .. 1),
+  // y the time (s)
+  rain: vec4<f32>,
 };
 struct DrawU {
   model: mat4x4<f32>,
@@ -147,7 +150,10 @@ fn gbufferSurface(in: VsOut) -> FsOut {
   raeGroundPaintShimmer = terrainGrassShimmer(in.worldXY, F.wind, F.windDrift.xy, F.weather.y);
   // the painted grass lit by the up normal, as its blades' roots are
   let n = normalize(mix(normalize(in.nrm), vec3<f32>(0.0, 0.0, 1.0), terrainGrassUp(in.worldXY, in.bio)));
-  let oct = octEncode(n);
+  // the rain's rings where its drops fall on the wet ground (lib/rain_ripples.wgsl), not under
+  // water (the water's own rings: water/waterSurface.wgsl)
+  let rings = rainRipples(in.worldXY, F.rain.y, F.rain.x * F.weather.x);
+  let oct = octEncode(normalize(n + vec3<f32>(rings, 0.0)));
   let rough = clamp(d.params.x, 0.045, 1.0);
   let now = in.clipNow.xy / in.clipNow.w;
   let prev = in.clipPrev.xy / in.clipPrev.w;

@@ -357,6 +357,16 @@ func precipitationGroundCovered(ground: view PrecipitationGround, point: view Ve
 
 # How many drops at `rate` mm of water an hour, of `most`: a drizzle a tenth, heavy rain (2 mm/h)
 # all of them
+# How strong the rain's rings are where its drops fall on the water, the wet ground and the
+# up-facing meshes (lib/rain_ripples.wgsl; Gbuffer setGbufferRain, WaterSystem setWaterRain): by
+# its rate (mm/h), as many drops as rainDropCount from 2 mm/h; none while it snows (air under 0.5)
+func rainRingStrength(rate: view Float, air: view Float) ret Float {
+  if air < 0.5 or rate <= 0.05 {
+    ret 0.0
+  }
+  ret Math.clamp(val: rate / 2.0, low: 0.0, high: 1.0)
+}
+
 func rainDropCount(rate: view Float, most: view Int) ret Int {
   if rate <= 0.05 {
     ret 0

@@ -15,6 +15,9 @@ struct Frame {
   // the air's drift (m) now (xy) and last frame (zw): the gust field's
   // (lib/wind.wgsl windGustAt)
   windDrift: vec4<f32>,
+  // the rain's rings (lib/rain_ripples.wgsl, Gbuffer setGbufferRain): x how hard it rains (0 .. 1),
+  // y the time (s)
+  rain: vec4<f32>,
   // the surface details (RendererImages rendererAddSurfaceDetail), three each:
   // their color and normal layers and repeats over the picture (u, v); how
   // strongly their color, normal and roughness show; their mask layer + 1 and

@@ -65,6 +65,9 @@ struct Frame {
   weather: vec4<f32>,
   // the air's drift (m) now (xy) and last frame (zw), for the gust field (lib/wind.wgsl)
   windDrift: vec4<f32>,
+  // the rain's rings (lib/rain_ripples.wgsl, Gbuffer setGbufferRain): x how hard it rains (0 .. 1),
+  // y the time (s)
+  rain: vec4<f32>,
 };
 struct DrawU {
   model: mat4x4<f32>,
@@ -177,7 +180,9 @@ fn gbufferSurface(in: VsOut) -> FsOut {
   }
   // the grass lit by the up normal, as its blades' roots are
   let n = normalize(mix(normalize(in.nrm), vec3<f32>(0.0, 0.0, 1.0), grassShare));
-  let oct = kindsOctEncode(n);
+  // the rain's rings where its drops fall on the wet ground (lib/rain_ripples.wgsl)
+  let rings = rainRipples(in.worldXY, F.rain.y, F.rain.x * F.weather.x);
+  let oct = kindsOctEncode(normalize(n + vec3<f32>(rings, 0.0)));
   let rough = clamp(d.params.x, 0.045, 1.0);
   var wetRough = rough;
   if (F.weather.x > 0.0) {

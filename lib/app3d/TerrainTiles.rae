@@ -772,9 +772,13 @@ func setTerrainKindsShader(
   )
   RendererDeferred.rendererSetTerrainShaderWithConstants(
     renderer: renderer
-    shader: shader(
-      files: ["lib/grass_field.wgsl", "lib/wind.wgsl", "lib/snow.wgsl", "lib/terrain_kinds.wgsl"]
-    )
+    shader: shader(files: [
+      "lib/grass_field.wgsl"
+      "lib/wind.wgsl"
+      "lib/rain_ripples.wgsl"
+      "lib/snow.wgsl"
+      "lib/terrain_kinds.wgsl"
+    ])
     constants: own constants
   )
 }

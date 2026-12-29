@@ -4,6 +4,22 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.364, 2026-12-29: the rain's rings on water (lib/rain_ripples.wgsl)
+
+- Where the rain's drops fall on the sea, the wet ground and the wet up-facing meshes (a road, a
+  deck, a roof), a ring runs out from each one and fades. `rainRipples` in the new
+  lib/rain_ripples.wgsl tilts the surface's normal, so the rings show in its reflections. The
+  drops fall on a 0.55 m grid, as many as it rains hard. The rings fade out where a pixel is wider
+  than a ring's crest, so the far ground does not shimmer.
+- `setGbufferRain(cache:, strength:, time:)`: how hard it rains (0 .. 1) and the time. They go in
+  a new `rain` vec4 in the G-buffer's frame uniform, after `windDrift`; the frame is 4 floats
+  longer. The terrain (terrain_splat, terrain_kinds) shows the rings where the ground is wet, and
+  the static meshes where they face up and are wet.
+- `setWaterRain(waterSystem:, strength:)`: the rings on the water (the `Water` uniform's
+  `ice.w`), stronger there than on the ground.
+- `rainRingStrength(rate:, air:)` (app3d/Precipitation): the strength for a rain of `rate` mm/h,
+  full from 2 mm/h, none in snow. The walker apps set both from their weather.
+
 ## 0.4.363, 2026-12-29: no rain under a roof or a bridge (app3d/Precipitation)
 
 - drawRain's `PrecipitationGround` is now the first surface the rain meets from above, round the
