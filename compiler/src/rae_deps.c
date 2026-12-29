@@ -103,7 +103,7 @@ static bool resolve_path_dep(ResolvedDep* dep, const RaePackDep* spec, const cha
   char rel[PATH_MAX];
   str_copy(rel, sizeof(rel), spec->path);
   char joined[PATH_MAX];
-  if (rel[0] == '/') snprintf(joined, sizeof(joined), "%s", rel);
+  if (rel[0] == '/' || (rel[0] && rel[1] == ':')) snprintf(joined, sizeof(joined), "%s", rel);
   else snprintf(joined, sizeof(joined), "%s/%s", pack_dir, rel);
   if (!realpath(joined, dep->dir) || !dir_exists(dep->dir)) {
     fprintf(stderr, "error: dependency '%s': path \"%s\" (%s) is not a directory\n",

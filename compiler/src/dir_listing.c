@@ -83,7 +83,11 @@ const DirListing* dir_listing_get(const char* dir) {
       listing->entries = realloc(listing->entries, cap * sizeof *listing->entries);
     }
     listing->entries[listing->count].name = strdup(entry->d_name);
+#ifdef _WIN32
+    listing->entries[listing->count].type = DT_UNKNOWN;  /* MinGW's dirent has no d_type */
+#else
     listing->entries[listing->count].type = entry->d_type;
+#endif
     listing->count++;
   }
   closedir(handle);

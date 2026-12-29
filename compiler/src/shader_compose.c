@@ -39,7 +39,7 @@ bool embed_text_read(Arena* arena,
                      const char** out_resolved,
                      char* err,
                      size_t err_cap) {
-  if (path[0] == '/') {
+  if (path[0] == '/' || (path[0] && path[1] == ':')) {
     snprintf(err, err_cap, "embedText: '%s' is an absolute path, which only this machine has; name a file "
                            "of the project", path);
     return false;
@@ -117,7 +117,7 @@ bool shader_compose(Arena* arena,
       snprintf(err, err_cap, "shader part '%s' leaves the package; a package sees only its own files and the stdlib", p);
       return false;
     }
-    if (p[0] == '/') {
+    if (p[0] == '/' || (p[0] && p[1] == ':')) {
       snprintf(tried[tried_count++], sizeof tried[0], "%s", p);
     } else {
       /* 1. Next to the file that declares the shader (an `assets/` part). */

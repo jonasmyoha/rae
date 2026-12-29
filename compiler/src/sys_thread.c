@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 #ifdef _WIN32
+#include <windows.h>
 // Windows Implementation
 bool sys_thread_create(sys_thread_t* thread, sys_thread_func_t func, void* arg) {
     *thread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)func, arg, 0, NULL);

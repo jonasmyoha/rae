@@ -366,7 +366,7 @@ rae_Bool rae_ext_rae_sys_make_dir(rae_String path) {
     return false;
 }
 
-#ifndef __wasm__
+#if !defined(__wasm__) && !defined(_WIN32)
 #include <sys/file.h> // For flock
 #endif
 

@@ -37,7 +37,10 @@
 #endif
 
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
+#include "runtime_windows.h"
 #else
 /* pthread.h includes cleanly under wasi-sdk (provides pthread_t for the task
  * struct); only the pthread_* *calls* are guarded out for __wasm__ below. */
