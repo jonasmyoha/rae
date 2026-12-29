@@ -273,8 +273,11 @@ const rainSplashWithin: Float = 14.0
 
 const rainSplashSeconds: Float = 0.16
 
-# The heights round the eye a splash lands on: the app's ground (precipitationGroundAround, then a
-# height for each of its points), sampled between them; empty, no splash
+# What the rain meets round the eye: at each of its points the first surface a drop falls onto from
+# above, the ground or a roof, a bridge's deck, a car (an app casts a ray down at each point; one
+# that gives the ground's heights alone lets the rain fall through roofs). A drop below it is not
+# drawn, and a near one splashes on it. Set round the eye each frame (precipitationGroundAround,
+# then a height for each of its points); empty, the rain falls everywhere and nothing splashes
 type PrecipitationGround {
   originX: Float = 0.0
   originY: Float = 0.0
@@ -320,8 +323,8 @@ func precipitationGroundAt(
   if ix < 0 or iy < 0 or ix >= ground.side - 1 or iy >= ground.side - 1 {
     ret none
   }
-  let tx: Float = fx - ix.toFloat()
-  let ty: Float = fy - iy.toFloat()
+  var tx: Float = fx - ix.toFloat()
+  var ty: Float = fy - iy.toFloat()
   let a: Float = ground.heights.copyAtFallback(index: iy * ground.side + ix, fallback: 0.0)
   let b: Float = ground.heights.copyAtFallback(index: iy * ground.side + ix + 1, fallback: 0.0)
   let c: Float = ground.heights.copyAtFallback(index: (iy + 1) * ground.side + ix, fallback: 0.0)
@@ -329,7 +332,27 @@ func precipitationGroundAt(
     index: (iy + 1) * ground.side + ix + 1
     fallback: 0.0
   )
+  # A step between them (a roof's or a deck's edge, not a slope): the nearest point's, so the edge
+  # is not a ramp the drops stop on
+  let low: Float = Math.min(a: Math.min(a: a, b: b), b: Math.min(a: c, b: d))
+  let high: Float = Math.max(a: Math.max(a: a, b: b), b: Math.max(a: c, b: d))
+  if high - low > precipitationGroundStep {
+    tx = Math.round(x: tx)
+    ty = Math.round(x: ty)
+  }
   ret (a * (1.0 - tx) + b * tx) * (1.0 - ty) + (c * (1.0 - tx) + d * tx) * ty
+}
+
+# A rise between neighboring points over this (m) is a step, not a slope
+const precipitationGroundStep: Float = 1.2
+
+# Is `point` under cover: the first surface the rain meets over it above it (a roof over the eye:
+# an app's rain sound muffled); false off the grid
+func precipitationGroundCovered(ground: view PrecipitationGround, point: view Vec3) ret Bool {
+  if let surface: Float = precipitationGroundAt(ground: ground, x: point.x, y: point.y) {
+    ret surface > point.z
+  }
+  ret false
 }
 
 # How many drops at `rate` mm of water an hour, of `most`: a drizzle a tenth, heavy rain (2 mm/h)
@@ -407,11 +430,12 @@ func rainLayer(
     if not near and flat < inner {
       continue
     }
+    # Below what it falls onto (the ground, a roof, a deck) it is gone, a near one splashing there
     var landed: Bool = false
-    if near and flat < rainSplashWithin {
-      if let floor: Float = precipitationGroundAt(ground: ground, x: x, y: y) {
-        if z < floor {
-          landed = true
+    if let floor: Float = precipitationGroundAt(ground: ground, x: x, y: y) {
+      if z < floor {
+        landed = true
+        if near and flat < rainSplashWithin {
           let since: Float = (floor - z) / speed
           if since < rainSplashSeconds {
             let t: Float = since / rainSplashSeconds

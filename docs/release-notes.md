@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.363, 2026-12-29: no rain under a roof or a bridge (app3d/Precipitation)
+
+- drawRain's `PrecipitationGround` is now the first surface the rain meets from above, round the
+  eye: the ground, or a roof, a bridge's deck, a car. An app casts a ray down at each of its points.
+  A drop below it is not drawn, in the near layer and the far one alike, and a near one splashes
+  on top of it: on the roof, or on the deck. A step between the points (a roof's edge) takes the
+  nearest one's height, not a ramp between them. An app that gives the ground's heights alone sees
+  the rain as before.
+- `precipitationGroundCovered`: is a point under cover (a roof over the eye), so that an app can
+  muffle the rain's sound.
+
 ## 0.4.362, 2026-12-29: rain as streaks of light (app3d/Precipitation drawRain)
 
 - `drawRain` draws the rain into the transparent pass at the transparentForward tag. It is made of
