@@ -26,6 +26,12 @@ open ColorLutFiles
 open ColorGrading
 open ui/ColorControls
 open ui/InputSystem
+open ui/InputKind
+open ui/Theme
+open ui/SizeClass
+import Gpu2d
+import Gpu2dGestures
+import Gpu2dTextInput
 open app3d/WalkerAppRun
 open app3d/WalkerAppSetup
 
@@ -40,8 +46,11 @@ type LookGame {
   balls: List(ColorTrackball) = {}
   fields: List(ColorScrubField) = {}
   font: SdfFont
-  lastX: Float = 0.0
-  lastY: Float = 0.0
+  track: ColorPointerTrack = {}
+  # a number being typed: over trackball `typingBall` or field `typingField` (-1 none)
+  entry: ColorNumberEntry = {}
+  typingBall: Int = -1
+  typingField: Int = -1
   frame: Int = 0
   baked: Int = 0
 }
@@ -155,46 +164,115 @@ func showGrade(game: mod LookGame, app: mod WalkerApp) {
   }
 }
 
-# The panel's boxes (in the UI's points, as the canvas draws and the pointer reads): four
-# trackballs in a row from the top left, the fields beside them
+# The style: the UI's dark theme
+func panelStyle() ret ColorControlsStyle {
+  ret colorControlsFromTheme(theme: darkTheme(), scale: 1.0)
+}
+
+# The panel along the window's lower edge (in the UI's points, as the canvas draws and the pointer
+# reads): four trackballs in a row, the fields beside them
+func panelTop() ret Float {
+  ret Gpu2d.designHeight() - 212.0
+}
+
 func ballBox(index: view Int) ret ColorControlBox {
-  ret ColorControlBox { x: 24.0 + 130.0 * (index as Float), y: 24.0, w: 118.0, h: 168.0 }
+  ret ColorControlBox {
+    x: 24.0 + 130.0 * (index as Float)
+    y: panelTop() + 12.0
+    w: 118.0
+    h: 168.0
+  }
 }
 
 func fieldBox(index: view Int) ret ColorControlBox {
   ret ColorControlBox {
     x: 24.0 + 130.0 * 4.0 + 6.0
-    y: 30.0 + 38.0 * (index as Float)
+    y: panelTop() + 18.0 + 38.0 * (index as Float)
     w: 170.0
     h: 30.0
   }
 }
 
-# This frame's pointer as the parts take it: the UI's pointer (its press, its release, a second
-# click a double-click), its motion since the last frame
+# Where a trackball's number is typed: over its label line
+func ballNumberBox(index: view Int) ret ColorControlBox {
+  let box: ColorControlBox = ballBox(index: index)
+  let layout: ColorTrackballLayout = colorTrackballLayout(box: box, style: panelStyle())
+  ret ColorControlBox {
+    x: layout.centerX - layout.radius
+    y: layout.numbersY - 2.0
+    w: layout.radius * 2.0
+    h: 20.0
+  }
+}
+
+# This frame's pointer as the parts take it (ui/ColorControls colorControlPointerFrom): the UI's
+# pointer, and while it is held the window's relative motion in the UI's points; a finger's
+# drag is the same, a finger held still a reset; the wheel
 func gradingPointer(game: mod LookGame, app: view WalkerApp) ret ColorControlPointer {
   let ui: view UiPointerState = app.inputSystem.ui.pointer
-  let pointer: ColorControlPointer = {
+  # the window's points to the UI's
+  var scale: Float = 1.0
+  if windowWidthPoints() > 0.0 {
+    scale = Gpu2d.designWidth() / windowWidthPoints()
+  }
+  ret colorControlPointerFrom(
+    track: game.track
     x: ui.x
     y: ui.y
-    dx: ui.x - game.lastX
-    dy: ui.y - game.lastY
     pressed: ui.pressed
     down: ui.down
     released: ui.released
-    doubleClick: ui.pressed and ui.clicks is 2
+    clicks: ui.clicks
+    finger: ui.kind is InputKind.touch
+    held: Gpu2dGestures.pointerHeld()
+    motionX: Gpu2dGestures.pointerMotionX() * scale
+    motionY: Gpu2dGestures.pointerMotionY() * scale
     shift: Sdl3.isKeyDown(key: Keys.keyLShift) or Sdl3.isKeyDown(key: Keys.keyRShift)
+    wheel: Gpu2d.wheelMove()
+    seconds: Gpu2d.nowSeconds()
+  )
+}
+
+# A number typed: the keys on the open entry; true when it set a value
+func typingStep(game: mod LookGame) ret Bool {
+  Gpu2dTextInput.setTextInput(active: game.entry.open)
+  if not game.entry.open {
+    ret false
   }
-  game.lastX = ui.x
-  game.lastY = ui.y
-  ret pointer
+  let result: ColorNumberResult = colorNumberKeys(
+    entry: game.entry
+    typed: Gpu2dTextInput.textInput()
+    backspace: Sdl3.isKeyPressed(key: Keys.keyBackspace)
+    enter: Sdl3.isKeyPressed(key: Keys.keyEnter)
+    escape: Sdl3.isKeyPressed(key: Keys.keyEscape)
+  )
+  var set: Bool = false
+  if result.event is ColorControlEvent.changed {
+    if let ball: mod ColorTrackball = game.balls.modAt(index: game.typingBall) {
+      ball.master = Math.clamp(val: result.value, low: ball.masterLow, high: ball.masterHigh)
+      set = true
+    }
+    if let field: mod ColorScrubField = game.fields.modAt(index: game.typingField) {
+      field.value = Math.clamp(val: result.value, low: field.low, high: field.high)
+      set = true
+    }
+  }
+  if result.closed {
+    game.typingBall = -1
+    game.typingField = -1
+  }
+  ret set
 }
 
 # The panel this frame: the pointer on each part; true when the grade changed
 func gradingStep(game: mod LookGame, app: view WalkerApp) ret Bool {
+  var changed: Bool = typingStep(game: game)
+  if game.entry.open {
+    ret changed
+  }
   let pointer: ColorControlPointer = gradingPointer(game: game, app: app)
-  let style: ColorControlsStyle = colorControlsDark()
-  var changed: Bool = false
+  let style: ColorControlsStyle = panelStyle()
+  var hold: Bool = false
   loop var i: Int = 0, i < game.balls.length, ++i {
     if let ball: mod ColorTrackball = game.balls.modAt(index: i) {
       if pointer.pressed {
@@ -206,6 +284,14 @@ func gradingStep(game: mod LookGame, app: view WalkerApp) ret Bool {
         style: style
         pointer: pointer
       )
+      hold = hold or colorControlWantsHold(
+        event: event
+        finger: app.inputSystem.ui.pointer.kind is InputKind.touch
+      )
+      if event is ColorControlEvent.typing {
+        colorNumberOpen(entry: game.entry, value: ball.master)
+        game.typingBall = i
+      }
       changed = changed or event is ColorControlEvent.changing or event is ColorControlEvent.changed or event is ColorControlEvent.reset
     }
   }
@@ -219,9 +305,19 @@ func gradingStep(game: mod LookGame, app: view WalkerApp) ret Bool {
         box: fieldBox(index: i)
         pointer: pointer
       )
+      hold = hold or colorControlWantsHold(
+        event: event
+        finger: app.inputSystem.ui.pointer.kind is InputKind.touch
+      )
+      if event is ColorControlEvent.typing {
+        colorNumberOpen(entry: game.entry, value: field.value)
+        game.typingField = i
+      }
       changed = changed or event is ColorControlEvent.changing or event is ColorControlEvent.changed or event is ColorControlEvent.reset
     }
   }
+  # the pointer hidden and kept in place while a part is dragged, back where it was let go
+  Gpu2dGestures.setPointerHeld(on: hold)
   ret changed
 }
 
@@ -301,6 +397,10 @@ func walkerGameStart(game: mod LookGame, app: mod WalkerApp) {
     if let contrast: mod ColorScrubField = game.fields.modAt(index: 0) {
       contrast.value = 1.15
     }
+    # and a number being typed over Saturation (RAE_GRADE_DEMO shows the entry)
+    colorNumberOpen(entry: game.entry, value: 1.0)
+    game.entry.text = "1.2"
+    game.typingField = 1
     showGrade(game: game, app: app)
   }
 }
@@ -343,17 +443,17 @@ func walkerGameUpdate(game: mod LookGame, app: mod WalkerApp) {
   }
 }
 
-# The grading panel over the scene, at its top left
+# The grading panel over the scene, along its lower edge; a number being typed over its part
 func walkerGamePaint(game: mod LookGame, app: mod WalkerApp) {
   if not game.grading {
     ret
   }
-  let style: ColorControlsStyle = colorControlsDark()
+  let style: ColorControlsStyle = panelStyle()
   let canvas: mod Gpu2dCanvas = app.renderSystem.renderer.canvas
   canvasDrawRoundedRect(
     canvas: canvas
     x: 12.0
-    y: 12.0
+    y: panelTop()
     w: 24.0 + 130.0 * 4.0 + 184.0
     h: 192.0
     radius: 14.0
@@ -380,6 +480,24 @@ func walkerGamePaint(game: mod LookGame, app: mod WalkerApp) {
         style: style
       )
     }
+  }
+  if game.typingBall >= 0 {
+    drawColorNumberEntry(
+      canvas: canvas
+      font: game.font
+      entry: game.entry
+      box: ballNumberBox(index: game.typingBall)
+      style: style
+    )
+  }
+  if game.typingField >= 0 {
+    drawColorNumberEntry(
+      canvas: canvas
+      font: game.font
+      entry: game.entry
+      box: fieldBox(index: game.typingField)
+      style: style
+    )
   }
 }
 

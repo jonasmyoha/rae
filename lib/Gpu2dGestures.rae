@@ -20,3 +20,39 @@ func pinchScale() ret Float {
     ret nativePinchScale()
   }
 }
+
+func nativeSetPointerHeld(on: Bool) mainThread unsafe extern("rae_ext_Gpu2d_setPointerHeld")
+
+func nativePointerHeld() mainThread unsafe extern("rae_ext_Gpu2d_pointerHeld") ret Bool
+
+func nativePointerMotionX() mainThread unsafe extern("rae_ext_Gpu2d_pointerMotionX") ret Float
+
+func nativePointerMotionY() mainThread unsafe extern("rae_ext_Gpu2d_pointerMotionY") ret Float
+
+# The pointer held for a slow drag (lib/ui ColorControls): hidden and kept where it is while its
+# motion still comes (pointerMotionX / Y); let go (false), shown again where it was taken. A no-op
+# where there is no pointer to hold (a touch screen, a hosted module)
+func setPointerHeld(on: view Bool) {
+  unsafe {
+    nativeSetPointerHeld(on: on)
+  }
+}
+
+func pointerHeld() ret Bool {
+  unsafe {
+    ret nativePointerHeld()
+  }
+}
+
+# This frame's mouse motion in window points, also while the pointer is held
+func pointerMotionX() ret Float {
+  unsafe {
+    ret nativePointerMotionX()
+  }
+}
+
+func pointerMotionY() ret Float {
+  unsafe {
+    ret nativePointerMotionY()
+  }
+}

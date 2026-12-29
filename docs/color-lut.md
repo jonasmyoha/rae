@@ -115,3 +115,28 @@ ball in focus. `colorControlsDark` and `colorControlsLight` give their colors.
 
 Example 158's G key shows them grading the 3D scene live: the grade is baked into a table on
 each change. Case 1830 checks the parts with scripted drags.
+
+The pointer, typed numbers, the theme and touch:
+- **The held pointer:** `Gpu2dGestures.setPointerHeld(on:)` turns on SDL's relative mouse mode,
+  which hides the pointer and keeps it in place. `pointerMotionX` and `pointerMotionY` give its
+  motion while it is held. Let go, the pointer is put back where it was taken. It is a no-op
+  where there is no pointer: the stubs and a hosted module.
+- **Building the pointer:** `colorControlPointerFrom` makes the parts' pointer from the raw one:
+  - the held motion while held, the place's change otherwise, so a finger's drag is the same
+    relative drag;
+  - a second click is a double-click, and so is a finger held still for half a second (a
+    long press);
+  - the parts reset on it during their drag too.
+- **When to hold:** `colorControlWantsHold` says when to hold the pointer: while a mouse drags
+  a part.
+- **Typed numbers:** on a typing event, `colorNumberOpen` opens an entry over the number.
+  - `colorNumberKeys` takes the typed text, Backspace, Return and Escape. Return gives the value
+    as changed; Escape leaves the value as it was.
+  - `drawColorNumberEntry` draws it.
+  - It is the parts' own entry, not a lib/ui text field: the parts are not scene nodes.
+- **The theme:** `colorControlsFromTheme(theme, scale)` takes a UI theme's slots and scales the
+  sizes with the UI.
+
+Example 158's panel uses all of it, along the window's lower edge. Case 1830 checks the held
+pointer's motion, a finger's drag, the long press, typed numbers and the theme's style.
+

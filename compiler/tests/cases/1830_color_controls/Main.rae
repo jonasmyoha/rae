@@ -9,6 +9,7 @@ import Vec3
 open ColorGrading
 open ui/ColorControls
 open ui/ColorCurveEditor
+open ui/Theme
 
 func shown(value: view Float) ret Float {
   ret Math.round(x: value * 1000.0) / 1000.0
@@ -101,6 +102,275 @@ func pointYOf(
     ret colorCurveScreenY(area: area, line: line, value: line.points.copyAtDefault(index: 0).y)
   }
   ret 0.0
+}
+
+# The pointer a frame of a raw input makes (the tracker kept by the caller)
+func frameOf(
+  track: mod ColorPointerTrack
+  x: view Float
+  y: view Float
+  pressed: view Bool
+  down: view Bool
+  finger: view Bool
+  held: view Bool
+  motionX: view Float
+  seconds: view Float
+) ret ColorControlPointer {
+  ret colorControlPointerFrom(
+    track: track
+    x: x
+    y: y
+    pressed: pressed
+    down: down
+    released: not down and not pressed
+    clicks: 1
+    finger: finger
+    held: held
+    motionX: motionX
+    motionY: 0.0
+    shift: false
+    wheel: 0.0
+    seconds: seconds as Float64
+  )
+}
+
+func pointerChecks() {
+  let style: ColorControlsStyle = colorControlsDark()
+  let box: ColorControlBox = { x: 0.0, y: 0.0, w: 120.0, h: 170.0 }
+  let layout: ColorTrackballLayout = colorTrackballLayout(box: box, style: style)
+  log("the pointer:")
+  # a mouse: pressed on the ball, then held (hidden, in place) while its motion comes
+  var track: ColorPointerTrack = {}
+  var ball: ColorTrackball = {}
+  var holds: Int = 0
+  let press: ColorControlPointer = frameOf(
+    track: track
+    x: layout.centerX
+    y: layout.centerY
+    pressed: true
+    down: true
+    finger: false
+    held: false
+    motionX: 0.0
+    seconds: 0.0
+  )
+  var held: Bool = colorControlWantsHold(
+    event: colorTrackballPointer(
+      ball: ball
+      box: box
+      style: style
+      pointer: press
+    )
+    finger: false
+  )
+  loop var i: Int = 0, i < 60, ++i {
+    # held: the pointer's place does not change, its motion is 10 points a frame
+    let moving: ColorControlPointer = frameOf(
+      track: track
+      x: layout.centerX
+      y: layout.centerY
+      pressed: false
+      down: true
+      finger: false
+      held: held
+      motionX: 10.0
+      seconds: 0.01 * (i as Float)
+    )
+    held = colorControlWantsHold(
+      event: colorTrackballPointer(
+        ball: ball
+        box: box
+        style: style
+        pointer: moving
+      )
+      finger: false
+    )
+    if held {
+      holds = holds + 1
+    }
+  }
+  let letGo: ColorControlPointer = frameOf(
+    track: track
+    x: layout.centerX
+    y: layout.centerY
+    pressed: false
+    down: false
+    finger: false
+    held: held
+    motionX: 0.0
+    seconds: 1.0
+  )
+  let after: Bool = colorControlWantsHold(
+    event: colorTrackballPointer(
+      ball: ball
+      box: box
+      style: style
+      pointer: letGo
+    )
+    finger: false
+  )
+  log(
+    "  a mouse held while dragging ({holds} of 60 frames), its place kept: 600 points of motion take the ball to {shown(
+      value: ball.x
+    )}; let go, held {after}"
+  )
+  # a finger: its place moves, the same relative drag, never held
+  var fingerTrack: ColorPointerTrack = {}
+  var touched: ColorTrackball = {}
+  var fingerHolds: Bool = false
+  let unusedDown: ColorControlEvent = colorTrackballPointer(
+    ball: touched
+    box: box
+    style: style
+    pointer: frameOf(
+      track: fingerTrack
+      x: layout.centerX
+      y: layout.centerY
+      pressed: true
+      down: true
+      finger: true
+      held: false
+      motionX: 0.0
+      seconds: 0.0
+    )
+  )
+  loop var i: Int = 1, i <= 30, ++i {
+    let event: ColorControlEvent = colorTrackballPointer(
+      ball: touched
+      box: box
+      style: style
+      pointer: frameOf(
+        track: fingerTrack
+        x: layout.centerX + 10.0 * (i as Float)
+        y: layout.centerY
+        pressed: false
+        down: true
+        finger: true
+        held: false
+        motionX: 0.0
+        seconds: 0.016 * (i as Float)
+      )
+    )
+    fingerHolds = fingerHolds or colorControlWantsHold(event: event, finger: true)
+  }
+  log(
+    "  a finger dragged 300 points: the ball at {shown(value: touched.x)} (half way), the pointer held {fingerHolds}"
+  )
+  # a finger held still for half a second during its drag: a reset
+  var stillTrack: ColorPointerTrack = {}
+  var pressedBall: ColorTrackball = { x: 0.5, y: 0.0 }
+  let unusedStill: ColorControlEvent = colorTrackballPointer(
+    ball: pressedBall
+    box: box
+    style: style
+    pointer: frameOf(
+      track: stillTrack
+      x: layout.centerX
+      y: layout.centerY
+      pressed: true
+      down: true
+      finger: true
+      held: false
+      motionX: 0.0
+      seconds: 0.0
+    )
+  )
+  var early: ColorControlEvent = ColorControlEvent.none
+  var late: ColorControlEvent = ColorControlEvent.none
+  loop var i: Int = 1, i <= 40, ++i {
+    let event: ColorControlEvent = colorTrackballPointer(
+      ball: pressedBall
+      box: box
+      style: style
+      pointer: frameOf(
+        track: stillTrack
+        x: layout.centerX
+        y: layout.centerY
+        pressed: false
+        down: true
+        finger: true
+        held: false
+        motionX: 0.0
+        seconds: 0.016 * (i as Float)
+      )
+    )
+    if i is 20 {
+      early = event
+    }
+    if event is ColorControlEvent.reset {
+      late = event
+    }
+  }
+  log(
+    "  a finger held still: at 0.32 seconds {eventName(event: early)}; by 0.64 seconds {eventName(
+      event: late
+    )}, the ball at {shown(value: pressedBall.x)}"
+  )
+
+  log("a typed number:")
+  var entry: ColorNumberEntry = {}
+  colorNumberOpen(entry: entry, value: 0.4)
+  log("  opened on 0.4: '{entry.text}'")
+  var result: ColorNumberResult = colorNumberKeys(
+    entry: entry
+    typed: ""
+    backspace: true
+    enter: false
+    escape: false
+  )
+  loop var i: Int = 0, i < 3, ++i {
+    result = colorNumberKeys(
+      entry: entry
+      typed: ""
+      backspace: true
+      enter: false
+      escape: false
+    )
+  }
+  result = colorNumberKeys(
+    entry: entry
+    typed: "-0.2x5"
+    backspace: false
+    enter: false
+    escape: false
+  )
+  log("  four Backspaces, then '-0.2x5' typed: '{entry.text}' (the letter not taken)")
+  result = colorNumberKeys(
+    entry: entry
+    typed: ""
+    backspace: false
+    enter: true
+    escape: false
+  )
+  log(
+    "  Return: {eventName(event: result.event)}, {shown(value: result.value)}, closed {result.closed}, open {entry.open}"
+  )
+  colorNumberOpen(entry: entry, value: 1.0)
+  result = colorNumberKeys(
+    entry: entry
+    typed: "7"
+    backspace: false
+    enter: false
+    escape: true
+  )
+  log("  Escape: {eventName(event: result.event)}, closed {result.closed}")
+  colorNumberOpen(entry: entry, value: 1.0)
+  entry.text = "-"
+  result = colorNumberKeys(
+    entry: entry
+    typed: ""
+    backspace: false
+    enter: true
+    escape: false
+  )
+  log("  Return on '-' (no number): {eventName(event: result.event)}, closed {result.closed}")
+
+  log("from the theme:")
+  let dark: ColorControlsStyle = colorControlsFromTheme(theme: darkTheme(), scale: 2.0)
+  let light: ColorControlsStyle = colorControlsFromTheme(theme: lightTheme(), scale: 1.0)
+  log(
+    "  dark at scale 2: text {dark.textSize} points, unit {dark.unit}, its accent the theme's {dark.accent is 4282954904}; light: its wells lighter than dark's {light.well > dark.well}"
+  )
 }
 
 func main() {
@@ -385,4 +655,5 @@ func main() {
       value: pointsOf(editor: curves, index: 4).copyAtDefault(index: picked).y
     )}; picked again: {colorCurvePick(editor: curves, color: Vec3.create(x: 0.0, y: 0.0, z: 1.0))}"
   )
+  pointerChecks()
 }

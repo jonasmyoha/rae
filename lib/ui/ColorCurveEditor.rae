@@ -186,6 +186,15 @@ func colorCurvePointer(
   area: view ColorControlBox
   pointer: view ColorControlPointer
 ) ret ColorControlEvent {
+  # a long press (a finger held still: the pointer's double-click) on the point it drags removes it
+  if editor.dragging >= 0 and pointer.doubleClick {
+    if let line: mod ColorCurveLine = editor.lines.modAt(index: editor.active) {
+      line.points.removeAt(index: editor.dragging)
+    }
+    editor.dragging = -1
+    colorCurveLink(editor: editor)
+    ret ColorControlEvent.changed
+  }
   if editor.dragging >= 0 {
     if let line: mod ColorCurveLine = editor.lines.modAt(index: editor.active) {
       if let point: mod ColorCurvePoint = line.points.modAt(index: editor.dragging) {
@@ -394,7 +403,7 @@ func drawColorCurveEditor(
               area: area
               line: other
               color: other.color - 1593835520
-              thickness: 1.0
+              thickness: 1.0 * style.unit
             )
           }
         }
@@ -405,7 +414,7 @@ func drawColorCurveEditor(
       area: area
       line: line
       color: line.color
-      thickness: 1.75
+      thickness: 1.75 * style.unit
     )
     loop var i: Int = 0, i < line.points.length, ++i {
       let point: ColorCurvePoint = line.points.copyAtDefault(index: i)
@@ -417,7 +426,7 @@ func drawColorCurveEditor(
         canvas: canvas
         x: area.x + area.w * point.x
         y: colorCurveScreenY(area: area, line: line, value: point.y)
-        radius: 4.0
+        radius: 4.0 * style.unit
         color: dot
       )
     }

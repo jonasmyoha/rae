@@ -101,6 +101,11 @@ int64_t rae_ext_Gpu2d_buttonClicks(int64_t button) {
 float rae_ext_Gpu2d_wheelMove(void) { return rae_hosted_input() ? rae_hosted_in.wheelY : 0.0f; }
 float rae_ext_Gpu2d_wheelMoveX(void) { return rae_hosted_input() ? rae_hosted_in.wheelX : 0.0f; }
 int64_t rae_ext_Gpu2d_wheelKind(void) { return rae_hosted_input() ? rae_hosted_in.wheelKind : 0; }
+/* A hosted module has no pointer of its own to hold: the host's motion is not passed yet */
+void rae_ext_Gpu2d_setPointerHeld(rae_Bool on) { (void)on; }
+rae_Bool rae_ext_Gpu2d_pointerHeld(void) { return 0; }
+float rae_ext_Gpu2d_pointerMotionX(void) { return 0.0f; }
+float rae_ext_Gpu2d_pointerMotionY(void) { return 0.0f; }
 float rae_ext_Gpu2d_pinchScale(void) {
   return rae_hosted_input() && rae_hosted_in.pinchScale > 0.0f ? rae_hosted_in.pinchScale : 1.0f;
 }

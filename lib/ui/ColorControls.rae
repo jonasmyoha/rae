@@ -17,6 +17,8 @@ import Gpu2dText
 open Gpu2dCanvas
 open Gpu2dCanvasTriangle
 open ColorGrading
+open ui/Theme
+open ui/Components
 
 # Points of pointer motion that take a ball from its middle to its edge (a value across its range)
 const colorControlTravel: Float = 600.0
@@ -48,7 +50,8 @@ type ColorControlPointer {
   wheel: Float = 0.0
 }
 
-# The colors the parts draw with (colorControlsDark, colorControlsLight)
+# The colors and sizes the parts draw with (colorControlsFromTheme: the UI theme's slots, scaled
+# with the UI; colorControlsDark and colorControlsLight: fixed ones)
 type ColorControlsStyle {
   well: Int
   edge: Int
@@ -59,6 +62,41 @@ type ColorControlsStyle {
   # how strongly a ball's disc shows the hue it pushes toward (0..1)
   hueStrength: Float = 0.45
   textSize: Float = 11.0
+  # sizes (the points, their lines, the text) times this: the UI's scale
+  unit: Float = 1.0
+}
+
+func colorControlArgb(color: view RgbaColor) ret Int {
+  ret color.a * 16777216 + color.r * 65536 + color.g * 256 + color.b
+}
+
+# The style of a UI theme (lib/ui Theme, light or dark): its surface the wells (an eighth of the
+# way to its text, so they show on it), its outline the edges, its text the points and labels,
+# its accent the dragged one; sizes times `scale` (the UI's points to the canvas's)
+func colorControlsFromTheme(theme: view Theme, scale: view Float) ret ColorControlsStyle {
+  let surface: RgbaColor = theme.palette.surface
+  let text: RgbaColor = theme.palette.textPrimary
+  let well: RgbaColor = {
+    r: surface.r + (text.r - surface.r) / 8
+    g: surface.g + (text.g - surface.g) / 8
+    b: surface.b + (text.b - surface.b) / 8
+    a: 255
+  }
+  var hue: Float = 0.45
+  if theme.mode is ThemeMode.light {
+    hue = 0.35
+  }
+  ret ColorControlsStyle {
+    well: colorControlArgb(color: well)
+    edge: colorControlArgb(color: theme.palette.outline)
+    point: colorControlArgb(color: text)
+    text: colorControlArgb(color: text)
+    textMuted: colorControlArgb(color: theme.palette.textMuted)
+    accent: colorControlArgb(color: theme.palette.accent)
+    hueStrength: hue
+    textSize: 11.0 * scale
+    unit: scale
+  }
 }
 
 func colorControlsDark() ret ColorControlsStyle {
@@ -214,6 +252,18 @@ func colorTrackballPointer(
   bar.h = bar.h + 10.0
   let onBar: Bool = colorControlInside(box: bar, x: pointer.x, y: pointer.y)
   let masterRange: Float = ball.masterHigh - ball.masterLow
+  # a long press (a finger held still: the pointer's double-click) during its drag resets what it
+  # holds
+  if ball.dragging is not 0 and pointer.doubleClick {
+    if ball.dragging is 1 {
+      ball.x = 0.0
+      ball.y = 0.0
+    } else {
+      ball.master = ball.masterNeutral
+    }
+    ball.dragging = 0
+    ret ColorControlEvent.reset
+  }
   if ball.dragging is not 0 {
     if ball.dragging is 1 {
       ball.x = ball.x + colorControlShare(motion: pointer.dx, shift: pointer.shift)
@@ -399,7 +449,7 @@ func drawColorTrackball(
     y0: cy
     x1: px
     y1: py
-    thickness: 1.5
+    thickness: 1.5 * style.unit
     color: style.point
   )
   colorControlCircle(
@@ -417,7 +467,7 @@ func drawColorTrackball(
     canvas: canvas
     x: px
     y: py
-    radius: 4.5
+    radius: 4.5 * style.unit
     color: pointColor
   )
   # the master's bar: its value from low to high, its neutral marked
@@ -449,7 +499,7 @@ func drawColorTrackball(
     canvas: canvas
     x: bar.x + bar.w * Math.clamp(val: (ball.master - ball.masterLow) / range, low: 0.0, high: 1.0)
     y: bar.y + bar.h * 0.5
-    radius: 4.5
+    radius: 4.5 * style.unit
     color: masterColor
   )
   var labelColor: Int = style.textMuted
@@ -489,6 +539,11 @@ func colorScrubPointer(
   box: view ColorControlBox
   pointer: view ColorControlPointer
 ) ret ColorControlEvent {
+  if field.dragging and pointer.doubleClick {
+    field.value = field.neutral
+    field.dragging = false
+    ret ColorControlEvent.reset
+  }
   if field.dragging {
     if pointer.dx is not 0.0 {
       field.moved = true
@@ -579,5 +634,210 @@ func drawColorScrubField(
     y: baseline
     sizePx: style.textSize
     color: style.text
+  )
+}
+
+# ----- the pointer ---------------------------------------------------------------------------
+
+# What an app keeps between frames to make ColorControlPointer: the place last frame, and a press
+# that may become a long press (a finger held still for colorLongPressSeconds)
+type ColorPointerTrack {
+  lastX: Float = 0.0
+  lastY: Float = 0.0
+  pressX: Float = 0.0
+  pressY: Float = 0.0
+  pressSeconds: Float64 = 0.0
+  still: Bool = false
+}
+
+# A finger held this long without moving is a double-click (a reset)
+const colorLongPressSeconds: Float64 = 0.5
+
+# A finger moving this far is not held still
+const colorLongPressSlop: Float = 8.0
+
+# The raw pointer of this frame as the parts take it: its motion from the held pointer's (SDL's
+# relative motion, `held`) or else from its place since last frame (a finger's drag the same
+# relative drag); a second click a double-click; a finger (`finger`) held still for half a second
+# a double-click too
+func colorControlPointerFrom(
+  track: mod ColorPointerTrack
+  x: view Float
+  y: view Float
+  pressed: view Bool
+  down: view Bool
+  released: view Bool
+  clicks: view Int
+  finger: view Bool
+  held: view Bool
+  motionX: view Float
+  motionY: view Float
+  shift: view Bool
+  wheel: view Float
+  seconds: view Float64
+) ret ColorControlPointer {
+  var pointer: ColorControlPointer = {
+    x: x
+    y: y
+    dx: x - track.lastX
+    dy: y - track.lastY
+    pressed: pressed
+    down: down
+    released: released
+    doubleClick: pressed and clicks is 2
+    shift: shift
+    wheel: wheel
+  }
+  if pressed {
+    pointer.dx = 0.0
+    pointer.dy = 0.0
+    track.pressX = x
+    track.pressY = y
+    track.pressSeconds = seconds
+    track.still = finger
+  }
+  if held {
+    pointer.dx = motionX
+    pointer.dy = motionY
+  }
+  if track.still and down and not pressed {
+    if Math.abs(value: x - track.pressX) > colorLongPressSlop or Math.abs(value: y - track.pressY) > colorLongPressSlop {
+      track.still = false
+    } else if seconds - track.pressSeconds >= colorLongPressSeconds {
+      track.still = false
+      pointer.doubleClick = true
+    }
+  }
+  if not down {
+    track.still = false
+  }
+  track.lastX = x
+  track.lastY = y
+  ret pointer
+}
+
+# Whether the app should hold the pointer (Gpu2dGestures setPointerHeld) after a part's event:
+# while a mouse drags a part (a finger has no pointer to hold)
+func colorControlWantsHold(event: view ColorControlEvent, finger: view Bool) ret Bool {
+  ret event is ColorControlEvent.changing and not finger
+}
+
+# ----- a typed number ------------------------------------------------------------------------
+
+# A number being typed over a part's number (after its typing event): its text, whether it is open
+type ColorNumberEntry {
+  open: Bool = false
+  text: String = ""
+}
+
+# What the keys did to a typed number: nothing yet, a number set (changed, its value), or left
+type ColorNumberResult {
+  event: ColorControlEvent = ColorControlEvent.none
+  value: Float = 0.0
+  closed: Bool = false
+}
+
+# The entry opened on `value` (its text the value as shown; typing goes on after it, Backspace
+# takes it back)
+func colorNumberOpen(entry: mod ColorNumberEntry, value: view Float) {
+  entry.open = true
+  entry.text = colorControlNumber(value: value)
+}
+
+# Is `text` a number a person may type: a leading minus, digits, at most one point
+func colorNumberValid(text: view String) ret Bool {
+  var digits: Int = 0
+  var points: Int = 0
+  loop var i: Int = 0, i < text.length(), ++i {
+    let c: Int = text.byteAt(index: i)
+    if c >= 48 and c <= 57 {
+      digits = digits + 1
+    } else if c is 46 {
+      points = points + 1
+    } else if not (c is 45 and i is 0) {
+      ret false
+    }
+  }
+  ret digits > 0 and points <= 1
+}
+
+# This frame's keys on an open entry: `typed` the text typed (digits, a point and a minus kept),
+# Backspace, Return (a valid number set: changed), Escape (left as it was)
+func colorNumberKeys(
+  entry: mod ColorNumberEntry
+  typed: view String
+  backspace: view Bool
+  enter: view Bool
+  escape: view Bool
+) ret ColorNumberResult {
+  if not entry.open {
+    ret ColorNumberResult {}
+  }
+  if escape {
+    entry.open = false
+    ret ColorNumberResult { closed: true }
+  }
+  loop var i: Int = 0, i < typed.length(), ++i {
+    let c: Int = typed.byteAt(index: i)
+    if c >= 48 and c <= 57 or c is 46 or c is 45 {
+      entry.text = "{entry.text}{typed.sub(start: i, len: 1)}"
+    }
+  }
+  if backspace and entry.text.length() > 0 {
+    entry.text = entry.text.sub(start: 0, len: entry.text.length() - 1)
+  }
+  if enter {
+    entry.open = false
+    if colorNumberValid(text: entry.text) {
+      ret ColorNumberResult {
+        event: ColorControlEvent.changed
+        value: entry.text.toFloat()
+        closed: true
+      }
+    }
+    ret ColorNumberResult { closed: true }
+  }
+  ret ColorNumberResult {}
+}
+
+# The open entry in `box` (over the number it replaces): a field with its text and a caret
+func drawColorNumberEntry(
+  canvas: mod Gpu2dCanvas
+  font: view SdfFont
+  entry: view ColorNumberEntry
+  box: view ColorControlBox
+  style: view ColorControlsStyle
+) {
+  if not entry.open {
+    ret
+  }
+  canvasDrawBox(
+    canvas: canvas
+    x: box.x
+    y: box.y
+    w: box.w
+    h: box.h
+    radius: 4.0 * style.unit
+    fill: style.well
+    borderWidth: 1.5 * style.unit
+    border: style.accent
+  )
+  let baseline: Float = box.y + (box.h + style.textSize * 0.7) * 0.5
+  let end: Float = Gpu2dText.drawText(
+    canvas: canvas
+    font: font
+    text: entry.text
+    x: box.x + 5.0 * style.unit
+    y: baseline
+    sizePx: style.textSize
+    color: style.text
+  )
+  canvasDrawRect(
+    canvas: canvas
+    x: end + 1.0
+    y: box.y + 4.0 * style.unit
+    w: 1.5 * style.unit
+    h: box.h - 8.0 * style.unit
+    color: style.accent
   )
 }
