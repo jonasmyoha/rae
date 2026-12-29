@@ -14,7 +14,7 @@
 # switch (#20, mirrored onto the GbufferCache so the geometry jitter follows).
 import Math
 import Sys
-open GbufferLightShader
+open RendererEffects
 open Scene3d
 open Math3d
 open Vec3
@@ -117,6 +117,7 @@ type DeferredTargets {
   lightUniform: BufferId
   taaUniform: BufferId
   lightPipeline: RenderPipelineId
+  lightingShader: opt FullscreenShader = none
   # the lighting's clamp-to-edge sampler for its reads four at a time (deferred_light.wgsl readSamp)
   readSampler: SamplerId
   taaPipeline: RenderPipelineId
@@ -419,12 +420,11 @@ func ensureDeferredTargets(
 # The pipelines + uniforms, created once. The lit format is decided with the
 # targets, so this runs after the first ensureDeferredTargets.
 func ensureDeferredPipelines(targets: mod DeferredTargets, resources: mod GpuResources) {
+  ensureLightingPipeline(targets: targets, resources: resources)
   if targets.pipesMade {
     ret
   }
   targets.pipesMade = true
-  # the f16 or f32 variant, its reads four at a time or one (GbufferLightShader)
-  let lightShader: Shader = deferredLightShader()
   let taaShader: Shader = shader(files: ["lib/hdr_finite.wgsl", "lib/deferred_taa.wgsl"])
   # its four depths in one gather unless RAE_GATHER=0 (gatherReadsWanted)
   var pyramidFromDepthShader: Shader = shader(
@@ -439,11 +439,6 @@ func ensureDeferredPipelines(targets: mod DeferredTargets, resources: mod GpuRes
   if let readSampler: SamplerId = createSampler(resources: resources) {
     targets.readSampler = readSampler
   }
-  targets.lightPipeline = createFullscreenPipeline(
-    resources: resources
-    shader: lightShader
-    format: targets.litFormat
-  )
   targets.taaPipeline = createFullscreenPipeline(
     resources: resources
     shader: taaShader

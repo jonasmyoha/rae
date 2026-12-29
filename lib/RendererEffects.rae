@@ -1,0 +1,183 @@
+# Optional fullscreen stages. Set or clear between frames, including before
+# the first frame. Each renderer owns its own shaders and GPU resources.
+open core/Core
+open gpu/GpuResources
+open gpu/GpuRender
+open gpu/GpuLifetime
+open gpu/GpuTextures
+open gpu/GpuIds
+open webgpu/Webgpu
+open GbufferFullscreen
+open GbufferPasses
+open GbufferTargets
+open GbufferLightShader
+open RendererDeferred
+
+type FullscreenShader {
+  source: Shader
+  fragmentEntry: String = "fs"
+  constants: List(ShaderConstant) = {}
+}
+
+func effectPipeline(
+  effect: view FullscreenShader
+  resources: mod GpuResources
+  format: view Int32
+) ret RenderPipelineId {
+  if let pipeline: RenderPipelineId = createRenderPipelineWithConstants(
+    resources: resources
+    shader: effect.source
+    fragmentEntry: effect.fragmentEntry
+    spec: fullscreenPipelineSpec(format: format)
+    constants: effect.constants
+  ) {
+    ret pipeline
+  }
+  ret noRenderPipelineId()
+}
+
+# Same bindings as deferred_light.wgsl. The format is known only after
+# target creation. A change invalidates just lighting and its bind group.
+func rendererClearLightingShader(renderer: mod DeferredRenderer) {
+  let targets: mod DeferredTargets = renderer.passes.targets
+  targets.lightingShader = none
+  if let resources: mod GpuResources = renderer.gpuResources {
+    retireBindGroup(resources: resources, id: renderer.passes.light.bindGroup)
+    renderer.passes.light.bindGroup = noBindGroupId()
+    retireRenderPipeline(resources: resources, id: targets.lightPipeline)
+    targets.lightPipeline = noRenderPipelineId()
+  }
+  targets.taaHaveHistory = false
+}
+
+func rendererSetLightingShader(renderer: mod DeferredRenderer, effect: own FullscreenShader) {
+  rendererClearLightingShader(renderer: renderer)
+  renderer.passes.targets.lightingShader = own effect
+}
+
+func ensureLightingPipeline(targets: mod DeferredTargets, resources: mod GpuResources) {
+  if isValidRenderPipeline(resources: resources, id: targets.lightPipeline) {
+    ret
+  }
+  if let effect: view FullscreenShader = targets.lightingShader {
+    targets.lightPipeline = effectPipeline(
+      effect: effect
+      resources: resources
+      format: targets.litFormat
+    )
+    if isValidRenderPipeline(resources: resources, id: targets.lightPipeline) {
+      ret
+    }
+    log("[renderer] custom lighting pipeline unavailable, using default lighting")
+  }
+  targets.lightPipeline = createFullscreenPipeline(
+    resources: resources
+    shader: deferredLightShader()
+    format: targets.litFormat
+  )
+}
+
+# One optional pass over the resolved HDR image. Binding 0 is the
+# unfiltered scene texture. The output stays separate from TAA history.
+type PostProcess {
+  effect: FullscreenShader
+  pipeline: RenderPipelineId
+  texture: TextureId
+  output: TextureViewId
+  inputs: List(BindGroupId)
+  generation: Int = -1
+}
+
+func retirePostImage(post: mod PostProcess, resources: mod GpuResources) {
+  retireBindGroupIds(resources: resources, list: post.inputs)
+  retireTextureView(resources: resources, id: post.output)
+  retireTexture(resources: resources, id: post.texture)
+  post.output = noTextureViewId()
+  post.texture = noTextureId()
+}
+
+func releasePostProcess(cache: mod CompositePassCache, resources: mod GpuResources) {
+  if let post: mod PostProcess = cache.postProcess {
+    retireBindGroupIds(resources: resources, list: cache.binds)
+    retirePostImage(post: post, resources: resources)
+    retireRenderPipeline(resources: resources, id: post.pipeline)
+  }
+  cache.postProcess = none
+}
+
+func rendererClearPostProcess(renderer: mod DeferredRenderer) {
+  if let resources: mod GpuResources = renderer.gpuResources {
+    releasePostProcess(cache: renderer.passes.composite, resources: resources)
+  } else {
+    renderer.passes.composite.postProcess = none
+  }
+}
+
+func rendererSetPostProcess(renderer: mod DeferredRenderer, effect: own FullscreenShader) {
+  rendererClearPostProcess(renderer: renderer)
+  renderer.passes.composite.postProcess = PostProcess {
+    effect: own effect
+    pipeline: noRenderPipelineId()
+    texture: noTextureId()
+    output: noTextureViewId()
+    inputs: fillBindGroupIds(count: 4)
+  }
+}
+
+func runPostProcess(
+  post: mod PostProcess
+  targets: mod DeferredTargets
+  resources: mod GpuResources
+) ret Bool {
+  if post.generation is not targets.gen {
+    retirePostImage(post: post, resources: resources)
+    post.generation = targets.gen
+  }
+  if not isValidRenderPipeline(resources: resources, id: post.pipeline) {
+    post.pipeline = effectPipeline(
+      effect: post.effect
+      resources: resources
+      format: targets.litFormat
+    )
+    if not isValidRenderPipeline(resources: resources, id: post.pipeline) {
+      ret false
+    }
+  }
+  if not isValidTextureView(resources: resources, id: post.output) {
+    if not makeTarget(
+      resources: resources
+      width: targets.width
+      height: targets.height
+      format: targets.litFormat
+      usage: WGPUTextureUsage_RenderAttachment + WGPUTextureUsage_TextureBinding
+      texture: post.texture
+      textureView: post.output
+    ) {
+      ret false
+    }
+  }
+  let slot: Int = compositeSourceIndex(targets: targets)
+  if not bindSlotUsable(resources: resources, binds: post.inputs, idx: slot) {
+    let entries: List(ResourceRef) = { compositeSourceRef(targets: targets) }
+    if let bind: BindGroupId = createRenderBindGroup(
+      resources: resources
+      pipeline: post.pipeline
+      entries: entries
+    ) {
+      post.inputs.set(index: slot, value: bind)
+    } else {
+      ret false
+    }
+  }
+  unsafe {
+    let encoder: Ptr = postEncoder(targets: targets, resources: resources)
+    runFullscreenInBatch(
+      encoder: encoder
+      resources: resources
+      pipeline: post.pipeline
+      bind: post.inputs.copyAtDefault(index: slot)
+      target: textureViewHandle(resources: resources, id: post.output)
+    )
+  }
+  ret true
+}

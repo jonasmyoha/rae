@@ -4,6 +4,15 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.379, 2026-12-30 — custom lighting and post-processing
+
+- Open `RendererEffects` to set a `FullscreenShader` on a deferred renderer.
+  `rendererSetLightingShader` uses the bindings in `lib/deferred_light.wgsl`.
+  `rendererSetPostProcess` reads the resolved HDR scene at binding 0 after
+  antialiasing and before tone mapping and UI.
+- Call `rendererClearLightingShader` or `rendererClearPostProcess` to restore
+  the defaults. Apps that use neither hook keep their existing rendering path.
+
 ## 0.4.378, 2026-12-30: terrain kinds with pictures
 
 - **A terrain kind can carry a scanned picture** (`app3d/TerrainPatch` `TerrainKindLook`): a color

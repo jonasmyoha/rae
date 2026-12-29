@@ -44,6 +44,7 @@ open GbufferFullscreen
 open GbufferAo
 open ShadowMaps
 open GbufferLut
+open RendererEffects
 
 # Presentable target + resize generation (also declared in gbuffer_inspector;
 # these bind the same C symbols).
@@ -74,7 +75,8 @@ type CompositePassCache {
   pipeline: RenderPipelineId
   uniform: BufferId
   sampler: SamplerId
-  binds: List(BindGroupId)  # per source slot: TAA 0/1, no-TAA lit 2, anti-aliased 3
+  binds: List(BindGroupId)  # TAA 0/1, lit 2, anti-aliased 3, optional post-process 4
+  postProcess: opt PostProcess = none
   bindGen: Int
   # The bloom the binds were built over: targets.bloomGen, -1 for none
   bloomKey: Int
@@ -295,16 +297,27 @@ func composite(
     cache.lutKey = cache.lut.generation
     retireBindGroupIds(resources: resources, list: cache.binds)
   }
-  let idx: Int = compositeSourceIndex(targets: targets)
+  var idx: Int = compositeSourceIndex(targets: targets)
+  if let post: mod PostProcess = cache.postProcess {
+    if runPostProcess(post: post, targets: targets, resources: resources) {
+      idx = 4
+    }
+  }
   if not bindSlotUsable(resources: resources, binds: cache.binds, idx: idx) {
+    var source: ResourceRef = compositeSourceRef(targets: targets)
+    if idx is 4 {
+      if let post: view PostProcess = cache.postProcess {
+        source = textureViewRef(id: post.output)
+      }
+    }
     var entries: List(ResourceRef) = List.create(ResourceRef, cap: 5)
     entries.add(value: bufferRef(id: cache.uniform))
-    entries.add(value: compositeSourceRef(targets: targets))
+    entries.add(value: source)
     entries.add(value: samplerRef(id: cache.sampler))
     if targets.bloomWritten {
       entries.add(value: textureViewRef(id: targets.bloomView))
     } else {
-      entries.add(value: compositeSourceRef(targets: targets))
+      entries.add(value: source)
     }
     entries.add(value: textureViewRef(id: colorLutBoundView(lutGpu: cache.lut)))
     if let bind: BindGroupId = createRenderBindGroup(
@@ -941,6 +954,7 @@ func postPassesShutdown(
   pyr: mod PyrPassCache
   resources: mod GpuResources
 ) {
+  releasePostProcess(cache: composite, resources: resources)
   retireBindGroupIds(resources: resources, list: composite.binds)
   retireRenderPipeline(resources: resources, id: composite.pipeline)
   retireColorLutGpu(lutGpu: composite.lut, resources: resources)
