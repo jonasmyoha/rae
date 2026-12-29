@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.375, 2026-12-29: network and hosted apps on Windows
+
+- **Sockets, the poller and system connections work on Windows** (`lib/net`): TCP, UDP and
+  `Poller` over Winsock, and `NetworkConnection` (so `HttpGet`, `wss://` and a trust anchor) with
+  Windows' own TLS and certificate store (docs/network-connections.md).
+- Windows: a hosted app's native library (`rae build --target hosted --native`), `lib/Process`,
+  and a package's git and build script run with the user's own setup.
+- `Sys.isAbsolutePath(path:)`: whether a path is a full one on this platform (`/...`, and on
+  Windows `C:\...` too).
+- Windows: an app ends when its `rae run` or `rae watch` is stopped.
+- Not on Windows yet: `FileNotify` (watching folders).
 ## 0.4.374, 2026-12-29: a splash that shows how far the loading is
 
 - **A splash with a progress bar and a line of text** (`lib/Splash`): `openLoadingSplash`, then
