@@ -106,6 +106,9 @@ static inline void rae_perf_lock(pthread_mutex_t* mutex, int64_t code);
 #include "runtime_file_operations.c"
 #include "runtime_file_notify.c"
 #include "runtime_net.c"
+#ifdef _WIN32
+#include "runtime_network_windows.c"
+#endif
 #include "runtime_web_socket.c"
 #include "runtime_crypto_platform.c"
 #include "runtime_crypto_monocypher.c"

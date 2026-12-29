@@ -3,7 +3,8 @@
 # brings up the cellular radio and VPN on demand, follows the network from
 # Wi-Fi to cellular, checks TLS against the system trust store and reports
 # the path; on Android, Java's sockets and TLS with the system trust store
-# (tools/android/java RaeNetwork). A plain TCP connection, a TLS one, or a
+# (tools/android/java RaeNetwork); on Windows, Winsock and Schannel with the
+# system's certificate store. A plain TCP connection, a TLS one, or a
 # WebSocket client (ws:// or wss://).
 #
 # Everything arrives as a NetworkEvent, taken with `networkNextEvent`: the
@@ -14,9 +15,10 @@
 # of 0; a spawned worker waits for them with a timeout. One connection is
 # used from one thread.
 #
-# The C side (runtime_network_apple.h, runtime_network_android.h) only queues
-# the system's events and makes one call per function; what an event means, the
-# request, the protocol on top, is Rae (lib/net/HttpGet for an HTTP GET).
+# The C side (runtime_network_apple.h, runtime_network_android.h, and on Windows
+# runtime_network_windows.c, a part of the runtime) only queues the system's events and makes one
+# call per function; what an event means, the request, the protocol on top, is
+# Rae (lib/net/HttpGet for an HTTP GET).
 # Elsewhere there is no system connection yet: connecting answers a failed
 # event that says so.
 import String
@@ -24,7 +26,7 @@ open text/Base64
 cheader "runtime_network_apple.h"
 cheader "runtime_network_android.h"
 
-const hasSystemConnection: Bool = Target.isApple or Target.os is Os.android
+const hasSystemConnection: Bool = Target.isApple or Target.os is Os.android or Target.os is Os.windows
 
 # How long a WebSocket's opening handshake may go unanswered (the TCP or TLS connection made, no
 # answer to the upgrade) before the connection is failed: "no answer to the WebSocket upgrade"
@@ -265,8 +267,9 @@ func networkConnectWebSocketWithin(url: view String, handshakeMs: view Int) ret 
 # A connection whose server certificate is also trusted when `anchorDer` (a CA certificate, DER:
 # networkCertificateDer) issued its chain, besides the system's trust store: a server with a CA of
 # its own (a test's local CA, a private host). The chain is checked as usual (its name, its dates);
-# only one more anchor is trusted, for this connection alone. On Apple; elsewhere (Android: not
-# yet) it does not open, and so answers `failed`: never a connection checked less than asked
+# only one more anchor is trusted, for this connection alone. On Apple and Windows; elsewhere
+# (Android: not yet) it does not open, and so answers `failed`: never a connection checked less
+# than asked
 func networkOpenTrusting(
   host: view String
   port: view Int

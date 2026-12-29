@@ -5,7 +5,9 @@ wants a client to. On Apple (iOS, macOS) that is Network.framework, not BSD
 sockets: it brings up the cellular radio and VPN on demand, follows the
 network from Wi-Fi to cellular, checks TLS against the system trust store, and
 reports the path. On Android it is Java's sockets and TLS, which check the
-system trust store and the name in the certificate. There a `pathChanged` event
+system trust store and the name in the certificate. On Windows it is Winsock and
+Schannel, Windows' own TLS, which check the system's certificate store and the
+name. On Android and Windows a `pathChanged` event
 comes once, when the connection is made (status satisfied, interface `other`):
 it does not follow the network yet. `lib/net/HttpGet` fetches a URL over it. (`lib/net/Tcp` stays
 the server side's BSD sockets.)
@@ -19,7 +21,7 @@ the server side's BSD sockets.)
 | `networkConnectWebSocketWithin(url, handshakeMs)` | the same, its upgrade allowed `handshakeMs` unanswered (15 s above) |
 | `networkConnectTcp(host, port)` | plain TCP (a local server, a test) |
 | `networkConnectTlsInsecure(host, port)` | TLS accepting any certificate: tests against a self-signed server only |
-| `networkConnectTlsTrusting(host, port, anchorDer)`, `networkConnectWebSocketTrusting(url, anchorDer)` | TLS / a WebSocket that also trusts the CA certificate `anchorDer` (DER: `networkCertificateDer(pem)`), besides the system's trust store: a server with a CA of its own (a local test CA, a private host). The chain is checked as usual, name and dates; on Apple since 0.4.328 (on Android it does not open: its Java side needs a TrustManager for it). A certificate it refuses is a `waiting` event with the reason, as Network.framework reports it, not `failed` |
+| `networkConnectTlsTrusting(host, port, anchorDer)`, `networkConnectWebSocketTrusting(url, anchorDer)` | TLS / a WebSocket that also trusts the CA certificate `anchorDer` (DER: `networkCertificateDer(pem)`), besides the system's trust store: a server with a CA of its own (a local test CA, a private host). The chain is checked as usual, name and dates; on Apple since 0.4.328, and on Windows (on Android it does not open: its Java side needs a TrustManager for it). A certificate it refuses is a `waiting` event with the reason, as Network.framework reports it, not `failed` (on Windows it is `failed`) |
 | `networkSend` / `networkSendText` | bytes / text (a WebSocket: one binary / text message) |
 | `networkSendClose(connection, code)` | a WebSocket close (1000: normal) |
 | `networkNextEvent(connection, timeoutMs)` | the next event, waiting up to `timeoutMs` (0: do not wait) |
@@ -91,6 +93,13 @@ As on Apple, a connection that cannot be made says `waiting` and tries again unt
 it is closed, and a certificate that fails ends it. An attempt gets 3 s, then more, up
 to 10 s, so one lost packet does not use up a caller's patience.
 
+`compiler/runtime/runtime_network_windows.c` is the same functions on Windows, with TLS in
+`runtime_network_windows_tls.h` (platform reason: Schannel and the certificate store are C
+APIs that work on a socket of the program's own). It is a part of the runtime, not a header
+the program's C includes, because windows.h defines names such as `near` and `far`. Each
+connection has one thread, and behaves as on Android: the same events, times and texts.
+Windows' TLS libraries are loaded at the first TLS connection, so nothing more is linked.
+
 Elsewhere, connecting answers a `failed` event that says there is no system
 connection yet.
 
@@ -104,7 +113,8 @@ answers 200.
 
 checks/networkTrustAnchor (`run.sh`: a test CA, a certificate it issued for localhost and
 `openssl s_server`) checks the trust anchor: the system's store alone refuses that server, its CA
-as the anchor connects and the server answers a request, another CA is refused.
+as the anchor connects and the server answers a request, another CA is refused. It passes on
+Windows too (without `python3` or `nc`, start the server and Main.rae by hand).
 
 Case 1720 has two local servers on a worker thread, one answering the upgrade
 with a 404 and one silent: the client fails at once and after its 2 s

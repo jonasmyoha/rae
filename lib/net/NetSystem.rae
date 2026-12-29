@@ -108,15 +108,16 @@ const pollChangeAddClear: Int = 42
 const errorMessageTooLarge: Int = 43
 
 # The socket calls, as a capability (docs/platform-conditional-code.md §3.1
-# layer 3): POSIX sockets on Apple, the BSDs and a Linux kernel. Elsewhere (the
-# web, Windows) the same names are Rae that answer the unsupported marker, so
-# lib/net/Tcp.rae reports `unsupported` without a C stub.
-const hasPosixSockets: Bool = Target.isUnix
+# layer 3): POSIX sockets on Apple, the BSDs and a Linux kernel, Winsock on
+# Windows (runtime_net_windows.c). Elsewhere (the web) the same names are Rae
+# that answer the unsupported marker, so lib/net/Tcp.rae reports `unsupported`
+# without a C stub.
+const hasSockets: Bool = Target.isUnix or Target.os is Os.windows
 
 # What every call answers where there are no sockets (`unsupportedCode`'s value)
 const unsupportedAnswer: Int = -1000000
 
-when hasPosixSockets {
+when hasSockets {
   func platformConstant(which: Int) unsafe extern("rae_ext_NetSys_constant") ret Int
 
   func systemResolve(
@@ -388,8 +389,13 @@ const hasKqueue: Bool = Target.isApple or Target.isBsd
 
 const hasEpoll: Bool = Target.isLinuxKernel
 
-when hasKqueue {
-  # The readiness poller: create a kqueue; one interest change; one wait that
+# A poller whose object keeps one interest per socket and direction: a kqueue,
+# or on Windows the runtime's own list over WSAPoll, which answers the same way
+# (its constants are the kqueue ones above)
+const hasInterestQueue: Bool = hasKqueue or Target.os is Os.windows
+
+when hasInterestQueue {
+  # The readiness poller: create a queue; one interest change; one wait that
   # writes (handle, filter, flags) per event into `events` and answers how
   # many
   func systemPollerCreate() unsafe extern("rae_ext_NetSys_pollerCreate") ret Int
@@ -413,6 +419,11 @@ when hasKqueue {
     queue: Int
     ident: Int
   ) unsafe extern("rae_ext_NetSys_pollerTrigger") ret Int
+}
+
+when Target.os is Os.windows {
+  # The poller is no socket there, so `systemClose` does not take it
+  func systemPollerClose(queue: Int) unsafe extern("rae_ext_NetSys_pollerClose") ret Int
 }
 
 when hasEpoll {

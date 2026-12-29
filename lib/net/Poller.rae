@@ -5,7 +5,10 @@
 # interest change means, retrying a wait a signal interrupted, and turning raw
 # events into `Readiness` values. The API is the same whatever the kernel
 # mechanism: kqueue on Apple and the BSDs, epoll on a Linux kernel (decision
-# F8); elsewhere a poller answers `unsupported`.
+# F8), WSAPoll on Windows, where the runtime keeps the list of sockets and
+# answers as kqueue does (runtime_net_windows.c); elsewhere a poller answers
+# `unsupported`. A wait on Windows looks at every watched socket, so its cost
+# grows with their number.
 #
 # epoll keeps ONE interest mask per descriptor, where kqueue keeps one per
 # direction. So an epoll poller is two queues: one for reading, one for
@@ -72,13 +75,15 @@ func noPoller(status: view NetStatus) ret Poller {
 
 # A new poller watching nothing. Its `status` says why there is none.
 func createPoller() ret Poller {
-  when hasKqueue {
+  when hasInterestQueue {
     unsafe {
       let code: Int = systemPollerCreate()
       if code < 0 {
         ret noPoller(status: netStatusFromCode(code: code))
       }
-      let closeOnExec: Int = systemSetCloseOnExec(handle: code)
+      when hasKqueue {
+        let closeOnExec: Int = systemSetCloseOnExec(handle: code)
+      }
       let maxEvents: Int = netConstant(which: pollMaxWaitEvents)
       ret Poller {
         handle: code
@@ -132,7 +137,7 @@ func changeInterest(
   if poller.handle < 0 {
     ret poller.status
   }
-  when hasKqueue {
+  when hasInterestQueue {
     var filter: Int = pollFilterWrite
     if reading {
       filter = pollFilterRead
@@ -197,7 +202,7 @@ func pollerAddWaker(poller: mod Poller) ret PollerWaker {
   if poller.handle < 0 {
     ret PollerWaker { queue: -1, handle: -1 }
   }
-  when hasKqueue {
+  when hasInterestQueue {
     if poller.wakeHandle < 0 {
       unsafe {
         loop {
@@ -249,7 +254,7 @@ func pollerWake(waker: view PollerWaker) ret NetStatus {
   if waker.handle < 0 {
     ret NetStatus.unsupported
   }
-  when hasKqueue {
+  when hasInterestQueue {
     unsafe {
       let code: Int = systemPollerTrigger(queue: waker.queue, ident: waker.handle)
       if code < 0 {
@@ -350,7 +355,7 @@ func pollWait(poller: mod Poller, ready: mod List(Readiness), timeoutMs: view In
   if poller.handle < 0 {
     ret poller.status
   }
-  when hasKqueue {
+  when hasInterestQueue {
     let count: Int = kqueueWait(poller: poller, timeoutMs: timeoutMs)
     if count < 0 {
       ret netStatusFromCode(code: count)
@@ -428,7 +433,7 @@ func pollWait(poller: mod Poller, ready: mod List(Readiness), timeoutMs: view In
 func kqueueWait(poller: mod Poller, timeoutMs: view Int) ret Int {
   let maxEvents: Int = poller.rawEvents.cap / 3
   var count: Int = 0
-  when hasKqueue {
+  when hasInterestQueue {
     unsafe {
       loop {
         count = systemPollerWait(
@@ -505,7 +510,11 @@ func addEpollReadiness(
 func closePoller(poller: mod Poller) {
   if poller.handle >= 0 {
     unsafe {
-      let code: Int = systemClose(handle: poller.handle)
+      when Target.os is Os.windows {
+        let code: Int = systemPollerClose(queue: poller.handle)
+      } else {
+        let code: Int = systemClose(handle: poller.handle)
+      }
     }
     poller.handle = -1
   }

@@ -14,7 +14,8 @@
  * yet; docs/runtime-c-audit.md).
  *
  * macOS, Linux and the BSDs (the BSDs are not built or tested here yet):
- * RAE_HAS_POSIX_SOCKETS, the C twin of NetSystem.rae's `hasPosixSockets`.
+ * RAE_HAS_POSIX_SOCKETS. Windows has the same functions over Winsock
+ * (runtime_net_windows.c). The two are NetSystem.rae's `hasSockets`.
  * Elsewhere the Rae side declares Rae functions of the same names that
  * answer the unsupported marker, so there are no C stubs. The readiness
  * poller (kqueue) exists only under RAE_HAS_KQUEUE, the C twin of
@@ -32,6 +33,10 @@
 /* The most events one pollerWait call reports (its kevent array lives on the
  * stack: per-OS struct layout, no allocation per wait) */
 #define RAE_NET_MAX_WAIT_EVENTS 256
+
+#ifdef _WIN32
+#include "runtime_net_windows.c"
+#endif
 
 #ifdef RAE_HAS_POSIX_SOCKETS
 

@@ -2,8 +2,8 @@
 # issued
 # (run.sh makes it and starts `openssl s_server -www` on TRUST_CHECK_PORT). The system's trust store
 # alone refuses it; with its CA as the anchor the connection is made and the server answers; with
-# another CA it is refused; a text that is no certificate gives no DER. On Apple; elsewhere it says
-# so and passes. Exits 0 when every test passed.
+# another CA it is refused; a text that is no certificate gives no DER. On Apple and Windows;
+# elsewhere it says so and passes. Exits 0 when every test passed.
 import String
 import Sys
 open net/NetworkConnection
@@ -34,8 +34,8 @@ func derOf(path: view String) ret List(UInt8) {
 }
 
 func main() ret Int {
-  if not Target.isApple {
-    log("[trustAnchor] not on Apple: a trust anchor is not there yet, nothing to test")
+  if not Target.isApple and Target.os is not Os.windows {
+    log("[trustAnchor] a trust anchor is not on this platform yet, nothing to test")
     ret 0
   }
   let port: Int = Sys.getEnv(name: "TRUST_CHECK_PORT").toInt()

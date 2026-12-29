@@ -34,8 +34,8 @@
 #define RAE_HAS_KQUEUE 1
 #endif
 
-/* The C twin of lib/net/NetSystem.rae's `hasPosixSockets` (Target.isUnix):
- * runtime_net.c's socket shims exist exactly where the Rae side declares them */
+/* Target.isUnix, one half of lib/net/NetSystem.rae's `hasSockets`: runtime_net.c's
+ * POSIX socket shims (Windows' are runtime_net_windows.c) */
 #if (defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
      defined(__NetBSD__)) && !defined(__wasm__) && !defined(__EMSCRIPTEN__)
 #define RAE_HAS_POSIX_SOCKETS 1
