@@ -29,6 +29,7 @@
 
 #include "rae_audio.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <sys/types.h>
 #include <stdlib.h>

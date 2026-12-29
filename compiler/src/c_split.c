@@ -765,11 +765,15 @@ bool c_split_run_all(const char* const* commands, int count) {
   pid_t pids[C_SPLIT_MAX_PARTS + 1];
   bool ok = true;
   for (int k = 0; k < count; k++) {
+#ifdef _WIN32
+    pids[k] = rae_win_spawn_shell(commands[k]);
+#else
     pids[k] = fork();
     if (pids[k] == 0) {
       execl("/bin/sh", "sh", "-c", commands[k], (char*)NULL);
       _exit(127);
     }
+#endif
     if (pids[k] < 0) ok = false;
   }
   for (int k = 0; k < count; k++) {

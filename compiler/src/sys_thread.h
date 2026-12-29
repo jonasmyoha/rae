@@ -4,9 +4,9 @@
 #include <stdbool.h>
 
 #ifdef _WIN32
-#include <windows.h>
-typedef HANDLE sys_thread_t;
-typedef HANDLE sys_mutex_t;
+/* HANDLEs; windows.h stays in sys_thread.c, whose names collide with the compiler's */
+typedef void* sys_thread_t;
+typedef void* sys_mutex_t;
 #else
 #include <pthread.h>
 typedef pthread_t sys_thread_t;

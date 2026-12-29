@@ -74,6 +74,14 @@ static bool dep_is_updating(const char* name) {
   return s_update_name[0] && strcmp(s_update_name, name) == 0;
 }
 
+/* A clone on Windows keeps the files as they were published (no CRLF), and its file list may hold a
+ * name Windows cannot store outside the package's folder, which is all that is checked out. */
+#ifdef _WIN32
+#define CLONE_OPTIONS "-c core.autocrlf=false -c core.protectNTFS=false "
+#else
+#define CLONE_OPTIONS ""
+#endif
+
 static bool dir_exists(const char* path) {
   struct stat st;
   return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
@@ -103,7 +111,7 @@ static bool resolve_path_dep(ResolvedDep* dep, const RaePackDep* spec, const cha
   char rel[PATH_MAX];
   str_copy(rel, sizeof(rel), spec->path);
   char joined[PATH_MAX];
-  if (rel[0] == '/') snprintf(joined, sizeof(joined), "%s", rel);
+  if (rel[0] == '/' || (rel[0] && rel[1] == ':')) snprintf(joined, sizeof(joined), "%s", rel);
   else snprintf(joined, sizeof(joined), "%s/%s", pack_dir, rel);
   if (!realpath(joined, dep->dir) || !dir_exists(dep->dir)) {
     fprintf(stderr, "error: dependency '%s': path \"%s\" (%s) is not a directory\n",
@@ -195,7 +203,7 @@ static bool resolve_git_dep(ResolvedDep* dep, const RaePackDep* spec, const char
     /* Of a repo with several packages, check out only this package's folder */
     if (dep->subdir[0]) {
       snprintf(command, sizeof(command),
-               "git clone --quiet --no-checkout \"%s\" \"%s\" 2>&1 && "
+               "git clone " CLONE_OPTIONS "--quiet --no-checkout \"%s\" \"%s\" 2>&1 && "
                "git -C \"%s\" sparse-checkout set --cone -- \"%s\" 2>&1 && "
                "git -C \"%s\" checkout --quiet 2>&1",
                url, clone, clone, dep->subdir, clone);

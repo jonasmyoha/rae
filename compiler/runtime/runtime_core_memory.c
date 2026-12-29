@@ -32,7 +32,9 @@ void rae_flush_stdout(void) {
  * but it's a much better starting point than the kernel's silent kill.
  * Re-raising the signal lets the OS still record the crash + dump core.
  * (WASM has no POSIX signals; the host runtime reports traps itself.) */
-#ifndef __wasm__
+#if defined(_WIN32)
+#include "runtime_crash_windows.c"
+#elif !defined(__wasm__)
 /* The program's name for the crash lines, set by rae_runtime_set_args (a
  * pointer into argv, so it is valid for the whole run and needs no
  * allocation in the handler). "program" until main has run. */
@@ -555,6 +557,8 @@ static int64_t rae_malloc_size_safe(void* p) {
    * it the browser answered 0, and every size-checked copy into a Rae List
    * (rae_wgpu_read_copy: a GPU readback's bytes) was refused. */
   return (int64_t)malloc_usable_size(p);
+#elif defined(_WIN32)
+  return (int64_t)_msize(p);
 #else
   return 0;
 #endif

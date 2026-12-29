@@ -366,7 +366,7 @@ rae_Bool rae_ext_rae_sys_make_dir(rae_String path) {
     return false;
 }
 
-#ifndef __wasm__
+#if !defined(__wasm__) && !defined(_WIN32)
 #include <sys/file.h> // For flock
 #endif
 
@@ -407,6 +407,9 @@ rae_Bool rae_ext_rae_sys_unlock_file(rae_String path) {
 #endif
 }
 
+#ifdef _WIN32
+#include <psapi.h>
+#endif
 /* The memory the OS counts against the app, in KB: what iOS ends an app for.
  * Unlike the resident size it holds the GPU's memory and not the pages shared
  * with other apps. -1 where there is no such count. Platform reason: a
@@ -417,6 +420,12 @@ int64_t rae_ext_rae_sys_footprint_kb(void) {
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
         return (int64_t)(info.phys_footprint / 1024);
+    }
+#elif defined(_WIN32)
+    /* the process's own committed memory (Task Manager's "Commit size") */
+    PROCESS_MEMORY_COUNTERS_EX counters;
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&counters, sizeof(counters))) {
+        return (int64_t)(counters.PrivateUsage / 1024);
     }
 #endif
     return -1;
@@ -458,6 +467,12 @@ int64_t rae_ext_rae_sys_rss_kb(void) {
     }
     fclose(f);
     return rss;
+#elif defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS counters;
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+        return (int64_t)(counters.WorkingSetSize / 1024);
+    }
+    return -1;
 #else
     return -1;
 #endif

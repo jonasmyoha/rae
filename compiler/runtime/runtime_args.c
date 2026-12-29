@@ -17,22 +17,37 @@ static char** g_rae_argv = NULL;
  * it is still this process's parent (an orphan is re-parented to launchd /
  * init) and ends the app otherwise. Platform reason: getppid and a pthread;
  * it touches no shared state. A binary started any other way never starts it. */
+#ifdef _WIN32
+static HANDLE g_rae_run_driver = NULL;
+#else
 static pid_t g_rae_run_parent = 0;
+#endif
 
 static void* rae_parent_watch(void* unused) {
   (void)unused;
+#ifdef _WIN32
+  WaitForSingleObject(g_rae_run_driver, INFINITE);
+  _exit(143);
+#else
   for (;;) {
     sleep(1);
     if (getppid() != g_rae_run_parent) _exit(143);
   }
+#endif
   return NULL;
 }
 
 static void rae_start_parent_watch(void) {
   const char* text = getenv("RAE_RUN_PARENT_PID");
   if (!text || !text[0]) return;
+#ifdef _WIN32
+  /* the driver's process itself can be waited for */
+  g_rae_run_driver = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)strtoul(text, NULL, 10));
+  if (!g_rae_run_driver) return;
+#else
   g_rae_run_parent = (pid_t)atoi(text);
   if (g_rae_run_parent <= 1 || getppid() != g_rae_run_parent) return;
+#endif
   pthread_t thread;
   pthread_attr_t attributes;
   pthread_attr_init(&attributes);

@@ -36,7 +36,9 @@
 #include <mach-o/dyld.h>
 #endif
 
+#ifndef _WIN32  /* (stdlib.h declares it there) */
 extern char** environ;
+#endif
 
 #define EMIT_CACHE_KEEP 8
 

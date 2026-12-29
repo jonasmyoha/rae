@@ -92,6 +92,23 @@ func setWindowSize(w: copy Int, h: copy Int) {
   }
 }
 
+# The size of the screen the window is on, in points like the window's own; 0 where it is not
+# known (a build without a window). For an app that opens at a share of the screen: on a desktop it
+# may be asked before initWindow, and is the main screen then.
+func nativeScreenExtent(side: Int) mainThread unsafe extern("rae_ext_Gpu2d_screenExtent") ret Int
+
+func screenWidth() ret Int {
+  unsafe {
+    ret nativeScreenExtent(side: 0)
+  }
+}
+
+func screenHeight() ret Int {
+  unsafe {
+    ret nativeScreenExtent(side: 1)
+  }
+}
+
 # Real fullscreen on and off (a video editor's or player's F key): SDL3's borderless desktop
 # fullscreen, on macOS the window's own fullscreen Space. isWindowFullscreen() changes at once;
 # the size comes with the usual resize once the OS has moved the window (on macOS about 0.8 s

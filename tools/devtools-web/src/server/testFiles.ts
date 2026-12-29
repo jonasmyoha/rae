@@ -18,7 +18,7 @@ export async function readTestTree(
   const nodes: TestFileNode[] = [];
   for (const entry of entries) {
     if (entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
-    const relativePath = relativeBase ? path.join(relativeBase, entry.name) : entry.name;
+    const relativePath = relativeBase ? path.posix.join(relativeBase, entry.name) : entry.name;
     if (entry.isDirectory()) {
       const children =
         maxDepth > 1 ? await readTestTree(root, maxDepth - 1, relativePath) : undefined;

@@ -20,6 +20,7 @@ import type {
 import type { RaeDevtoolsConfig, TargetConfig } from "./config";
 import type { StatsStore } from "./stats";
 import { resolveCompilerPath, resolveTarget } from "./config";
+import { IS_WINDOWS, shellOptions, shellPath, stopWindowsTree } from "./shell";
 
 type BroadcastFn = (event: ServerEvent) => void;
 
@@ -100,13 +101,14 @@ export class ExampleRunner {
 
     const child = spawn(prepared.command, {
       cwd,
-      shell: true,
       // RAE_PROGRESS=lines: the compiler streams its build-progress estimate
       // as `@@RAE_BUILD_PROGRESS@@` lines instead of drawing a terminal bar
       // (stderr is our pipe, not a TTY); handleSentinel turns them into
       // typed events the client renders.
-      env: { ...process.env, RAE_PROGRESS: "lines" },
-      detached: true
+      ...shellOptions({ ...process.env, RAE_PROGRESS: "lines" }),
+      // a process group of its own, for stopRun; on Windows that would be a console window
+      detached: !IS_WINDOWS,
+      windowsHide: true
     });
 
     const run: ActiveRun = {
@@ -195,10 +197,10 @@ export class ExampleRunner {
 
     for (const line of lines) {
       if (!line.trim() && stream === "stdout") continue;
-      // Progress lines arrive twice a second; they are a display, not
-      // output, so they never reach the log.
-      if (!line.startsWith("@@RAE_BUILD_PROGRESS@@")) this.broadcastLine(run, stream, line);
+      // The compiler's machine lines become events, not output: the page
+      // shows the build timing as its own readable line.
       if (line.startsWith("@@RAE_")) this.handleSentinel(run, line);
+      else this.broadcastLine(run, stream, line);
     }
   }
 
@@ -206,8 +208,7 @@ export class ExampleRunner {
    * timing"): `@@RAE_BUILD_TIME@@ k=v ...` when the C compiler finishes and
    * `@@RAE_APP_START@@` when the built app is exec'd. Parsed here into typed
    * events (+ a stats record) so the client can budget build and run
-   * separately and show per-example build cost; the raw line still goes out
-   * as ordinary output above. */
+   * separately and show per-example build cost. */
   private handleSentinel(run: ActiveRun, line: string) {
     const fields: Record<string, string> = {};
     for (const part of line.split(/\s+/).slice(1)) {
@@ -404,8 +405,8 @@ export class ExampleRunner {
       // SIGTERM cleanly, we normally never reach the escalation.
       const escalate = setTimeout(() => {
         try {
-          if (os.platform() === "win32") {
-            spawn("taskkill", ["/pid", pid.toString(), "/f", "/t"]);
+          if (IS_WINDOWS) {
+            stopWindowsTree(pid, true);
           } else {
             sendSignal("SIGKILL");
           }
@@ -419,8 +420,8 @@ export class ExampleRunner {
       run.process.on("close", finish);
 
       try {
-        if (os.platform() === "win32") {
-          spawn("taskkill", ["/pid", pid.toString(), "/t"]);
+        if (IS_WINDOWS) {
+          stopWindowsTree(pid, false);
         } else {
           // SIGTERM (not SIGINT) is the canonical "you should exit"
           // signal — supervisors and apps both handle it, and it
@@ -459,7 +460,7 @@ export class ExampleRunner {
       return null;
     }
 
-    const entryPath = path.join(this.config.examplesPath ?? "examples", entry);
+    const entryPath = shellPath(path.join(this.config.examplesPath ?? "examples", entry));
     const needsOutDir = runTemplate.includes("{{OUTDIR}}");
     const context: Record<string, string> = {
       ENTRY: entryPath,
@@ -473,7 +474,7 @@ export class ExampleRunner {
     let tempDir: string | undefined;
     if (needsOutDir) {
       tempDir = mkdtempSync(path.join(os.tmpdir(), "rae-devtools-example-"));
-      context.OUTDIR = tempDir;
+      context.OUTDIR = shellPath(tempDir);
     }
 
     const command = applyPlaceholders(runTemplate, context);

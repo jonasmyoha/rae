@@ -12,6 +12,7 @@ import type {
 import type { RaeDevtoolsConfig, TargetConfig } from "./config";
 import { resolveTargetList } from "./config";
 import type { StatsStore } from "./stats";
+import { shellOptions, shellPath } from "./shell";
 
 type BroadcastFn = (event: ServerEvent) => void;
 
@@ -110,8 +111,8 @@ export class BuildRunner {
 
     const child = spawn(cmd, {
       cwd,
-      shell: true,
-      env: process.env
+      ...shellOptions(),
+      windowsHide: true
     });
 
     this.activeRun.target = target;
@@ -260,7 +261,10 @@ export class BuildRunner {
     );
     const cwd = path.resolve(process.cwd(), this.config.compilerPath);
 
-    exec(metricsScript, { cwd }, (error, stdout, stderr) => {
+    // exec always uses a shell; its option only says which one
+    const { shell, env } = shellOptions();
+    const options = { cwd, env, shell: typeof shell === "string" ? shell : undefined, windowsHide: true };
+    exec(shellPath(metricsScript), options, (error, stdout, stderr) => {
       if (error) {
         console.error(`[metrics] Error updating metrics: ${error.message}`);
         return;

@@ -1,0 +1,33 @@
+# A copy of a list takes room for its elements, not the source's whole capacity: a small list built
+# in a long-lived work list (cleared, so it keeps its room) would copy all of that room each time.
+# An empty list keeps its room in a copy: it was made with it on purpose.
+type Chunk {
+  indices: List(Int)
+  names: List(String)
+}
+
+func main() {
+  var work: List(Int) = List.create(Int, cap: 1000)
+  var names: List(String) = List.create(String, cap: 1000)
+  loop var i: Int = 0, i < 3, ++i {
+    work.add(value: i * 10)
+    names.add(value: "name {i}")
+  }
+
+  var plain: List(Int) = work
+  log("work {work.length} of {work.cap}, its copy {plain.length} of {plain.cap}")
+  plain.add(value: 99)
+  log(
+    "after an add: the copy {plain.length}, last {plain.copyAt(index: 3)}, the work list {work.length}"
+  )
+
+  let chunk: Chunk = { indices: work, names: names }
+  log(
+    "in a struct: {chunk.indices.length} of {chunk.indices.cap}, {chunk.names.length} of {chunk.names.cap}"
+  )
+  log("its name 2: {chunk.names.copyAt(index: 2)}")
+
+  let room: List(Int) = List.create(Int, cap: 64)
+  let roomCopy: List(Int) = room
+  log("an empty list's copy: {roomCopy.length} of {roomCopy.cap}")
+}

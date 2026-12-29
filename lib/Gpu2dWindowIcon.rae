@@ -38,6 +38,8 @@ func setProgramIcon() {
   let path: String = programIconPath()
   if path.length() > 0 {
     let set: Bool = setWindowIcon(path: path)
-    log("[gpu2d] app icon {path}: set={set}")
+    if not set {
+      log("[gpu2d] app icon {path} could not be set")
+    }
   }
 }

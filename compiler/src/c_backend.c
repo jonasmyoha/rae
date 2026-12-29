@@ -4976,11 +4976,14 @@ static bool c_backend_emit_module_inner(CompilerContext* ctx, const AstModule* m
             e->mangled, e->mangled, e->mangled);
 
     if (e->kind == 0) {
-      // List(E): allocate buffer, copy elements.
+      // List(E): allocate buffer, copy elements. The room is the length, not the source's
+      // capacity: a small list built in a long-lived work list (cleared, so it keeps its room)
+      // copied the whole room each time, 1,500 x 2 MB for 30 MB of indices in one app. An empty
+      // list keeps its room: it was made with it on purpose (net/Poller's event buffer).
       fprintf(out, "  dst->length = src->length;\n");
-      fprintf(out, "  dst->cap = src->cap;\n");
-      fprintf(out, "  if (src->cap > 0) {\n");
-      fprintf(out, "    dst->data = (%s*)rae_ext_rae_buf_alloc(src->cap, sizeof(%s));\n",
+      fprintf(out, "  dst->cap = src->length > 0 ? src->length : src->cap;\n");
+      fprintf(out, "  if (dst->cap > 0) {\n");
+      fprintf(out, "    dst->data = (%s*)rae_ext_rae_buf_alloc(dst->cap, sizeof(%s));\n",
               elem_c_type, elem_c_type);
       if (!elem_needs_deep) {
         // POD path — bulk copy.

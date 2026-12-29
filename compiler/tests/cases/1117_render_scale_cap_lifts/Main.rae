@@ -217,6 +217,41 @@ func main() {
   )
   show(label: "steady 16.7 ms, 10 s", drs: steady)
 
+  # A start's loading, 5 s of 40 ms frames, does not move a ladder that holds 8 s; the same frames
+  # after it do
+  var loading: RenderScaleController = createRenderScaleController(holdSeconds: 8.0)
+  frames(
+    drs: loading
+    count: 125
+    workSeconds: 0.040
+    therm: nominal
+  )
+  show(label: "held, 5 s of slow frames", drs: loading)
+  frames(
+    drs: loading
+    count: 125
+    workSeconds: 0.040
+    therm: nominal
+  )
+  show(label: "held, 10 s of slow frames", drs: loading)
+
+  # rateDrops false: slow frames bottom the resolution out and the rate stays; heat still caps it
+  var desktop: RenderScaleController = createRenderScaleController(rateDrops: false)
+  frames(
+    drs: desktop
+    count: 400
+    workSeconds: 0.040
+    therm: nominal
+  )
+  show(label: "no rate drops, 16 s of slow frames", drs: desktop)
+  frames(
+    drs: desktop
+    count: 10
+    workSeconds: 0.010
+    therm: critical
+  )
+  show(label: "no rate drops, critical", drs: desktop)
+
   # Misses only at full scale: back to it 4 times in a minute (after 3, 6, 12
   # and 24 s of good frames), not 12
   var warm: RenderScaleController = createRenderScaleController()

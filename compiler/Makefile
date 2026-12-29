@@ -3,7 +3,13 @@
 # Build modes: DEV_FAST (default) or CI_STRICT
 MODE ?= DEV_FAST
 
+# Windows: MSYS2's CLANG64 (clang, lld, UCRT). `make` there reports MINGW64_NT / CLANG64 names.
+WINDOWS := $(if $(filter MINGW% MSYS% CLANG%,$(shell uname -s)),1)
+ifeq ($(WINDOWS),1)
+CC = clang
+else
 CC = gcc
+endif
 # -O2 -flto: the compiler is optimized (O3 measured no faster than O2; LTO
 # adds ~5-10% by inlining small cross-file helpers like str_eq). -g keeps
 # symbols for profiling and debuggers; `make clean build COMPILER_OPT=-O0` gives an
@@ -24,6 +30,12 @@ COMMON_CFLAGS += -I../third_party/tinyexpr
 ifeq ($(shell uname -s),Darwin)
 COMMON_CFLAGS += -I/opt/homebrew/include
 LDFLAGS = $(filter -flto,$(COMPILER_OPT)) -framework Foundation -framework ImageIO -framework CoreGraphics -L/opt/homebrew/lib
+else ifeq ($(WINDOWS),1)
+# src/windows/rae_posix.h: the POSIX calls the compiler makes. A main thread's stack is 1 MB
+# unless the linker says otherwise, and the parser and sema recurse.
+COMMON_CFLAGS += -D_GNU_SOURCE
+SOURCE_CFLAGS = -Isrc/windows -include src/windows/rae_posix.h
+LDFLAGS = $(filter -flto,$(COMPILER_OPT)) -static -lm -lpthread -lavrt -lws2_32 -Wl,--stack,67108864
 else
 COMMON_CFLAGS += -D_GNU_SOURCE
 LDFLAGS = $(filter -flto,$(COMPILER_OPT)) -lm -lpthread -ldl
@@ -47,6 +59,10 @@ BUILD_DIR = build
 BIN_DIR = bin
 TEST_DIR = tests
 RUNTIME_DIR = $(abspath runtime)
+ifeq ($(WINDOWS),1)
+# C:/..., which a Windows program can open (make's own /c/... is MSYS2's)
+RUNTIME_DIR := $(shell cygpath -m "$(CURDIR)/runtime")
+endif
 
 CFLAGS += -DRAE_RUNTIME_SOURCE_DIR=\"$(RUNTIME_DIR)\"
 
@@ -128,6 +144,10 @@ SRCS = $(SRC_DIR)/main.c \
        $(SRC_DIR)/mangler.c \
        $(SRC_DIR)/progress.c
 
+ifeq ($(WINDOWS),1)
+SRCS += $(SRC_DIR)/windows/rae_posix.c
+endif
+
 EXT_SRCS = ../third_party/tinyexpr/rae_tinyexpr.c
 
 OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
@@ -207,15 +227,15 @@ $(BUILD_DIR)/rae_runtime.o: runtime/rae_runtime.c runtime/rae_runtime.h
 
 $(BUILD_DIR)/sys_thread.o: src/sys_thread.c src/sys_thread.h
 	@mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) $(SOURCE_CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/main.o: src/main.c $(VERSION_HEADER)
 	@mkdir -p $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) $(SOURCE_CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) $(SOURCE_CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/rae_tinyexpr.o: ../third_party/tinyexpr/rae_tinyexpr.c
 	@mkdir -p $(dir $@)

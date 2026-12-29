@@ -23,7 +23,7 @@ static bool str_is(Str text, const char* literal) {
  * there */
 static char* pack_target_resolve(const char* base, Str rel) {
   char joined[PATH_MAX * 2];
-  if (rel.len > 0 && rel.data[0] == '/') {
+  if (rel.len > 0 && (rel.data[0] == '/' || (rel.len > 1 && rel.data[1] == ':'))) {
     snprintf(joined, sizeof joined, "%.*s", (int)rel.len, rel.data);
   } else {
     snprintf(joined, sizeof joined, "%s/%.*s", base, (int)rel.len, rel.data);

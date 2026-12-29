@@ -1394,6 +1394,10 @@ static char* normalize_import_path(const char* current_module_path, const char* 
 
   SegmentBuffer segments = {0};
   const char* cursor = sanitized;
+#ifdef _WIN32
+  /* an absolute file path: C:/a/b is the module a/b, as /a/b is elsewhere */
+  if (isalpha((unsigned char)cursor[0]) && cursor[1] == ':') cursor += 2;
+#endif
   bool treat_as_relative = false;
   if (cursor[0] == '/') {
     while (*cursor == '/') cursor++;
@@ -1767,7 +1771,7 @@ static const char* compiler_stdlib_dir(void) {
   if (_NSGetExecutablePath(exe, &size) != 0) {
     return NULL;
   }
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(_WIN32)
   ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
   if (n <= 0) {
     return NULL;
@@ -3507,6 +3511,11 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
   const char* system_libraries = "";
   const char* wgpu_system_flags =
       "-framework Metal -framework QuartzCore -framework CoreFoundation -framework Foundation -framework ImageIO -framework CoreGraphics";
+#elif defined(_WIN32)
+  /* (Winsock and avrt, a real-time thread's priority; and every thread's stack: 64 MB of address space, what a pool worker needs, runtime_threads.c; only its used pages take memory) */
+  const char* system_flags = "-Wl,--stack,67108864";
+  const char* system_libraries = " -lm -lpthread -lws2_32 -lavrt";
+  const char* wgpu_system_flags = "";
 #else
   const char* system_flags = "";
   const char* system_libraries = " -lm -lpthread -ldl";
@@ -3527,9 +3536,26 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
       snprintf(wgbuf, sizeof(wgbuf), "%s/.local/wgpu-native", home);
       wg = wgbuf;
     }
+#ifdef _WIN32
+    struct stat wgpu_folder;
+    if (stat(wg, &wgpu_folder) != 0) {
+      /* none there: MSYS2's package (mingw-w64-clang-x86_64-wgpu-native), which clang finds itself */
+      snprintf(wgpu_flags, sizeof(wgpu_flags), "-DRAE_HAS_WEBGPU -lwgpu_native %s", wgpu_system_flags);
+    } else {
+      /* No rpath on Windows: the program finds wgpu_native.dll beside itself or on PATH, so the one
+       * `rae run` starts gets the folder on its PATH */
+      snprintf(wgpu_flags, sizeof(wgpu_flags), "-DRAE_HAS_WEBGPU -I%s/include -L%s/lib -lwgpu_native %s",
+               wg, wg, wgpu_system_flags);
+      const char* old_path = getenv("PATH");
+      static char new_path[32768];
+      if (snprintf(new_path, sizeof new_path, "%s/lib;%s", wg, old_path ? old_path : "") < (int)sizeof new_path)
+        setenv("PATH", new_path, 1);
+    }
+#else
     snprintf(wgpu_flags, sizeof(wgpu_flags),
              "-DRAE_HAS_WEBGPU -I%s/include -L%s/lib -lwgpu_native -Wl,-rpath,%s/lib %s",
              wg, wg, wg, wgpu_system_flags);
+#endif
   }
   // release: optimize and strip asserts; dev/debug: no opt + symbols so
   // a profiler/debugger reads the generated C and runtime cleanly.
@@ -3628,7 +3654,11 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
   // compile. Its command carries every flag that reaches it.
   /* `--sanitize realtime`: LLVM's clang, RealtimeSanitizer, and the program's
    * own C checked with -Wfunction-effects instead of -w */
+#ifdef _WIN32
+  const char* c_compiler = "clang";
+#else
   const char* c_compiler = "gcc";
+#endif
   const char* program_warnings = "-w";
   const char* runtime_sanitize = "";
   if (g_sanitize_realtime) {
@@ -4513,6 +4543,13 @@ static bool emcc_link_c_to_web(const char* entry_rae_file,
   args[n] = NULL;
 
   choose_emscripten_python();
+#ifdef _WIN32
+  pid_t pid = rae_win_spawn(args, NULL);
+  if (pid < 0) {
+    fprintf(stderr, "error: emcc not found; install Emscripten and ensure emcc is on PATH\n");
+    return false;
+  }
+#else
   pid_t pid = fork();
   if (pid < 0) {
     fprintf(stderr, "error: could not start emcc: %s\n", strerror(errno));
@@ -4523,6 +4560,7 @@ static bool emcc_link_c_to_web(const char* entry_rae_file,
     fprintf(stderr, "error: emcc not found; install Emscripten and ensure emcc is on PATH\n");
     _exit(127);
   }
+#endif
   int status = 0;
   bool built = waitpid(pid, &status, 0) >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
   if (g_web_shared_memory && emits_html) unlink(shared_shell);
@@ -4576,6 +4614,17 @@ static void forward_stop_to_app(int sig) {
  * meanwhile is passed on to the app (forward_stop_to_app); an app that has not
  * exited 2 s later is killed. The caller re-raises `g_run_stop_signal` once it
  * has cleaned up. */
+#ifdef _WIN32
+/* The app's argv: the binary, then the arguments after `--`; the caller frees it */
+static const char** app_argument_list(const char* bin_path, int app_argc, char** app_argv) {
+  const char** list = calloc((size_t)app_argc + 2, sizeof(char*));
+  if (!list) return NULL;
+  list[0] = bin_path;
+  for (int i = 0; i < app_argc; i++) list[i + 1] = app_argv[i];
+  return list;
+}
+#endif
+
 static int spawn_app_and_wait(const char* bin_path, int app_argc, char** app_argv) {
   struct sigaction forward;
   memset(&forward, 0, sizeof(forward));
@@ -4583,6 +4632,18 @@ static int spawn_app_and_wait(const char* bin_path, int app_argc, char** app_arg
   sigemptyset(&forward.sa_mask);
   static const int stop_signals[] = { SIGALRM, SIGTERM, SIGHUP };
   struct sigaction previous[3];
+#ifdef _WIN32
+  char driver_text[32];
+  snprintf(driver_text, sizeof(driver_text), "%d", (int)getpid());
+  setenv("RAE_RUN_PARENT_PID", driver_text, 1);
+  const char** app_arguments = app_argument_list(bin_path, app_argc, app_argv);
+  pid_t pid = app_arguments ? rae_win_spawn(app_arguments, NULL) : -1;
+  free(app_arguments);
+  if (pid < 0) {
+    fprintf(stderr, "error: could not run '%s' (%s)\n", bin_path, strerror(errno));
+    return 1;
+  }
+#else
   pid_t pid = fork();
   if (pid < 0) {
     fprintf(stderr, "error: fork failed (%s)\n", strerror(errno));
@@ -4603,7 +4664,8 @@ static int spawn_app_and_wait(const char* bin_path, int app_argc, char** app_arg
     fprintf(stderr, "error: could not run '%s' (%s)\n", bin_path, strerror(errno));
     _exit(127);
   }
-  g_run_app_pid = pid;
+#endif
+  g_run_app_pid = (sig_atomic_t)pid;
   for (int i = 0; i < 3; i++) sigaction(stop_signals[i], &forward, &previous[i]);
   int status = 0;
   long long forwarded_at = 0;
@@ -4637,6 +4699,16 @@ static void remove_run_dir(const char* dir) {
     closedir(d);
   }
   rmdir(dir);
+}
+
+/* Where a build's temporary C goes */
+static const char* temporary_folder(void) {
+#ifdef _WIN32
+  const char* folder = getenv("TMPDIR");
+  return folder && folder[0] ? folder : ".";
+#else
+  return "/tmp";
+#endif
 }
 
 static int run_compiled_file(const RunOptions* run_opts, const char* project_root) {
@@ -4722,6 +4794,7 @@ static int run_compiled_file(const RunOptions* run_opts, const char* project_roo
         snprintf(dsym, sizeof dsym, "%s.dSYM", temp_bin);
         snprintf(keep_dsym, sizeof keep_dsym, "%s.dSYM", keep_path);
         struct stat dsym_stat;
+#ifndef _WIN32  /* (the debug information is in the program there) */
         if (stat(dsym, &dsym_stat) == 0 && S_ISDIR(dsym_stat.st_mode)) {
           pid_t copier = fork();
           if (copier == 0) {
@@ -4736,6 +4809,9 @@ static int run_compiled_file(const RunOptions* run_opts, const char* project_roo
           }
           if (copier > 0) waitpid(copier, NULL, 0);
         }
+#else
+        (void)dsym_stat;
+#endif
       } else {
         fprintf(stderr, "warning: could not keep the binary at '%s'\n", keep_path);
       }
@@ -5066,6 +5142,17 @@ static pid_t watch_spawn_child(const char* bin_path,
                                const char* channel_dir,
                                int app_argc,
                                char** app_argv) {
+#ifdef _WIN32
+  if (channel_dir && channel_dir[0]) setenv(RAE_HOT_RELOAD_DIR_ENV, channel_dir, 1);
+  const char* child_stdlib = compiler_stdlib_dir();
+  if (child_stdlib && child_stdlib[0]) setenv("RAE_STDLIB", child_stdlib, 0);
+  package_assets_export();
+  const char** app_arguments = app_argument_list(bin_path, app_argc, app_argv);
+  pid_t pid = app_arguments ? rae_win_spawn(app_arguments, run_cwd && run_cwd[0] ? run_cwd : NULL) : -1;
+  free(app_arguments);
+  if (pid < 0) fprintf(stderr, "rae watch: could not start %s (%s)\n", bin_path, strerror(errno));
+  return pid;
+#else
   pid_t pid = fork();
   if (pid < 0) {
     fprintf(stderr, "rae watch: fork failed (%s)\n", strerror(errno));
@@ -5094,6 +5181,7 @@ static pid_t watch_spawn_child(const char* bin_path,
     _exit(127);
   }
   return pid;
+#endif
 }
 
 // Monotonic wall clock in milliseconds. Used for the health window
@@ -5875,11 +5963,15 @@ static int run_command(const char* cmd, int argc, char** argv) {
         }
         child_argv[n++] = build_opts.entry_path;
         child_argv[n] = NULL;
+#ifdef _WIN32
+        pid_t pid = rae_win_spawn(child_argv, NULL);
+#else
         pid_t pid = fork();
         if (pid == 0) {
           execvp(self, (char* const*)child_argv);
           _exit(127);
         }
+#endif
         int status = 0;
         bool ok_target = pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
         printf("%s/%s: %s\n", k_check_targets[t].os, k_check_targets[t].arch, ok_target ? "ok" : "FAILED");
@@ -5920,7 +6012,7 @@ static int run_command(const char* cmd, int argc, char** argv) {
            * it imports), and not run. `rae toolchain update` builds a project this way to see that
            * a new Rae still builds it. */
           char temp_c[PATH_MAX];
-          snprintf(temp_c, sizeof(temp_c), "/tmp/rae_build_%d.c", getpid());
+          snprintf(temp_c, sizeof(temp_c), "%s/rae_build_%d.c", temporary_folder(), (int)getpid());
           bool p_sdl3 = false, p_webgpu = false;
           bool emitted = build_c_backend_output(build_opts.entry_path, final_root, temp_c, build_opts.no_implicit,
                                                 &p_sdl3, &p_webgpu, NULL, PROGRESS_CC);
@@ -5988,7 +6080,7 @@ static int run_command(const char* cmd, int argc, char** argv) {
          * reactor whose exports are the guest ABI (runtime_hosted.c); main runs in guestCreate
          * up to its mainLoop, whose body is guestFrame */
         char temp_c[PATH_MAX];
-        snprintf(temp_c, sizeof(temp_c), "/tmp/rae_hosted_%d.c", getpid());
+        snprintf(temp_c, sizeof(temp_c), "%s/rae_hosted_%d.c", temporary_folder(), (int)getpid());
         /* --emit-c: the guest's C at --out, not compiled */
         if (build_opts.emit_c) snprintf(temp_c, sizeof(temp_c), "%s", build_opts.out_path);
         char hosted_requests[1024];
@@ -6046,7 +6138,7 @@ static int run_command(const char* cmd, int argc, char** argv) {
       }
       case BUILD_TARGET_WASM: {
         char temp_c[PATH_MAX];
-        snprintf(temp_c, sizeof(temp_c), "/tmp/rae_wasm_%d.c", getpid());
+        snprintf(temp_c, sizeof(temp_c), "%s/rae_wasm_%d.c", temporary_folder(), (int)getpid());
         /* A wasm target with `exports` in the project's pack builds a WASM
          * module (a WASI reactor with named exports, docs/wasm-modules.md)
          * instead of a browser program */
@@ -7027,6 +7119,9 @@ static int cmd_tree(const char* mode) {
 }
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+  rae_win_forward_slashes(argc, argv);
+#endif
   g_main_argc = argc;
   g_main_argv = argv;
   /* The program under `rae run` reports its own memory stats; the driver's
