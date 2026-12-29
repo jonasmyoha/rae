@@ -261,6 +261,21 @@ static bool append_argument(char* line, size_t cap, size_t* used, const char* ar
   return true;
 }
 
+/* Every program this one starts is in one job, which Windows ends when this process does: an app
+ * never outlives its `rae run` or `rae watch`, also when that was stopped at once (a terminal's
+ * stop, a script's kill) and could not pass anything on */
+static void end_with_this_process(HANDLE process) {
+  static HANDLE job = NULL;
+  if (!job) {
+    job = CreateJobObjectA(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+    memset(&limits, 0, sizeof limits);
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
+  }
+  if (job) AssignProcessToJobObject(job, process);
+}
+
 static pid_t start(const char* program, char* line, const char* directory, HANDLE output) {
   Child* child = NULL;
   for (size_t i = 0; i < sizeof g_children / sizeof g_children[0] && !child; i++) {
@@ -277,10 +292,12 @@ static pid_t start(const char* program, char* line, const char* directory, HANDL
   startup.hStdOutput = output ? output : GetStdHandle(STD_OUTPUT_HANDLE);
   startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
   PROCESS_INFORMATION started;
-  if (!CreateProcessA(program, line, NULL, NULL, TRUE, 0, NULL, directory, &startup, &started)) {
+  if (!CreateProcessA(program, line, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, directory, &startup, &started)) {
     errno = ENOENT;
     return -1;
   }
+  end_with_this_process(started.hProcess);
+  ResumeThread(started.hThread);
   CloseHandle(started.hThread);
   child->pid = (pid_t)started.dwProcessId;
   child->process = started.hProcess;
