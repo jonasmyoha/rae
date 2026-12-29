@@ -44,9 +44,10 @@ const gbufferTargetDepth: Int = 3  # depth32float, reverse-Z, sampleable
 # the wind and the last frame's (8), the scene (4: the snow depth and the
 # deep snow's window, setGbufferSnow / setGbufferSnowMesh) and the weather
 # (4: how wet the ground is, setGbufferWetness), the air's drift now and
-# last frame (4: the gust field's, setGbufferWind), and the surface details' table (two vec4 for
+# last frame (4: the gust field's, setGbufferWind), the rain's rings (4: setGbufferRain), and the
+# surface details' table (two vec4 for
 # each of surfaceDetailMax: RendererImages rendererAddSurfaceDetail).
-const gbufferFrameFloats: Int = 56 + surfaceDetailMax * surfaceDetailEach
+const gbufferFrameFloats: Int = 60 + surfaceDetailMax * surfaceDetailEach
 
 # The draws storage buffer holds this many DrawU records per frame (was C's
 # GB_MAX_DRAWS); every draw path clamps to it.
@@ -269,6 +270,7 @@ func ensurePipelines(cache: mod GbufferCache, resources: mod GpuResources) {
     "lib/fade_dither.wgsl"
     "lib/wind.wgsl"
     "lib/grass_field.wgsl"
+    "lib/rain_ripples.wgsl"
     "lib/snow.wgsl"
     "lib/surface_image_code.wgsl"
     "lib/leaf_round.wgsl"

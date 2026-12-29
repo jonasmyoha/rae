@@ -1,0 +1,34 @@
+the primaries on the CPU:
+  every control neutral returns its input: true
+  lift 0.2: black to 0.2: 0.2 0.2 0.2
+  lift 0.2: white stays: 1 1 1
+  gain 0.8: white to 0.8: 0.8 0.8 0.8
+  gain 0.8: black stays: 0 0 0
+  gamma 0.25: grey to 0.5 ^ 0.7071: 0.6125 0.6125 0.6125
+  offset (0.1, 0, -0.1) on grey: 0.6 0.5 0.4
+  contrast 2 about 0.5 on 0.6: 0.7 0.7 0.7
+  saturation 0: (1, 0, 0) to its luma: 0.2126 0.2126 0.2126
+  temperature 1 on grey: 0.55 0.5 0.45
+  tint 1 on grey: 0.5 0.45 0.5
+  hue a third of a turn: red to green: 0 1 0
+  shadows 1: black up, white stays: 0.25 0.25 0.25
+    white: 1 1 1
+  highlights -1: white down, black stays: 0.75 0.75 0.75
+    black: 0 0 0
+  color boost 1: a dull color more saturated: 0.6656 0.4823 0.4823
+    a vivid one hardly: 0.97 0.0811 0.0811
+  gain 0.5 with luminance mix 0: grey keeps its luma: 0.5 0.5 0.5
+the curves on the CPU:
+  no points: (0.2, 0.5, 0.9) unchanged: 0.2 0.5 0.9
+  a Y curve through (0.5, 0.6) on grey: 0.6 0.6 0.6
+  monotone between its points: true; flat past its ends: 0.7
+  hue vs hue a third at red: red to green: 0 1 0
+  a periodic curve wraps: 0.5 at 1.1 is its point at 0.1
+  saturation vs saturation (2 at none, 0.5 at full) on grey: grey: 0.4 0.4 0.4
+  on a full red: half its saturation: 1 0.5 0.5
+  its table of 16: 16 factors, 2 at none and 0.5 at full
+  tables of 16: 128 floats, the Y entry at 0 0 and at 1 1, hue vs saturation neutral 1
+on the GPU (lib/color_grading.wgsl against the CPU, 64 colors):
+  a neutral grade agrees within 0.0005: true
+  a grade with every control agrees within 0.0005: true
+  the curves' hue step agrees within 0.0005: true

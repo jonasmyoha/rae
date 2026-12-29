@@ -7,6 +7,11 @@ every displayed color through, after the tone curve and before the UI (docs/colo
 ./rae run examples/158_color_looks/Main.rae
 ```
 
+- **G** opens the grading panel: four trackballs (Lift, Gamma, Gain, Offset; drag a ball's point
+  or its master bar, Shift for finer, double-click to reset) and scrub fields (Contrast,
+  Saturation, Temperature, Tint). The scene is graded live (lib/ColorGrading, ui/ColorControls),
+  the grade baked into a table in place of the look while the panel is open.
+  `RAE_GRADE_DEMO=1` opens it with a grade set.
 - **L** turns the look on and off.
 - **J** and **K** step to the previous and the next look in the folder.
 - `RAE_LUT=<file.cube>` shows that table; `RAE_LUT=<folder>` steps through the folder's `.cube`

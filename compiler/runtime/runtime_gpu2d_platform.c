@@ -127,6 +127,14 @@ static float  g_g2d_wheel = 0.0f;
  * the product of the pinch's scale changes, 1 when there was none (lib/ui charts zoom by it) */
 static float  g_g2d_wheel_x = 0.0f;
 static float  g_g2d_pinch = 1.0f;
+/* This frame's mouse motion as SDL measured it (its xrel / yrel, summed), which keeps coming
+ * while the pointer is held (relative mode: hidden, kept in place); whether it is held, and
+ * where it was when it was taken (it is put back there when let go) */
+static float  g_g2d_motion_x = 0.0f;
+static float  g_g2d_motion_y = 0.0f;
+static int    g_g2d_pointer_held = 0;
+static float  g_g2d_held_x = 0.0f;
+static float  g_g2d_held_y = 0.0f;
 /* What kind of scrolling came this frame (gpu2d.wheelKind): 0 none, 1 whole
  * steps only (a wheel's notches), 2 some in fractions (a precise surface: a
  * trackpad, or a mouse whose top is a touch surface; macOS gives their
@@ -907,6 +915,8 @@ rae_Bool rae_ext_Gpu2d_pollClose(void) {
     g_g2d_wheel = 0.0f;
     g_g2d_wheel_x = 0.0f;
     g_g2d_pinch = 1.0f;
+    g_g2d_motion_x = 0.0f;
+    g_g2d_motion_y = 0.0f;
     g_g2d_wheel_kind = 0;
     g_g2d_text_input_len = 0; g_g2d_text_input[0] = 0;
     rae_g2d_drop_poll_begin();
@@ -986,6 +996,8 @@ rae_Bool rae_ext_Gpu2d_pollClose(void) {
                 break;
             case SDL_EVENT_MOUSE_MOTION:
                 g_g2d_pointer_kind = rae_g2d_kind_of_mouse(e.motion.which);
+                g_g2d_motion_x += e.motion.xrel;
+                g_g2d_motion_y += e.motion.yrel;
                 break;
             case SDL_EVENT_PEN_DOWN:
             case SDL_EVENT_PEN_MOTION:
@@ -1536,6 +1548,24 @@ rae_Bool rae_ext_Gpu2d_pointerReleased(void) { return g_sdl_mouse_released[SDL_B
 float rae_ext_Gpu2d_wheelMove(void){ return (double)g_g2d_wheel; }
 float rae_ext_Gpu2d_wheelMoveX(void){ return g_g2d_wheel_x; }
 float rae_ext_Gpu2d_pinchScale(void){ return g_g2d_pinch; }
+/* The pointer held (a control's slow drag, lib/ui ColorControls): SDL's relative mouse mode hides
+ * it and keeps it in place while its motion still comes (pointerMotionX/Y); let go, it is shown
+ * again where it was taken. A touch has no pointer to hold: its motion is its finger's. */
+void rae_ext_Gpu2d_setPointerHeld(rae_Bool on) {
+    if (!g_sdl_win) return;
+    if (on && !g_g2d_pointer_held) {
+        SDL_GetMouseState(&g_g2d_held_x, &g_g2d_held_y);
+        SDL_SetWindowRelativeMouseMode(g_sdl_win, true);
+        g_g2d_pointer_held = 1;
+    } else if (!on && g_g2d_pointer_held) {
+        SDL_SetWindowRelativeMouseMode(g_sdl_win, false);
+        SDL_WarpMouseInWindow(g_sdl_win, g_g2d_held_x, g_g2d_held_y);
+        g_g2d_pointer_held = 0;
+    }
+}
+rae_Bool rae_ext_Gpu2d_pointerHeld(void){ return g_g2d_pointer_held != 0; }
+float rae_ext_Gpu2d_pointerMotionX(void){ return g_g2d_motion_x; }
+float rae_ext_Gpu2d_pointerMotionY(void){ return g_g2d_motion_y; }
 int64_t rae_ext_Gpu2d_wheelKind(void){ return (int64_t)g_g2d_wheel_kind; }
 
 void rae_ext_Gpu2d_setMouseCursor(int64_t kind) {

@@ -7,6 +7,14 @@
 # numbers, red changing fastest, then green, then blue. Lines starting with # are comments. Its
 # colors are display colors (sRGB in and sRGB out), as a graded screenshot is.
 #
+# A 1D table: LUT_1D_SIZE m (2 to 65536) and m lines of three numbers, each channel's curve from
+# its domain's low end to its high end (DOMAIN_MIN / DOMAIN_MAX, or LUT_1D_INPUT_RANGE). Both in
+# one file is a 1D shaper before the 3D table: the m shaper lines come first, then the 3D table's
+# (LUT_1D_INPUT_RANGE the shaper's domain, LUT_3D_INPUT_RANGE or DOMAIN_* the table's). The
+# lookup is trilinear (the GPU's) or tetrahedral (colorLutApplyTetrahedral, as grading tools
+# sample); the GPU strip holds the 3D table only (colorLutAs3d folds a shaper into one).
+# lib/ColorLutFiles reads and writes .3dl and bakes a grade into a table.
+#
 # Pure: parsing, a CPU lookup (the same as the shader's, for tests and tools) and the GPU layout.
 # The GPU holds the cube as one 2D strip, size*size wide and size high: blue slice b at x from
 # b*size, red along x inside it, green down y. The shader reads two bilinear samples, in the blue
@@ -26,7 +34,15 @@ type ColorLut {
   # size*size*size colors, three numbers each, red fastest
   values: List(Float) = {}
   title: String = ""
+  # a 1D table before the 3D one (or alone, size 0): shaperSize points a channel, three numbers a
+  # point (each channel's own curve), over its own domain
+  shaperSize: Int = 0
+  shaper: List(Float) = {}
+  shaperMin: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  shaperMax: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
 }
+
+const colorLutMostShaperSize: Int = 65536
 
 # What reading a .cube gave: the table, or why there is none
 type ColorLutRead {
@@ -144,7 +160,12 @@ func colorLutTriple(words: view List(String), from: view Int) ret opt Vec3 {
 func parseColorLut(text: view String) ret ColorLutRead {
   var lut: ColorLut = ColorLut {}
   var expected: Int = 0
+  var shaperExpected: Int = 0
+  # DOMAIN_MIN / DOMAIN_MAX are the 3D table's, or the 1D table's when there is no 3D one
+  var domainMin: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  var domainMax: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
   var haveDomain: Bool = false
+  var haveRange3d: Bool = false
   var lineNumber: Int = 0
   loop let rawLine: view String in text.split(sep: "\n") {
     lineNumber = lineNumber + 1
@@ -162,7 +183,7 @@ func parseColorLut(text: view String) ret ColorLutRead {
     let first: String = words.copyAtFallback(index: 0, fallback: "")
     let lead: Int = first.byteAt(index: 0)
     if lead >= 65 and lead <= 90 {
-      if lut.values.length > 0 {
+      if lut.values.length > 0 or lut.shaper.length > 0 {
         ret colorLutFailed(line: lineNumber, reason: "a keyword after the colors")
       }
       if first is "TITLE" {
@@ -172,76 +193,103 @@ func parseColorLut(text: view String) ret ColorLutRead {
             new: ""
           )
         }
-      } else if first is "LUT_3D_SIZE" {
-        if expected > 0 {
-          ret colorLutFailed(line: lineNumber, reason: "LUT_3D_SIZE given twice")
+      } else if first is "LUT_3D_SIZE" or first is "LUT_1D_SIZE" {
+        let flat: Bool = first is "LUT_1D_SIZE"
+        if flat and shaperExpected > 0 or not flat and expected > 0 {
+          ret colorLutFailed(line: lineNumber, reason: "{first} given twice")
         }
         let sizeWord: String = words.copyAtFallback(index: 1, fallback: "")
         if words.length is not 2 or not colorLutIsNumber(word: sizeWord) or sizeWord.contains(
           sub: "."
         ) {
-          ret colorLutFailed(line: lineNumber, reason: "LUT_3D_SIZE needs one whole number")
+          ret colorLutFailed(line: lineNumber, reason: "{first} needs one whole number")
         }
         let size: Int = sizeWord.toInt()
-        if size < colorLutLeastSize or size > colorLutMostSize {
-          ret colorLutFailed(line: lineNumber, reason: "LUT_3D_SIZE {size} is not from 2 to 65")
+        if flat {
+          if size < colorLutLeastSize or size > colorLutMostShaperSize {
+            ret colorLutFailed(
+              line: lineNumber
+              reason: "LUT_1D_SIZE {size} is not from 2 to 65536"
+            )
+          }
+          lut.shaperSize = size
+          shaperExpected = size
+        } else {
+          if size < colorLutLeastSize or size > colorLutMostSize {
+            ret colorLutFailed(line: lineNumber, reason: "LUT_3D_SIZE {size} is not from 2 to 65")
+          }
+          lut.size = size
+          expected = size * size * size
         }
-        lut.size = size
-        expected = size * size * size
       } else if first is "DOMAIN_MIN" or first is "DOMAIN_MAX" {
         if words.length is not 4 {
           ret colorLutFailed(line: lineNumber, reason: "{first} needs three numbers")
         }
         if let triple: Vec3 = colorLutTriple(words: words, from: 1) {
           if first is "DOMAIN_MIN" {
-            lut.domainMin = triple
+            domainMin = triple
           } else {
-            lut.domainMax = triple
+            domainMax = triple
           }
           haveDomain = true
         } else {
           ret colorLutFailed(line: lineNumber, reason: "{first} needs three numbers")
         }
-      } else if first is "LUT_3D_INPUT_RANGE" {
+      } else if first is "LUT_3D_INPUT_RANGE" or first is "LUT_1D_INPUT_RANGE" {
         let low: String = words.copyAtFallback(index: 1, fallback: "")
         let high: String = words.copyAtFallback(index: 2, fallback: "")
-        if haveDomain or words.length is not 3 or not colorLutIsNumber(word: low) or not colorLutIsNumber(
+        if words.length is not 3 or not colorLutIsNumber(word: low) or not colorLutIsNumber(
           word: high
         ) {
-          ret colorLutFailed(
-            line: lineNumber
-            reason: "LUT_3D_INPUT_RANGE needs two numbers, and no DOMAIN lines"
-          )
+          ret colorLutFailed(line: lineNumber, reason: "{first} needs two numbers")
         }
-        lut.domainMin = Vec3.create(x: low.toFloat(), y: low.toFloat(), z: low.toFloat())
-        lut.domainMax = Vec3.create(x: high.toFloat(), y: high.toFloat(), z: high.toFloat())
-        haveDomain = true
-      } else if first is "LUT_1D_SIZE" {
-        ret colorLutFailed(line: lineNumber, reason: "a 1D table: only 3D tables are read")
+        let lowValue: Vec3 = Vec3.create(x: low.toFloat(), y: low.toFloat(), z: low.toFloat())
+        let highValue: Vec3 = Vec3.create(x: high.toFloat(), y: high.toFloat(), z: high.toFloat())
+        if first is "LUT_1D_INPUT_RANGE" {
+          lut.shaperMin = lowValue
+          lut.shaperMax = highValue
+        } else {
+          lut.domainMin = lowValue
+          lut.domainMax = highValue
+          haveRange3d = true
+        }
       } else {
         ret colorLutFailed(line: lineNumber, reason: "an unknown keyword {first}")
       }
       continue
     }
-    if expected is 0 {
-      ret colorLutFailed(line: lineNumber, reason: "colors before LUT_3D_SIZE")
+    if expected is 0 and shaperExpected is 0 {
+      ret colorLutFailed(line: lineNumber, reason: "colors before LUT_3D_SIZE or LUT_1D_SIZE")
     }
-    if lut.values.length >= expected * 3 {
-      ret colorLutFailed(line: lineNumber, reason: "more than {expected} colors")
+    if lut.shaper.length >= shaperExpected * 3 and lut.values.length >= expected * 3 {
+      ret colorLutFailed(line: lineNumber, reason: "more than {shaperExpected + expected} colors")
     }
     if words.length is not 3 {
       ret colorLutFailed(line: lineNumber, reason: "a color needs three numbers")
     }
     if let color: Vec3 = colorLutTriple(words: words, from: 0) {
-      lut.values.add(value: color.x)
-      lut.values.add(value: color.y)
-      lut.values.add(value: color.z)
+      # the shaper's lines come first
+      if lut.shaper.length < shaperExpected * 3 {
+        lut.shaper.add(value: color.x)
+        lut.shaper.add(value: color.y)
+        lut.shaper.add(value: color.z)
+      } else {
+        lut.values.add(value: color.x)
+        lut.values.add(value: color.y)
+        lut.values.add(value: color.z)
+      }
     } else {
       ret colorLutFailed(line: lineNumber, reason: "a color needs three numbers")
     }
   }
-  if expected is 0 {
-    ret colorLutFailed(line: lineNumber, reason: "no LUT_3D_SIZE")
+  if expected is 0 and shaperExpected is 0 {
+    ret colorLutFailed(line: lineNumber, reason: "no LUT_3D_SIZE or LUT_1D_SIZE")
+  }
+  if lut.shaper.length is not shaperExpected * 3 {
+    ret colorLutFailed(
+      line: lineNumber
+      reason: "{lut.shaper.length / 3} colors, LUT_1D_SIZE {lut.shaperSize} needs {shaperExpected}"
+    )
   }
   if lut.values.length is not expected * 3 {
     ret colorLutFailed(
@@ -249,7 +297,22 @@ func parseColorLut(text: view String) ret ColorLutRead {
       reason: "{lut.values.length / 3} colors, LUT_3D_SIZE {lut.size} needs {expected}"
     )
   }
-  if lut.domainMax.x <= lut.domainMin.x or lut.domainMax.y <= lut.domainMin.y or lut.domainMax.z <= lut.domainMin.z {
+  if haveDomain {
+    if expected > 0 {
+      if haveRange3d {
+        ret colorLutFailed(
+          line: lineNumber
+          reason: "LUT_3D_INPUT_RANGE needs two numbers, and no DOMAIN lines"
+        )
+      }
+      lut.domainMin = domainMin
+      lut.domainMax = domainMax
+    } else {
+      lut.shaperMin = domainMin
+      lut.shaperMax = domainMax
+    }
+  }
+  if lut.domainMax.x <= lut.domainMin.x or lut.domainMax.y <= lut.domainMin.y or lut.domainMax.z <= lut.domainMin.z or lut.shaperMax.x <= lut.shaperMin.x or lut.shaperMax.y <= lut.shaperMin.y or lut.shaperMax.z <= lut.shaperMin.z {
     ret colorLutFailed(line: lineNumber, reason: "DOMAIN_MAX must be above DOMAIN_MIN")
   }
   ret ColorLutRead { ok: true, lut: own lut }
@@ -286,25 +349,97 @@ func colorLutMix(a: view Vec3, b: view Vec3, t: view Float) ret Vec3 {
   ret Vec3.create(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t)
 }
 
-# A display color through the table: its place in the domain, then the trilinear mix of the eight
-# grid points round it (the shader's lookup, on the CPU)
-func colorLutApply(lut: view ColorLut, color: view Vec3) ret Vec3 {
-  if lut.size < colorLutLeastSize {
+# One channel through the shaper: its place in the shaper's domain, then the straight mix of the
+# two points round it (`channel` 0 red, 1 green, 2 blue)
+func colorLutShapeChannel(
+  lut: view ColorLut
+  value: view Float
+  low: view Float
+  high: view Float
+  channel: view Int
+) ret Float {
+  let last: Float = (lut.shaperSize - 1) as Float
+  let at: Float = Math.clamp(val: (value - low) / (high - low), low: 0.0, high: 1.0) * last
+  let below: Int = Math.min(a: Math.floor(x: at) as Int, b: lut.shaperSize - 2)
+  let t: Float = at - below as Float
+  let a: Float = lut.shaper.copyAtFallback(index: below * 3 + channel, fallback: 0.0)
+  let b: Float = lut.shaper.copyAtFallback(index: (below + 1) * 3 + channel, fallback: 0.0)
+  ret a + (b - a) * t
+}
+
+# A color through the 1D table (itself when there is none)
+func colorLutShape(lut: view ColorLut, color: view Vec3) ret Vec3 {
+  if lut.shaperSize < colorLutLeastSize {
     ret color
+  }
+  ret Vec3.create(
+    x: colorLutShapeChannel(
+      lut: lut
+      value: color.x
+      low: lut.shaperMin.x
+      high: lut.shaperMax.x
+      channel: 0
+    )
+    y: colorLutShapeChannel(
+      lut: lut
+      value: color.y
+      low: lut.shaperMin.y
+      high: lut.shaperMax.y
+      channel: 1
+    )
+    z: colorLutShapeChannel(
+      lut: lut
+      value: color.z
+      low: lut.shaperMin.z
+      high: lut.shaperMax.z
+      channel: 2
+    )
+  )
+}
+
+# A color's place in the 3D table's grid: each channel from its domain to 0..size-1
+func colorLutGridPlace(lut: view ColorLut, color: view Vec3) ret Vec3 {
+  let last: Float = (lut.size - 1) as Float
+  ret Vec3.create(
+    x: Math.clamp(
+      val: (color.x - lut.domainMin.x) / (lut.domainMax.x - lut.domainMin.x)
+      low: 0.0
+      high: 1.0
+    ) * last
+    y: Math.clamp(
+      val: (color.y - lut.domainMin.y) / (lut.domainMax.y - lut.domainMin.y)
+      low: 0.0
+      high: 1.0
+    ) * last
+    z: Math.clamp(
+      val: (color.z - lut.domainMin.z) / (lut.domainMax.z - lut.domainMin.z)
+      low: 0.0
+      high: 1.0
+    ) * last
+  )
+}
+
+# A display color through the table: the shaper's curves first, when it has them, then its place
+# in the 3D domain and the trilinear mix of the eight grid points round it (the shader's lookup,
+# on the CPU)
+func colorLutApply(lut: view ColorLut, color: view Vec3) ret Vec3 {
+  let shaped: Vec3 = colorLutShape(lut: lut, color: color)
+  if lut.size < colorLutLeastSize {
+    ret shaped
   }
   let last: Float = (lut.size - 1) as Float
   let u: Float = Math.clamp(
-    val: (color.x - lut.domainMin.x) / (lut.domainMax.x - lut.domainMin.x)
+    val: (shaped.x - lut.domainMin.x) / (lut.domainMax.x - lut.domainMin.x)
     low: 0.0
     high: 1.0
   ) * last
   let v: Float = Math.clamp(
-    val: (color.y - lut.domainMin.y) / (lut.domainMax.y - lut.domainMin.y)
+    val: (shaped.y - lut.domainMin.y) / (lut.domainMax.y - lut.domainMin.y)
     low: 0.0
     high: 1.0
   ) * last
   let w: Float = Math.clamp(
-    val: (color.z - lut.domainMin.z) / (lut.domainMax.z - lut.domainMin.z)
+    val: (shaped.z - lut.domainMin.z) / (lut.domainMax.z - lut.domainMin.z)
     low: 0.0
     high: 1.0
   ) * last
@@ -383,6 +518,180 @@ func colorLutApply(lut: view ColorLut, color: view Vec3) ret Vec3 {
   ret colorLutMix(a: low, b: high, t: fb)
 }
 
+# A display color through the table, tetrahedral: the shaper's curves first, then the grid cell
+# round its place split into six tetrahedra by the order of its fractions, the four corners of
+# its tetrahedron weighted (as grading tools sample; a linear table gives the same as trilinear)
+func colorLutApplyTetrahedral(lut: view ColorLut, color: view Vec3) ret Vec3 {
+  let shaped: Vec3 = colorLutShape(lut: lut, color: color)
+  if lut.size < colorLutLeastSize {
+    ret shaped
+  }
+  let place: Vec3 = colorLutGridPlace(lut: lut, color: shaped)
+  let r0: Int = Math.min(a: Math.floor(x: place.x) as Int, b: lut.size - 2)
+  let g0: Int = Math.min(a: Math.floor(x: place.y) as Int, b: lut.size - 2)
+  let b0: Int = Math.min(a: Math.floor(x: place.z) as Int, b: lut.size - 2)
+  let fr: Float = place.x - r0 as Float
+  let fg: Float = place.y - g0 as Float
+  let fb: Float = place.z - b0 as Float
+  let c000: Vec3 = colorLutAt(
+    lut: lut
+    r: r0
+    g: g0
+    b: b0
+  )
+  let c111: Vec3 = colorLutAt(
+    lut: lut
+    r: r0 + 1
+    g: g0 + 1
+    b: b0 + 1
+  )
+  # the two corners between, by which fraction is largest, then the next
+  var first: Vec3 = c000
+  var second: Vec3 = c000
+  var w0: Float = 0.0
+  var w1: Float = 0.0
+  var w2: Float = 0.0
+  var w3: Float = 0.0
+  if fr >= fg and fg >= fb {
+    first = colorLutAt(
+      lut: lut
+      r: r0 + 1
+      g: g0
+      b: b0
+    )
+    second = colorLutAt(
+      lut: lut
+      r: r0 + 1
+      g: g0 + 1
+      b: b0
+    )
+    w0 = 1.0 - fr
+    w1 = fr - fg
+    w2 = fg - fb
+    w3 = fb
+  } else if fr >= fb and fb >= fg {
+    first = colorLutAt(
+      lut: lut
+      r: r0 + 1
+      g: g0
+      b: b0
+    )
+    second = colorLutAt(
+      lut: lut
+      r: r0 + 1
+      g: g0
+      b: b0 + 1
+    )
+    w0 = 1.0 - fr
+    w1 = fr - fb
+    w2 = fb - fg
+    w3 = fg
+  } else if fb >= fr and fr >= fg {
+    first = colorLutAt(
+      lut: lut
+      r: r0
+      g: g0
+      b: b0 + 1
+    )
+    second = colorLutAt(
+      lut: lut
+      r: r0 + 1
+      g: g0
+      b: b0 + 1
+    )
+    w0 = 1.0 - fb
+    w1 = fb - fr
+    w2 = fr - fg
+    w3 = fg
+  } else if fg >= fr and fr >= fb {
+    first = colorLutAt(
+      lut: lut
+      r: r0
+      g: g0 + 1
+      b: b0
+    )
+    second = colorLutAt(
+      lut: lut
+      r: r0 + 1
+      g: g0 + 1
+      b: b0
+    )
+    w0 = 1.0 - fg
+    w1 = fg - fr
+    w2 = fr - fb
+    w3 = fb
+  } else if fg >= fb and fb >= fr {
+    first = colorLutAt(
+      lut: lut
+      r: r0
+      g: g0 + 1
+      b: b0
+    )
+    second = colorLutAt(
+      lut: lut
+      r: r0
+      g: g0 + 1
+      b: b0 + 1
+    )
+    w0 = 1.0 - fg
+    w1 = fg - fb
+    w2 = fb - fr
+    w3 = fr
+  } else {
+    first = colorLutAt(
+      lut: lut
+      r: r0
+      g: g0
+      b: b0 + 1
+    )
+    second = colorLutAt(
+      lut: lut
+      r: r0
+      g: g0 + 1
+      b: b0 + 1
+    )
+    w0 = 1.0 - fb
+    w1 = fb - fg
+    w2 = fg - fr
+    w3 = fr
+  }
+  ret Vec3.create(
+    x: c000.x * w0 + first.x * w1 + second.x * w2 + c111.x * w3
+    y: c000.y * w0 + first.y * w1 + second.y * w2 + c111.y * w3
+    z: c000.z * w0 + first.z * w1 + second.z * w2 + c111.z * w3
+  )
+}
+
+# A table with a shaper, or a 1D one, folded into one 3D table of `size` (what a GPU takes as one
+# lookup): each grid point of the result is the whole table's color there; a plain 3D table is
+# itself
+func colorLutAs3d(lut: view ColorLut, size: view Int) ret ColorLut {
+  if lut.shaperSize < colorLutLeastSize {
+    ret copy lut
+  }
+  var folded: ColorLut = { size: size, title: lut.title }
+  # the shaper's domain is the folded table's
+  folded.domainMin = lut.shaperMin
+  folded.domainMax = lut.shaperMax
+  let last: Float = (size - 1) as Float
+  loop var b: Int = 0, b < size, ++b {
+    loop var g: Int = 0, g < size, ++g {
+      loop var r: Int = 0, r < size, ++r {
+        let at: Vec3 = Vec3.create(
+          x: lut.shaperMin.x + (lut.shaperMax.x - lut.shaperMin.x) * (r as Float / last)
+          y: lut.shaperMin.y + (lut.shaperMax.y - lut.shaperMin.y) * (g as Float / last)
+          z: lut.shaperMin.z + (lut.shaperMax.z - lut.shaperMin.z) * (b as Float / last)
+        )
+        let color: Vec3 = colorLutApply(lut: lut, color: at)
+        folded.values.add(value: color.x)
+        folded.values.add(value: color.y)
+        folded.values.add(value: color.z)
+      }
+    }
+  }
+  ret folded
+}
+
 # ----- the GPU's strip -----------------------------------------------------------------------
 func colorLutStripWidth(lut: view ColorLut) ret Int {
   ret lut.size * lut.size
@@ -441,6 +750,27 @@ func colorLutText(lut: view ColorLut) ret String {
     lines.add(value: "TITLE \"{lut.title}\"")
   }
   lines.add(value: "# sRGB in and out")
+  # a shaper (or a 1D table alone): its size and its own range, its lines before the 3D table's
+  if lut.shaperSize >= colorLutLeastSize {
+    lines.add(value: "LUT_1D_SIZE {lut.shaperSize}")
+    if lut.shaperMin.x is not 0.0 or lut.shaperMax.x is not 1.0 {
+      lines.add(
+        value: "LUT_1D_INPUT_RANGE {colorLutNumber(value: lut.shaperMin.x)} {colorLutNumber(
+          value: lut.shaperMax.x
+        )}"
+      )
+    }
+  }
+  if lut.size < colorLutLeastSize {
+    loop var i: Int = 0, i < lut.shaperSize, ++i {
+      lines.add(
+        value: "{colorLutNumber(value: lut.shaper.copyAtFallback(index: i * 3, fallback: 0.0))} {colorLutNumber(
+          value: lut.shaper.copyAtFallback(index: i * 3 + 1, fallback: 0.0)
+        )} {colorLutNumber(value: lut.shaper.copyAtFallback(index: i * 3 + 2, fallback: 0.0))}"
+      )
+    }
+    ret "{lines.join(sep: "\n")}\n"
+  }
   lines.add(value: "LUT_3D_SIZE {lut.size}")
   let plain: Bool = lut.domainMin.x is 0.0 and lut.domainMin.y is 0.0 and lut.domainMin.z is 0.0 and lut.domainMax.x is 1.0 and lut.domainMax.y is 1.0 and lut.domainMax.z is 1.0
   if not plain {
@@ -453,6 +783,13 @@ func colorLutText(lut: view ColorLut) ret String {
       value: "DOMAIN_MAX {colorLutNumber(value: lut.domainMax.x)} {colorLutNumber(
         value: lut.domainMax.y
       )} {colorLutNumber(value: lut.domainMax.z)}"
+    )
+  }
+  loop var i: Int = 0, i < lut.shaperSize, ++i {
+    lines.add(
+      value: "{colorLutNumber(value: lut.shaper.copyAtFallback(index: i * 3, fallback: 0.0))} {colorLutNumber(
+        value: lut.shaper.copyAtFallback(index: i * 3 + 1, fallback: 0.0)
+      )} {colorLutNumber(value: lut.shaper.copyAtFallback(index: i * 3 + 2, fallback: 0.0))}"
     )
   }
   let count: Int = lut.values.length / 3

@@ -116,6 +116,8 @@ type WaterSystem {
   iceLake: Float = 0.0
   iceSea: Float = 0.0
   iceSnow: Float = 0.0
+  # How hard it rains on the water (0 .. 1; setWaterRain): its rings
+  rain: Float = 0.0
   # Every body this system draws (#847): they share ONE unit-grid mesh (sized
   # by the first body's gridSegments) and one pipeline; each is one draw with
   # its own uniform upload. Each body is an entity from the app's EntityAllocator, kept as long
@@ -278,7 +280,14 @@ func waterDrainSubmissions(waterSystem: mod WaterSystem, resources: mod GpuResou
 }
 
 func waterSurfaceShader() ret Shader {
-  ret shader(files: ["lib/noise.wgsl", "lib/world_biome.wgsl", "lib/water/waterSurface.wgsl"])
+  ret shader(
+    files: [
+      "lib/noise.wgsl"
+      "lib/world_biome.wgsl"
+      "lib/rain_ripples.wgsl"
+      "lib/water/waterSurface.wgsl"
+    ]
+  )
 }
 
 # The surface pipeline: the geometry pass's vertex layout (pos/nrm/uv, stride 32),
@@ -733,14 +742,14 @@ func uploadWaterUniform(
       w: 0.0
     )
     # the freeze (water/WaterIce, setWaterIce): the lakes', the sea shore's,
-    # and the snow on the ice
+    # and the snow on the ice; and the rain's rings (setWaterRain)
     put4(
       uniform: waterSystem.uniform
       base: 96
       x: waterSystem.iceLake
       y: waterSystem.iceSea
       z: waterSystem.iceSnow
-      w: 0.0
+      w: waterSystem.rain
     )
     uploadFloats(
       resources: resources
@@ -960,4 +969,10 @@ func setWaterIce(
   waterSystem.iceLake = lake
   waterSystem.iceSea = sea
   waterSystem.iceSnow = snow
+}
+
+# How hard it rains on the water (0 none .. 1 heavy): the rings where its drops fall
+# (lib/rain_ripples.wgsl)
+func setWaterRain(waterSystem: mod WaterSystem, strength: view Float) {
+  waterSystem.rain = Math.clamp(val: strength, low: 0.0, high: 1.0)
 }

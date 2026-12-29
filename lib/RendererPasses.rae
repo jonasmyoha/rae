@@ -59,7 +59,9 @@ func createRenderPasses() ret RenderPasses {
       pyr: createPyrPassCache()
       inspect: createViewPassCache()
       gbuffer: createGbufferCache()
-      transparent: createTransparentPassCache(capacity: 256)
+      # (room for a heavy rain's streaks and splashes besides the glass and the smoke: app3d/
+      # Precipitation drawRain)
+      transparent: createTransparentPassCache(capacity: 6144)
       underwater: createUnderwaterPassCache()
       targets: createDeferredTargets()
       shadow: createShadowCacheWith(casterBias: backFaceShadowCasterBias())

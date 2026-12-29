@@ -24,6 +24,10 @@ open audio/Decoder
 open audio/Resampler
 open audio/Sound
 open collections/SpscRing
+open collections/IntMap
+open ecs/ComponentTable
+open ecs/Entity
+open ecs/World
 
 enum ButlerCommandKind { open, queueNext, close }
 
@@ -338,11 +342,46 @@ func emptyAtomicIntValue() ret Atomic(Int) {
 
 # The mixer's voice for a VoiceId: a stream's current one (a seek starts a new
 # one), else the VoiceId's own
-func mixerVoiceIdOf(streams: view List(StreamRecord), voiceId: view Int) ret Int {
-  loop let record: StreamRecord in streams {
-    if record.voiceId is voiceId {
-      ret record.mixerVoiceId
+# The streams the main thread plays (a component each on an entity of
+# their own), found by the VoiceId the program holds; the main thread's
+# alone (the butler's thread has its own list of what it decodes)
+type StreamTable {
+  allocator: EntityAllocator
+  records: ComponentTable(StreamRecord)
+  byVoice: IntMap(EntityId)
+}
+
+func createStreamTable() ret StreamTable {
+  ret StreamTable {
+    allocator: createEntityAllocator()
+    records: createComponentTable(StreamRecord)
+    byVoice: createIntMap(EntityId, cap: 8)
+  }
+}
+
+# A stream started: its entity, found from now on by its voice id
+func addStreamRecord(streams: mod StreamTable, record: own StreamRecord) ret EntityId {
+  let voiceId: Int = record.voiceId
+  let entityId: EntityId = streams.allocator.allocEntity()
+  streams.records.componentSet(entityId: entityId, data: own record)
+  set(this: streams.byVoice, k: voiceId, value: entityId)
+  ret entityId
+}
+
+# The stream a voice plays (noEntity(): none)
+func streamOfVoice(streams: view StreamTable, voiceId: view Int) ret EntityId {
+  if let found: view EntityId = viewGet(this: streams.byVoice, key: voiceId) {
+    if streams.records.componentHas(entityId: found) {
+      ret found
     }
+  }
+  ret noEntity()
+}
+
+func mixerVoiceIdOf(streams: view StreamTable, voiceId: view Int) ret Int {
+  let entityId: EntityId = streamOfVoice(streams: streams, voiceId: voiceId)
+  if streams.records.componentHas(entityId: entityId) {
+    ret streams.records.componentView(entityId: entityId).mixerVoiceId
   }
   ret voiceId
 }
@@ -362,17 +401,18 @@ func closeStream(commands: view SpscRing(ButlerCommand), streamId: view Int) {
 
 # A voice ended: if it was a stream's, the butler closes the stream's decoders
 func streamVoiceEnded(
-  streams: mod List(StreamRecord)
+  streams: mod StreamTable
   commands: view SpscRing(ButlerCommand)
   mixerVoiceId: view Int
 ) {
   var closeId: Int = -1
-  loop var i: Int = 0, i < streams.length(), ++i {
-    if let record: mod StreamRecord = streams.modAt(index: i) {
-      if record.mixerVoiceId is mixerVoiceId and not record.voiceEnded {
-        record.voiceEnded = true
-        closeId = record.streamId
-      }
+  loop var i: Int = 0, i < streams.records.componentCount(), ++i {
+    let record: mod StreamRecord = streams.records.componentMod(
+      entityId: streams.records.componentEntityAt(i: i)
+    )
+    if record.mixerVoiceId is mixerVoiceId and not record.voiceEnded {
+      record.voiceEnded = true
+      closeId = record.streamId
     }
   }
   if closeId >= 0 {
@@ -388,19 +428,36 @@ func freeStreamShared(shared: view StreamShared) {
 
 # The butler closed a stream: its ring and flags are freed and the record goes
 # (its voice had ended: a seek or a stop waits for that before it closes)
-func streamClosed(streams: mod List(StreamRecord), streamId: view Int) {
-  var index: Int = streams.length() - 1
-  loop index >= 0 {
-    var matches: Bool = false
-    if let record: view StreamRecord = streams.viewAt(index: index) {
-      if record.streamId is streamId {
-        freeStreamShared(shared: record.shared)
-        matches = true
+# The butler closed a stream: its record and shared parts go (the one place
+# that takes a stream away)
+func streamClosed(streams: mod StreamTable, streamId: view Int) {
+  var gone: List(EntityId) = {}
+  loop var i: Int = 0, i < streams.records.componentCount(), ++i {
+    let entityId: EntityId = streams.records.componentEntityAt(i: i)
+    if streams.records.componentView(entityId: entityId).streamId is streamId {
+      gone.add(value: entityId)
+    }
+  }
+  loop let entityId: view EntityId in gone {
+    freeStreamShared(shared: streams.records.componentView(entityId: entityId).shared)
+    let voiceId: Int = streams.records.componentView(entityId: entityId).voiceId
+    if let under: view EntityId = viewGet(this: streams.byVoice, key: voiceId) {
+      if under is entityId {
+        remove(this: streams.byVoice, k: voiceId)
       }
     }
-    if matches {
-      streams.removeAt(index: index)
-    }
-    index = index - 1
+    streams.records.componentRemove(entityId: entityId)
   }
+}
+
+# Every stream's shared parts freed and the records forgotten (the engine
+# stopping)
+func freeStreamTable(streams: mod StreamTable) {
+  loop var i: Int = 0, i < streams.records.componentCount(), ++i {
+    freeStreamShared(
+      shared: streams.records.componentView(entityId: streams.records.componentEntityAt(i: i)).shared
+    )
+  }
+  streams.records = createComponentTable(StreamRecord)
+  streams.byVoice = createIntMap(EntityId, cap: 8)
 }

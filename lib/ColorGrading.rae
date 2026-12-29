@@ -1,0 +1,542 @@
+# Grading a picture's colors as a colorist's tools do: the primaries and the curves, one result
+# for the same numbers in any program (a video editor, a game's look, a tool baking a table). On
+# display colors (R'G'B' in 0..1, as lib/ColorLut and lib/ColorLook take them). This is the CPU
+# reference; lib/color_grading.wgsl is the same on the GPU (a shader lists it beside its own file,
+# as lib/gpu/computeBounds.wgsl is listed), and colorCurvesTables gives the tables a shader samples
+# the curves from.
+#
+# The primaries, a channel each, in this order:
+#   x + offset
+#   gain * (x + lift * (1 - x))       lift moves black, not white; gain white, not black
+#   x ^ 2^(-2 gamma)                  gamma bends the middle; 0 and 1 stay
+#   (x - pivot) * contrast + pivot
+#   x * balance                       temperature: red 1 + 0.1 t, blue 1 - 0.1 t; tint: green
+#                                     1 - 0.1 t
+#   + shadows * 0.25 * (1 - l)^2      shadows and highlights raise or lower the dark and the light
+#   + highlights * 0.25 * l^2         tones (l the color's Rec.709 luma), 0 neutral
+#   then saturation about Rec.709 luma; color boost (0 neutral) raises the saturation of the
+#   less saturated colors more (times 1 + boost * (1 - s), s the HSV saturation); hue turns the
+#   hue by a fraction of a turn (0 neutral); luminance mix (1 neutral) is how much the grade may
+#   change the luma (0 keeps the input's); clamped to 0..1. A control at its neutral value is
+#   skipped, so a grade of only the first ones gives the same numbers as without the others.
+#
+# The curves: each channel through the luma (Y) curve, then its own curve (a monotone cubic
+# through its points, flat past the ends; no points, unchanged); then, from the color's HSV hue
+# and its luma, the hue turned by hueHue(h) (turns), the saturation times hueSaturation(h) and
+# lumaSaturation(luma), the value times 1 + (hueLuminance(h) - 1) * saturation (greys keep their
+# level). The hue curves are periodic monotone cubics through their points (no overshoot), at their
+# neutral
+# when empty (0 for hue vs hue, 1 for the others).
+import Math
+import Vec3
+
+const colorGradingLumaRed: Float = 0.2126
+
+const colorGradingLumaGreen: Float = 0.7152
+
+const colorGradingLumaBlue: Float = 0.0722
+
+# The primaries: each channel's lift, gamma, gain and offset (masters already added in), and the
+# controls over the whole color
+type ColorPrimaries {
+  lift: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  gamma: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  gain: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  offset: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  contrast: Float = 1.0
+  pivot: Float = 0.435
+  saturation: Float = 1.0
+  temperature: Float = 0.0
+  tint: Float = 0.0
+  hue: Float = 0.0
+  lumaMix: Float = 1.0
+  shadows: Float = 0.0
+  highlights: Float = 0.0
+  colorBoost: Float = 0.0
+}
+
+# A point of a curve (x and y in 0..1; a hue curve's x a fraction of a turn)
+type ColorCurvePoint {
+  x: Float
+  y: Float
+}
+
+# The curves: luma (Y), red, green and blue (each a value to a value), hue vs hue (a turn),
+# hue vs saturation, hue vs luminance, luma vs saturation and saturation vs saturation (each a
+# factor; the last by the color's own saturation, so a grey, of none, stays grey); each its points
+# by x
+type ColorCurves {
+  luma: List(ColorCurvePoint) = {}
+  red: List(ColorCurvePoint) = {}
+  green: List(ColorCurvePoint) = {}
+  blue: List(ColorCurvePoint) = {}
+  hueHue: List(ColorCurvePoint) = {}
+  hueSaturation: List(ColorCurvePoint) = {}
+  hueLuminance: List(ColorCurvePoint) = {}
+  lumaSaturation: List(ColorCurvePoint) = {}
+  saturationSaturation: List(ColorCurvePoint) = {}
+}
+
+func colorGradingLuma(color: view Vec3) ret Float {
+  ret colorGradingLumaRed * color.x + colorGradingLumaGreen * color.y + colorGradingLumaBlue * color.z
+}
+
+func colorGradingUnit(value: view Float) ret Float {
+  ret Math.clamp(val: value, low: 0.0, high: 1.0)
+}
+
+# A color's hue (a fraction of a turn), saturation and value (HSV), as x, y, z
+func colorRgbToHsv(color: view Vec3) ret Vec3 {
+  let most: Float = Math.max(a: color.x, b: Math.max(a: color.y, b: color.z))
+  let least: Float = Math.min(a: color.x, b: Math.min(a: color.y, b: color.z))
+  let delta: Float = most - least
+  var s: Float = 0.0
+  if most > 0.0 {
+    s = delta / most
+  }
+  var h: Float = 0.0
+  if delta > 0.0 {
+    if most is color.x {
+      h = (color.y - color.z) / delta
+    } else if most is color.y {
+      h = (color.z - color.x) / delta + 2.0
+    } else {
+      h = (color.x - color.y) / delta + 4.0
+    }
+    h = h / 6.0
+    h = h - Math.floor(x: h)
+  }
+  ret Vec3.create(x: h, y: s, z: most)
+}
+
+func colorHsvToRgb(hsv: view Vec3) ret Vec3 {
+  let h6: Float = (hsv.x - Math.floor(x: hsv.x)) * 6.0
+  let r: Float = colorGradingUnit(value: Math.abs(value: h6 - 3.0) - 1.0)
+  let g: Float = colorGradingUnit(value: 2.0 - Math.abs(value: h6 - 2.0))
+  let b: Float = colorGradingUnit(value: 2.0 - Math.abs(value: h6 - 4.0))
+  ret Vec3.create(
+    x: hsv.z * (1.0 - hsv.y + hsv.y * r)
+    y: hsv.z * (1.0 - hsv.y + hsv.y * g)
+    z: hsv.z * (1.0 - hsv.y + hsv.y * b)
+  )
+}
+
+# ----- the primaries -------------------------------------------------------------------------
+
+# Gamma as the power each channel is raised to: 2^(-2 gamma) (what a shader takes)
+func colorPrimariesExponent(primaries: view ColorPrimaries) ret Vec3 {
+  ret Vec3.create(
+    x: Math.pow(base: 2.0, exp: -2.0 * primaries.gamma.x)
+    y: Math.pow(base: 2.0, exp: -2.0 * primaries.gamma.y)
+    z: Math.pow(base: 2.0, exp: -2.0 * primaries.gamma.z)
+  )
+}
+
+# Temperature and tint as a factor a channel
+func colorPrimariesBalance(primaries: view ColorPrimaries) ret Vec3 {
+  ret Vec3.create(
+    x: 1.0 + 0.1 * primaries.temperature
+    y: 1.0 - 0.1 * primaries.tint
+    z: 1.0 - 0.1 * primaries.temperature
+  )
+}
+
+# One channel through offset, lift and gain, gamma (as its exponent), contrast and the balance
+func colorPrimaryChannel(
+  x: view Float
+  lift: view Float
+  exponent: view Float
+  gain: view Float
+  offset: view Float
+  balance: view Float
+  contrast: view Float
+  pivot: view Float
+) ret Float {
+  var value: Float = x + offset
+  value = gain * (value + lift * (1.0 - value))
+  value = Math.pow(base: Math.max(a: value, b: 0.0), exp: exponent)
+  value = (value - pivot) * contrast + pivot
+  ret value * balance
+}
+
+# A color through the primaries
+func colorPrimariesApply(primaries: view ColorPrimaries, color: view Vec3) ret Vec3 {
+  let exponent: Vec3 = colorPrimariesExponent(primaries: primaries)
+  let balance: Vec3 = colorPrimariesBalance(primaries: primaries)
+  var graded: Vec3 = Vec3.create(
+    x: colorPrimaryChannel(
+      x: color.x
+      lift: primaries.lift.x
+      exponent: exponent.x
+      gain: primaries.gain.x
+      offset: primaries.offset.x
+      balance: balance.x
+      contrast: primaries.contrast
+      pivot: primaries.pivot
+    )
+    y: colorPrimaryChannel(
+      x: color.y
+      lift: primaries.lift.y
+      exponent: exponent.y
+      gain: primaries.gain.y
+      offset: primaries.offset.y
+      balance: balance.y
+      contrast: primaries.contrast
+      pivot: primaries.pivot
+    )
+    z: colorPrimaryChannel(
+      x: color.z
+      lift: primaries.lift.z
+      exponent: exponent.z
+      gain: primaries.gain.z
+      offset: primaries.offset.z
+      balance: balance.z
+      contrast: primaries.contrast
+      pivot: primaries.pivot
+    )
+  )
+  ret colorPrimariesFinish(
+    graded: graded
+    input: color
+    saturation: primaries.saturation
+    extra: Vec3.create(x: primaries.shadows, y: primaries.highlights, z: primaries.colorBoost)
+    hue: primaries.hue
+    lumaMix: primaries.lumaMix
+  )
+}
+
+# After the channels: shadows and highlights (extra.x, extra.y), saturation, color boost
+# (extra.z), hue and luminance mix (against the input's luma), clamped; each skipped at its
+# neutral value
+func colorPrimariesFinish(
+  graded: view Vec3
+  input: view Vec3
+  saturation: view Float
+  extra: view Vec3
+  hue: view Float
+  lumaMix: view Float
+) ret Vec3 {
+  var x: Vec3 = graded
+  if extra.x is not 0.0 or extra.y is not 0.0 {
+    let l: Float = colorGradingUnit(value: colorGradingLuma(color: x))
+    let lift: Float = extra.x * 0.25 * (1.0 - l) * (1.0 - l) + extra.y * 0.25 * l * l
+    x = Vec3.create(x: x.x + lift, y: x.y + lift, z: x.z + lift)
+  }
+  let luma: Float = colorGradingLuma(color: x)
+  x = Vec3.create(
+    x: luma + saturation * (x.x - luma)
+    y: luma + saturation * (x.y - luma)
+    z: luma + saturation * (x.z - luma)
+  )
+  if extra.z is not 0.0 {
+    let s: Float = colorRgbToHsv(
+      color: Vec3.create(
+        x: colorGradingUnit(value: x.x)
+        y: colorGradingUnit(value: x.y)
+        z: colorGradingUnit(value: x.z)
+      )
+    ).y
+    let boost: Float = 1.0 + extra.z * (1.0 - s)
+    let boostLuma: Float = colorGradingLuma(color: x)
+    x = Vec3.create(
+      x: boostLuma + boost * (x.x - boostLuma)
+      y: boostLuma + boost * (x.y - boostLuma)
+      z: boostLuma + boost * (x.z - boostLuma)
+    )
+  }
+  if hue is not 0.0 {
+    var hsv: Vec3 = colorRgbToHsv(
+      color: Vec3.create(
+        x: colorGradingUnit(value: x.x)
+        y: colorGradingUnit(value: x.y)
+        z: colorGradingUnit(value: x.z)
+      )
+    )
+    hsv.x = hsv.x + hue
+    x = colorHsvToRgb(hsv: hsv)
+  }
+  if lumaMix is not 1.0 {
+    let shift: Float = (colorGradingLuma(color: input) - colorGradingLuma(color: x)) * (1.0 - lumaMix)
+    x = Vec3.create(x: x.x + shift, y: x.y + shift, z: x.z + shift)
+  }
+  ret Vec3.create(
+    x: colorGradingUnit(value: x.x)
+    y: colorGradingUnit(value: x.y)
+    z: colorGradingUnit(value: x.z)
+  )
+}
+
+# ----- the curves ----------------------------------------------------------------------------
+func colorCurveHermite(
+  t: view Float
+  y0: view Float
+  y1: view Float
+  m0: view Float
+  m1: view Float
+  h: view Float
+) ret Float {
+  let t2: Float = t * t
+  let t3: Float = t2 * t
+  ret (2.0 * t3 - 3.0 * t2 + 1.0) * y0 + (t3 - 2.0 * t2 + t) * h * m0 + (-2.0 * t3 + 3.0 * t2) * y1 + (t3 - t2) * h * m1
+}
+
+func colorCurveSlope(a: view ColorCurvePoint, b: view ColorCurvePoint) ret Float {
+  let h: Float = b.x - a.x
+  if h <= 0.0 {
+    ret 0.0
+  }
+  ret (b.y - a.y) / h
+}
+
+func colorCurveMonotoneTangent(points: view List(ColorCurvePoint), k: view Int) ret Float {
+  let n: Int = points.length
+  if k is 0 {
+    ret colorCurveSlope(a: points.copyAtDefault(index: 0), b: points.copyAtDefault(index: 1))
+  }
+  if k is n - 1 {
+    ret colorCurveSlope(
+      a: points.copyAtDefault(index: n - 2)
+      b: points.copyAtDefault(index: n - 1)
+    )
+  }
+  let before: ColorCurvePoint = points.copyAtDefault(index: k - 1)
+  let here: ColorCurvePoint = points.copyAtDefault(index: k)
+  let after: ColorCurvePoint = points.copyAtDefault(index: k + 1)
+  let d0: Float = colorCurveSlope(a: before, b: here)
+  let d1: Float = colorCurveSlope(a: here, b: after)
+  if d0 * d1 <= 0.0 {
+    ret 0.0
+  }
+  let h0: Float = here.x - before.x
+  let h1: Float = after.x - here.x
+  ret 3.0 * (h0 + h1) / ((2.0 * h1 + h0) / d0 + (h1 + 2.0 * h0) / d1)
+}
+
+# A value curve at x: a monotone cubic (Fritsch-Butland tangents) through its points, flat past
+# the ends; no points, `empty`
+func colorCurveMonotoneAt(
+  points: view List(ColorCurvePoint)
+  x: view Float
+  empty: view Float
+) ret Float {
+  let n: Int = points.length
+  if n is 0 {
+    ret empty
+  }
+  let first: ColorCurvePoint = points.copyAtDefault(index: 0)
+  let last: ColorCurvePoint = points.copyAtDefault(index: n - 1)
+  if n is 1 or x <= first.x {
+    ret first.y
+  }
+  if x >= last.x {
+    ret last.y
+  }
+  var k: Int = 0
+  loop k < n - 2 and x >= points.copyAtDefault(index: k + 1).x {
+    ++k
+  }
+  let a: ColorCurvePoint = points.copyAtDefault(index: k)
+  let b: ColorCurvePoint = points.copyAtDefault(index: k + 1)
+  ret colorCurveHermite(
+    t: (x - a.x) / Math.max(a: 0.000001, b: b.x - a.x)
+    y0: a.y
+    y1: b.y
+    m0: colorCurveMonotoneTangent(points: points, k: k)
+    m1: colorCurveMonotoneTangent(points: points, k: k + 1)
+    h: b.x - a.x
+  )
+}
+
+# Point `index` of a periodic curve (any whole number: it wraps), its x moved by whole turns to
+# be at or after `from` and less than a turn past it
+func colorCurveWrapped(
+  points: view List(ColorCurvePoint)
+  index: view Int
+  from: view Float
+) ret ColorCurvePoint {
+  let n: Int = points.length
+  let point: ColorCurvePoint = points.copyAtDefault(index: ((index % n) + n) % n)
+  var x: Float = point.x
+  loop x < from {
+    x = x + 1.0
+  }
+  loop x >= from + 1.0 {
+    x = x - 1.0
+  }
+  ret ColorCurvePoint { x: x, y: point.y }
+}
+
+func colorCurvePeriodicTangent(
+  points: view List(ColorCurvePoint)
+  k: view Int
+  from: view Float
+) ret Float {
+  let here: ColorCurvePoint = colorCurveWrapped(points: points, index: k, from: from)
+  var before: ColorCurvePoint = colorCurveWrapped(
+    points: points
+    index: k - 1
+    from: here.x - 0.999999
+  )
+  if before.x >= here.x {
+    before.x = before.x - 1.0
+  }
+  var after: ColorCurvePoint = colorCurveWrapped(
+    points: points
+    index: k + 1
+    from: here.x + 0.000001
+  )
+  # monotone (Fritsch-Butland, as the value curves'): flat where its neighbours turn, so a curve
+  # never overshoots its points (the hues past a picked hue's outer points stay where they were)
+  let d0: Float = colorCurveSlope(a: before, b: here)
+  let d1: Float = colorCurveSlope(a: here, b: after)
+  if d0 * d1 <= 0.0 {
+    ret 0.0
+  }
+  let h0: Float = here.x - before.x
+  let h1: Float = after.x - here.x
+  ret 3.0 * (h0 + h1) / ((2.0 * h1 + h0) / d0 + (h1 + 2.0 * h0) / d1)
+}
+
+# A hue curve at hue h (wrapping): a periodic monotone cubic through its points (no overshoot); no
+# points, `empty`
+func colorCurvePeriodicAt(
+  points: view List(ColorCurvePoint)
+  h: view Float
+  empty: view Float
+) ret Float {
+  let n: Int = points.length
+  if n is 0 {
+    ret empty
+  }
+  if n is 1 {
+    ret points.copyAtDefault(index: 0).y
+  }
+  let x: Float = h - Math.floor(x: h)
+  # the segment from point k to k + 1 (the last wraps to the first, a turn on)
+  var k: Int = n - 1
+  loop var i: Int = 0, i < n, ++i {
+    if points.copyAtDefault(index: i).x <= x {
+      k = i
+    }
+  }
+  var from: Float = points.copyAtDefault(index: k).x
+  if x < from {
+    from = from - 1.0
+  }
+  let a: ColorCurvePoint = { x: from, y: points.copyAtDefault(index: k).y }
+  let b: ColorCurvePoint = colorCurveWrapped(points: points, index: k + 1, from: from)
+  ret colorCurveHermite(
+    t: (x - a.x) / Math.max(a: 0.000001, b: b.x - a.x)
+    y0: a.y
+    y1: b.y
+    m0: colorCurvePeriodicTangent(points: points, k: k, from: from)
+    m1: colorCurvePeriodicTangent(points: points, k: k + 1, from: b.x)
+    h: b.x - a.x
+  )
+}
+
+# The hue and luma curves' step on a color (its hue and luma read before any of them): the hue
+# turned by `hueHue`, the saturation times `hueSaturation` and `lumaSaturation`, the value times
+# 1 + (hueLuminance - 1) * saturation; clamped
+func colorCurvesHueStep(
+  color: view Vec3
+  hueHue: view Float
+  hueSaturation: view Float
+  hueLuminance: view Float
+  lumaSaturation: view Float
+) ret Vec3 {
+  let hsv: Vec3 = colorRgbToHsv(color: color)
+  let turned: Vec3 = Vec3.create(
+    x: hsv.x + hueHue
+    y: colorGradingUnit(value: hsv.y * hueSaturation * lumaSaturation)
+    z: hsv.z * (1.0 + (hueLuminance - 1.0) * hsv.y)
+  )
+  let back: Vec3 = colorHsvToRgb(hsv: turned)
+  ret Vec3.create(
+    x: colorGradingUnit(value: back.x)
+    y: colorGradingUnit(value: back.y)
+    z: colorGradingUnit(value: back.z)
+  )
+}
+
+# A channel's value through the luma curve, then its own (`own`), clamped
+func colorCurvesChannel(
+  curves: view ColorCurves
+  channel: view List(ColorCurvePoint)
+  x: view Float
+) ret Float {
+  let afterLuma: Float = colorGradingUnit(
+    value: colorCurveMonotoneAt(points: curves.luma, x: x, empty: x)
+  )
+  ret colorGradingUnit(value: colorCurveMonotoneAt(points: channel, x: afterLuma, empty: afterLuma))
+}
+
+# A color through the curves
+func colorCurvesApply(curves: view ColorCurves, color: view Vec3) ret Vec3 {
+  let custom: Vec3 = Vec3.create(
+    x: colorCurvesChannel(curves: curves, channel: curves.red, x: colorGradingUnit(value: color.x))
+    y: colorCurvesChannel(
+      curves: curves
+      channel: curves.green
+      x: colorGradingUnit(value: color.y)
+    )
+    z: colorCurvesChannel(curves: curves, channel: curves.blue, x: colorGradingUnit(value: color.z))
+  )
+  let hsv: Vec3 = colorRgbToHsv(color: custom)
+  # saturation vs saturation's factor joins luma vs saturation's (both scale the saturation)
+  ret colorCurvesHueStep(
+    color: custom
+    hueHue: colorCurvePeriodicAt(points: curves.hueHue, h: hsv.x, empty: 0.0)
+    hueSaturation: colorCurvePeriodicAt(points: curves.hueSaturation, h: hsv.x, empty: 1.0)
+    hueLuminance: colorCurvePeriodicAt(points: curves.hueLuminance, h: hsv.x, empty: 1.0)
+    lumaSaturation: colorCurveMonotoneAt(
+      points: curves.lumaSaturation
+      x: colorGradingLuma(color: custom)
+      empty: 1.0
+    ) * colorCurveMonotoneAt(points: curves.saturationSaturation, x: hsv.y, empty: 1.0)
+  )
+}
+
+# The tables a shader samples the curves from (lib/color_grading.wgsl): `size` entries of four
+# numbers by value 0..1 (luma, red, green and blue curves), then `size` by hue 0..1 wrapping (hue
+# vs hue, hue vs saturation, hue vs luminance, and in the fourth luma vs saturation by luma 0..1);
+# as floats
+func colorCurvesTables(curves: view ColorCurves, size: view Int) ret List(Float) {
+  var values: List(Float) = List.create(Float, cap: size * 8)
+  let top: Float = (size - 1) as Float
+  loop var i: Int = 0, i < size, ++i {
+    let x: Float = (i as Float) / top
+    values.add(value: colorCurveMonotoneAt(points: curves.luma, x: x, empty: x))
+    values.add(value: colorCurveMonotoneAt(points: curves.red, x: x, empty: x))
+    values.add(value: colorCurveMonotoneAt(points: curves.green, x: x, empty: x))
+    values.add(value: colorCurveMonotoneAt(points: curves.blue, x: x, empty: x))
+  }
+  loop var i: Int = 0, i < size, ++i {
+    let h: Float = (i as Float) / (size as Float)
+    values.add(value: colorCurvePeriodicAt(points: curves.hueHue, h: h, empty: 0.0))
+    values.add(value: colorCurvePeriodicAt(points: curves.hueSaturation, h: h, empty: 1.0))
+    values.add(value: colorCurvePeriodicAt(points: curves.hueLuminance, h: h, empty: 1.0))
+    values.add(
+      value: colorCurveMonotoneAt(points: curves.lumaSaturation, x: (i as Float) / top, empty: 1.0)
+    )
+  }
+  ret values
+}
+
+# Saturation vs saturation's table for a shader: `size` factors by saturation 0..1 (the shader
+# multiplies luma vs saturation's factor by it before colorCurvesHueStep); kept apart from
+# colorCurvesTables so its layout stays
+func colorCurvesSaturationTable(curves: view ColorCurves, size: view Int) ret List(Float) {
+  var values: List(Float) = List.create(Float, cap: size)
+  let top: Float = (size - 1) as Float
+  loop var i: Int = 0, i < size, ++i {
+    values.add(
+      value: colorCurveMonotoneAt(
+        points: curves.saturationSaturation
+        x: (i as Float) / top
+        empty: 1.0
+      )
+    )
+  }
+  ret values
+}

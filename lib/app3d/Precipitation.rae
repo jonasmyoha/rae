@@ -6,6 +6,9 @@
 # falling fast; below freezing it is snow, small flakes drifting down and
 # swaying.
 #
+# Rain may instead be drawn as faint streaks in the transparent pass (drawRain, below; the app sets
+# rainInGbuffer false), with a far layer and splashes.
+#
 # The drops are a fixed lattice in the world, not round the camera: each
 # drop's place is wrapped into the box round the camera, so they stay put
 # as the camera moves and do not swim with it; each falls through the box
@@ -18,6 +21,7 @@ open Scene3d
 open GbufferInstanced
 open Gbuffer
 open RendererDeferred
+open TransparentForward
 open gpu/GpuResources
 
 const precipitationMaxDrops: Int = 3000
@@ -30,12 +34,47 @@ const precipitationBoxHeight: Float = 18.0
 type Precipitation {
   rainBatch: InstanceBatch
   snowBatch: InstanceBatch
+  # drawPrecipitation draws the rain too, as sticks in the open pass (true: as before); an app that
+  # draws it with drawRain in the transparent pass sets it false
+  rainInGbuffer: Bool = true
+  # drawRain's meshes, and its drops' places fixed at the start (0 .. 1 of a box: x, y, and the
+  # phase of its fall), the near layer's then the far one's
+  streakMesh: MeshHandle
+  splashMesh: MeshHandle
+  dropX: List(Float) = {}
+  dropY: List(Float) = {}
+  dropPhase: List(Float) = {}
 }
 
 func createPrecipitation(renderer: mod DeferredRenderer) ret Precipitation {
   let box: MeshData = makeBox()
   let flake: MeshData = makeSphere(rings: 3, segments: 4)
+  let streak: MeshData = rainStreakMesh()
+  let puff: MeshData = makeSphere(rings: 3, segments: 6)
+  var dropX: List(Float) = {}
+  var dropY: List(Float) = {}
+  var dropPhase: List(Float) = {}
+  loop var i: Int = 0, i < rainNearMost + rainFarMost, ++i {
+    dropX.add(value: precipitationHash(index: i, seed: 41))
+    dropY.add(value: precipitationHash(index: i, seed: 47))
+    dropPhase.add(value: precipitationHash(index: i, seed: 53))
+  }
   ret Precipitation {
+    streakMesh: RendererDeferred.uploadMesh(
+      renderer: renderer
+      verts: streak.verts
+      vertCount: streak.vertCount
+      indices: streak.indices
+    )
+    splashMesh: RendererDeferred.uploadMesh(
+      renderer: renderer
+      verts: puff.verts
+      vertCount: puff.vertCount
+      indices: puff.indices
+    )
+    dropX: own dropX
+    dropY: own dropY
+    dropPhase: own dropPhase
     rainBatch: createInstanceBatch(
       mesh: RendererDeferred.uploadMesh(
         renderer: renderer
@@ -106,6 +145,10 @@ func drawPrecipitation(
   resetInstanceBatch(batch: precipitation.rainBatch)
   resetInstanceBatch(batch: precipitation.snowBatch)
   let snow: Bool = air < 0.5
+  # (drawRain's rain: none here)
+  if not snow and not precipitation.rainInGbuffer {
+    ret
+  }
   # snow is many more flakes than rain is drops for the same water
   var count: Int = precipitationDropCount(precipitation: rate)
   if snow {
@@ -183,4 +226,391 @@ func drawPrecipitation(
   }
   drawInstances(cache: cache, resources: resources, batch: precipitation.rainBatch)
   drawInstances(cache: cache, resources: resources, batch: precipitation.snowBatch)
+}
+
+# ----- rain as streaks of light in the transparent pass ---------------------------------------
+# The rain an app draws with drawRain (2026-12-29), at the transparentForward tag, before its pass
+# runs: each drop a thin streak, alpha blended over the lit scene (TransparentForward style 5:
+# soft across, tapered at its ends), never a solid stick. The tricks:
+# - a streak is as long as a drop falls while a frame is seen (fast rain reads as lines, not dots),
+#   leaning along its path in the wind;
+# - it turns to face the eye about its own axis, and is never thinner than about a pixel there,
+#   its alpha cut as it is widened, so a far streak is a faint thread, not a flickering dash;
+# - two layers: a near box of streaks, and a wider, taller, sparser one beyond it, so the rain
+#   reads in depth as a grey veil, not only round the camera;
+# - near ones splash where they meet the ground (precipitationGround: the app's heights round the
+#   eye), a small puff that spreads and fades;
+# - the drops' places are fixed at the start (createPrecipitation), so a frame only moves them.
+# With no rain asked, or below freezing, nothing is drawn (the snow is drawPrecipitation's).
+
+# The rain's near box and its far one round the eye (m: side, height)
+const rainNearSide: Float = 24.0
+
+const rainNearHeight: Float = 14.0
+
+const rainFarSide: Float = 90.0
+
+const rainFarHeight: Float = 34.0
+
+# Most drops in each, at the heaviest rain (an app scales them down: drawRain's `share`)
+const rainNearMost: Int = 3200
+
+const rainFarMost: Int = 2000
+
+# A drop's fall (m/s, terminal speed of a 2 mm drop), and how long a frame shows it (s)
+const rainFallSpeed: Float = 9.0
+
+const rainExposureSeconds: Float = 0.045
+
+# A drop's true width (m), and the least it is drawn at, per meter away (about two pixels at
+# 1080p with a 60 degree view: one pixel crawls as the view's jitter moves it)
+const rainDropWidth: Float = 0.0025
+
+const rainPixelPerMeter: Float = 0.0024
+
+# How far from the eye the near drops splash (m), and how long a splash lasts (s)
+const rainSplashWithin: Float = 14.0
+
+const rainSplashSeconds: Float = 0.16
+
+# What the rain meets round the eye: at each of its points the first surface a drop falls onto from
+# above, the ground or a roof, a bridge's deck, a car (an app casts a ray down at each point; one
+# that gives the ground's heights alone lets the rain fall through roofs). A drop below it is not
+# drawn, and a near one splashes on it. Set round the eye each frame (precipitationGroundAround,
+# then a height for each of its points); empty, the rain falls everywhere and nothing splashes
+type PrecipitationGround {
+  originX: Float = 0.0
+  originY: Float = 0.0
+  cell: Float = 4.0
+  side: Int = 9
+  heights: List(Float) = {}
+}
+
+# The ground's points round `eye`, to be given their heights in order (precipitationGroundPointX,
+# Y), `side` x `side` of them `cell` apart
+func precipitationGroundAround(ground: mod PrecipitationGround, eye: view Vec3) {
+  let span: Float = (ground.side - 1).toFloat() * ground.cell
+  ground.originX = Math.floor(x: (eye.x - span * 0.5) / ground.cell) * ground.cell
+  ground.originY = Math.floor(x: (eye.y - span * 0.5) / ground.cell) * ground.cell
+  ground.heights.clear()
+}
+
+func precipitationGroundPoints(ground: view PrecipitationGround) ret Int {
+  ret ground.side * ground.side
+}
+
+func precipitationGroundPointX(ground: view PrecipitationGround, index: view Int) ret Float {
+  ret ground.originX + (index % ground.side).toFloat() * ground.cell
+}
+
+func precipitationGroundPointY(ground: view PrecipitationGround, index: view Int) ret Float {
+  ret ground.originY + (index / ground.side).toFloat() * ground.cell
+}
+
+# The ground at (x, y), between its four points; `none` off the grid or with no heights given
+func precipitationGroundAt(
+  ground: view PrecipitationGround
+  x: view Float
+  y: view Float
+) ret opt Float {
+  if ground.heights.length < ground.side * ground.side {
+    ret none
+  }
+  let fx: Float = (x - ground.originX) / ground.cell
+  let fy: Float = (y - ground.originY) / ground.cell
+  let ix: Int = Math.floor(x: fx).toInt()
+  let iy: Int = Math.floor(x: fy).toInt()
+  if ix < 0 or iy < 0 or ix >= ground.side - 1 or iy >= ground.side - 1 {
+    ret none
+  }
+  var tx: Float = fx - ix.toFloat()
+  var ty: Float = fy - iy.toFloat()
+  let a: Float = ground.heights.copyAtFallback(index: iy * ground.side + ix, fallback: 0.0)
+  let b: Float = ground.heights.copyAtFallback(index: iy * ground.side + ix + 1, fallback: 0.0)
+  let c: Float = ground.heights.copyAtFallback(index: (iy + 1) * ground.side + ix, fallback: 0.0)
+  let d: Float = ground.heights.copyAtFallback(
+    index: (iy + 1) * ground.side + ix + 1
+    fallback: 0.0
+  )
+  # A step between them (a roof's or a deck's edge, not a slope): the nearest point's, so the edge
+  # is not a ramp the drops stop on
+  let low: Float = Math.min(a: Math.min(a: a, b: b), b: Math.min(a: c, b: d))
+  let high: Float = Math.max(a: Math.max(a: a, b: b), b: Math.max(a: c, b: d))
+  if high - low > precipitationGroundStep {
+    tx = Math.round(x: tx)
+    ty = Math.round(x: ty)
+  }
+  ret (a * (1.0 - tx) + b * tx) * (1.0 - ty) + (c * (1.0 - tx) + d * tx) * ty
+}
+
+# A rise between neighboring points over this (m) is a step, not a slope
+const precipitationGroundStep: Float = 1.2
+
+# Is `point` under cover: the first surface the rain meets over it above it (a roof over the eye:
+# an app's rain sound muffled); false off the grid
+func precipitationGroundCovered(ground: view PrecipitationGround, point: view Vec3) ret Bool {
+  if let surface: Float = precipitationGroundAt(ground: ground, x: point.x, y: point.y) {
+    ret surface > point.z
+  }
+  ret false
+}
+
+# How many drops at `rate` mm of water an hour, of `most`: a drizzle a tenth, heavy rain (2 mm/h)
+# all of them
+# How strong the rain's rings are where its drops fall on the water, the wet ground and the
+# up-facing meshes (lib/rain_ripples.wgsl; Gbuffer setGbufferRain, WaterSystem setWaterRain): by
+# its rate (mm/h), as many drops as rainDropCount from 2 mm/h; none while it snows (air under 0.5)
+func rainRingStrength(rate: view Float, air: view Float) ret Float {
+  if air < 0.5 or rate <= 0.05 {
+    ret 0.0
+  }
+  ret Math.clamp(val: rate / 2.0, low: 0.0, high: 1.0)
+}
+
+func rainDropCount(rate: view Float, most: view Int) ret Int {
+  if rate <= 0.05 {
+    ret 0
+  }
+  let share: Float = Math.clamp(val: 0.1 + rate / 2.0 * 0.9, low: 0.0, high: 1.0)
+  ret (share * most.toFloat()).toInt()
+}
+
+# A streak's frame: across it `side` (unit) times its width, along it `axis` (unit, down its fall)
+# times its length, its middle at `middle`
+func rainStreakModel(
+  middle: view Vec3
+  side: view Vec3
+  axis: view Vec3
+  width: view Float
+  length: view Float
+) ret Mat4 {
+  var model: Mat4 = mat4Identity()
+  let normal: Vec3 = Vec3.vcross(a: side, b: axis)
+  model.m.set(index: 0, value: side.x * width)
+  model.m.set(index: 1, value: side.y * width)
+  model.m.set(index: 2, value: side.z * width)
+  model.m.set(index: 4, value: normal.x)
+  model.m.set(index: 5, value: normal.y)
+  model.m.set(index: 6, value: normal.z)
+  model.m.set(index: 8, value: axis.x * length)
+  model.m.set(index: 9, value: axis.y * length)
+  model.m.set(index: 10, value: axis.z * length)
+  model.m.set(index: 12, value: middle.x)
+  model.m.set(index: 13, value: middle.y)
+  model.m.set(index: 14, value: middle.z)
+  ret model
+}
+
+# One layer's streaks (its drops `first` .. `first + count` of the lattice) into the pass; the near
+# layer splashes on `ground`
+func rainLayer(
+  transparent: mod TransparentPassCache
+  precipitation: view Precipitation
+  eye: view Vec3
+  seconds: view Float
+  first: view Int
+  count: view Int
+  side: view Float
+  height: view Float
+  windX: view Float
+  windY: view Float
+  color: view Vec3
+  alpha: view Float
+  ground: view PrecipitationGround
+  near: view Bool
+  length: view Float
+) {
+  let speed: Float = rainFallSpeed
+  let axis: Vec3 = Vec3.vnorm(a: Vec3.create(x: windX / speed, y: windY / speed, z: -1.0))
+  let inner: Float = rainNearSide * 0.45
+  loop var k: Int = 0, k < count, ++k {
+    let i: Int = first + k
+    let phase: Float = precipitation.dropPhase.copyAtFallback(index: i, fallback: 0.0)
+    let fall: Float = precipitationFract(value: phase + seconds * speed / height)
+    let fallTime: Float = fall * height / speed
+    let worldX: Float = precipitation.dropX.copyAtFallback(index: i, fallback: 0.0) * side + windX * fallTime
+    let worldY: Float = precipitation.dropY.copyAtFallback(index: i, fallback: 0.0) * side + windY * fallTime
+    let x: Float = eye.x + (precipitationFract(value: (worldX - eye.x) / side) - 0.5) * side
+    let y: Float = eye.y + (precipitationFract(value: (worldY - eye.y) / side) - 0.5) * side
+    let z: Float = eye.z + height * 0.55 - fall * height
+    let dx: Float = x - eye.x
+    let dy: Float = y - eye.y
+    let flat: Float = Math.sqrt(x: dx * dx + dy * dy)
+    # the far layer leaves the near box to the near one
+    if not near and flat < inner {
+      continue
+    }
+    # Below what it falls onto (the ground, a roof, a deck) it is gone, a near one splashing there
+    var landed: Bool = false
+    if let floor: Float = precipitationGroundAt(ground: ground, x: x, y: y) {
+      if z < floor {
+        landed = true
+        if near and flat < rainSplashWithin {
+          let since: Float = (floor - z) / speed
+          if since < rainSplashSeconds {
+            let t: Float = since / rainSplashSeconds
+            let size: Float = 0.03 + 0.09 * t
+            let splash: Mat4 = mat4Mul(
+              a: mat4Translate(x: x, y: y, z: floor + 0.015 + 0.03 * t)
+              b: mat4ScaleXYZ(x: size, y: size, z: size * 0.35)
+            )
+            addTransparentMaterialInstance(
+              cache: transparent
+              mesh: precipitation.splashMesh
+              model: splash
+              r: color.x
+              g: color.y
+              b: color.z
+              alpha: alpha * 0.9 * (1.0 - t)
+              style: 2.0
+            )
+          }
+        }
+      }
+    }
+    if landed {
+      continue
+    }
+    let dz: Float = z - eye.z
+    let distance: Float = Math.sqrt(x: flat * flat + dz * dz)
+    if distance < 1.2 {
+      continue
+    }
+    let toEye: Vec3 = Vec3.create(x: -dx / distance, y: -dy / distance, z: -dz / distance)
+    let across: Vec3 = Vec3.vcross(a: axis, b: toEye)
+    let acrossLength: Float = Math.sqrt(
+      x: across.x * across.x + across.y * across.y + across.z * across.z
+    )
+    if acrossLength < 0.05 {
+      continue
+    }
+    let width: Float = Math.max(a: rainDropWidth, b: distance * rainPixelPerMeter)
+    # widened, it is as faint as its true width over its drawn one (no brighter for being far)
+    let thin: Float = Math.clamp(val: rainDropWidth * 3.0 / width, low: 0.14, high: 1.0)
+    # it fades out at its box's sides, so the box has no edge
+    let edge: Float = 1.0 - Math.clamp(
+      val: (flat - side * 0.38) / (side * 0.12)
+      low: 0.0
+      high: 1.0
+    )
+    let shade: Float = alpha * thin * edge
+    if shade < 0.01 {
+      continue
+    }
+    addTransparentMaterialInstance(
+      cache: transparent
+      mesh: precipitation.streakMesh
+      model: rainStreakModel(
+        middle: Vec3.create(x: x, y: y, z: z)
+        side: Vec3.vscale(a: across, s: 1.0 / acrossLength)
+        axis: axis
+        width: width
+        length: length
+      )
+      r: color.x
+      g: color.y
+      b: color.z
+      alpha: shade
+      style: 5.0
+    )
+  }
+}
+
+# This frame's rain round `eye` at `seconds`, falling at `rate` (mm of water an hour, above
+# freezing: `air` °C), blown by `windX`, `windY` (m/s), lit as `daylight` (0 night .. 1 day: the
+# drops' light), splashing on `ground`, into the transparent pass. `share` (0 .. 1) scales how many
+# drops are drawn (a phone's preset fewer); call it at the transparentForward tag, before the pass
+func drawRain(
+  transparent: mod TransparentPassCache
+  precipitation: view Precipitation
+  eye: view Vec3
+  seconds: view Float
+  rate: view Float
+  air: view Float
+  windX: view Float
+  windY: view Float
+  daylight: view Float
+  ground: view PrecipitationGround
+  share: view Float = 1.0
+) {
+  if air < 0.5 {
+    ret
+  }
+  let nearCount: Int = (rainDropCount(rate: rate, most: rainNearMost).toFloat() * share).toInt()
+  let farCount: Int = (rainDropCount(rate: rate, most: rainFarMost).toFloat() * share).toInt()
+  if nearCount is 0 {
+    ret
+  }
+  let light: Float = 0.25 + 0.75 * Math.clamp(val: daylight, low: 0.0, high: 1.0)
+  let color: Vec3 = Vec3.create(x: 0.72 * light, y: 0.77 * light, z: 0.84 * light)
+  rainLayer(
+    transparent: transparent
+    precipitation: precipitation
+    eye: eye
+    seconds: seconds
+    first: 0
+    count: Math.min(a: nearCount, b: rainNearMost)
+    side: rainNearSide
+    height: rainNearHeight
+    windX: windX
+    windY: windY
+    color: color
+    alpha: 0.55
+    ground: ground
+    near: true
+    length: rainFallSpeed * rainExposureSeconds + 0.12
+  )
+  rainLayer(
+    transparent: transparent
+    precipitation: precipitation
+    eye: eye
+    seconds: seconds * 1.03
+    first: rainNearMost
+    count: Math.min(a: farCount, b: rainFarMost)
+    side: rainFarSide
+    height: rainFarHeight
+    windX: windX
+    windY: windY
+    color: color
+    alpha: 0.6
+    ground: ground
+    near: false
+    length: 1.3
+  )
+}
+
+# A streak's mesh: a quad across x (-0.5 .. 0.5) and along z (-0.5 .. 0.5), its u across and v
+# along, both of its faces
+func rainStreakMesh() ret MeshData {
+  var verts: List(Float) = {}
+  loop let corner: view Int in List(Int) { 0, 1, 2, 3 } {
+    let u: Float = (corner % 2).toFloat()
+    let v: Float = (corner / 2).toFloat()
+    verts.add(value: u - 0.5)
+    verts.add(value: 0.0)
+    verts.add(value: v - 0.5)
+    verts.add(value: 0.0)
+    verts.add(value: -1.0)
+    verts.add(value: 0.0)
+    verts.add(value: u)
+    verts.add(value: v)
+  }
+  ret MeshData {
+    verts: own verts
+    indices: List(Int) {
+      0
+      1
+      3
+      0
+      3
+      2
+      0
+      3
+      1
+      0
+      2
+      3
+    }
+    vertCount: 4
+  }
 }

@@ -21,6 +21,8 @@ open app3d/GroundParticles
 open app3d/Footprints
 open app3d/GroundPalette
 open app3d/Precipitation
+open TransparentForward
+open app3d/WalkerTerrain
 open app3d/StepEvents
 open LeafParticles
 open app3d/WalkerPhysics
@@ -42,6 +44,9 @@ type WalkerMarks {
   precipitationAir: Float = 10.0
   precipitationEye: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
   precipitationClock: Float = 0.0
+  # The rain's splash heights round the eye (Precipitation drawRain: the walker draws its rain as
+  # streaks in the transparent pass, WalkerRenderWalk.rae)
+  rainGround: PrecipitationGround = {}
   # The leaves in the air and on the ground (lib/LeafParticles, on the
   # GPU), released by the update (app3d/LeafRelease), and a frame count
   leafParticles: LeafParticles
@@ -64,7 +69,7 @@ func createWalkerMarks(
     )
     groundParticles: createGroundParticles(renderer: renderer, capacity: 256)
     random: createRandom(seed: 1147)
-    precipitation: createPrecipitation(renderer: renderer)
+    precipitation: walkerPrecipitation(renderer: renderer)
     leafParticles: createLeafParticles(
       capacity: leafDefaultCapacity()
       constants: islandConstantsFor(cfg: biome)
@@ -246,4 +251,49 @@ func walkerFootprintCount(walkerMarks: view WalkerMarks) ret Int {
     )
   }
   ret total
+}
+
+# The walker's rain and snow: the snow in the open pass, the rain as streaks in the transparent
+# pass (walkerRain)
+func walkerPrecipitation(renderer: mod DeferredRenderer) ret Precipitation {
+  var precipitation: Precipitation = createPrecipitation(renderer: renderer)
+  precipitation.rainInGbuffer = false
+  ret precipitation
+}
+
+# This frame's rain into the transparent pass (Precipitation drawRain), splashing on the terrain
+# round the eye
+func walkerRain(
+  walkerMarks: mod WalkerMarks
+  terrainSystem: view WalkerTerrain
+  transparent: mod TransparentPassCache
+  windX: view Float
+  windY: view Float
+  daylight: view Float
+) {
+  if walkerMarks.precipitationRate <= 0.05 or walkerMarks.precipitationAir < 0.5 {
+    ret
+  }
+  precipitationGroundAround(ground: walkerMarks.rainGround, eye: walkerMarks.precipitationEye)
+  loop var index: Int = 0, index < precipitationGroundPoints(ground: walkerMarks.rainGround), ++index {
+    walkerMarks.rainGround.heights.add(
+      value: walkerTerrainHeight(
+        terrainSystem: terrainSystem
+        x: precipitationGroundPointX(ground: walkerMarks.rainGround, index: index)
+        y: precipitationGroundPointY(ground: walkerMarks.rainGround, index: index)
+      )
+    )
+  }
+  drawRain(
+    transparent: transparent
+    precipitation: walkerMarks.precipitation
+    eye: walkerMarks.precipitationEye
+    seconds: walkerMarks.precipitationClock
+    rate: walkerMarks.precipitationRate
+    air: walkerMarks.precipitationAir
+    windX: windX
+    windY: windY
+    daylight: daylight
+    ground: walkerMarks.rainGround
+  )
 }

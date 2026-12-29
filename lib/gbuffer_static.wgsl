@@ -22,13 +22,16 @@ fn fs(in: VsOut) -> FsOut {
   // ground is (terrain_kinds.wgsl), so it takes the sky's and the screen's reflections
   // (ScreenReflections)
   let wet = F.weather.x * clamp((surface.nrm.z - 0.5) / 0.4, 0.0, 1.0);
+  // and the rain's rings on that film where its drops fall (lib/rain_ripples.wgsl)
+  let rings = rainRipples(in.wpos.xy, F.rain.y, F.rain.x) * wet;
+  let wetNormal = normalize(surface.nrm + vec3<f32>(rings, 0.0));
   let dryRough = abs(d.params.x) * (1.0 - surface.roughnessCut);
   let rough = clamp(mix(dryRough, 0.12, 0.7 * wet), 0.045, 1.0);
   // A level of detail fading in or out (fade_dither.wgsl)
   if (!fadeKeeps(d.fade, in.pos.xy, fadeFrameOffset(F.jitter.xy))) {
     discard;
   }
-  let octB = octEncode(surface.nrm);
+  let octB = octEncode(wetNormal);
   var o: FsOut;
   o.gba = vec4<f32>(octB.x, octB.y, rimZ, staticShadingMode(d));
   // a toon surface's relief (toonReliefShade): its normal picture's grooves as lines

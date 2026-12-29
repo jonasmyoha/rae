@@ -40,6 +40,7 @@ open MeshStore
 open Sky
 open Gbuffer
 open GbufferTerrain
+open app3d/Precipitation
 import GbufferSkinned
 open Rendergraph
 open Math3d
@@ -508,6 +509,31 @@ func renderWalkerApp(
             }
           }
         }
+        # The rain's rings on the wet ground and the water (lib/rain_ripples.wgsl)
+        let rings: Float = rainRingStrength(
+          rate: walkerMarks.precipitationRate
+          air: walkerMarks.precipitationAir
+        )
+        setGbufferRain(
+          cache: renderSystem.renderer.passes.gbuffer
+          strength: rings
+          time: walkerMarks.precipitationClock
+        )
+        if let sea: mod WaterSystem = waterSystem {
+          setWaterRain(waterSystem: sea, strength: rings)
+        }
+        # The rain's streaks and splashes (WalkerMarks walkerRain, app3d/Precipitation drawRain)
+        walkerRain(
+          walkerMarks: walkerMarks
+          terrainSystem: terrainSystem
+          transparent: renderSystem.renderer.passes.transparent
+          windX: windMetersPerSecond(sway: renderSystem.renderer.passes.gbuffer.windX)
+          windY: windMetersPerSecond(sway: renderSystem.renderer.passes.gbuffer.windY)
+          daylight: waterDaylight(
+            sky: renderSystem.renderer.sky
+            hasSky: renderSystem.renderer.hasSky
+          )
+        )
         # Splash droplets fade by alpha through the transparent pass (#844).
         if let splash: view WadeSplash = wadeSplash {
           drawWadeSplash(

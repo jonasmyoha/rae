@@ -209,6 +209,9 @@ type GbufferCache {
   # How wet the ground is (0 .. 1; setGbufferWetness): the terrain darker
   # and glossier while it rains and the hour after
   groundWet: Float = 0.0
+  # How hard it rains (0 .. 1; setGbufferRain): the rings on the wet ground, and their clock (s)
+  rainRings: Float = 0.0
+  rainTime: Float = 0.0
   # How much a toon surface darkens where its normal picture or surface detail tilts steeply
   # (setGbufferToonRelief; -1 until set: RAE_TOON_RELIEF, else gbufferToonReliefDefault)
   toonRelief: Float = -1.0
@@ -560,6 +563,11 @@ func uploadFrameUniform(
   cache.frameFloats.add(value: cache.windDriftY)
   cache.frameFloats.add(value: cache.windPreviousDriftX)
   cache.frameFloats.add(value: cache.windPreviousDriftY)
+  # the rain's rings (lib/rain_ripples.wgsl)
+  cache.frameFloats.add(value: cache.rainRings)
+  cache.frameFloats.add(value: cache.rainTime)
+  cache.frameFloats.add(value: 0.0)
+  cache.frameFloats.add(value: 0.0)
   # the surface details' table (RendererImages rendererAddSurfaceDetail), the rest zero
   loop var k: Int = 0, k < surfaceDetailMax * surfaceDetailEach, ++k {
     cache.frameFloats.add(
@@ -639,6 +647,13 @@ func setGbufferToonRelief(cache: mod GbufferCache, relief: view Float) {
 # (terrain_splat.wgsl)
 func setGbufferWetness(cache: mod GbufferCache, wet: view Float) {
   cache.groundWet = Math.clamp(val: wet, low: 0.0, high: 1.0)
+}
+
+# How hard it rains (0 none .. 1 heavy) and the time (s): the rings where its drops fall on the
+# wet ground and the up-facing meshes (lib/rain_ripples.wgsl), the frame uniform's rain
+func setGbufferRain(cache: mod GbufferCache, strength: view Float, time: view Float) {
+  cache.rainRings = Math.clamp(val: strength, low: 0.0, high: 1.0)
+  cache.rainTime = time
 }
 
 # This frame's wind (lib/Wind windVector): what the swaying props bend in

@@ -45,7 +45,8 @@ struct Water {
   mist: vec4<f32>,          // the renderer's height mist: density, falloff, base height, on (1) / off (0)
   mistTint: vec4<f32>,      // rgb = the mist's light from all round (exposed), w unused
   shore: vec4<f32>,         // default biome: full-wave depth (0 disables), terrain ground Z, FFT amplitude
-  ice: vec4<f32>,           // the freeze (water/WaterIce): x = lakes, y = the sea's shore, z = snow depth (m)
+  ice: vec4<f32>,           // the freeze (water/WaterIce): x = lakes, y = the sea's shore, z = snow depth (m),
+                            // w = how hard it rains (0 .. 1; setWaterRain): its rings (lib/rain_ripples.wgsl)
 };
 
 // Ice (water/WaterIce, docs/seasons-and-weather-design.md §4.3): the share
@@ -391,6 +392,9 @@ fn waterMist(color: vec3<f32>, wpos: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs(i: VsOut) -> @location(0) vec4<f32> {
+  // the rain's rings where its drops fall (lib/rain_ripples.wgsl), first: it takes the pixel's
+  // footprint, so it is called in uniform control flow
+  let rainRings = rainRipples(i.world.xy, W.camera.w, W.ice.w);
   // Outside its bounds (an ocean off one coast) the body is not there.
   if (i.gridXy.x < W.bounds.x || i.gridXy.y < W.bounds.y || i.gridXy.x > W.bounds.z || i.gridXy.y > W.bounds.w) {
     discard;
@@ -482,6 +486,8 @@ fn fs(i: VsOut) -> @location(0) vec4<f32> {
   // Toon: the Gerstner normal flattens with distance, or the two waves tile a
   // checkerboard through the Fresnel rim and the glint along the horizon.
   if (!realisticPath) { n = normalize(mix(n, vec3<f32>(0.0, 0.0, 1.0), 1.0 - crestFade)); }
+  // (stronger than on the wet ground: the sea's own waves would hide them)
+  n = normalize(n + vec3<f32>(rainRings * 1.8, 0.0));
   let toCamera = normalize(W.camera.xyz - i.world);
   let r = reflect(-toCamera, n);
   var skyTint = mix(W.horizon.rgb, W.zenith.rgb, clamp(r.z, 0.0, 1.0));

@@ -1,0 +1,64 @@
+# audio/AudioSlots — the engine's sounds and the voices the main thread
+# knows are playing, as components (AudioEngine sounds, liveVoices), each on
+# an entity of its own and found by its id (soundsById, liveVoicesById): the
+# one place that adds and takes each away. The main thread's alone; the
+# audio thread has its own voices (audio/AudioMixer).
+open collections/IntMap
+open ecs/ComponentTable
+open ecs/Entity
+open audio/Audio
+open audio/AudioTypes
+
+# The audio thread let a sound go: its samples freed and its slot taken away
+# (the one place that takes one away)
+func freeSoundSamples(this: mod AudioEngine, soundId: view Int) {
+  let slotId: EntityId = this.soundSlotOf(soundId: soundId)
+  if this.sounds.componentHas(entityId: slotId) {
+    if this.sounds.componentView(entityId: slotId).live {
+      unsafe {
+        rae_ext_rae_buf_free(buf: this.sounds.componentView(entityId: slotId).samples)
+      }
+    }
+    this.sounds.componentRemove(entityId: slotId)
+    remove(this: this.soundsById, k: soundId)
+  }
+}
+
+# A sound's slot (noEntity(): none, or freed)
+func soundSlotOf(this: view AudioEngine, soundId: view Int) ret EntityId {
+  if let found: view EntityId = viewGet(this: this.soundsById, key: soundId) {
+    if this.sounds.componentHas(entityId: found) {
+      ret found
+    }
+  }
+  ret noEntity()
+}
+
+# A voice the main thread knows is playing (the one place that adds one)
+func addLiveVoice(this: mod AudioEngine, voiceId: view Int, bus: view Int) {
+  let liveId: EntityId = this.allocator.allocEntity()
+  this.liveVoices.componentSet(entityId: liveId, data: { voiceId: voiceId, bus: bus })
+  set(this: this.liveVoicesById, k: voiceId, value: liveId)
+}
+
+# A voice ended (the one place that takes a live voice away)
+func forgetVoice(this: mod AudioEngine, voiceId: view Int) {
+  if let found: view EntityId = viewGet(this: this.liveVoicesById, key: voiceId) {
+    let liveId: EntityId = found
+    if this.liveVoices.componentHas(entityId: liveId) {
+      this.liveVoices.componentRemove(entityId: liveId)
+    }
+    remove(this: this.liveVoicesById, k: voiceId)
+  }
+}
+
+func busIsPlaying(this: view AudioEngine, bus: view AudioBusKind) ret Bool {
+  loop var i: Int = 0, i < this.liveVoices.componentCount(), ++i {
+    if this.liveVoices.componentView(entityId: this.liveVoices.componentEntityAt(i: i)).bus is busIndex(
+      bus: bus
+    ) {
+      ret true
+    }
+  }
+  ret false
+}

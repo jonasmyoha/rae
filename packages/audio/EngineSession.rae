@@ -151,7 +151,7 @@ func updateSession(this: mod AudioEngine) {
     }
   }
   let now: Int = this.audioNowMs()
-  if this.liveVoices.length() > 0 {
+  if this.liveVoices.componentCount() > 0 {
     this.lastSoundMs = now
     if this.sessionActive {
       this.applySession()
