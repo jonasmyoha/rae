@@ -20,6 +20,7 @@ import type {
 import type { RaeDevtoolsConfig, TargetConfig } from "./config";
 import type { StatsStore } from "./stats";
 import { resolveCompilerPath, resolveTarget } from "./config";
+import { IS_WINDOWS, shellOptions, shellPath, stopWindowsTree } from "./shell";
 
 type BroadcastFn = (event: ServerEvent) => void;
 
@@ -100,13 +101,14 @@ export class ExampleRunner {
 
     const child = spawn(prepared.command, {
       cwd,
-      shell: true,
       // RAE_PROGRESS=lines: the compiler streams its build-progress estimate
       // as `@@RAE_BUILD_PROGRESS@@` lines instead of drawing a terminal bar
       // (stderr is our pipe, not a TTY); handleSentinel turns them into
       // typed events the client renders.
-      env: { ...process.env, RAE_PROGRESS: "lines" },
-      detached: true
+      ...shellOptions({ ...process.env, RAE_PROGRESS: "lines" }),
+      // a process group of its own, for stopRun; on Windows that would be a console window
+      detached: !IS_WINDOWS,
+      windowsHide: true
     });
 
     const run: ActiveRun = {
@@ -404,8 +406,8 @@ export class ExampleRunner {
       // SIGTERM cleanly, we normally never reach the escalation.
       const escalate = setTimeout(() => {
         try {
-          if (os.platform() === "win32") {
-            spawn("taskkill", ["/pid", pid.toString(), "/f", "/t"]);
+          if (IS_WINDOWS) {
+            stopWindowsTree(pid, true);
           } else {
             sendSignal("SIGKILL");
           }
@@ -419,8 +421,8 @@ export class ExampleRunner {
       run.process.on("close", finish);
 
       try {
-        if (os.platform() === "win32") {
-          spawn("taskkill", ["/pid", pid.toString(), "/t"]);
+        if (IS_WINDOWS) {
+          stopWindowsTree(pid, false);
         } else {
           // SIGTERM (not SIGINT) is the canonical "you should exit"
           // signal — supervisors and apps both handle it, and it
@@ -459,7 +461,7 @@ export class ExampleRunner {
       return null;
     }
 
-    const entryPath = path.join(this.config.examplesPath ?? "examples", entry);
+    const entryPath = shellPath(path.join(this.config.examplesPath ?? "examples", entry));
     const needsOutDir = runTemplate.includes("{{OUTDIR}}");
     const context: Record<string, string> = {
       ENTRY: entryPath,
@@ -473,7 +475,7 @@ export class ExampleRunner {
     let tempDir: string | undefined;
     if (needsOutDir) {
       tempDir = mkdtempSync(path.join(os.tmpdir(), "rae-devtools-example-"));
-      context.OUTDIR = tempDir;
+      context.OUTDIR = shellPath(tempDir);
     }
 
     const command = applyPlaceholders(runTemplate, context);

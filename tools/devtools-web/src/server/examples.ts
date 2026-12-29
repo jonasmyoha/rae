@@ -460,7 +460,7 @@ async function collectExampleFiles(
 
   for (const entry of entries) {
     if (entry.name.startsWith(".")) continue;
-    const relativePath = path.join(relativeBase, entry.name);
+    const relativePath = path.posix.join(relativeBase, entry.name);
     const fullPath = path.join(root, entry.name);
 
     if (entry.isDirectory()) {

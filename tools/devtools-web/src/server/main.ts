@@ -33,6 +33,7 @@ import {
   setExtraExampleRoots
 } from "./examples";
 import { ExampleRunner } from "./exampleRunner";
+import { executablePath } from "./shell";
 
 type SocketData = {
   id: string;
@@ -68,7 +69,7 @@ const stressRoot = getStressRoot(CONFIG);
 const checksRoot = getChecksRoot(CONFIG);
 setExtraExampleRoots([stressRoot, checksRoot]);
 const testHistoryPath = getTestHistoryPath(CONFIG);
-const compilerBinPath = resolveCompilerPath(CONFIG, "compiler/bin/rae");
+const compilerBinPath = executablePath(resolveCompilerPath(CONFIG, "compiler/bin/rae"));
 const compilerMetricsPath = path.resolve(
   process.cwd(),
   CONFIG.compilerPath,

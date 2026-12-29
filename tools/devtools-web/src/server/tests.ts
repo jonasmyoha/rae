@@ -15,6 +15,7 @@ import type { RaeDevtoolsConfig, TargetConfig } from "./config";
 import { resolveTargetList } from "./config";
 import { parseTestLine } from "./parsers/testsParser";
 import type { StatsStore } from "./stats";
+import { IS_WINDOWS, shellOptions, stopWindowsTree } from "./shell";
 
 type BroadcastFn = (event: ServerEvent) => void;
 
@@ -165,9 +166,9 @@ export class TestRunner {
 
     const child = spawn(command, {
       cwd,
-      shell: true,
-      env,
-      detached: true
+      ...shellOptions(env),
+      detached: !IS_WINDOWS,
+      windowsHide: true
     });
 
     this.activeRun.target = target;
@@ -321,7 +322,8 @@ export class TestRunner {
       if (pid) {
         try {
           // Kill the entire process group
-          process.kill(-pid, "SIGTERM");
+          if (IS_WINDOWS) stopWindowsTree(pid, true);
+          else process.kill(-pid, "SIGTERM");
         } catch (error) {
           console.warn("[tests] Failed to kill active process group", error);
         }
@@ -335,10 +337,10 @@ export class TestRunner {
     this.broadcastStatus("Running cleanup script...");
     
     return new Promise<void>((resolve) => {
-      const child = spawn("bash", [stopScript], {
+      const child = spawn(`bash ${stopScript}`, {
         cwd,
-        shell: true,
-        env: process.env
+        ...shellOptions(),
+        windowsHide: true
       });
 
       child.on("error", (error) => {

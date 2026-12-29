@@ -62,7 +62,7 @@ async function startServer() {
   const entry = path.resolve(process.cwd(), SERVER_ENTRY);
   await freePort(resolveDevPort());
   console.log(`[dev] Starting server (${entry})`);
-  currentProcess = Bun.spawn(["bun", "run", entry], {
+  currentProcess = Bun.spawn([process.execPath, "run", entry], {
     stdout: "inherit",
     stderr: "inherit",
     stdin: "inherit"
