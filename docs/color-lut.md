@@ -102,7 +102,8 @@ that draws it on a Gpu2d canvas in a box (a CustomPaint node's).
   the master's bar, and its numbers. `colorTrackballOffsets` turns its point into channel offsets.
 - **The scrub field:** a labelled value dragged sideways.
 - **The curve editor:** the nine curves of `ColorCurves`.
-  - A click adds a point and drags it; a double-click removes one.
+  - A click adds a point and drags it; a double-click removes one. An empty value curve gets
+    its two ends with its first point, so it stays the line it stood for.
   - Red, green and blue can be linked.
   - A hue curve has a strip of hues under it.
   - `colorCurvePick` sets a point from a picked color. On a hue curve it sets three: at its hue

@@ -604,8 +604,8 @@ func main() {
   )
   let y: List(ColorCurvePoint) = pointsOf(editor: curves, index: 0)
   log(
-    "  a click in the middle of Y: {eventName(event: added)}, a point at 0.5; dragged 60 points up: {shown(
-      value: y.copyAtDefault(index: 0).y
+    "  a click in the middle of Y: {eventName(event: added)}, a point at 0.5 and its ends ({y.length} points); dragged 60 points up: {shown(
+      value: y.copyAtDefault(index: 1).y
     )} (a tenth higher); {eventName(event: dropped)}"
   )
   let graded: Vec3 = colorCurvesApply(
@@ -613,7 +613,12 @@ func main() {
     color: Vec3.create(x: 0.5, y: 0.5, z: 0.5)
   )
   log("  the grade it makes: grey 0.5 to {shown(value: graded.x)}")
-  let pointY: Float = pointYOf(editor: curves, index: 0, area: area)
+  # the middle point (between the ends the click gave the empty curve)
+  let pointY: Float = colorCurveScreenY(
+    area: area
+    line: curves.lines.copyAtDefault(index: 0)
+    value: pointsOf(editor: curves, index: 0).copyAtDefault(index: 1).y
+  )
   let removed: ColorControlEvent = colorCurvePointer(
     editor: curves
     area: area
@@ -626,7 +631,7 @@ func main() {
     }
   )
   log(
-    "  a double-click on it: {eventName(event: removed)}, {pointsOf(editor: curves, index: 0).length} points left"
+    "  a double-click on it: {eventName(event: removed)}, {pointsOf(editor: curves, index: 0).length} points left (its ends)"
   )
   curves.active = 1
   curves.linked = true
@@ -641,10 +646,10 @@ func main() {
     pointer: { x: 50.0, y: 450.0, released: true }
   )
   log(
-    "  linked: a point on red is on green {pointsOf(editor: curves, index: 2).length is 1} and blue {pointsOf(
+    "  linked: a point on red is on green {pointsOf(editor: curves, index: 2).length is 3} and blue {pointsOf(
       editor: curves
       index: 3
-    ).length is 1} too"
+    ).length is 3} too"
   )
   curves.active = 4
   let picked: Int = colorCurvePick(editor: curves, color: Vec3.create(x: 0.0, y: 0.0, z: 1.0))

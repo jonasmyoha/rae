@@ -159,10 +159,20 @@ func colorCurvePointNear(
   ret found
 }
 
-# A point put into the active curve, in x order; its index
+# A point put into the active curve, in x order; its index. An empty value curve (its empty
+# value the input itself) gets its two ends first, (0, 0) and (1, 1), so the line it stood for
+# stays through them: one point alone would make it flat
 func colorCurveInsert(editor: mod ColorCurveEditor, point: view ColorCurvePoint) ret Int {
   var at: Int = 0
   if let line: mod ColorCurveLine = editor.lines.modAt(index: editor.active) {
+    if line.emptyIsX and line.points.length is 0 {
+      if point.x > 0.0005 {
+        line.points.add(value: { x: 0.0, y: 0.0 })
+      }
+      if point.x < 0.9995 {
+        line.points.add(value: { x: 1.0, y: 1.0 })
+      }
+    }
     loop at < line.points.length and line.points.copyAtDefault(index: at).x < point.x {
       ++at
     }
