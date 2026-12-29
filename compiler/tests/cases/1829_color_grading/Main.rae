@@ -1,0 +1,479 @@
+# lib/ColorGrading: the primaries and the curves on the CPU (every control at its neutral returns
+# its input; each control alone moves known colors as its formula says; the curves' cubics, their
+# hue step and their tables), then lib/color_grading.wgsl on the GPU against the CPU reference on
+# 64 colors (a neutral grade, a grade with every control, the curves' hue step).
+import Math
+import Vec3
+open ColorGrading
+open webgpu/Context
+open webgpu/WebgpuEnums
+open webgpu/ReadRequest
+open gpu/GpuResources
+open gpu/GpuLifetime
+open gpu/GpuCompute
+
+const colorCount: Int = 64
+
+func shown(value: view Float) ret Float {
+  ret Math.round(x: value * 10000.0) / 10000.0
+}
+
+func say(label: view String, color: view Vec3) {
+  log("  {label}: {shown(value: color.x)} {shown(value: color.y)} {shown(value: color.z)}")
+}
+
+# The case's colors: a grey ramp, then colors across the cube
+func sampleColor(i: view Int) ret Vec3 {
+  if i < 8 {
+    let v: Float = (i as Float) / 7.0
+    ret Vec3.create(x: v, y: v, z: v)
+  }
+  ret Vec3.create(
+    x: ((i * 37) % 64) as Float / 63.0
+    y: ((i * 11) % 64) as Float / 63.0
+    z: ((i * 23) % 64) as Float / 63.0
+  )
+}
+
+# The largest difference over the sample colors between a grade and its input
+func largestChange(primaries: view ColorPrimaries) ret Float {
+  var most: Float = 0.0
+  loop var i: Int = 0, i < colorCount, ++i {
+    let color: Vec3 = sampleColor(i: i)
+    let out: Vec3 = colorPrimariesApply(primaries: primaries, color: color)
+    most = Math.max(a: most, b: Math.abs(value: out.x - color.x))
+    most = Math.max(a: most, b: Math.abs(value: out.y - color.y))
+    most = Math.max(a: most, b: Math.abs(value: out.z - color.z))
+  }
+  ret most
+}
+
+func point(x: view Float, y: view Float) ret ColorCurvePoint {
+  ret ColorCurvePoint { x: x, y: y }
+}
+
+func floatBytes(bytes: mod List(UInt8), value: view Float) {
+  let bits: Int = Math.floatBits(value: value)
+  loop var b: Int = 0, b < 4, ++b {
+    bytes.add(value: ((bits shr (b * 8)) bitand 255) as UInt8)
+  }
+}
+
+func vecBytes(bytes: mod List(UInt8), value: view Vec3) {
+  floatBytes(bytes: bytes, value: value.x)
+  floatBytes(bytes: bytes, value: value.y)
+  floatBytes(bytes: bytes, value: value.z)
+}
+
+# The buffer for one GPU run: the parameters (mode 0 the primaries, 1 the hue step), the colors,
+# room for the results
+func runBytes(
+  primaries: view ColorPrimaries
+  mode: view Int
+  byHue: view Vec3
+  lumaSaturation: view Float
+) ret List(UInt8) {
+  var bytes: List(UInt8) = List.create(UInt8, cap: (24 + colorCount * 8) * 4)
+  if mode is 0 {
+    vecBytes(bytes: bytes, value: primaries.lift)
+  } else {
+    vecBytes(bytes: bytes, value: byHue)
+  }
+  vecBytes(bytes: bytes, value: colorPrimariesExponent(primaries: primaries))
+  vecBytes(bytes: bytes, value: primaries.gain)
+  vecBytes(bytes: bytes, value: primaries.offset)
+  vecBytes(bytes: bytes, value: colorPrimariesBalance(primaries: primaries))
+  if mode is 0 {
+    floatBytes(bytes: bytes, value: primaries.contrast)
+  } else {
+    floatBytes(bytes: bytes, value: lumaSaturation)
+  }
+  floatBytes(bytes: bytes, value: primaries.pivot)
+  floatBytes(bytes: bytes, value: primaries.saturation)
+  floatBytes(bytes: bytes, value: primaries.shadows)
+  floatBytes(bytes: bytes, value: primaries.highlights)
+  floatBytes(bytes: bytes, value: primaries.colorBoost)
+  floatBytes(bytes: bytes, value: primaries.hue)
+  floatBytes(bytes: bytes, value: primaries.lumaMix)
+  floatBytes(bytes: bytes, value: mode as Float)
+  loop var i: Int = 0, i < colorCount, ++i {
+    vecBytes(bytes: bytes, value: sampleColor(i: i))
+    floatBytes(bytes: bytes, value: 1.0)
+  }
+  loop var i: Int = 0, i < colorCount * 4, ++i {
+    floatBytes(bytes: bytes, value: 0.0)
+  }
+  ret bytes
+}
+
+func awaitSubmission(resources: mod GpuResources, id: view SubmissionId) ret Bool {
+  var status: Int = 0
+  var spins: Int = 0
+  loop status is 0 and spins < 10000000 {
+    status = pollSubmission(resources: resources, id: id)
+    spins = spins + 1
+  }
+  ret status is 1
+}
+
+# The results the GPU wrote, three floats a color
+func readResults(resources: view GpuResources, id: view BufferId, out: mod List(Float)) ret Bool {
+  let total: Int = (24 + colorCount * 8) * 4
+  if let request: ReadRequest = readBuffer(
+    resources: resources
+    id: id
+    offset: 0
+    size: total
+  ) {
+    var status: Int = 0
+    var spins: Int = 0
+    loop status is 0 and spins < 10000000 {
+      status = poll(this: request)
+      spins = spins + 1
+    }
+    if status is not 1 {
+      ret false
+    }
+    var bytes: List(UInt8) = List.create(UInt8, cap: total)
+    loop var i: Int = 0, i < total, ++i {
+      bytes.add(value: 0 as UInt8)
+    }
+    if copyToBytes(this: request, destination: bytes) is false {
+      ret false
+    }
+    loop var c: Int = 0, c < colorCount, ++c {
+      loop var k: Int = 0, k < 3, ++k {
+        let word: Int = 24 + colorCount * 4 + c * 4 + k
+        var bits: Int = 0
+        loop var b: Int = 3, b >= 0, --b {
+          bits = bits * 256 + (bytes.copyAtDefault(index: word * 4 + b) as Int)
+        }
+        out.add(value: Math.floatFromBits(bits: bits))
+      }
+    }
+    ret true
+  }
+  ret false
+}
+
+# One GPU run; the largest difference from the CPU reference (-1 when the GPU failed)
+func gpuDifference(
+  resources: mod GpuResources
+  pipeline: view PipelineId
+  bindGroup: view BindGroupId
+  bounds: view ComputeBounds
+  storage: view BufferId
+  readback: view BufferId
+  primaries: view ColorPrimaries
+  mode: view Int
+) ret Float {
+  let byHue: Vec3 = Vec3.create(x: 0.1, y: 1.2, z: 0.9)
+  let lumaSaturation: Float = 0.8
+  if writeBuffer(
+    resources: resources
+    id: storage
+    offset: 0
+    bytes: runBytes(
+      primaries: primaries
+      mode: mode
+      byHue: byHue
+      lumaSaturation: lumaSaturation
+    )
+  ) is false {
+    ret -1.0
+  }
+  var results: List(Float) = {}
+  if var recording: Recording = beginRecording(resources: resources) {
+    if recordBoundedCompute(
+      recording: recording
+      resources: resources
+      pipeline: pipeline
+      bindGroup: bindGroup
+      bounds: bounds
+      elementCount: colorCount
+    ) is false {
+      ret -1.0
+    }
+    if recordCopyBuffer(
+      recording: recording
+      resources: resources
+      source: storage
+      destination: readback
+      size: (24 + colorCount * 8) * 4
+    ) is false {
+      ret -1.0
+    }
+    if let submission: SubmissionId = submit(resources: resources, recording: recording) {
+      if not awaitSubmission(resources: resources, id: submission) {
+        ret -1.0
+      }
+      retireSubmission(resources: resources, id: submission)
+      if not readResults(resources: resources, id: readback, out: results) {
+        ret -1.0
+      }
+    }
+  }
+  var most: Float = 0.0
+  loop var c: Int = 0, c < colorCount, ++c {
+    var expected: Vec3 = colorPrimariesApply(primaries: primaries, color: sampleColor(i: c))
+    if mode is 1 {
+      expected = colorCurvesHueStep(
+        color: sampleColor(i: c)
+        hueHue: byHue.x
+        hueSaturation: byHue.y
+        hueLuminance: byHue.z
+        lumaSaturation: lumaSaturation
+      )
+    }
+    most = Math.max(a: most, b: Math.abs(value: results.copyAtDefault(index: c * 3) - expected.x))
+    most = Math.max(
+      a: most
+      b: Math.abs(value: results.copyAtDefault(index: c * 3 + 1) - expected.y)
+    )
+    most = Math.max(
+      a: most
+      b: Math.abs(value: results.copyAtDefault(index: c * 3 + 2) - expected.z)
+    )
+  }
+  ret most
+}
+
+func busyPrimaries() ret ColorPrimaries {
+  ret ColorPrimaries {
+    lift: Vec3.create(x: 0.05, y: -0.02, z: 0.0)
+    gamma: Vec3.create(x: 0.1, y: 0.0, z: -0.1)
+    gain: Vec3.create(x: 1.1, y: 0.95, z: 1.0)
+    offset: Vec3.create(x: 0.01, y: 0.0, z: -0.01)
+    contrast: 1.2
+    pivot: 0.4
+    saturation: 1.3
+    temperature: 0.5
+    tint: -0.3
+    hue: 0.05
+    lumaMix: 0.5
+    shadows: 0.4
+    highlights: -0.3
+    colorBoost: 0.6
+  }
+}
+
+func cpuChecks() {
+  log("the primaries on the CPU:")
+  let neutral: ColorPrimaries = ColorPrimaries {}
+  log("  every control neutral returns its input: {largestChange(primaries: neutral) < 0.000001}")
+  let grey: Vec3 = Vec3.create(x: 0.5, y: 0.5, z: 0.5)
+  let black: Vec3 = Vec3.create(x: 0.0, y: 0.0, z: 0.0)
+  let white: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  var lifted: ColorPrimaries = ColorPrimaries {}
+  lifted.lift = Vec3.create(x: 0.2, y: 0.2, z: 0.2)
+  say(label: "lift 0.2: black to 0.2", color: colorPrimariesApply(primaries: lifted, color: black))
+  say(label: "lift 0.2: white stays", color: colorPrimariesApply(primaries: lifted, color: white))
+  var gained: ColorPrimaries = ColorPrimaries {}
+  gained.gain = Vec3.create(x: 0.8, y: 0.8, z: 0.8)
+  say(label: "gain 0.8: white to 0.8", color: colorPrimariesApply(primaries: gained, color: white))
+  say(label: "gain 0.8: black stays", color: colorPrimariesApply(primaries: gained, color: black))
+  var bent: ColorPrimaries = ColorPrimaries {}
+  bent.gamma = Vec3.create(x: 0.25, y: 0.25, z: 0.25)
+  say(
+    label: "gamma 0.25: grey to 0.5 ^ 0.7071"
+    color: colorPrimariesApply(primaries: bent, color: grey)
+  )
+  var offset: ColorPrimaries = ColorPrimaries {}
+  offset.offset = Vec3.create(x: 0.1, y: 0.0, z: -0.1)
+  say(
+    label: "offset (0.1, 0, -0.1) on grey"
+    color: colorPrimariesApply(primaries: offset, color: grey)
+  )
+  var contrast: ColorPrimaries = ColorPrimaries {}
+  contrast.contrast = 2.0
+  contrast.pivot = 0.5
+  say(
+    label: "contrast 2 about 0.5 on 0.6"
+    color: colorPrimariesApply(primaries: contrast, color: Vec3.create(x: 0.6, y: 0.6, z: 0.6))
+  )
+  var grey0: ColorPrimaries = ColorPrimaries {}
+  grey0.saturation = 0.0
+  say(
+    label: "saturation 0: (1, 0, 0) to its luma"
+    color: colorPrimariesApply(primaries: grey0, color: Vec3.create(x: 1.0, y: 0.0, z: 0.0))
+  )
+  var warm: ColorPrimaries = ColorPrimaries {}
+  warm.temperature = 1.0
+  say(label: "temperature 1 on grey", color: colorPrimariesApply(primaries: warm, color: grey))
+  var tinted: ColorPrimaries = ColorPrimaries {}
+  tinted.tint = 1.0
+  say(label: "tint 1 on grey", color: colorPrimariesApply(primaries: tinted, color: grey))
+  var turned: ColorPrimaries = ColorPrimaries {}
+  turned.hue = 1.0 / 3.0
+  say(
+    label: "hue a third of a turn: red to green"
+    color: colorPrimariesApply(primaries: turned, color: Vec3.create(x: 1.0, y: 0.0, z: 0.0))
+  )
+  var shadows: ColorPrimaries = ColorPrimaries {}
+  shadows.shadows = 1.0
+  say(
+    label: "shadows 1: black up, white stays"
+    color: colorPrimariesApply(primaries: shadows, color: black)
+  )
+  say(label: "  white", color: colorPrimariesApply(primaries: shadows, color: white))
+  var highlights: ColorPrimaries = ColorPrimaries {}
+  highlights.highlights = -1.0
+  say(
+    label: "highlights -1: white down, black stays"
+    color: colorPrimariesApply(primaries: highlights, color: white)
+  )
+  say(label: "  black", color: colorPrimariesApply(primaries: highlights, color: black))
+  var boosted: ColorPrimaries = ColorPrimaries {}
+  boosted.colorBoost = 1.0
+  let dull: Vec3 = Vec3.create(x: 0.6, y: 0.5, z: 0.5)
+  let vivid: Vec3 = Vec3.create(x: 0.9, y: 0.1, z: 0.1)
+  say(
+    label: "color boost 1: a dull color more saturated"
+    color: colorPrimariesApply(primaries: boosted, color: dull)
+  )
+  say(label: "  a vivid one hardly", color: colorPrimariesApply(primaries: boosted, color: vivid))
+  var mixed: ColorPrimaries = ColorPrimaries {}
+  mixed.gain = Vec3.create(x: 0.5, y: 0.5, z: 0.5)
+  mixed.lumaMix = 0.0
+  say(
+    label: "gain 0.5 with luminance mix 0: grey keeps its luma"
+    color: colorPrimariesApply(primaries: mixed, color: grey)
+  )
+
+  log("the curves on the CPU:")
+  let plain: ColorCurves = ColorCurves {}
+  say(
+    label: "no points: (0.2, 0.5, 0.9) unchanged"
+    color: colorCurvesApply(curves: plain, color: Vec3.create(x: 0.2, y: 0.5, z: 0.9))
+  )
+  var yCurve: ColorCurves = ColorCurves {}
+  yCurve.luma = { point(x: 0.0, y: 0.0), point(x: 0.5, y: 0.6), point(x: 1.0, y: 1.0) }
+  say(
+    label: "a Y curve through (0.5, 0.6) on grey"
+    color: colorCurvesApply(curves: yCurve, color: grey)
+  )
+  let ends: List(ColorCurvePoint) = { point(x: 0.2, y: 0.3), point(x: 0.8, y: 0.7) }
+  log(
+    "  monotone between its points: {colorCurveMonotoneAt(points: yCurve.luma, x: 0.25, empty: 0.0) < 0.6 and colorCurveMonotoneAt(
+      points: yCurve.luma
+      x: 0.25
+      empty: 0.0
+    ) > 0.0}; flat past its ends: {shown(
+      value: colorCurveMonotoneAt(points: ends, x: 0.95, empty: 0.0)
+    )}"
+  )
+  var hues: ColorCurves = ColorCurves {}
+  hues.hueHue = { point(x: 0.0, y: 1.0 / 3.0) }
+  say(
+    label: "hue vs hue a third at red: red to green"
+    color: colorCurvesApply(curves: hues, color: Vec3.create(x: 1.0, y: 0.0, z: 0.0))
+  )
+  let wrapping: List(ColorCurvePoint) = { point(x: 0.1, y: 0.5), point(x: 0.6, y: 1.5) }
+  log(
+    "  a periodic curve wraps: {shown(
+      value: colorCurvePeriodicAt(points: wrapping, h: 1.1, empty: 0.0)
+    )} at 1.1 is its point at 0.1"
+  )
+  let tables: List(Float) = colorCurvesTables(curves: yCurve, size: 16)
+  log(
+    "  tables of 16: {tables.length} floats, the Y entry at 0 {shown(
+      value: tables.copyAtDefault(index: 0)
+    )} and at 1 {shown(value: tables.copyAtDefault(index: 60))}, hue vs saturation neutral {shown(
+      value: tables.copyAtDefault(index: 64 + 1)
+    )}"
+  )
+}
+
+func main() ret Int {
+  cpuChecks()
+  log("on the GPU (lib/color_grading.wgsl against the CPU, 64 colors):")
+  var ready: Int = 0
+  unsafe {
+    ready = webgpuBootstrap()
+  }
+  if ready is not 1 {
+    log("no GPU")
+    ret 1
+  }
+  var issuer: IdIssuer = IdIssuer.create()
+  if var resources: GpuResources = GpuResources.create(issuer: issuer, capacity: 16) {
+    let kernel: Shader = shader(
+      files: ["lib/gpu/computeBounds.wgsl", "lib/color_grading.wgsl", "assets/grade.wgsl"]
+    )
+    let total: Int = (24 + colorCount * 8) * 4
+    if let bounds: ComputeBounds = createComputeBounds(resources: resources, workgroupSize: 64) {
+      if let storage: BufferId = createBuffer(
+        resources: resources
+        size: total
+        usage: WGPUBufferUsage_Storage + WGPUBufferUsage_CopySrc + WGPUBufferUsage_CopyDst
+      ) {
+        if let readback: BufferId = createBuffer(
+          resources: resources
+          size: total
+          usage: WGPUBufferUsage_MapRead + WGPUBufferUsage_CopyDst
+        ) {
+          var storageList: List(BufferId) = {}
+          storageList.add(value: storage)
+          let noViews: List(TextureViewId) = {}
+          let noSamplers: List(SamplerId) = {}
+          if let pipeline: PipelineId = createBoundedComputePipeline(
+            resources: resources
+            wgsl: kernel.text
+            entryPoint: "main"
+            bounds: bounds
+          ) {
+            if let bindGroup: BindGroupId = createBoundedBindGroup(
+              resources: resources
+              pipeline: pipeline
+              bounds: bounds
+              buffers: storageList
+              textureViews: noViews
+              samplers: noSamplers
+            ) {
+              let neutral: Float = gpuDifference(
+                resources: resources
+                pipeline: pipeline
+                bindGroup: bindGroup
+                bounds: bounds
+                storage: storage
+                readback: readback
+                primaries: ColorPrimaries {}
+                mode: 0
+              )
+              let busy: Float = gpuDifference(
+                resources: resources
+                pipeline: pipeline
+                bindGroup: bindGroup
+                bounds: bounds
+                storage: storage
+                readback: readback
+                primaries: busyPrimaries()
+                mode: 0
+              )
+              let hueStep: Float = gpuDifference(
+                resources: resources
+                pipeline: pipeline
+                bindGroup: bindGroup
+                bounds: bounds
+                storage: storage
+                readback: readback
+                primaries: ColorPrimaries {}
+                mode: 1
+              )
+              log("  a neutral grade agrees within 0.0005: {neutral >= 0.0 and neutral < 0.0005}")
+              log(
+                "  a grade with every control agrees within 0.0005: {busy >= 0.0 and busy < 0.0005}"
+              )
+              log(
+                "  the curves' hue step agrees within 0.0005: {hueStep >= 0.0 and hueStep < 0.0005}"
+              )
+              ret 0
+            }
+          }
+        }
+      }
+    }
+  }
+  log("FAIL: the GPU pipeline was not made")
+  ret 1
+}

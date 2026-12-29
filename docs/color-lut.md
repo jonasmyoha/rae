@@ -68,3 +68,24 @@ Example 158 shows two such looks, its README the settings. Case 1775 checks the 
 
 Case 1828 checks all of it on small tables made by its `luts/makeLuts.py` from plain math. No
 table there is copied from a product.
+
+## Grading: the primaries and the curves (lib/ColorGrading)
+
+`lib/ColorGrading` grades display colors the way a colorist's tools do. The same numbers give the
+same result in any program (a video editor, a game's look, a tool baking a table).
+- **The primaries** (`ColorPrimaries`, `colorPrimariesApply`):
+  - per channel: lift, gamma, gain and offset;
+  - over the whole color: contrast about a pivot, saturation, temperature and tint, shadows and
+    highlights, color boost, hue, and luminance mix.
+- **The curves** (`ColorCurves`, `colorCurvesApply`):
+  - luma, red, green and blue, as monotone cubics;
+  - hue vs hue, hue vs saturation, hue vs luminance and luma vs saturation, the hue ones as
+    periodic cubics.
+  - `colorCurvesTables` gives the tables a shader samples them from.
+- **The GPU:** `lib/color_grading.wgsl` holds the same formulas. A shader lists it before its own
+  file and calls them with its numbers, sampling the curves' tables where it binds them.
+
+Each control is skipped at its neutral value, so a grade of only the first ones gives exactly the
+numbers it gave before the others existed. The file's header says every formula. A baked look
+goes through lib/ColorLutFiles' grid points. Case 1829 checks the CPU reference on known colors,
+and the WGSL against it on the GPU.
