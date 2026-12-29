@@ -64,6 +64,9 @@ export class TestLogTailer {
   private markerRun = false;
   private passed = 0;
   private failed = 0;
+  // the distinct cases this run reported (PASS:/FAIL: lines): saved with the
+  // run, the next run's "of ~N cases"
+  private caseNames = new Set<string>();
   private startedAt = 0;
   private lastGrowth = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -143,14 +146,14 @@ export class TestLogTailer {
     if (this.runId) this.finishRun();   // close any dangling run first
     this.runId = id ?? randomUUID();
     this.markerRun = marker;
-    this.passed = 0; this.failed = 0; this.startedAt = Date.now();
+    this.passed = 0; this.failed = 0; this.caseNames = new Set(); this.startedAt = Date.now();
     // A marked run's id is "<epoch seconds>-<pid>" (watch-tests.sh): its
     // clock starts then, also when the tailer joins it late
     const epochMs = id ? Number(/^(\d+)-/.exec(id)?.[1] ?? NaN) * 1000 : NaN;
     if (marker && epochMs <= this.startedAt && this.startedAt - epochMs < 24 * 3600 * 1000) {
       this.startedAt = epochMs;
     }
-    this.broadcast({ type: "test-run-started", runId: this.runId, mode: "all", command: "external", cwd: this.logPath, targetId: "external", targetLabel: "Agent run (live log)", timestamp: new Date().toISOString(), lastDurationMs: this.stats?.lastTestDurationMs() ?? null });
+    this.broadcast({ type: "test-run-started", runId: this.runId, mode: "all", command: "external", cwd: this.logPath, targetId: "external", targetLabel: "Agent run (live log)", timestamp: new Date().toISOString(), lastDurationMs: this.stats?.lastTestDurationMs() ?? null, lastCaseCount: this.stats?.lastTestCaseCount() ?? null });
   }
 
   private ingest(chunk: string) {
@@ -187,6 +190,7 @@ export class TestLogTailer {
       } else {
         const status = parsed.type === "test-pass" ? "pass" : parsed.type === "test-fail" ? "fail" : "error";
         const details = "details" in parsed ? parsed.details : undefined;
+        this.caseNames.add(parsed.name);
         this.broadcast({ type: "test-case", runId: this.runId!, case: { name: parsed.name, status, details }, timestamp: new Date().toISOString() });
       }
     }
@@ -197,7 +201,8 @@ export class TestLogTailer {
   // `killed`: the producer died without RUN_END; its partial time is not a run's, so not recorded.
   private finishRun(exitCode?: number, killed = false) {
     if (!this.runId) return;
-    const rid = this.runId; this.runId = null; this.markerRun = false;
+    const rid = this.runId; const wholeSuite = this.markerRun && exitCode !== undefined;
+    this.runId = null; this.markerRun = false;
     const success = exitCode === undefined ? this.failed === 0 : exitCode === 0;
     const durationMs = Date.now() - this.startedAt;
     this.broadcast({ type: "test-run-completed", runId: rid, exitCode: exitCode ?? (success ? 0 : 1), success, durationMs, targetId: "external", targetLabel: "Agent run (live log)", timestamp: new Date().toISOString() });
@@ -207,7 +212,7 @@ export class TestLogTailer {
     // Only meaningful runs count — a truncation/idle blip with no verdicts is
     // skipped so it can't overwrite today's real figure with a 0/0 entry.
     if (this.stats && !killed && this.passed + this.failed > 0) {
-      this.stats.recordTestRun({ runId: rid, durationMs, success, passed: this.passed, failed: this.failed, targetId: "external", targetLabel: "Agent run (live log)" });
+      this.stats.recordTestRun({ runId: rid, durationMs, success, passed: this.passed, failed: this.failed, ...(wholeSuite ? { cases: this.caseNames.size } : {}), targetId: "external", targetLabel: "Agent run (live log)" });
     }
   }
 }

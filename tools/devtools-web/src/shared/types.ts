@@ -129,6 +129,9 @@ export type TestRunStartedMessage = {
    * dashboard can show "elapsed / last" while this one runs; null until a
    * run has been recorded. */
   lastDurationMs: number | null;
+  /** How many cases the last whole-suite run reported, so the dashboard can
+   * show "212 of ~1719 cases" while this one runs; null until one is recorded. */
+  lastCaseCount: number | null;
 };
 
 export type TestRunOutputMessage = {

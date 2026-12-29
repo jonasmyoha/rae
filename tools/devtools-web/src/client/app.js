@@ -111,6 +111,10 @@ let defaultTargetId = null;
 let testCases = new Map();
 let testHistory = {};
 let summaryCounts = { passed: 0, failed: 0 };
+// How many cases the last whole-suite run reported (server-supplied), shown as
+// "212 of ~1719 cases" while a run counts up; null when none is recorded yet.
+// Cleared by the final summary, whose totals are counted another way.
+let expectedCaseCount = null;
 let selectedTestName = null;
 let testFilesTree = [];
 let selectedTestFile = null;
@@ -725,6 +729,7 @@ function handleTestRunStarted(event) {
   lastTestTargetLabel = event.targetLabel;
   setTestStatus(`Running (${event.mode})`, "is-running", event.targetLabel);
   startTestTimer(event.lastDurationMs);
+  expectedCaseCount = Number.isFinite(event.lastCaseCount) && event.lastCaseCount > 0 ? event.lastCaseCount : null;
   setTestButtonsDisabled(true);
   clearTestLog();
   allTestLogLines = [];
@@ -1575,6 +1580,7 @@ function handleTestCase(event) {
 function handleTestSummary(event) {
   if (!latestRunId || event.runId !== latestRunId) return;
   summaryCounts = { passed: event.passed, failed: event.failed };
+  expectedCaseCount = null;
   updateSummaryText("Final summary");
 }
 
@@ -1874,7 +1880,11 @@ function updateSummaryText(prefix) {
     if (total === 0) {
       testSummaryText.textContent = prefix || "Not run yet";
     } else {
-      testSummaryText.textContent = `${prefix ? `${prefix} · ` : ""}${summaryCounts.passed} passed, ${summaryCounts.failed} failed`;
+      // while a run counts up: how far it is, against the last whole run's case count
+      const progress = expectedCaseCount
+        ? ` · ${total} of ~${expectedCaseCount} cases`
+        : "";
+      testSummaryText.textContent = `${prefix ? `${prefix} · ` : ""}${summaryCounts.passed} passed, ${summaryCounts.failed} failed${progress}`;
     }
   }
 }

@@ -112,7 +112,8 @@ export class TestRunner {
     };
 
     this.broadcast(
-      createRunStartedMessage(runId, mode, batchLabel, cwd, this.stats?.lastTestDurationMs() ?? null)
+      createRunStartedMessage(runId, mode, batchLabel, cwd, this.stats?.lastTestDurationMs() ?? null,
+        this.stats?.lastTestCaseCount() ?? null)
     );
     this.startNextTarget();
   }
@@ -402,7 +403,8 @@ function createRunStartedMessage(
   mode: TestRunMode,
   targetLabel: string,
   cwd: string,
-  lastDurationMs: number | null
+  lastDurationMs: number | null,
+  lastCaseCount: number | null
 ): TestRunStartedMessage {
   return {
     type: "test-run-started",
@@ -413,6 +415,7 @@ function createRunStartedMessage(
     targetLabel,
     cwd,
     timestamp: new Date().toISOString(),
-    lastDurationMs
+    lastDurationMs,
+    lastCaseCount
   };
 }

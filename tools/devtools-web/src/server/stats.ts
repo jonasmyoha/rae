@@ -20,6 +20,9 @@ export type TestRunStats = {
   success: boolean;
   passed: number;
   failed: number;
+  /** How many distinct cases (PASS:/FAIL: lines) a whole-suite run reported:
+   * the next run's "212 of ~1719 cases". Left out for a run of one test. */
+  cases?: number;
   targetId: string;
   targetLabel: string;
 };
@@ -79,12 +82,14 @@ export class StatsStore {
       success: data.success,
       passed: data.passed,
       failed: data.failed,
+      ...(data.cases !== undefined ? { cases: data.cases } : {}),
       targetId: data.targetId,
       targetLabel: data.targetLabel
     };
     this.record("tests.duration_ms", data.durationMs, metadata);
     this.record("tests.failed", data.failed, metadata);
     this.record("tests.passed", data.passed, metadata);
+    if (data.cases !== undefined) this.record("tests.cases", data.cases, metadata);
   }
 
   recordBuildRun(data: BuildRunStats) {
@@ -150,6 +155,15 @@ export class StatsStore {
   lastTestDurationMs(): number | null {
     const runs = this.listRecentMetrics("tests.duration_ms", 1);
     return runs.length > 0 && Number.isFinite(runs[0]!.value) ? runs[0]!.value : null;
+  }
+
+  /** How many cases the most recent whole-suite run reported (its distinct
+   * PASS:/FAIL: lines), or null before one has been recorded: the "of ~1719"
+   * the dashboard shows while a run counts up, so the count has an end. A
+   * rough figure by design: cases are added and removed between runs. */
+  lastTestCaseCount(): number | null {
+    const runs = this.listRecentMetrics("tests.cases", 1);
+    return runs.length > 0 && Number.isFinite(runs[0]!.value) && runs[0]!.value > 0 ? runs[0]!.value : null;
   }
 
   listRecentMetrics(metricName: string, limit = 20) {
