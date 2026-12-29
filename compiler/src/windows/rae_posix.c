@@ -402,7 +402,8 @@ int rae_win_sigaction(int signal_number, const struct sigaction* action, struct 
 /* ---- start of the program ---- */
 
 /* `sh` and `clang` from an MSYS2 that is installed but not on PATH (a plain Windows terminal):
- * $RAE_MSYS2, default C:/msys64 */
+ * $RAE_MSYS2, default C:/msys64. They go first: Windows has a `bash` of its own, which starts
+ * WSL, and a package's build script asks for `bash` */
 static void find_tools(void) {
   char found[PATH_MAX];
   bool has_clang = SearchPathA(NULL, "clang", ".exe", sizeof found, found, NULL) != 0;
@@ -415,11 +416,18 @@ static void find_tools(void) {
   if (_access(probe, 0) != 0) return;
   static char path[32768];
   const char* old = getenv("PATH");
-  int length = snprintf(path, sizeof path, "%s%s%s%s%s%s", has_clang ? "" : root, has_clang ? "" : "/clang64/bin;",
-                        old ? old : "", has_shell ? "" : ";", has_shell ? "" : root, has_shell ? "" : "/usr/bin");
+  int length = snprintf(path, sizeof path, "%s%s%s%s%s", has_clang ? "" : root, has_clang ? "" : "/clang64/bin;",
+                        has_shell ? "" : root, has_shell ? "" : "/usr/bin;", old ? old : "");
   if (length <= 0 || (size_t)length >= sizeof path) return;
   for (char* c = path; *c; c++) if (*c == '/') *c = '\\';
   _putenv_s("PATH", path);
+}
+
+/* An MSYS2 shell without HOME makes one up (/home/<user>), so the git it starts would miss the
+ * user's own .gitconfig, and with it their sign-in: it gets the Windows home folder instead */
+static void find_home(void) {
+  const char* home = rae_win_getenv("HOME"); /* USERPROFILE when unset */
+  if (home && home[0]) _putenv_s("HOME", home);
 }
 
 __attribute__((constructor)) static void rae_posix_start(void) {
@@ -428,6 +436,7 @@ __attribute__((constructor)) static void rae_posix_start(void) {
   _setmode(1, _O_BINARY);
   _setmode(2, _O_BINARY);
   find_tools();
+  find_home();
 }
 
 #else
