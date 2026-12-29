@@ -208,7 +208,7 @@ func hostedGuestLoad(
   ret guest
 }
 
-# The guest built --native: its library at `path` (a .dylib or .so), opened in this process, its
+# The guest built --native: its library at `path` (.dylib, .so or .dll), opened in this process, its
 # files under `folder` (its assets: a relative path it opens is inside it); error says why when it
 # could not be
 func hostedGuestLoadNative(path: view String, folder: view String = "") ret HostedGuest {
@@ -243,15 +243,17 @@ func hostedGuestLoadNative(path: view String, folder: view String = "") ret Host
   ret guest
 }
 
-# The guest at `path`: a native library (.dylib, .so: hostedGuestLoadNative) or a module's file
-# (.wasm, .aot: hostedGuestLoad, with `granted` and `limits`, which a native library has no need of)
+# The guest at `path`: a native library (.dylib, .so, .dll: hostedGuestLoadNative) or a module's
+# file (.wasm, .aot: hostedGuestLoad, with `granted` and `limits`, which a library does not need)
 func hostedGuestLoadFile(
   path: view String
   granted: view List(String)
   folder: view String = ""
   limits: view WasmLimits = WasmLimits { stackBytes: 1048576, heapBytes: 0, maxMemoryPages: 4096 }
 ) ret HostedGuest {
-  if path.endsWith(suffix: ".dylib") or path.endsWith(suffix: ".so") {
+  if path.endsWith(suffix: ".dylib") or path.endsWith(suffix: ".so") or path.endsWith(
+    suffix: ".dll"
+  ) {
     ret hostedGuestLoadNative(path: path, folder: folder)
   }
   var bytes: List(UInt8) = {}

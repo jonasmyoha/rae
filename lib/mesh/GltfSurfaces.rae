@@ -155,7 +155,7 @@ func gltfPicture(glb: view Glb, index: view Int, path: view String) ret ScaledPi
   unsafe {
     process = nativeProcessId()
   }
-  let file: String = "/tmp/raeMeshLook-{process}-{index}"
+  let file: String = "{Sys.temporaryFolder()}/raeMeshLook-{process}-{index}"
   if not Sys.writeFileBytes(path: file, bytes: bytes) {
     ret ScaledPixels {}
   }

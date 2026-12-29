@@ -4016,6 +4016,9 @@ static bool hosted_link_native_library(const char* c_path, const char* out_path,
     const char* base = strrchr(out_path, '/');
     snprintf(system_flags, sizeof system_flags, "-dynamiclib -Wl,-install_name,@rpath/%s "
              "-framework Foundation -framework ImageIO -framework CoreGraphics", base ? base + 1 : out_path);
+#elif defined(_WIN32)
+    /* (-static: MSYS2's own libraries are not on a user's PATH; the rest is what a program links) */
+    snprintf(system_flags, sizeof system_flags, "-shared -static -lm -lpthread -lws2_32 -lavrt");
 #else
     snprintf(system_flags, sizeof system_flags, "-shared -lm -lpthread -ldl");
 #endif

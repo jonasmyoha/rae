@@ -171,10 +171,7 @@ func hostedCheckShader(gpu: mod HostedGpu, wgsl: view String) ret String {
   if gpu.naga.length() is 0 {
     gpu.naga = hostedNagaPath()
   }
-  var folder: String = Sys.getEnv(name: "TMPDIR")
-  if folder.length() is 0 {
-    folder = "/tmp"
-  }
+  let folder: String = Sys.temporaryFolder()
   let path: String = "{folder}/rae-guest-shader-{nowMs()}-{gpu.checkedShaders.length}.wgsl"
   if Sys.writeFile(path: path, content: wgsl) is false {
     ret "the shader could not be written to {path} for naga"

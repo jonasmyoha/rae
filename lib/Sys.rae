@@ -425,6 +425,35 @@ func delete(path: view String) ret Bool {
   }
 }
 
+# Whether `path` is a full path, not one inside some folder: `/...`, and on Windows `C:/...` too
+func isAbsolutePath(path: view String) ret Bool {
+  if path.startsWith(prefix: "/") {
+    ret true
+  }
+  ret Target.os is Os.windows and path.length() >= 3 and path.byteAt(index: 1) is 58 and (path.byteAt(
+    index: 2
+  ) is 47 or path.byteAt(index: 2) is 92)
+}
+
+# The system's folder for files a program needs for a moment, without a `/` at its end: TMPDIR when
+# it is set, else TEMP on Windows and /tmp elsewhere
+func temporaryFolder() ret String {
+  var folder: String = getEnv(name: "TMPDIR")
+  if Target.os is Os.windows {
+    if folder.length() is 0 {
+      folder = getEnv(name: "TEMP")
+    }
+    folder = folder.replace(old: "\\", new: "/")
+  }
+  if folder.length() is 0 {
+    ret "/tmp"
+  }
+  if folder.length() > 1 and folder.endsWith(suffix: "/") {
+    ret folder.sub(start: 0, len: folder.length() - 1)
+  }
+  ret folder
+}
+
 # Create the directory at `path` (mode 0755), and every missing folder on
 # the way to it, like `mkdir -p`. True when it exists afterwards, also when
 # it already existed. The one way to make a directory: lib/Filesystem has no

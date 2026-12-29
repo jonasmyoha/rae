@@ -30,6 +30,29 @@ SRC="$CACHE/src"
 INSTALL="${RAE_WAMR:-$CACHE/install}"
 start=$(date +%s)
 
+# What the library was built from, kept beside it
+record_sources() {
+  echo "$WAMR_COMMIT" > "$INSTALL/COMMIT"
+  mkdir -p "$INSTALL/builtFrom"
+  cp "$HERE/rae_wasm_glue.c" "$HERE/CMakeLists.txt" "$HERE/pin" "$HERE/signal-handler-once.patch" \
+    "$HERE/../../compiler/runtime/runtime_wasm_embed.h" "$INSTALL/builtFrom/"
+}
+
+# Windows has no WAMR yet: its library answers that WASM modules do not run (rae_wasm_none.c)
+case "$(uname -s)" in
+  MINGW*|MSYS*|CLANG*|UCRT*)
+    rm -rf "${INSTALL:?}"
+    mkdir -p "$INSTALL/lib"
+    work="$(mktemp -d)"
+    cc -O2 -I"$HERE/../../compiler/runtime" -c "$HERE/rae_wasm_none.c" -o "$work/rae_wasm_none.o"
+    ar rcs "$INSTALL/lib/librae_wamr.a" "$work/rae_wasm_none.o"
+    rm -rf "${work:?}"
+    record_sources
+    echo "wamr: not built on Windows yet; WASM modules do not run there ($INSTALL)"
+    exit 0
+    ;;
+esac
+
 mkdir -p "$CACHE"
 if [ ! -d "$SRC/.git" ]; then
   git clone --quiet --depth 1 --branch "$WAMR_TAG" "$WAMR_URL" "$SRC"
@@ -85,10 +108,7 @@ if [ "$platform" = darwin ]; then
     echo "wamr: Xcode not found at $developer; skipped the iOS libraries"
   fi
 fi
-echo "$WAMR_COMMIT" > "$INSTALL/COMMIT"
-mkdir -p "$INSTALL/builtFrom"
-cp "$HERE/rae_wasm_glue.c" "$HERE/CMakeLists.txt" "$HERE/pin" "$HERE/signal-handler-once.patch" \
-  "$HERE/../../compiler/runtime/runtime_wasm_embed.h" "$INSTALL/builtFrom/"
+record_sources
 
 end=$(date +%s)
 echo "wamr: $WAMR_TAG built into $INSTALL in $((end - start)) s"

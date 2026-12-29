@@ -66,7 +66,13 @@ when hasWasmEngine {
     address: Int
     count: Int
   ) unsafe extern("rae_wasm_memory_pointer") ret Ptr
+}
 
+# The reads of a view are plain memory reads, no engine: a native hosted guest's memory is read with
+# them too, also on Windows, which has no engine yet
+const hasMemoryViews: Bool = hasWasmEngine or Target.os is Os.windows
+
+when hasMemoryViews {
   func rae_wasm_view_u8(pointer: Ptr, offset: Int) unsafe extern("rae_wasm_view_u8") ret Int
 
   func rae_wasm_view_i32(pointer: Ptr, offset: Int) unsafe extern("rae_wasm_view_i32") ret Int
@@ -485,7 +491,7 @@ func wasmViewHolds(memoryView: view WasmMemoryView, offset: view Int, count: vie
 # The value at `offset` bytes into the view (little-endian, as WASM stores
 # it); none outside the view
 func wasmViewByte(memoryView: view WasmMemoryView, offset: view Int) ret opt Int {
-  when hasWasmEngine {
+  when hasMemoryViews {
     if wasmViewHolds(memoryView: memoryView, offset: offset, count: 1) {
       unsafe {
         ret rae_wasm_view_u8(pointer: memoryView.pointer, offset: offset)
@@ -496,7 +502,7 @@ func wasmViewByte(memoryView: view WasmMemoryView, offset: view Int) ret opt Int
 }
 
 func wasmViewInt32(memoryView: view WasmMemoryView, offset: view Int) ret opt Int {
-  when hasWasmEngine {
+  when hasMemoryViews {
     if wasmViewHolds(memoryView: memoryView, offset: offset, count: 4) {
       unsafe {
         ret rae_wasm_view_i32(pointer: memoryView.pointer, offset: offset)
@@ -507,7 +513,7 @@ func wasmViewInt32(memoryView: view WasmMemoryView, offset: view Int) ret opt In
 }
 
 func wasmViewInt64(memoryView: view WasmMemoryView, offset: view Int) ret opt Int {
-  when hasWasmEngine {
+  when hasMemoryViews {
     if wasmViewHolds(memoryView: memoryView, offset: offset, count: 8) {
       unsafe {
         ret rae_wasm_view_i64(pointer: memoryView.pointer, offset: offset)
@@ -518,7 +524,7 @@ func wasmViewInt64(memoryView: view WasmMemoryView, offset: view Int) ret opt In
 }
 
 func wasmViewFloat32(memoryView: view WasmMemoryView, offset: view Int) ret opt Float {
-  when hasWasmEngine {
+  when hasMemoryViews {
     if wasmViewHolds(memoryView: memoryView, offset: offset, count: 4) {
       unsafe {
         ret rae_wasm_view_f32(pointer: memoryView.pointer, offset: offset) as Float
@@ -529,7 +535,7 @@ func wasmViewFloat32(memoryView: view WasmMemoryView, offset: view Int) ret opt 
 }
 
 func wasmViewFloat64(memoryView: view WasmMemoryView, offset: view Int) ret opt Float64 {
-  when hasWasmEngine {
+  when hasMemoryViews {
     if wasmViewHolds(memoryView: memoryView, offset: offset, count: 8) {
       unsafe {
         ret rae_wasm_view_f64(pointer: memoryView.pointer, offset: offset)

@@ -141,7 +141,7 @@ func sceneDeclaresTokens(scene: view Scene) ret Bool {
 
 # A data path from a scene: relative to the declaring file unless absolute.
 func joinAssetPath(directory: view String, relative: view String) ret String {
-  if relative.startsWith(prefix: "/") {
+  if isAbsolutePath(path: relative) {
     ret copy relative
   }
   ret "{directory}{relative}"

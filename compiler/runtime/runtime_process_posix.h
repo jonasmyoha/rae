@@ -12,7 +12,7 @@
  *
  * This header declares them for a program whose Rae imports lib/Process (`cheader`); they are
  * defined in runtime_process.c, part of rae_runtime.c. None on iOS (an app may not start processes
- * there), on Windows or in WASM. */
+ * there) or in WASM. Windows' differ where runtime_process_windows.h says so. */
 #ifndef RAE_RUNTIME_PROCESS_POSIX_H
 #define RAE_RUNTIME_PROCESS_POSIX_H
 
@@ -22,7 +22,7 @@
 #include <TargetConditionals.h>
 #endif
 
-#if !defined(_WIN32) && !defined(__wasm__) && !defined(__EMSCRIPTEN__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+#if !defined(__wasm__) && !defined(__EMSCRIPTEN__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
 int64_t rae_ext_Process_spawn(uint8_t* blob, int64_t blobLength, int64_t argCount, int64_t envCount,
                               int64_t inherit, int64_t* out);
 int64_t rae_ext_Process_read(int64_t fd, uint8_t* buffer, int64_t capacity);

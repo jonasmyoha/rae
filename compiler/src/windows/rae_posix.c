@@ -401,14 +401,15 @@ int rae_win_sigaction(int signal_number, const struct sigaction* action, struct 
 
 /* ---- start of the program ---- */
 
-/* `sh` and `clang` from an MSYS2 that is installed but not on PATH (a plain Windows terminal):
+/* `sh`, `clang` and `shasum` from an MSYS2 that is installed but not on PATH (a plain Windows terminal):
  * $RAE_MSYS2, default C:/msys64. They go first: Windows has a `bash` of its own, which starts
  * WSL, and a package's build script asks for `bash` */
 static void find_tools(void) {
   char found[PATH_MAX];
   bool has_clang = SearchPathA(NULL, "clang", ".exe", sizeof found, found, NULL) != 0;
   bool has_shell = SearchPathA(NULL, "sh", ".exe", sizeof found, found, NULL) != 0;
-  if (has_clang && has_shell) return;
+  bool has_shasum = SearchPathA(NULL, "shasum", NULL, sizeof found, found, NULL) != 0;
+  if (has_clang && has_shell && has_shasum) return;
   const char* root = getenv("RAE_MSYS2");
   if (!root || !root[0]) root = "C:/msys64";
   char probe[PATH_MAX];
@@ -416,8 +417,12 @@ static void find_tools(void) {
   if (_access(probe, 0) != 0) return;
   static char path[32768];
   const char* old = getenv("PATH");
-  int length = snprintf(path, sizeof path, "%s%s%s%s%s", has_clang ? "" : root, has_clang ? "" : "/clang64/bin;",
-                        has_shell ? "" : root, has_shell ? "" : "/usr/bin;", old ? old : "");
+  int length = snprintf(path, sizeof path, "%s%s%s%s%s%s%s", has_clang ? "" : root,
+                        has_clang ? "" : "/clang64/bin;", has_shell ? "" : root, has_shell ? "" : "/usr/bin;",
+                        old ? old : "", has_shasum ? "" : ";", has_shasum ? "" : root);
+  if (!has_shasum && length > 0 && (size_t)length < sizeof path) {
+    length += snprintf(path + length, sizeof path - (size_t)length, "/usr/bin/core_perl");
+  }
   if (length <= 0 || (size_t)length >= sizeof path) return;
   for (char* c = path; *c; c++) if (*c == '/') *c = '\\';
   _putenv_s("PATH", path);

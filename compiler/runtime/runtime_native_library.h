@@ -41,6 +41,56 @@ static int64_t rae_native_library_symbol(int64_t library, const uint8_t* nameZ) 
 static void rae_native_library_close(int64_t library) {
   if (library) dlclose((void*)(intptr_t)library);
 }
+#elif defined(_WIN32)
+/* Platform reason: Windows' own loader calls (a .dll), where there is no dlopen. Declared here under
+ * names of their own: this header is in the program's C, where windows.h' macros (near, far, small)
+ * would change the program's names */
+#include <stdio.h>
+#include <wchar.h>
+void* rae_kernel_load_library(const wchar_t* path) __asm__("LoadLibraryW");
+void* rae_kernel_symbol(void* library, const char* name) __asm__("GetProcAddress");
+int rae_kernel_free_library(void* library) __asm__("FreeLibrary");
+unsigned long rae_kernel_full_path(const wchar_t* path, unsigned long size, wchar_t* full, wchar_t** file) __asm__("GetFullPathNameW");
+int rae_kernel_to_wide(unsigned page, unsigned long flags, const char* text, int bytes, wchar_t* wide, int size) __asm__("MultiByteToWideChar");
+unsigned long rae_kernel_last_error(void) __asm__("GetLastError");
+unsigned long rae_kernel_message(unsigned long flags, const void* source, unsigned long code, unsigned long language,
+                                 char* text, unsigned long size, void* arguments) __asm__("FormatMessageA");
+
+/* Why the last open or lookup on this thread failed */
+static _Thread_local char rae_native_library_message[1024];
+
+static void rae_native_library_note(const char* what, const uint8_t* name) {
+  unsigned long code = rae_kernel_last_error();
+  char reason[512] = "";
+  /* 0x1200: the system's message, with no inserts */
+  rae_kernel_message(0x1200, NULL, code, 0, reason, sizeof reason, NULL);
+  reason[strcspn(reason, "\r\n")] = 0;
+  snprintf(rae_native_library_message, sizeof rae_native_library_message, "%s %s: %s (error %lu)", what,
+           (const char*)name, reason, code);
+}
+
+/* By its full path: LoadLibrary looks for a relative one in other folders first. 65001: UTF-8 */
+static int64_t rae_native_library_open(const uint8_t* pathZ) {
+  wchar_t given[4096], full[4096];
+  void* handle = NULL;
+  if (rae_kernel_to_wide(65001, 0, (const char*)pathZ, -1, given, 4096) > 0) {
+    unsigned long length = rae_kernel_full_path(given, 4096, full, NULL);
+    if (length > 0 && length < 4096) handle = rae_kernel_load_library(full);
+  }
+  if (!handle) rae_native_library_note("cannot load", pathZ);
+  return (int64_t)(intptr_t)handle;
+}
+
+static int64_t rae_native_library_symbol(int64_t library, const uint8_t* nameZ) {
+  if (!library) return 0;
+  void* found = rae_kernel_symbol((void*)(intptr_t)library, (const char*)nameZ);
+  if (!found) rae_native_library_note("no function", nameZ);
+  return (int64_t)(intptr_t)found;
+}
+
+static void rae_native_library_close(int64_t library) {
+  if (library) rae_kernel_free_library((void*)(intptr_t)library);
+}
 #else
 static char rae_native_library_message[1024] = "this platform cannot load a native library";
 static int64_t rae_native_library_open(const uint8_t* pathZ) { (void)pathZ; return 0; }

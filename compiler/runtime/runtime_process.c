@@ -1,6 +1,7 @@
 /* Child processes, for lib/Process (runtime_process_posix.h declares these): the implementation,
  * compiled into rae_runtime.c, which sets _GNU_SOURCE on Linux (the program's own C is strict C11,
- * where the POSIX calls below are not declared). Empty on iOS, Windows and WASM. */
+ * where the POSIX calls below are not declared). Windows' is runtime_process_windows.h. Empty on iOS
+ * and WASM. */
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
@@ -210,4 +211,6 @@ int64_t rae_ext_Process_exit(int64_t pid, int64_t block) {
     return -1;
   }
 }
+#elif defined(_WIN32)
+#include "runtime_process_windows.h"
 #endif

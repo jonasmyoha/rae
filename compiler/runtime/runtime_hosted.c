@@ -207,6 +207,9 @@ void rae_hosted_log_append(const uint8_t* bytes, int64_t length) {
 static char g_hosted_folder[4096] = "";
 const char* rae_hosted_path(const char* path, char* into, size_t cap) {
   if (!path || !g_hosted_folder[0] || path[0] == '/') return path;
+#ifdef _WIN32
+  if (path[0] && path[1] == ':') return path; /* C:/... is a full path too */
+#endif
   snprintf(into, cap, "%s/%s", g_hosted_folder, path);
   return into;
 }

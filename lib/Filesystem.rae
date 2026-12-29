@@ -13,10 +13,20 @@ import Files
 # implemented in the RAE_HAS_SDL3 block of the runtime.
 func nativeUserFolder(kind: view Int) unsafe extern("rae_ext_Filesystem_userFolder") ret String
 
-func userFolder(kind: view Int) ret String {
-  unsafe {
-    ret nativeUserFolder(kind: kind)
+# A folder SDL names, with `/` between its parts as every Rae path has (Windows' come with `\`)
+func withForwardSlashes(path: view String) ret String {
+  if Target.os is Os.windows {
+    ret path.replace(old: "\\", new: "/")
   }
+  ret path
+}
+
+func userFolder(kind: view Int) ret String {
+  var folder: String = ""
+  unsafe {
+    folder = nativeUserFolder(kind: kind)
+  }
+  ret withForwardSlashes(path: folder)
 }
 
 func nativePrefDir(
@@ -25,9 +35,11 @@ func nativePrefDir(
 ) unsafe extern("rae_ext_Filesystem_prefDir") ret String
 
 func prefDir(org: view String, app: view String) ret String {
+  var folder: String = ""
   unsafe {
-    ret nativePrefDir(org: org, app: app)
+    folder = nativePrefDir(org: org, app: app)
   }
+  ret withForwardSlashes(path: folder)
 }
 
 func nativeExists(path: view String) unsafe extern("rae_ext_Filesystem_exists") ret Bool

@@ -24,9 +24,11 @@ cheader "runtime_process_posix.h"
 # NAME=value entries over it (or only those, `inheritEnvironment: false`). Its pipes do not block:
 # a read gives what has come, a write what fits, so a frame never waits on a child. The pipes are
 # file descriptors a lib/net Poller can watch (`SocketId { handle: process.output }`), so a server
-# reads an agent's output the frame it comes, with no thread per child. macOS and Linux; an iOS
-# app may not start processes, and there (and on Windows and the web) processStart says so.
-const hasProcesses: Bool = Target.os is Os.macos or Target.os is Os.linux
+# reads an agent's output the frame it comes, with no thread per child. macOS, Linux and Windows; an
+# iOS app may not start processes, and there (and on the web) processStart says so. On Windows the
+# pipes are not a Poller's to watch, an interrupt or a terminate ends the program at once (there are
+# no signals), and a .bat or .cmd file is not started.
+const hasProcesses: Bool = Target.os is Os.macos or Target.os is Os.linux or Target.os is Os.windows
 
 when hasProcesses {
   func rae_ext_Process_spawn(
