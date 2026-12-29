@@ -11,8 +11,20 @@
 # RAE_IOS_LAUNCH_IMAGE makes it the app's launch screen, and tools/android/gen-android.sh's
 # RAE_ANDROID_LAUNCH_IMAGE its window's background. So it reads as one picture from the tap on the
 # icon to the first frame.
+#
+# A start of many seconds shows how far it is: openLoadingSplash draws the picture with a progress
+# bar
+# and a line of text (the program's version, say) and keeps its canvas; the program calls
+# loadingSplashStep between the parts of its loading, and closeLoadingSplash before its own first
+# frame. Each step also takes the window's events, so the system sees a program that answers:
+# Windows
+# marks a window that takes none for 5 seconds as not responding and offers to close it. So no part
+# between two steps may be near that long.
 import Gpu2d
+import Gpu2dText
 import Math
+import SdfText
+import Sys
 open Gpu2dCanvas
 open Gpu2dCanvasImage
 
@@ -25,37 +37,165 @@ type SplashScreen {
   blue: Float = 0.0
 }
 
+# A loading splash's text and bar: the line of text in the lower right corner ("" none) and its font
+# (an MTSDF font's JSON: SdfText.loadSdfFontJson), and the bar's colors, 0xAARRGGBB: its track, and
+# its
+# done part from its left end to its right
+type LoadingLook {
+  label: String = ""
+  fontPath: String = "lib/assets/walker/Roboto-Regular.mtsdf.json"
+  track: Int = 0x59FFFFFF
+  barFrom: Int = 0xFF1FB6A6
+  barTo: Int = 0xFF7DF3E1
+}
+
+# A splash that is drawn again as the program loads (createLoadingSplash: not opened yet)
+type LoadingSplash {
+  splash: SplashScreen = SplashScreen { path: "" }
+  look: LoadingLook = LoadingLook {}
+  canvas: Gpu2dCanvas
+  font: opt SdfFont = none
+  # Did the picture load, and is the splash open (its canvas held)?
+  loaded: Bool = false
+  isOpen: Bool = false
+  # With the bar and the text over the picture (showSplash: the picture alone)
+  bar: Bool = false
+  # How much is loaded (0..1), and when it was opened and last drawn (Gpu2d.nowSeconds)
+  share: Float = 0.0
+  openedAt: Float64 = 0.0
+  drawnAt: Float64 = 0.0
+  # Someone closed the window while it loads: the program should end. pollClose says so once, so it
+  # is kept here
+  closeAsked: Bool = false
+}
+
 # How many frames it tries to present: at the very start there may be no drawable yet
 # (Gpu2d.lastPresentOk), so it draws again until one is shown
 const splashTries: Int = 8
+
+# The least time between two drawings of the bar, so that many small steps cost the loading little
+const loadingDrawSeconds: Float64 = 0.03
+
+# The bar and the text, in logical points: the bar at most this wide and this share of the window,
+# its height, how far it is over the window's bottom edge; the text's size and its margin
+const loadingBarWidth: Float = 640.0
+
+const loadingBarShare: Float = 0.6
+
+const loadingBarHeight: Float = 6.0
+
+const loadingBarBottom: Float = 56.0
+
+const loadingTextSize: Float = 14.0
+
+const loadingTextMargin: Float = 20.0
+
+# The dark fade under them, so that they read on a bright picture: how high it reaches
+const loadingFadeHeight: Float = 160.0
+
+func createLoadingSplash() ret LoadingSplash {
+  unsafe {
+    ret LoadingSplash { canvas: createGpu2dCanvas() }
+  }
+}
 
 # The splash drawn on the window now: false when its picture did not load (the window stays as it
 # was). Its log line says whether the frame reached the screen (a headless run has no drawable; its
 # screenshot is the splash's frame)
 func showSplash(splash: view SplashScreen) ret Bool {
+  var loading: LoadingSplash = createLoadingSplash()
+  splashOpen(loading: loading, splash: splash)
+  closeLoadingSplash(loading: loading)
+  ret loading.loaded
+}
+
+# The splash drawn on the window now with an empty bar and `look`'s text, and kept for
+# loadingSplashStep. Without its picture the bar stands on the splash's color
+func openLoadingSplash(
+  loading: mod LoadingSplash
+  splash: view SplashScreen
+  look: view LoadingLook
+) {
+  loading.look = look
+  loading.bar = true
+  loading.share = 0.0
+  if look.label.length() > 0 {
+    let font: SdfFont = SdfText.loadSdfFontJson(jsonPath: Sys.stdlibPath(path: look.fontPath))
+    if font.atlas > 0 {
+      loading.font = font
+    }
+  }
+  splashOpen(loading: loading, splash: splash)
+}
+
+# `share` (0..1) of the loading is done: the bar goes there (never back), and the window answers the
+# system. Often is fine: it draws at most every loadingDrawSeconds. A headless run keeps its one
+# frame, so a check's frame count does not depend on how long the loading took
+func loadingSplashStep(loading: mod LoadingSplash, share: view Float) {
+  if not loading.isOpen or Gpu2d.headlessRequested() {
+    ret
+  }
+  if Gpu2d.pollClose() {
+    loading.closeAsked = true
+  }
+  loading.share = Math.clamp(val: share, low: loading.share, high: 1.0)
+  if Gpu2d.nowSeconds() - loading.drawnAt < loadingDrawSeconds or not Gpu2d.renderableNow() {
+    ret
+  }
+  splashDraw(loading: loading)
+}
+
+# The canvas let go; the last frame stays on the window until the program presents its own
+func closeLoadingSplash(loading: mod LoadingSplash) {
+  if loading.isOpen {
+    canvasShutdown(canvas: loading.canvas)
+    loading.isOpen = false
+  }
+}
+
+func splashOpen(loading: mod LoadingSplash, splash: view SplashScreen) {
   let started: Float64 = Gpu2d.nowSeconds()
-  var canvas: Gpu2dCanvas = createGpu2dCanvas()
-  if Gpu2d.loadImageKey(canvas: canvas, key: "splash", path: splash.path) <= 0 {
-    log("[splash] {splash.path} did not load: no splash")
-    canvasShutdown(canvas: canvas)
-    ret false
+  loading.splash = splash
+  loading.isOpen = true
+  loading.openedAt = started
+  loading.loaded = Gpu2d.loadImageKey(canvas: loading.canvas, key: "splash", path: splash.path) > 0
+  if not loading.loaded {
+    log("[splash] {splash.path} did not load: no picture")
+    if not loading.bar {
+      ret
+    }
   }
   var shown: Bool = false
   var attempt: Int = 0
   loop attempt < splashTries and not shown {
     attempt = attempt + 1
     # (the window's events taken, so the OS has given the window its drawable)
-    let unusedClose: Bool = Gpu2d.pollClose()
-    let width: Float = Gpu2d.windowWidth().toFloat()
-    let height: Float = Gpu2d.windowHeight().toFloat()
-    Gpu2d.beginFrame(
-      canvas: canvas
-      r: splash.red
-      g: splash.green
-      b: splash.blue
-    )
+    if Gpu2d.pollClose() {
+      loading.closeAsked = true
+    }
+    splashDraw(loading: loading)
+    shown = Gpu2d.lastPresentOk()
+  }
+  log(
+    "[splash] {splash.path} drawn, on the screen: {shown} ({attempt} frames, {Math.round(
+      x: ((Gpu2d.nowSeconds() - started) * 1000.0) as Float
+    )} ms)"
+  )
+}
+
+# One frame: the picture over the whole window, cropped to its shape, and the bar and the text on it
+func splashDraw(loading: mod LoadingSplash) {
+  let width: Float = Gpu2d.designWidth()
+  let height: Float = Gpu2d.designHeight()
+  Gpu2d.beginFrame(
+    canvas: loading.canvas
+    r: loading.splash.red
+    g: loading.splash.green
+    b: loading.splash.blue
+  )
+  if loading.loaded {
     Gpu2d.drawImageKeyScaled(
-      canvas: canvas
+      canvas: loading.canvas
       key: "splash"
       x: 0.0
       y: 0.0
@@ -65,14 +205,72 @@ func showSplash(splash: view SplashScreen) ret Bool {
       tint: 0xFFFFFFFF
       scaleMode: 1
     )
-    Gpu2d.endFrame(canvas: canvas)
-    shown = Gpu2d.lastPresentOk()
   }
-  canvasShutdown(canvas: canvas)
-  log(
-    "[splash] {splash.path} drawn, on the screen: {shown} ({attempt} frames, {Math.round(
-      x: ((Gpu2d.nowSeconds() - started) * 1000.0) as Float
-    )} ms)"
+  if loading.bar {
+    # (the picture first: one flush draws its boxes before its images)
+    Gpu2d.flush(canvas: loading.canvas)
+    loadingBarDraw(loading: loading, width: width, height: height)
+  }
+  Gpu2d.endFrame(canvas: loading.canvas)
+  loading.drawnAt = Gpu2d.nowSeconds()
+}
+
+func loadingBarDraw(loading: mod LoadingSplash, width: view Float, height: view Float) {
+  # Draw units a logical point: a program that has set its design resolution draws in points, one
+  # that has not yet (the first moment) in pixels
+  let point: Float = width * Math.max(a: Gpu2d.dpr(), b: 0.1) / Math.max(
+    a: Gpu2d.windowWidth().toFloat()
+    b: 1.0
   )
-  ret true
+  Gpu2d.drawGradientRect(
+    canvas: loading.canvas
+    x: 0.0
+    y: height - loadingFadeHeight * point
+    w: width
+    h: loadingFadeHeight * point
+    radius: 0.0
+    from: 0x00000000
+    to: 0xA6000000
+    angleDeg: 90.0
+  )
+  let barWidth: Float = Math.min(a: loadingBarWidth * point, b: width * loadingBarShare)
+  let barHeight: Float = loadingBarHeight * point
+  let left: Float = (width - barWidth) * 0.5
+  let top: Float = height - (loadingBarBottom + Gpu2d.safeBottom()) * point - barHeight
+  Gpu2d.drawRoundedRect(
+    canvas: loading.canvas
+    x: left
+    y: top
+    w: barWidth
+    h: barHeight
+    radius: barHeight * 0.5
+    color: loading.look.track
+  )
+  if loading.share > 0.0 {
+    # (never narrower than its round ends)
+    Gpu2d.drawGradientRect(
+      canvas: loading.canvas
+      x: left
+      y: top
+      w: Math.max(a: barWidth * loading.share, b: barHeight)
+      h: barHeight
+      radius: barHeight * 0.5
+      from: loading.look.barFrom
+      to: loading.look.barTo
+      angleDeg: 0.0
+    )
+  }
+  if let font: view SdfFont = loading.font {
+    let size: Float = loadingTextSize * point
+    let textWidth: Float = Gpu2dText.measureText(font: font, text: loading.look.label, sizePx: size)
+    let unusedEnd: Float = Gpu2dText.drawText(
+      canvas: loading.canvas
+      font: font
+      text: loading.look.label
+      x: width - (loadingTextMargin + Gpu2d.safeRight()) * point - textWidth
+      y: height - (loadingTextMargin + Gpu2d.safeBottom()) * point - size
+      sizePx: size
+      color: 0xD9FFFFFF
+    )
+  }
 }
