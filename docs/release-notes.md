@@ -4,6 +4,21 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.372, 2026-12-29: Rae on Windows (the windows-port branch merged)
+
+- The compiler and its runtime build and run on Windows (compiler/src/windows: a POSIX layer;
+  runtime_windows.h, runtime_crash_windows.c), GPU windows and backslash paths work, packages are
+  fetched, naga is found so shaders are validated, and Devtools Web runs and launches examples.
+- **A copied List takes room for what it holds**, not its source's whole capacity (an empty list
+  keeps its room, as net/Poller's event buffer needs). A small mesh built in a long-lived work list
+  became a 2 MB copy for 20 KB of indices, 1,500 times; macOS does not count memory that is never
+  touched, so it showed only on Windows (an app at 5.7 GB is at 2.4 GB). Case 1831.
+- Windows: 60 fps (the app asks Windows not to slow it to save power, sleeps use the high
+  resolution timer), `createRenderScaleController(holdSeconds:, rateDrops:)` so slow loading frames
+  do not take the rate down (case 1117), Sys.processRssKb and processFootprintKb, window and
+  screen sizes in points at any display scale, the worker threads' 64 MB stacks only reserved.
+- packages/audio 0.33.1: its C compiles on Windows (0.33.0 and the branch's 0.32.1 together).
+
 ## 0.4.364, 2026-12-29: the rain's rings on water (lib/rain_ripples.wgsl)
 
 - Where the rain's drops fall on the sea, the wet ground and the wet up-facing meshes (a road, a
