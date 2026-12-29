@@ -51,7 +51,9 @@ func setSdl3ProgramIcon() {
     unsafe {
       set = nativeSetWindowIconPixels(pixels: pixels, width: width, height: height)
     }
-    log("[sdl] app icon {path}: set={set is 1}")
+    if set is not 1 {
+      log("[sdl] app icon {path} could not be set")
+    }
   }
   # loadPng's buffer is the caller's
   unsafe {
