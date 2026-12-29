@@ -89,3 +89,29 @@ Each control is skipped at its neutral value, so a grade of only the first ones 
 numbers it gave before the others existed. The file's header says every formula. A baked look
 goes through lib/ColorLutFiles' grid points. Case 1829 checks the CPU reference on known colors,
 and the WGSL against it on the GPU.
+
+## Grading controls (ui/ColorControls, ui/ColorCurveEditor)
+
+The controls a colorist grades with are parts an app paints and feeds. Each is three things: a
+plain state, a function that takes this frame's pointer and gives an event back, and a function
+that draws it on a Gpu2d canvas in a box (a CustomPaint node's).
+- **The trackball:** a disc colored by the hue each place pushes toward, the point and its line,
+  the master's bar, and its numbers. `colorTrackballOffsets` turns its point into channel offsets.
+- **The scrub field:** a labelled value dragged sideways.
+- **The curve editor:** the eight curves of `ColorCurves`.
+  - A click adds a point and drags it; a double-click removes one.
+  - Red, green and blue can be linked.
+  - A hue curve has a strip of hues under it.
+  - `colorCurvePick` sets a point from a picked color.
+
+The events are `changing` (each frame of a drag), `changed` (let go: one undo step), `reset`
+(a double-click) and `typing` (a click on a number that did not drag). The app turns them into
+its own commands; the parts know nothing of it.
+
+Drags are relative and slow. The pointer's motion (`dx`, `dy`) moves the value, not its place,
+so an app may hide and hold the pointer while dragging. A ball goes from its middle to its edge
+in 600 points, five times finer with Shift. The wheel moves a ball's master. The arrows nudge the
+ball in focus. `colorControlsDark` and `colorControlsLight` give their colors.
+
+Example 158's G key shows them grading the 3D scene live: the grade is baked into a table on
+each change. Case 1830 checks the parts with scripted drags.

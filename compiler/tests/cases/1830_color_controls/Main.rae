@@ -1,0 +1,388 @@
+# ui/ColorControls and ui/ColorCurveEditor with scripted pointers (no window): a trackball's point
+# from its middle to its edge in 600 points of motion (a fifth of the way with Shift), its master
+# by a sideways drag and the wheel, double-clicks resetting either, the arrows nudging, a number
+# clicked asking to be typed, the events of a drag (changing each frame, changed when let go); a
+# scrub field dragged, finer, reset and clicked to type; a curve editor's points added, dragged,
+# removed, linked across red green and blue, and set from a picked color.
+import Math
+import Vec3
+open ColorGrading
+open ui/ColorControls
+open ui/ColorCurveEditor
+
+func shown(value: view Float) ret Float {
+  ret Math.round(x: value * 1000.0) / 1000.0
+}
+
+func eventName(event: view ColorControlEvent) ret String {
+  if event is ColorControlEvent.changing {
+    ret "changing"
+  }
+  if event is ColorControlEvent.changed {
+    ret "changed"
+  }
+  if event is ColorControlEvent.reset {
+    ret "reset"
+  }
+  if event is ColorControlEvent.typing {
+    ret "typing"
+  }
+  ret "none"
+}
+
+# A press at (x, y), `steps` frames moving (dx, dy) each, a release; the events in order (the
+# changing ones counted)
+func drag(
+  ball: mod ColorTrackball
+  box: view ColorControlBox
+  x: view Float
+  y: view Float
+  steps: view Int
+  dx: view Float
+  dy: view Float
+  shift: view Bool
+) ret String {
+  let style: ColorControlsStyle = colorControlsDark()
+  var changing: Int = 0
+  var first: ColorControlEvent = colorTrackballPointer(
+    ball: ball
+    box: box
+    style: style
+    pointer: {
+      x: x
+      y: y
+      pressed: true
+      down: true
+      shift: shift
+    }
+  )
+  loop var i: Int = 0, i < steps, ++i {
+    let event: ColorControlEvent = colorTrackballPointer(
+      ball: ball
+      box: box
+      style: style
+      pointer: {
+        x: x
+        y: y
+        dx: dx
+        dy: dy
+        down: true
+        shift: shift
+      }
+    )
+    if event is ColorControlEvent.changing {
+      changing = changing + 1
+    }
+  }
+  let last: ColorControlEvent = colorTrackballPointer(
+    ball: ball
+    box: box
+    style: style
+    pointer: { x: x, y: y, released: true, shift: shift }
+  )
+  ret "{eventName(event: first)}, {changing} changing, {eventName(event: last)}"
+}
+
+# A curve's points
+func pointsOf(editor: view ColorCurveEditor, index: view Int) ret List(ColorCurvePoint) {
+  if let line: view ColorCurveLine = editor.lines.viewAt(index: index) {
+    ret copy line.points
+  }
+  ret List(ColorCurvePoint) {}
+}
+
+# Where the first point of a curve is drawn, up and down
+func pointYOf(
+  editor: view ColorCurveEditor
+  index: view Int
+  area: view ColorControlBox
+) ret Float {
+  if let line: view ColorCurveLine = editor.lines.viewAt(index: index) {
+    ret colorCurveScreenY(area: area, line: line, value: line.points.copyAtDefault(index: 0).y)
+  }
+  ret 0.0
+}
+
+func main() {
+  let style: ColorControlsStyle = colorControlsDark()
+  let box: ColorControlBox = { x: 0.0, y: 0.0, w: 120.0, h: 170.0 }
+  let layout: ColorTrackballLayout = colorTrackballLayout(box: box, style: style)
+  log("a trackball (radius {layout.radius} points):")
+  var ball: ColorTrackball = { label: "Lift" }
+  let events: String = drag(
+    ball: ball
+    box: box
+    x: layout.centerX
+    y: layout.centerY
+    steps: 60
+    dx: 10.0
+    dy: 0.0
+    shift: false
+  )
+  log(
+    "  600 points right from the middle: at {shown(value: ball.x)}, {shown(value: ball.y)} (the edge); events {events}"
+  )
+  var fine: ColorTrackball = {}
+  let unusedFine: String = drag(
+    ball: fine
+    box: box
+    x: layout.centerX
+    y: layout.centerY
+    steps: 60
+    dx: 10.0
+    dy: 0.0
+    shift: true
+  )
+  log("  the same with Shift: at {shown(value: fine.x)} (a fifth)")
+  var far: ColorTrackball = {}
+  let unusedFar: String = drag(
+    ball: far
+    box: box
+    x: layout.centerX
+    y: layout.centerY
+    steps: 100
+    dx: 10.0
+    dy: 10.0
+    shift: false
+  )
+  log(
+    "  1000 points down and right: kept on the rim, {shown(
+      value: Math.sqrt(x: far.x * far.x + far.y * far.y)
+    )} from the middle"
+  )
+  let offsets: Vec3 = colorTrackballOffsets(x: 0.0, y: -1.0, range: 0.1)
+  log(
+    "  the point up: red {shown(value: offsets.x)}, green {shown(value: offsets.y)}, blue {shown(
+      value: offsets.z
+    )}; back to the point {shown(value: colorTrackballPointOf(offsets: offsets, range: 0.1).y)}"
+  )
+  let barX: Float = layout.bar.x + layout.bar.w * 0.5
+  let barY: Float = layout.bar.y + layout.bar.h * 0.5
+  let masterEvents: String = drag(
+    ball: ball
+    box: box
+    x: barX
+    y: barY
+    steps: 15
+    dx: 10.0
+    dy: 0.0
+    shift: false
+  )
+  log(
+    "  the master dragged 150 points right: {shown(value: ball.master)} (a quarter of its range of 2); events {masterEvents}"
+  )
+  let wheeled: ColorControlEvent = colorTrackballPointer(
+    ball: ball
+    box: box
+    style: style
+    pointer: { x: layout.centerX, y: layout.centerY, wheel: -3.0 }
+  )
+  log("  three wheel notches down: {shown(value: ball.master)} ({eventName(event: wheeled)})")
+  let resetPoint: ColorControlEvent = colorTrackballPointer(
+    ball: ball
+    box: box
+    style: style
+    pointer: {
+      x: layout.centerX
+      y: layout.centerY
+      pressed: true
+      down: true
+      doubleClick: true
+    }
+  )
+  log(
+    "  a double-click on the disc: {eventName(event: resetPoint)}, the point at {shown(
+      value: ball.x
+    )}, {shown(value: ball.y)}, the master kept {shown(value: ball.master)}"
+  )
+  let resetMaster: ColorControlEvent = colorTrackballPointer(
+    ball: ball
+    box: box
+    style: style
+    pointer: {
+      x: barX
+      y: barY
+      pressed: true
+      down: true
+      doubleClick: true
+    }
+  )
+  log(
+    "  a double-click on the master: {eventName(event: resetMaster)}, the master {shown(
+      value: ball.master
+    )}"
+  )
+  let nudged: ColorControlEvent = colorTrackballKeys(
+    ball: ball
+    left: false
+    right: true
+    up: true
+    down: false
+    shift: false
+  )
+  log(
+    "  the arrows right and up: {eventName(event: nudged)}, at {shown(value: ball.x)}, {shown(
+      value: ball.y
+    )}"
+  )
+  let typed: ColorControlEvent = colorTrackballPointer(
+    ball: ball
+    box: box
+    style: style
+    pointer: { x: layout.centerX, y: layout.numbersY + 4.0, pressed: true, down: true }
+  )
+  log("  a click on its number: {eventName(event: typed)}")
+
+  log("a scrub field (Contrast, 0..2):")
+  let fieldBox: ColorControlBox = { x: 0.0, y: 200.0, w: 140.0, h: 24.0 }
+  var field: ColorScrubField = {
+    label: "Contrast"
+    value: 1.0
+    neutral: 1.0
+    low: 0.0
+    high: 2.0
+  }
+  let pressed: ColorControlEvent = colorScrubPointer(
+    field: field
+    box: fieldBox
+    pointer: { x: 50.0, y: 210.0, pressed: true, down: true }
+  )
+  loop var i: Int = 0, i < 15, ++i {
+    let unusedMoving: ColorControlEvent = colorScrubPointer(
+      field: field
+      box: fieldBox
+      pointer: { x: 50.0, y: 210.0, dx: 10.0, down: true }
+    )
+  }
+  let released: ColorControlEvent = colorScrubPointer(
+    field: field
+    box: fieldBox
+    pointer: { x: 50.0, y: 210.0, released: true }
+  )
+  log(
+    "  150 points right: {shown(value: field.value)} (a quarter of its range); {eventName(
+      event: pressed
+    )} then {eventName(event: released)}"
+  )
+  let unusedFinePress: ColorControlEvent = colorScrubPointer(
+    field: field
+    box: fieldBox
+    pointer: { x: 50.0, y: 210.0, pressed: true, down: true }
+  )
+  loop var i: Int = 0, i < 15, ++i {
+    let unusedFineMoving: ColorControlEvent = colorScrubPointer(
+      field: field
+      box: fieldBox
+      pointer: {
+        x: 50.0
+        y: 210.0
+        dx: 10.0
+        down: true
+        shift: true
+      }
+    )
+  }
+  let unusedFineRelease: ColorControlEvent = colorScrubPointer(
+    field: field
+    box: fieldBox
+    pointer: { x: 50.0, y: 210.0, released: true }
+  )
+  log("  150 more with Shift: {shown(value: field.value)} (a fifth as far)")
+  let fieldReset: ColorControlEvent = colorScrubPointer(
+    field: field
+    box: fieldBox
+    pointer: {
+      x: 50.0
+      y: 210.0
+      pressed: true
+      down: true
+      doubleClick: true
+    }
+  )
+  log("  a double-click: {eventName(event: fieldReset)}, {shown(value: field.value)}")
+  let unusedClickPress: ColorControlEvent = colorScrubPointer(
+    field: field
+    box: fieldBox
+    pointer: { x: 50.0, y: 210.0, pressed: true, down: true }
+  )
+  let clicked: ColorControlEvent = colorScrubPointer(
+    field: field
+    box: fieldBox
+    pointer: { x: 50.0, y: 210.0, released: true }
+  )
+  log("  a click that does not drag: {eventName(event: clicked)}")
+
+  log("a curve editor:")
+  let area: ColorControlBox = { x: 0.0, y: 300.0, w: 200.0, h: 200.0 }
+  var curves: ColorCurveEditor = colorCurveEditorStandard()
+  let added: ColorControlEvent = colorCurvePointer(
+    editor: curves
+    area: area
+    pointer: { x: 100.0, y: 400.0, pressed: true, down: true }
+  )
+  loop var i: Int = 0, i < 6, ++i {
+    let unusedUp: ColorControlEvent = colorCurvePointer(
+      editor: curves
+      area: area
+      pointer: { x: 100.0, y: 400.0, dy: -10.0, down: true }
+    )
+  }
+  let dropped: ColorControlEvent = colorCurvePointer(
+    editor: curves
+    area: area
+    pointer: { x: 100.0, y: 400.0, released: true }
+  )
+  let y: List(ColorCurvePoint) = pointsOf(editor: curves, index: 0)
+  log(
+    "  a click in the middle of Y: {eventName(event: added)}, a point at 0.5; dragged 60 points up: {shown(
+      value: y.copyAtDefault(index: 0).y
+    )} (a tenth higher); {eventName(event: dropped)}"
+  )
+  let graded: Vec3 = colorCurvesApply(
+    curves: colorCurvesOfEditor(editor: curves)
+    color: Vec3.create(x: 0.5, y: 0.5, z: 0.5)
+  )
+  log("  the grade it makes: grey 0.5 to {shown(value: graded.x)}")
+  let pointY: Float = pointYOf(editor: curves, index: 0, area: area)
+  let removed: ColorControlEvent = colorCurvePointer(
+    editor: curves
+    area: area
+    pointer: {
+      x: 100.0
+      y: pointY
+      pressed: true
+      down: true
+      doubleClick: true
+    }
+  )
+  log(
+    "  a double-click on it: {eventName(event: removed)}, {pointsOf(editor: curves, index: 0).length} points left"
+  )
+  curves.active = 1
+  curves.linked = true
+  let unusedRed: ColorControlEvent = colorCurvePointer(
+    editor: curves
+    area: area
+    pointer: { x: 50.0, y: 450.0, pressed: true, down: true }
+  )
+  let unusedRedUp: ColorControlEvent = colorCurvePointer(
+    editor: curves
+    area: area
+    pointer: { x: 50.0, y: 450.0, released: true }
+  )
+  log(
+    "  linked: a point on red is on green {pointsOf(editor: curves, index: 2).length is 1} and blue {pointsOf(
+      editor: curves
+      index: 3
+    ).length is 1} too"
+  )
+  curves.active = 4
+  let picked: Int = colorCurvePick(editor: curves, color: Vec3.create(x: 0.0, y: 0.0, z: 1.0))
+  log(
+    "  a picked blue on hue vs hue: a point at hue {shown(
+      value: pointsOf(editor: curves, index: 4).copyAtDefault(index: picked).x
+    )}, at the curve's value {shown(
+      value: pointsOf(editor: curves, index: 4).copyAtDefault(index: picked).y
+    )}; picked again: {colorCurvePick(editor: curves, color: Vec3.create(x: 0.0, y: 0.0, z: 1.0))}"
+  )
+}

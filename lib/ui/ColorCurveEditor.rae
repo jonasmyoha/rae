@@ -1,0 +1,438 @@
+# ui/ColorCurveEditor — a curve editor as a part an app paints and feeds (as ui/ColorControls'
+# trackball and scrub field): the curves of a grade (lib/ColorGrading ColorCurves: luma, red,
+# green, blue; hue vs hue, hue vs saturation, hue vs luminance, luma vs saturation), one of them
+# active. A click adds a point (and drags it); a point is dragged with the slow relative gain
+# (colorControlTravel points of motion across the whole area, Shift five times finer), kept
+# between its neighbours; a double-click on a point removes it; red, green and blue may be linked
+# (an edit of one is an edit of all three); a picked color sets a point where that color is on
+# the active curve; a hue curve has a strip of the hues under it. Events as the other parts':
+# changing while dragging, changed when let go or a point was added or removed.
+import Math
+import Vec3
+import SdfText
+import Gpu2dText
+open Gpu2dCanvas
+open ColorGrading
+open ui/ColorControls
+
+# A point grabbed within this many points of the pointer
+const colorCurveGrab: Float = 8.0
+
+# One curve: its name and color, its points by x, whether it wraps (a hue curve), its value with
+# no points (`emptyIsX`: the input itself, else `neutral`), the range of its values drawn
+type ColorCurveLine {
+  name: String
+  color: Int
+  points: List(ColorCurvePoint) = {}
+  periodic: Bool = false
+  emptyIsX: Bool = false
+  neutral: Float = 1.0
+  low: Float = 0.0
+  high: Float = 1.0
+}
+
+# The editor: its curves, the active one, red green and blue linked, the point dragged (-1 none)
+type ColorCurveEditor {
+  lines: List(ColorCurveLine) = {}
+  active: Int = 0
+  linked: Bool = false
+  dragging: Int = -1
+}
+
+# The eight curves of a grade, in ColorCurves' order, none with points
+func colorCurveEditorStandard() ret ColorCurveEditor {
+  var editor: ColorCurveEditor = {}
+  editor.lines.add(value: { name: "Y", color: 0xFFF8F8FA, emptyIsX: true })
+  editor.lines.add(value: { name: "Red", color: 0xFFE05050, emptyIsX: true })
+  editor.lines.add(value: { name: "Green", color: 0xFF50D060, emptyIsX: true })
+  editor.lines.add(value: { name: "Blue", color: 0xFF5080F0, emptyIsX: true })
+  editor.lines.add(value: {
+    name: "Hue vs hue"
+    color: 0xFFF8F8FA
+    periodic: true
+    neutral: 0.0
+    low: -0.5
+    high: 0.5
+  })
+  editor.lines.add(
+    value: { name: "Hue vs saturation", color: 0xFFF8F8FA, periodic: true, high: 2.0 }
+  )
+  editor.lines.add(
+    value: { name: "Hue vs luminance", color: 0xFFF8F8FA, periodic: true, high: 2.0 }
+  )
+  editor.lines.add(value: { name: "Luma vs saturation", color: 0xFFF8F8FA, high: 2.0 })
+  ret editor
+}
+
+# The editor's curves as lib/ColorGrading takes them
+func colorCurvesOfEditor(editor: view ColorCurveEditor) ret ColorCurves {
+  var curves: ColorCurves = {}
+  loop var i: Int = 0, i < editor.lines.length, ++i {
+    if let line: view ColorCurveLine = editor.lines.viewAt(index: i) {
+      let points: List(ColorCurvePoint) = copy line.points
+      if i is 0 {
+        curves.luma = points
+      } else if i is 1 {
+        curves.red = points
+      } else if i is 2 {
+        curves.green = points
+      } else if i is 3 {
+        curves.blue = points
+      } else if i is 4 {
+        curves.hueHue = points
+      } else if i is 5 {
+        curves.hueSaturation = points
+      } else if i is 6 {
+        curves.hueLuminance = points
+      } else if i is 7 {
+        curves.lumaSaturation = points
+      }
+    }
+  }
+  ret curves
+}
+
+# A curve's value at x
+func colorCurveLineAt(line: view ColorCurveLine, x: view Float) ret Float {
+  var empty: Float = line.neutral
+  if line.emptyIsX {
+    empty = x
+  }
+  if line.periodic {
+    ret colorCurvePeriodicAt(points: line.points, h: x, empty: empty)
+  }
+  ret colorCurveMonotoneAt(points: line.points, x: x, empty: empty)
+}
+
+# Where a value is drawn in the area, and back
+func colorCurveScreenY(
+  area: view ColorControlBox
+  line: view ColorCurveLine
+  value: view Float
+) ret Float {
+  ret area.y + area.h * (1.0 - (value - line.low) / Math.max(a: 0.000001, b: line.high - line.low))
+}
+
+func colorCurveValueAtY(
+  area: view ColorControlBox
+  line: view ColorCurveLine
+  y: view Float
+) ret Float {
+  let share: Float = Math.clamp(
+    val: 1.0 - (y - area.y) / Math.max(a: 1.0, b: area.h)
+    low: 0.0
+    high: 1.0
+  )
+  ret line.low + share * (line.high - line.low)
+}
+
+# The point of the active curve within reach of (x, y) (-1 none)
+func colorCurvePointNear(
+  editor: view ColorCurveEditor
+  area: view ColorControlBox
+  x: view Float
+  y: view Float
+) ret Int {
+  var found: Int = -1
+  var best: Float = colorCurveGrab * colorCurveGrab
+  if let line: view ColorCurveLine = editor.lines.viewAt(index: editor.active) {
+    loop var i: Int = 0, i < line.points.length, ++i {
+      let point: ColorCurvePoint = line.points.copyAtDefault(index: i)
+      let px: Float = area.x + area.w * point.x
+      let py: Float = colorCurveScreenY(area: area, line: line, value: point.y)
+      let distance: Float = (px - x) * (px - x) + (py - y) * (py - y)
+      if distance <= best {
+        best = distance
+        found = i
+      }
+    }
+  }
+  ret found
+}
+
+# A point put into the active curve, in x order; its index
+func colorCurveInsert(editor: mod ColorCurveEditor, point: view ColorCurvePoint) ret Int {
+  var at: Int = 0
+  if let line: mod ColorCurveLine = editor.lines.modAt(index: editor.active) {
+    loop at < line.points.length and line.points.copyAtDefault(index: at).x < point.x {
+      ++at
+    }
+    line.points.insert(index: at, value: point)
+  }
+  ret at
+}
+
+# With red, green and blue linked and one of them active: the other two given its points
+func colorCurveLink(editor: mod ColorCurveEditor) {
+  if not editor.linked or editor.active < 1 or editor.active > 3 {
+    ret
+  }
+  var points: List(ColorCurvePoint) = {}
+  if let line: view ColorCurveLine = editor.lines.viewAt(index: editor.active) {
+    points = copy line.points
+  }
+  loop var i: Int = 1, i <= 3, ++i {
+    if i is not editor.active {
+      if let other: mod ColorCurveLine = editor.lines.modAt(index: i) {
+        other.points = copy points
+      }
+    }
+  }
+}
+
+# This frame's pointer on the editor drawn in `area`; the event
+func colorCurvePointer(
+  editor: mod ColorCurveEditor
+  area: view ColorControlBox
+  pointer: view ColorControlPointer
+) ret ColorControlEvent {
+  if editor.dragging >= 0 {
+    if let line: mod ColorCurveLine = editor.lines.modAt(index: editor.active) {
+      if let point: mod ColorCurvePoint = line.points.modAt(index: editor.dragging) {
+        # kept between its neighbours (a hue curve's ends wrap, so they only stay in the turn)
+        var least: Float = 0.0
+        var most: Float = 1.0
+        if editor.dragging > 0 {
+          least = line.points.copyAtDefault(index: editor.dragging - 1).x + 0.001
+        }
+        if editor.dragging < line.points.length - 1 {
+          most = line.points.copyAtDefault(index: editor.dragging + 1).x - 0.001
+        }
+        point.x = Math.clamp(
+          val: point.x + colorControlShare(motion: pointer.dx, shift: pointer.shift)
+          low: least
+          high: most
+        )
+        point.y = Math.clamp(
+          val: point.y - colorControlShare(motion: pointer.dy, shift: pointer.shift) * (line.high - line.low)
+          low: line.low
+          high: line.high
+        )
+      }
+    }
+    colorCurveLink(editor: editor)
+    if pointer.released or not pointer.down {
+      editor.dragging = -1
+      ret ColorControlEvent.changed
+    }
+    ret ColorControlEvent.changing
+  }
+  if not colorControlInside(box: area, x: pointer.x, y: pointer.y) {
+    ret ColorControlEvent.none
+  }
+  let near: Int = colorCurvePointNear(
+    editor: editor
+    area: area
+    x: pointer.x
+    y: pointer.y
+  )
+  if pointer.doubleClick and near >= 0 {
+    if let line: mod ColorCurveLine = editor.lines.modAt(index: editor.active) {
+      line.points.removeAt(index: near)
+    }
+    colorCurveLink(editor: editor)
+    ret ColorControlEvent.changed
+  }
+  if pointer.pressed {
+    if near >= 0 {
+      editor.dragging = near
+      ret ColorControlEvent.changing
+    }
+    # a click adds a point where it is, and drags it
+    var value: Float = 0.0
+    if let line: view ColorCurveLine = editor.lines.viewAt(index: editor.active) {
+      value = colorCurveValueAtY(area: area, line: line, y: pointer.y)
+    }
+    editor.dragging = colorCurveInsert(
+      editor: editor
+      point: {
+        x: Math.clamp(val: (pointer.x - area.x) / Math.max(a: 1.0, b: area.w), low: 0.0, high: 1.0)
+        y: value
+      }
+    )
+    colorCurveLink(editor: editor)
+    ret ColorControlEvent.changing
+  }
+  ret ColorControlEvent.none
+}
+
+# A point set from a picked color: on a value curve where the color's channel (luma for Y) is, on
+# a hue curve at its hue (luma vs saturation at its luma), at the curve's value there (so nothing
+# changes until it is dragged); its index (-1 when it is there already)
+func colorCurvePick(editor: mod ColorCurveEditor, color: view Vec3) ret Int {
+  var x: Float = colorGradingLuma(color: color)
+  if editor.active is 1 {
+    x = color.x
+  } else if editor.active is 2 {
+    x = color.y
+  } else if editor.active is 3 {
+    x = color.z
+  } else if editor.active >= 4 and editor.active <= 6 {
+    x = colorRgbToHsv(color: color).x
+  }
+  x = Math.clamp(val: x, low: 0.0, high: 1.0)
+  var y: Float = 0.0
+  if let line: view ColorCurveLine = editor.lines.viewAt(index: editor.active) {
+    loop let point: view ColorCurvePoint in line.points {
+      if Math.abs(value: point.x - x) < 0.001 {
+        ret -1
+      }
+    }
+    y = colorCurveLineAt(line: line, x: x)
+  }
+  let at: Int = colorCurveInsert(editor: editor, point: { x: x, y: y })
+  colorCurveLink(editor: editor)
+  ret at
+}
+
+func colorCurveDrawLine(
+  canvas: mod Gpu2dCanvas
+  area: view ColorControlBox
+  line: view ColorCurveLine
+  color: view Int
+  thickness: view Float
+) {
+  let segments: Int = 64
+  var lastX: Float = area.x
+  var lastY: Float = colorCurveScreenY(
+    area: area
+    line: line
+    value: colorCurveLineAt(line: line, x: 0.0)
+  )
+  loop var i: Int = 1, i <= segments, ++i {
+    let t: Float = (i as Float) / (segments as Float)
+    let x: Float = area.x + area.w * t
+    let y: Float = colorCurveScreenY(
+      area: area
+      line: line
+      value: colorCurveLineAt(line: line, x: t)
+    )
+    canvasDrawLine(
+      canvas: canvas
+      x0: lastX
+      y0: lastY
+      x1: x
+      y1: y
+      thickness: thickness
+      color: color
+    )
+    lastX = x
+    lastY = y
+  }
+}
+
+# The editor in its area: its well and quarter lines, a hue curve's strip of hues under it and its
+# neutral line, the other value curves faint behind the active one, the active curve's points
+func drawColorCurveEditor(
+  canvas: mod Gpu2dCanvas
+  font: view SdfFont
+  editor: view ColorCurveEditor
+  area: view ColorControlBox
+  style: view ColorControlsStyle
+) {
+  canvasDrawRect(
+    canvas: canvas
+    x: area.x
+    y: area.y
+    w: area.w
+    h: area.h
+    color: style.well
+  )
+  loop var i: Int = 1, i < 4, ++i {
+    let t: Float = (i as Float) / 4.0
+    canvasDrawRect(
+      canvas: canvas
+      x: area.x + area.w * t
+      y: area.y
+      w: 1.0
+      h: area.h
+      color: style.edge - 2147483648
+    )
+    canvasDrawRect(
+      canvas: canvas
+      x: area.x
+      y: area.y + area.h * t
+      w: area.w
+      h: 1.0
+      color: style.edge - 2147483648
+    )
+  }
+  if let line: view ColorCurveLine = editor.lines.viewAt(index: editor.active) {
+    if line.periodic {
+      # the hues along x, a strip under the curve
+      let strip: Float = Math.min(a: 10.0, b: area.h * 0.08)
+      loop var i: Int = 0, i < 36, ++i {
+        let hue: Vec3 = colorHsvToRgb(hsv: Vec3.create(x: (i as Float) / 36.0, y: 0.8, z: 0.9))
+        canvasDrawRect(
+          canvas: canvas
+          x: area.x + area.w * (i as Float) / 36.0
+          y: area.y + area.h - strip
+          w: area.w / 36.0 + 0.5
+          h: strip
+          color: colorControlWord(color: hue, alpha: 255)
+        )
+      }
+    }
+    if not line.emptyIsX {
+      let neutralY: Float = colorCurveScreenY(area: area, line: line, value: line.neutral)
+      canvasDrawRect(
+        canvas: canvas
+        x: area.x
+        y: neutralY
+        w: area.w
+        h: 1.0
+        color: style.edge
+      )
+    }
+    # the value curves behind the active one, faint
+    if editor.active <= 3 {
+      loop var i: Int = 0, i <= 3, ++i {
+        if i is not editor.active {
+          if let other: view ColorCurveLine = editor.lines.viewAt(index: i) {
+            colorCurveDrawLine(
+              canvas: canvas
+              area: area
+              line: other
+              color: other.color - 1593835520
+              thickness: 1.0
+            )
+          }
+        }
+      }
+    }
+    colorCurveDrawLine(
+      canvas: canvas
+      area: area
+      line: line
+      color: line.color
+      thickness: 1.75
+    )
+    loop var i: Int = 0, i < line.points.length, ++i {
+      let point: ColorCurvePoint = line.points.copyAtDefault(index: i)
+      var dot: Int = line.color
+      if i is editor.dragging {
+        dot = style.accent
+      }
+      colorControlCircle(
+        canvas: canvas
+        x: area.x + area.w * point.x
+        y: colorCurveScreenY(area: area, line: line, value: point.y)
+        radius: 4.0
+        color: dot
+      )
+    }
+    var name: String = line.name
+    if editor.linked and editor.active >= 1 and editor.active <= 3 {
+      name = "{name} (red, green and blue linked)"
+    }
+    let unusedEnd: Float = Gpu2dText.drawText(
+      canvas: canvas
+      font: font
+      text: name
+      x: area.x + 6.0
+      y: area.y + style.textSize + 4.0
+      sizePx: style.textSize
+      color: style.textMuted
+    )
+  }
+}

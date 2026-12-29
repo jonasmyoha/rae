@@ -4,6 +4,11 @@
 #
 #   L       the look on and off
 #   J / K   the previous and the next look in the folder
+#   G       the grading panel (lib/ui ColorControls: four trackballs, Lift, Gamma, Gain and
+#           Offset, and scrub fields; lib/ColorGrading): the scene graded live, the grade baked
+#           into a table the renderer maps through (in place of the look while it is open)
+#
+# RAE_GRADE_DEMO=1 opens the panel with a grade set (the example's screenshot).
 #
 # RAE_LUT=<file.cube> shows that table, RAE_LUT=<folder> steps through its .cube files (export
 # looks from any photo or video tool into a folder to compare them); RAE_LUT_STRENGTH (0 to 1, 1
@@ -12,6 +17,15 @@ import Keys
 import Sdl3
 import Sys
 import Files
+import Math
+import Vec3
+import SdfText
+open Gpu2dCanvas
+open ColorLut
+open ColorLutFiles
+open ColorGrading
+open ui/ColorControls
+open ui/InputSystem
 open app3d/WalkerAppRun
 open app3d/WalkerAppSetup
 
@@ -21,6 +35,194 @@ type LookGame {
   index: Int
   on: Bool
   strength: Float
+  # the grading panel: open, its trackballs and fields, the pointer last frame, the tables baked
+  grading: Bool = false
+  balls: List(ColorTrackball) = {}
+  fields: List(ColorScrubField) = {}
+  font: SdfFont
+  lastX: Float = 0.0
+  lastY: Float = 0.0
+  frame: Int = 0
+  baked: Int = 0
+}
+
+# The panel's trackballs and fields, at their neutral
+func gradingControls(game: mod LookGame) {
+  game.balls = {}
+  loop let name: String in List(String) { "Lift", "Gamma", "Gain", "Offset" } {
+    var ball: ColorTrackball = { label: name }
+    if name is "Gain" {
+      ball.master = 1.0
+      ball.masterNeutral = 1.0
+      ball.masterLow = 0.0
+      ball.masterHigh = 2.0
+    } else {
+      ball.masterLow = -0.5
+      ball.masterHigh = 0.5
+    }
+    game.balls.add(value: ball)
+  }
+  game.fields = {}
+  game.fields.add(value: {
+    label: "Contrast"
+    value: 1.0
+    neutral: 1.0
+    low: 0.0
+    high: 2.0
+  })
+  game.fields.add(value: {
+    label: "Saturation"
+    value: 1.0
+    neutral: 1.0
+    low: 0.0
+    high: 2.0
+  })
+  game.fields.add(value: {
+    label: "Temperature"
+    value: 0.0
+    neutral: 0.0
+    low: -1.0
+    high: 1.0
+  })
+  game.fields.add(value: {
+    label: "Tint"
+    value: 0.0
+    neutral: 0.0
+    low: -1.0
+    high: 1.0
+  })
+}
+
+# The grade the panel sets (each ball's point as channel offsets over a quarter, its master added;
+# the gain's multiplied)
+func panelPrimaries(game: view LookGame) ret ColorPrimaries {
+  var primaries: ColorPrimaries = {}
+  loop var i: Int = 0, i < game.balls.length, ++i {
+    if let ball: view ColorTrackball = game.balls.viewAt(index: i) {
+      let push: Vec3 = colorTrackballOffsets(x: ball.x, y: ball.y, range: 0.25)
+      let master: Float = ball.master
+      if i is 0 {
+        primaries.lift = Vec3.create(x: push.x + master, y: push.y + master, z: push.z + master)
+      } else if i is 1 {
+        primaries.gamma = Vec3.create(x: push.x + master, y: push.y + master, z: push.z + master)
+      } else if i is 2 {
+        primaries.gain = Vec3.create(
+          x: (1.0 + push.x) * master
+          y: (1.0 + push.y) * master
+          z: (1.0 + push.z) * master
+        )
+      } else {
+        primaries.offset = Vec3.create(
+          x: push.x * 0.8 + master
+          y: push.y * 0.8 + master
+          z: push.z * 0.8 + master
+        )
+      }
+    }
+  }
+  primaries.contrast = fieldValue(game: game, index: 0, fallback: 1.0)
+  primaries.saturation = fieldValue(game: game, index: 1, fallback: 1.0)
+  primaries.temperature = fieldValue(game: game, index: 2, fallback: 0.0)
+  primaries.tint = fieldValue(game: game, index: 3, fallback: 0.0)
+  ret primaries
+}
+
+func fieldValue(game: view LookGame, index: view Int, fallback: view Float) ret Float {
+  if let field: view ColorScrubField = game.fields.viewAt(index: index) {
+    ret field.value
+  }
+  ret fallback
+}
+
+# The panel's grade baked into a 17-point table, written and shown (two files in turn, so the
+# renderer reads the new one)
+func showGrade(game: mod LookGame, app: mod WalkerApp) {
+  let primaries: ColorPrimaries = panelPrimaries(game: game)
+  var colors: List(Vec3) = {}
+  loop let point: view Vec3 in colorLutGridPoints(size: 17) {
+    colors.add(value: colorPrimariesApply(primaries: primaries, color: point))
+  }
+  game.baked = game.baked + 1
+  let path: String = "build/158_grade_{game.baked % 2}.cube"
+  let unusedMade: Bool = Sys.makeDir(path: "build")
+  if Sys.writeFile(
+    path: path
+    content: colorLutText(lut: colorLutFromColors(size: 17, colors: colors, title: "graded"))
+  ) {
+    app.renderSystem.renderer.grade.lutPath = path
+    app.renderSystem.renderer.grade.lutStrength = 1.0
+    app.frame.needsRender = true
+  }
+}
+
+# The panel's boxes (in the UI's points, as the canvas draws and the pointer reads): four
+# trackballs in a row from the top left, the fields beside them
+func ballBox(index: view Int) ret ColorControlBox {
+  ret ColorControlBox { x: 24.0 + 130.0 * (index as Float), y: 24.0, w: 118.0, h: 168.0 }
+}
+
+func fieldBox(index: view Int) ret ColorControlBox {
+  ret ColorControlBox {
+    x: 24.0 + 130.0 * 4.0 + 6.0
+    y: 30.0 + 38.0 * (index as Float)
+    w: 170.0
+    h: 30.0
+  }
+}
+
+# This frame's pointer as the parts take it: the UI's pointer (its press, its release, a second
+# click a double-click), its motion since the last frame
+func gradingPointer(game: mod LookGame, app: view WalkerApp) ret ColorControlPointer {
+  let ui: view UiPointerState = app.inputSystem.ui.pointer
+  let pointer: ColorControlPointer = {
+    x: ui.x
+    y: ui.y
+    dx: ui.x - game.lastX
+    dy: ui.y - game.lastY
+    pressed: ui.pressed
+    down: ui.down
+    released: ui.released
+    doubleClick: ui.pressed and ui.clicks is 2
+    shift: Sdl3.isKeyDown(key: Keys.keyLShift) or Sdl3.isKeyDown(key: Keys.keyRShift)
+  }
+  game.lastX = ui.x
+  game.lastY = ui.y
+  ret pointer
+}
+
+# The panel this frame: the pointer on each part; true when the grade changed
+func gradingStep(game: mod LookGame, app: view WalkerApp) ret Bool {
+  let pointer: ColorControlPointer = gradingPointer(game: game, app: app)
+  let style: ColorControlsStyle = colorControlsDark()
+  var changed: Bool = false
+  loop var i: Int = 0, i < game.balls.length, ++i {
+    if let ball: mod ColorTrackball = game.balls.modAt(index: i) {
+      if pointer.pressed {
+        ball.focused = false
+      }
+      let event: ColorControlEvent = colorTrackballPointer(
+        ball: ball
+        box: ballBox(index: i)
+        style: style
+        pointer: pointer
+      )
+      changed = changed or event is ColorControlEvent.changing or event is ColorControlEvent.changed or event is ColorControlEvent.reset
+    }
+  }
+  loop var i: Int = 0, i < game.fields.length, ++i {
+    if let field: mod ColorScrubField = game.fields.modAt(index: i) {
+      if pointer.pressed {
+        field.focused = false
+      }
+      let event: ColorControlEvent = colorScrubPointer(
+        field: field
+        box: fieldBox(index: i)
+        pointer: pointer
+      )
+      changed = changed or event is ColorControlEvent.changing or event is ColorControlEvent.changed or event is ColorControlEvent.reset
+    }
+  }
+  ret changed
 }
 
 # The .cube files of `folder`, in name order
@@ -71,6 +273,7 @@ func showLook(game: view LookGame, app: mod WalkerApp) {
 }
 
 func walkerGameStart(game: mod LookGame, app: mod WalkerApp) {
+  gradingControls(game: game)
   game.looks = looksToShow()
   let strength: String = Sys.getEnv(name: "RAE_LUT_STRENGTH").trim()
   if strength.length() > 0 {
@@ -83,9 +286,42 @@ func walkerGameStart(game: mod LookGame, app: mod WalkerApp) {
     ret
   }
   showLook(game: game, app: app)
+  # the screenshot's grade: shadows toward blue, highlights warmer, a little more contrast
+  if Sys.getEnv(name: "RAE_GRADE_DEMO") is "1" {
+    game.grading = true
+    if let lift: mod ColorTrackball = game.balls.modAt(index: 0) {
+      lift.x = 0.45
+      lift.y = 0.35
+    }
+    if let gain: mod ColorTrackball = game.balls.modAt(index: 2) {
+      gain.x = -0.3
+      gain.y = -0.5
+      gain.master = 1.08
+    }
+    if let contrast: mod ColorScrubField = game.fields.modAt(index: 0) {
+      contrast.value = 1.15
+    }
+    showGrade(game: game, app: app)
+  }
 }
 
 func walkerGameUpdate(game: mod LookGame, app: mod WalkerApp) {
+  game.frame = game.frame + 1
+  if Sdl3.isKeyPressed(key: Keys.keyG) {
+    game.grading = not game.grading
+    if game.grading {
+      showGrade(game: game, app: app)
+    } else {
+      showLook(game: game, app: app)
+    }
+  }
+  if game.grading {
+    if gradingStep(game: game, app: app) {
+      showGrade(game: game, app: app)
+    }
+    app.frame.needsRender = true
+    ret
+  }
   if game.looks.length is 0 {
     ret
   }
@@ -107,7 +343,44 @@ func walkerGameUpdate(game: mod LookGame, app: mod WalkerApp) {
   }
 }
 
+# The grading panel over the scene, at its top left
 func walkerGamePaint(game: mod LookGame, app: mod WalkerApp) {
+  if not game.grading {
+    ret
+  }
+  let style: ColorControlsStyle = colorControlsDark()
+  let canvas: mod Gpu2dCanvas = app.renderSystem.renderer.canvas
+  canvasDrawRoundedRect(
+    canvas: canvas
+    x: 12.0
+    y: 12.0
+    w: 24.0 + 130.0 * 4.0 + 184.0
+    h: 192.0
+    radius: 14.0
+    color: 0xD0101418
+  )
+  loop var i: Int = 0, i < game.balls.length, ++i {
+    if let ball: view ColorTrackball = game.balls.viewAt(index: i) {
+      drawColorTrackball(
+        canvas: canvas
+        font: game.font
+        ball: ball
+        box: ballBox(index: i)
+        style: style
+      )
+    }
+  }
+  loop var i: Int = 0, i < game.fields.length, ++i {
+    if let field: view ColorScrubField = game.fields.viewAt(index: i) {
+      drawColorScrubField(
+        canvas: canvas
+        font: game.font
+        field: field
+        box: fieldBox(index: i)
+        style: style
+      )
+    }
+  }
 }
 
 func walkerGameEnd(game: mod LookGame, app: mod WalkerApp) {
@@ -121,6 +394,15 @@ func main() ret Int {
     forward: false
     land: WalkerLand.forest
   }
-  var game: LookGame = { looks: {}, index: 0, on: true, strength: 1.0 }
+  var game: LookGame = {
+    looks: {}
+    index: 0
+    on: true
+    strength: 1.0
+    font: SdfText.loadSdfFont(
+      jsonPath: "lib/assets/walker/Roboto-Regular.mtsdf.json"
+      rawAtlasPath: "lib/assets/walker/Roboto-Regular.mtsdf.raw"
+    )
+  }
   ret runWalkerGame(LookGame, game: game, settings: settings)
 }

@@ -1,0 +1,583 @@
+# ui/ColorControls — grading controls as parts an app paints and feeds: a trackball (lift, gamma,
+# gain or offset of a primaries grade, docs in lib/ColorGrading) and a scrub field (a labelled
+# value dragged sideways); ui/ColorCurveEditor is the curve editor. Each is a plain state the app
+# keeps, a function that takes this frame's pointer and gives an event back, and a function that
+# draws it on a Gpu2d canvas in a box (a CustomPaint node's, docs/ui-design notes on CustomPaint).
+# They know nothing of the app: the app turns the events into its own commands (changing each
+# frame of a drag, shown live; changed when let go, one undo step; reset).
+#
+# The drags are relative and slow, as a colorist's controls are: the pointer's motion this frame
+# (`dx`, `dy`), not its place, moves the value, so the app may hide and hold the pointer while
+# dragging and the value still follows; a ball goes from its middle to its edge in
+# colorControlTravel points of motion, five times finer with Shift. A finger's drag is the same.
+import Math
+import Vec3
+import SdfText
+import Gpu2dText
+open Gpu2dCanvas
+open Gpu2dCanvasTriangle
+open ColorGrading
+
+# Points of pointer motion that take a ball from its middle to its edge (a value across its range)
+const colorControlTravel: Float = 600.0
+
+# Shift: this many times finer
+const colorControlFine: Float = 5.0
+
+# What a part did with this frame's pointer
+enum ColorControlEvent {
+  none
+  changing
+  changed
+  reset
+  typing
+}
+
+# This frame's pointer as a part takes it: where it is, how far it moved this frame (relative
+# motion, also while hidden and held), its button, Shift, a double-click, the scroll wheel
+type ColorControlPointer {
+  x: Float = 0.0
+  y: Float = 0.0
+  dx: Float = 0.0
+  dy: Float = 0.0
+  pressed: Bool = false
+  down: Bool = false
+  released: Bool = false
+  doubleClick: Bool = false
+  shift: Bool = false
+  wheel: Float = 0.0
+}
+
+# The colors the parts draw with (colorControlsDark, colorControlsLight)
+type ColorControlsStyle {
+  well: Int
+  edge: Int
+  point: Int
+  text: Int
+  textMuted: Int
+  accent: Int
+  # how strongly a ball's disc shows the hue it pushes toward (0..1)
+  hueStrength: Float = 0.45
+  textSize: Float = 11.0
+}
+
+func colorControlsDark() ret ColorControlsStyle {
+  ret ColorControlsStyle {
+    well: 0xFF0B1E21
+    edge: 0xFF5A6E70
+    point: 0xFFF8F8FA
+    text: 0xFFE6ECF5
+    textMuted: 0xFF9AA4B6
+    accent: 0xFFFF8A3D
+  }
+}
+
+func colorControlsLight() ret ColorControlsStyle {
+  ret ColorControlsStyle {
+    well: 0xFFE4E8EE
+    edge: 0xFF8C97A8
+    point: 0xFF1B2330
+    text: 0xFF1B2330
+    textMuted: 0xFF5A6578
+    accent: 0xFFD9601A
+    hueStrength: 0.35
+  }
+}
+
+# A box in points
+type ColorControlBox {
+  x: Float = 0.0
+  y: Float = 0.0
+  w: Float = 0.0
+  h: Float = 0.0
+}
+
+func colorControlInside(box: view ColorControlBox, x: view Float, y: view Float) ret Bool {
+  ret x >= box.x and x < box.x + box.w and y >= box.y and y < box.y + box.h
+}
+
+# The pointer's motion as a share of the travel (Shift finer)
+func colorControlShare(motion: view Float, shift: view Bool) ret Float {
+  var share: Float = motion / colorControlTravel
+  if shift {
+    share = share / colorControlFine
+  }
+  ret share
+}
+
+# A value as two decimals ("0.00")
+func colorControlNumber(value: view Float) ret String {
+  let hundredths: Int = (Math.abs(value: value) * 100.0 + 0.5) as Int
+  var sign: String = ""
+  if value < 0.0 and hundredths > 0 {
+    sign = "-"
+  }
+  let cents: Int = hundredths % 100
+  if cents < 10 {
+    ret "{sign}{hundredths / 100}.0{cents}"
+  }
+  ret "{sign}{hundredths / 100}.{cents}"
+}
+
+# ----- the trackball -------------------------------------------------------------------------
+
+# A trackball: its point in the disc (x right, y down, the disc's radius 1) and its master (a
+# number in `masterLow`..`masterHigh`, `masterNeutral` its reset); what it is dragging
+type ColorTrackball {
+  label: String = ""
+  x: Float = 0.0
+  y: Float = 0.0
+  master: Float = 0.0
+  masterNeutral: Float = 0.0
+  masterLow: Float = -1.0
+  masterHigh: Float = 1.0
+  # 0 nothing, 1 the point, 2 the master
+  dragging: Int = 0
+  focused: Bool = false
+}
+
+# Where a trackball draws in its box: the disc (its middle and radius), the master's bar under
+# it, its numbers under that
+type ColorTrackballLayout {
+  centerX: Float
+  centerY: Float
+  radius: Float
+  bar: ColorControlBox
+  numbersY: Float
+}
+
+func colorTrackballLayout(
+  box: view ColorControlBox
+  style: view ColorControlsStyle
+) ret ColorTrackballLayout {
+  let textRoom: Float = style.textSize * 1.6
+  let barRoom: Float = 14.0
+  let radius: Float = Math.max(
+    a: 8.0
+    b: Math.min(a: box.w, b: box.h - barRoom - textRoom * 2.0) * 0.5 - 2.0
+  )
+  let centerY: Float = box.y + radius + 2.0
+  ret ColorTrackballLayout {
+    centerX: box.x + box.w * 0.5
+    centerY: centerY
+    radius: radius
+    bar: { x: box.x + box.w * 0.5 - radius, y: centerY + radius + 6.0, w: radius * 2.0, h: 6.0 }
+    numbersY: centerY + radius + barRoom + 4.0
+  }
+}
+
+# The channels' offsets a point of the disc gives (red up, green lower left, blue lower right;
+# they add to 0), times `range`
+func colorTrackballOffsets(x: view Float, y: view Float, range: view Float) ret Vec3 {
+  let r: Float = y / 1.5
+  let sum: Float = r
+  let difference: Float = x / 0.866
+  ret Vec3.create(
+    x: -r * range
+    y: (sum - difference) * 0.5 * range
+    z: (sum + difference) * 0.5 * range
+  )
+}
+
+# The point of the disc for channel offsets (their average taken off: it is the master's), over
+# `range`
+func colorTrackballPointOf(offsets: view Vec3, range: view Float) ret Vec3 {
+  let mean: Float = (offsets.x + offsets.y + offsets.z) / 3.0
+  let r: Float = (offsets.x - mean) / range
+  let g: Float = (offsets.y - mean) / range
+  let b: Float = (offsets.z - mean) / range
+  ret Vec3.create(x: 0.866 * (b - g), y: -r + 0.5 * (g + b), z: 0.0)
+}
+
+# The point kept in the disc
+func colorTrackballClamp(ball: mod ColorTrackball) {
+  let length: Float = Math.sqrt(x: ball.x * ball.x + ball.y * ball.y)
+  if length > 1.0 {
+    ball.x = ball.x / length
+    ball.y = ball.y / length
+  }
+}
+
+# This frame's pointer on a trackball drawn in `box`; the event
+func colorTrackballPointer(
+  ball: mod ColorTrackball
+  box: view ColorControlBox
+  style: view ColorControlsStyle
+  pointer: view ColorControlPointer
+) ret ColorControlEvent {
+  let layout: ColorTrackballLayout = colorTrackballLayout(box: box, style: style)
+  let ddx: Float = pointer.x - layout.centerX
+  let ddy: Float = pointer.y - layout.centerY
+  let onDisc: Bool = ddx * ddx + ddy * ddy <= layout.radius * layout.radius
+  var bar: ColorControlBox = layout.bar
+  bar.y = bar.y - 5.0
+  bar.h = bar.h + 10.0
+  let onBar: Bool = colorControlInside(box: bar, x: pointer.x, y: pointer.y)
+  let masterRange: Float = ball.masterHigh - ball.masterLow
+  if ball.dragging is not 0 {
+    if ball.dragging is 1 {
+      ball.x = ball.x + colorControlShare(motion: pointer.dx, shift: pointer.shift)
+      ball.y = ball.y + colorControlShare(motion: pointer.dy, shift: pointer.shift)
+      colorTrackballClamp(ball: ball)
+    } else {
+      ball.master = Math.clamp(
+        val: ball.master + colorControlShare(motion: pointer.dx, shift: pointer.shift) * masterRange
+        low: ball.masterLow
+        high: ball.masterHigh
+      )
+    }
+    if pointer.released or not pointer.down {
+      ball.dragging = 0
+      ret ColorControlEvent.changed
+    }
+    ret ColorControlEvent.changing
+  }
+  if pointer.doubleClick and onDisc {
+    ball.x = 0.0
+    ball.y = 0.0
+    ball.focused = true
+    ret ColorControlEvent.reset
+  }
+  if pointer.doubleClick and onBar {
+    ball.master = ball.masterNeutral
+    ball.focused = true
+    ret ColorControlEvent.reset
+  }
+  if pointer.pressed and (onDisc or onBar) {
+    ball.focused = true
+    ball.dragging = 1
+    if onBar {
+      ball.dragging = 2
+    }
+    ret ColorControlEvent.changing
+  }
+  # a number clicked is typed (the app opens its field there)
+  if pointer.pressed and pointer.y >= layout.numbersY and pointer.y < layout.numbersY + style.textSize * 1.6 and Math.abs(
+    value: ddx
+  ) < layout.radius {
+    ball.focused = true
+    ret ColorControlEvent.typing
+  }
+  # the wheel over the ball moves the master, a sixtieth of its range a notch
+  if pointer.wheel is not 0.0 and (onDisc or onBar) {
+    var step: Float = masterRange / 60.0
+    if pointer.shift {
+      step = step / colorControlFine
+    }
+    ball.master = Math.clamp(
+      val: ball.master + pointer.wheel * step
+      low: ball.masterLow
+      high: ball.masterHigh
+    )
+    ret ColorControlEvent.changed
+  }
+  ret ColorControlEvent.none
+}
+
+# The arrows on the trackball in focus: its point nudged a hundredth of the radius (Shift finer);
+# changed when they moved it
+func colorTrackballKeys(
+  ball: mod ColorTrackball
+  left: view Bool
+  right: view Bool
+  up: view Bool
+  down: view Bool
+  shift: view Bool
+) ret ColorControlEvent {
+  if not ball.focused or not (left or right or up or down) {
+    ret ColorControlEvent.none
+  }
+  var step: Float = 0.01
+  if shift {
+    step = step / colorControlFine
+  }
+  if left {
+    ball.x = ball.x - step
+  }
+  if right {
+    ball.x = ball.x + step
+  }
+  if up {
+    ball.y = ball.y - step
+  }
+  if down {
+    ball.y = ball.y + step
+  }
+  colorTrackballClamp(ball: ball)
+  ret ColorControlEvent.changed
+}
+
+# A display color as an ARGB word
+func colorControlWord(color: view Vec3, alpha: view Int) ret Int {
+  let r: Int = (Math.clamp(val: color.x, low: 0.0, high: 1.0) * 255.0 + 0.5) as Int
+  let g: Int = (Math.clamp(val: color.y, low: 0.0, high: 1.0) * 255.0 + 0.5) as Int
+  let b: Int = (Math.clamp(val: color.z, low: 0.0, high: 1.0) * 255.0 + 0.5) as Int
+  ret alpha * 16777216 + r * 65536 + g * 256 + b
+}
+
+func colorControlCircle(
+  canvas: mod Gpu2dCanvas
+  x: view Float
+  y: view Float
+  radius: view Float
+  color: view Int
+) {
+  canvasDrawRoundedRect(
+    canvas: canvas
+    x: x - radius
+    y: y - radius
+    w: radius * 2.0
+    h: radius * 2.0
+    radius: radius
+    color: color
+  )
+}
+
+# A trackball in its box: its disc colored by the hue each place pushes toward, the point and a
+# line to it from the middle, the master's bar, its label and numbers
+func drawColorTrackball(
+  canvas: mod Gpu2dCanvas
+  font: view SdfFont
+  ball: view ColorTrackball
+  box: view ColorControlBox
+  style: view ColorControlsStyle
+) {
+  let layout: ColorTrackballLayout = colorTrackballLayout(box: box, style: style)
+  let cx: Float = layout.centerX
+  let cy: Float = layout.centerY
+  let radius: Float = layout.radius
+  colorControlCircle(
+    canvas: canvas
+    x: cx
+    y: cy
+    radius: radius + 1.0
+    color: style.edge
+  )
+  colorControlCircle(
+    canvas: canvas
+    x: cx
+    y: cy
+    radius: radius
+    color: style.well
+  )
+  # the disc's hues: wedges, each the color its direction pushes toward, stronger at the rim
+  let wedges: Int = 36
+  loop var i: Int = 0, i < wedges, ++i {
+    let a0: Float = (i as Float) / (wedges as Float) * 6.2831853
+    let a1: Float = ((i + 1) as Float) / (wedges as Float) * 6.2831853
+    let middle: Float = (a0 + a1) * 0.5
+    let push: Vec3 = colorTrackballOffsets(
+      x: Math.cos(x: middle)
+      y: Math.sin(x: middle)
+      range: 1.0
+    )
+    let hue: Vec3 = Vec3.create(x: 0.5 + push.x, y: 0.5 + push.y, z: 0.5 + push.z)
+    canvasDrawTriangle(
+      canvas: canvas
+      x0: cx
+      y0: cy
+      x1: cx + Math.cos(x: a0) * radius
+      y1: cy + Math.sin(x: a0) * radius
+      x2: cx + Math.cos(x: a1) * radius
+      y2: cy + Math.sin(x: a1) * radius
+      color: colorControlWord(color: hue, alpha: (style.hueStrength * 255.0) as Int)
+    )
+  }
+  # the middle faded back toward the well, so a small push reads as small
+  colorControlCircle(
+    canvas: canvas
+    x: cx
+    y: cy
+    radius: radius * 0.55
+    color: style.well - 1610612736
+  )
+  let px: Float = cx + ball.x * radius
+  let py: Float = cy + ball.y * radius
+  canvasDrawLine(
+    canvas: canvas
+    x0: cx
+    y0: cy
+    x1: px
+    y1: py
+    thickness: 1.5
+    color: style.point
+  )
+  colorControlCircle(
+    canvas: canvas
+    x: cx
+    y: cy
+    radius: 1.5
+    color: style.textMuted
+  )
+  var pointColor: Int = style.point
+  if ball.dragging is 1 {
+    pointColor = style.accent
+  }
+  colorControlCircle(
+    canvas: canvas
+    x: px
+    y: py
+    radius: 4.5
+    color: pointColor
+  )
+  # the master's bar: its value from low to high, its neutral marked
+  let bar: ColorControlBox = layout.bar
+  canvasDrawRoundedRect(
+    canvas: canvas
+    x: bar.x
+    y: bar.y
+    w: bar.w
+    h: bar.h
+    radius: 3.0
+    color: style.well
+  )
+  let range: Float = Math.max(a: 0.000001, b: ball.masterHigh - ball.masterLow)
+  let neutralAt: Float = bar.x + bar.w * (ball.masterNeutral - ball.masterLow) / range
+  canvasDrawRect(
+    canvas: canvas
+    x: neutralAt - 0.5
+    y: bar.y - 1.0
+    w: 1.0
+    h: bar.h + 2.0
+    color: style.edge
+  )
+  var masterColor: Int = style.point
+  if ball.dragging is 2 {
+    masterColor = style.accent
+  }
+  colorControlCircle(
+    canvas: canvas
+    x: bar.x + bar.w * Math.clamp(val: (ball.master - ball.masterLow) / range, low: 0.0, high: 1.0)
+    y: bar.y + bar.h * 0.5
+    radius: 4.5
+    color: masterColor
+  )
+  var labelColor: Int = style.textMuted
+  if ball.focused {
+    labelColor = style.text
+  }
+  let unusedEnd: Float = Gpu2dText.drawText(
+    canvas: canvas
+    font: font
+    text: "{ball.label} {colorControlNumber(value: ball.master)}"
+    x: cx - radius
+    y: layout.numbersY + style.textSize
+    sizePx: style.textSize
+    color: labelColor
+  )
+}
+
+# ----- the scrub field -----------------------------------------------------------------------
+
+# A labelled value dragged sideways: `low`..`high` across the travel (colorControlTravel points),
+# `neutral` its reset; whether a drag moved it (a click that did not is typing)
+type ColorScrubField {
+  label: String = ""
+  value: Float = 0.0
+  neutral: Float = 0.0
+  low: Float = -1.0
+  high: Float = 1.0
+  dragging: Bool = false
+  moved: Bool = false
+  focused: Bool = false
+}
+
+# This frame's pointer on a scrub field drawn in `box`; the event (typing: a click that did not
+# drag, the app opens its field there)
+func colorScrubPointer(
+  field: mod ColorScrubField
+  box: view ColorControlBox
+  pointer: view ColorControlPointer
+) ret ColorControlEvent {
+  if field.dragging {
+    if pointer.dx is not 0.0 {
+      field.moved = true
+      field.value = Math.clamp(
+        val: field.value + colorControlShare(motion: pointer.dx, shift: pointer.shift) * (field.high - field.low)
+        low: field.low
+        high: field.high
+      )
+    }
+    if pointer.released or not pointer.down {
+      field.dragging = false
+      if not field.moved {
+        ret ColorControlEvent.typing
+      }
+      ret ColorControlEvent.changed
+    }
+    ret ColorControlEvent.changing
+  }
+  if not colorControlInside(box: box, x: pointer.x, y: pointer.y) {
+    ret ColorControlEvent.none
+  }
+  if pointer.doubleClick {
+    field.value = field.neutral
+    field.focused = true
+    ret ColorControlEvent.reset
+  }
+  if pointer.pressed {
+    field.dragging = true
+    field.moved = false
+    field.focused = true
+    ret ColorControlEvent.changing
+  }
+  ret ColorControlEvent.none
+}
+
+# A scrub field in its box: its label, its value, a thin line under it showing where the value is
+# in its range
+func drawColorScrubField(
+  canvas: mod Gpu2dCanvas
+  font: view SdfFont
+  field: view ColorScrubField
+  box: view ColorControlBox
+  style: view ColorControlsStyle
+) {
+  canvasDrawRoundedRect(
+    canvas: canvas
+    x: box.x
+    y: box.y
+    w: box.w
+    h: box.h
+    radius: 4.0
+    color: style.well
+  )
+  let range: Float = Math.max(a: 0.000001, b: field.high - field.low)
+  let share: Float = Math.clamp(val: (field.value - field.low) / range, low: 0.0, high: 1.0)
+  var lineColor: Int = style.edge
+  if field.dragging {
+    lineColor = style.accent
+  }
+  canvasDrawRect(
+    canvas: canvas
+    x: box.x + 2.0
+    y: box.y + box.h - 3.0
+    w: (box.w - 4.0) * share
+    h: 2.0
+    color: lineColor
+  )
+  var labelColor: Int = style.textMuted
+  if field.focused {
+    labelColor = style.text
+  }
+  let baseline: Float = box.y + (box.h + style.textSize * 0.7) * 0.5
+  let unusedLabel: Float = Gpu2dText.drawText(
+    canvas: canvas
+    font: font
+    text: field.label
+    x: box.x + 6.0
+    y: baseline
+    sizePx: style.textSize
+    color: labelColor
+  )
+  let number: String = colorControlNumber(value: field.value)
+  let unusedValue: Float = Gpu2dText.drawText(
+    canvas: canvas
+    font: font
+    text: number
+    x: box.x + box.w - 6.0 - (number.length() as Float) * style.textSize * 0.55
+    y: baseline
+    sizePx: style.textSize
+    color: style.text
+  )
+}
