@@ -24,7 +24,8 @@
 # through its points, flat past the ends; no points, unchanged); then, from the color's HSV hue
 # and its luma, the hue turned by hueHue(h) (turns), the saturation times hueSaturation(h) and
 # lumaSaturation(luma), the value times 1 + (hueLuminance(h) - 1) * saturation (greys keep their
-# level). The hue curves are periodic cubics through their points (Catmull-Rom), at their neutral
+# level). The hue curves are periodic monotone cubics through their points (no overshoot), at their
+# neutral
 # when empty (0 for hue vs hue, 1 for the others).
 import Math
 import Vec3
@@ -384,11 +385,20 @@ func colorCurvePeriodicTangent(
     index: k + 1
     from: here.x + 0.000001
   )
-  ret (after.y - before.y) / Math.max(a: 0.000001, b: after.x - before.x)
+  # monotone (Fritsch-Butland, as the value curves'): flat where its neighbours turn, so a curve
+  # never overshoots its points (the hues past a picked hue's outer points stay where they were)
+  let d0: Float = colorCurveSlope(a: before, b: here)
+  let d1: Float = colorCurveSlope(a: here, b: after)
+  if d0 * d1 <= 0.0 {
+    ret 0.0
+  }
+  let h0: Float = here.x - before.x
+  let h1: Float = after.x - here.x
+  ret 3.0 * (h0 + h1) / ((2.0 * h1 + h0) / d0 + (h1 + 2.0 * h0) / d1)
 }
 
-# A hue curve at hue h (wrapping): a periodic Catmull-Rom cubic through its points; no points,
-# `empty`
+# A hue curve at hue h (wrapping): a periodic monotone cubic through its points (no overshoot); no
+# points, `empty`
 func colorCurvePeriodicAt(
   points: view List(ColorCurvePoint)
   h: view Float

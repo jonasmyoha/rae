@@ -80,7 +80,7 @@ same result in any program (a video editor, a game's look, a tool baking a table
 - **The curves** (`ColorCurves`, `colorCurvesApply`):
   - luma, red, green and blue, as monotone cubics;
   - hue vs hue, hue vs saturation, hue vs luminance and luma vs saturation, the hue ones as
-    periodic cubics;
+    periodic monotone cubics (they never overshoot their points);
   - saturation vs saturation, a factor by the color's own saturation (a grey has none, so it
     stays grey), joined to luma vs saturation's factor.
   - `colorCurvesTables` gives the tables a shader samples them from, and
