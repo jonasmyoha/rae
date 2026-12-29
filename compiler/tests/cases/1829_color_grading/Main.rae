@@ -374,6 +374,23 @@ func cpuChecks() {
       value: colorCurvePeriodicAt(points: wrapping, h: 1.1, empty: 0.0)
     )} at 1.1 is its point at 0.1"
   )
+  # saturation vs saturation: dull colors up, vivid ones down; a grey has none to scale
+  var saturations: ColorCurves = ColorCurves {}
+  saturations.saturationSaturation = { point(x: 0.0, y: 2.0), point(x: 1.0, y: 0.5) }
+  say(
+    label: "saturation vs saturation (2 at none, 0.5 at full) on grey: grey"
+    color: colorCurvesApply(curves: saturations, color: Vec3.create(x: 0.4, y: 0.4, z: 0.4))
+  )
+  say(
+    label: "on a full red: half its saturation"
+    color: colorCurvesApply(curves: saturations, color: Vec3.create(x: 1.0, y: 0.0, z: 0.0))
+  )
+  let saturationTable: List(Float) = colorCurvesSaturationTable(curves: saturations, size: 16)
+  log(
+    "  its table of 16: {saturationTable.length} factors, {shown(
+      value: saturationTable.copyAtDefault(index: 0)
+    )} at none and {shown(value: saturationTable.copyAtDefault(index: 15))} at full"
+  )
   let tables: List(Float) = colorCurvesTables(curves: yCurve, size: 16)
   log(
     "  tables of 16: {tables.length} floats, the Y entry at 0 {shown(

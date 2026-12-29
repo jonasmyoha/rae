@@ -1,11 +1,13 @@
 # ui/ColorCurveEditor — a curve editor as a part an app paints and feeds (as ui/ColorControls'
 # trackball and scrub field): the curves of a grade (lib/ColorGrading ColorCurves: luma, red,
-# green, blue; hue vs hue, hue vs saturation, hue vs luminance, luma vs saturation), one of them
+# green, blue; hue vs hue, hue vs saturation, hue vs luminance, luma vs saturation, saturation vs
+# saturation), one of them
 # active. A click adds a point (and drags it); a point is dragged with the slow relative gain
 # (colorControlTravel points of motion across the whole area, Shift five times finer), kept
 # between its neighbours; a double-click on a point removes it; red, green and blue may be linked
 # (an edit of one is an edit of all three); a picked color sets a point where that color is on
-# the active curve; a hue curve has a strip of the hues under it. Events as the other parts':
+# the active curve (on a hue curve three: its hue's and one each side, so a drag moves only that
+# range of hues); a hue curve has a strip of the hues under it. Events as the other parts':
 # changing while dragging, changed when let go or a point was added or removed.
 import Math
 import Vec3
@@ -17,6 +19,10 @@ open ui/ColorControls
 
 # A point grabbed within this many points of the pointer
 const colorCurveGrab: Float = 8.0
+
+# A picked hue's neighbours on a hue curve: this far either side (a twelfth of the turn), holding
+# the hues beyond them where they were
+const colorCurveHueSpread: Float = 0.0833
 
 # One curve: its name and color, its points by x, whether it wraps (a hue curve), its value with
 # no points (`emptyIsX`: the input itself, else `neutral`), the range of its values drawn
@@ -39,7 +45,7 @@ type ColorCurveEditor {
   dragging: Int = -1
 }
 
-# The eight curves of a grade, in ColorCurves' order, none with points
+# The nine curves of a grade, in ColorCurves' order, none with points
 func colorCurveEditorStandard() ret ColorCurveEditor {
   var editor: ColorCurveEditor = {}
   editor.lines.add(value: { name: "Y", color: 0xFFF8F8FA, emptyIsX: true })
@@ -61,6 +67,7 @@ func colorCurveEditorStandard() ret ColorCurveEditor {
     value: { name: "Hue vs luminance", color: 0xFFF8F8FA, periodic: true, high: 2.0 }
   )
   editor.lines.add(value: { name: "Luma vs saturation", color: 0xFFF8F8FA, high: 2.0 })
+  editor.lines.add(value: { name: "Saturation vs saturation", color: 0xFFF8F8FA, high: 2.0 })
   ret editor
 }
 
@@ -86,6 +93,8 @@ func colorCurvesOfEditor(editor: view ColorCurveEditor) ret ColorCurves {
         curves.hueLuminance = points
       } else if i is 7 {
         curves.lumaSaturation = points
+      } else if i is 8 {
+        curves.saturationSaturation = points
       }
     }
   }
@@ -266,9 +275,12 @@ func colorCurvePointer(
 }
 
 # A point set from a picked color: on a value curve where the color's channel (luma for Y) is, on
-# a hue curve at its hue (luma vs saturation at its luma), at the curve's value there (so nothing
-# changes until it is dragged); its index (-1 when it is there already)
+# luma vs saturation at its luma, on saturation vs saturation at its saturation, at the curve's
+# value there (so nothing changes until it is dragged). On a hue curve three: at its hue and
+# colorCurveHueSpread either side (wrapping), so dragging the middle one moves only the hues
+# between them. The index of the point at the color (-1 when it is there already)
 func colorCurvePick(editor: mod ColorCurveEditor, color: view Vec3) ret Int {
+  let hsv: Vec3 = colorRgbToHsv(color: color)
   var x: Float = colorGradingLuma(color: color)
   if editor.active is 1 {
     x = color.x
@@ -277,21 +289,47 @@ func colorCurvePick(editor: mod ColorCurveEditor, color: view Vec3) ret Int {
   } else if editor.active is 3 {
     x = color.z
   } else if editor.active >= 4 and editor.active <= 6 {
-    x = colorRgbToHsv(color: color).x
+    x = hsv.x
+  } else if editor.active is 8 {
+    x = hsv.y
   }
   x = Math.clamp(val: x, low: 0.0, high: 1.0)
-  var y: Float = 0.0
+  if colorCurveHasPointAt(editor: editor, x: x) {
+    ret -1
+  }
+  if editor.active >= 4 and editor.active <= 6 {
+    loop let side: Float in List(Float) { -colorCurveHueSpread, colorCurveHueSpread } {
+      var at: Float = x + side
+      at = at - Math.floor(x: at)
+      if not colorCurveHasPointAt(editor: editor, x: at) {
+        let unusedSide: Int = colorCurveInsertAtValue(editor: editor, x: at)
+      }
+    }
+  }
+  let index: Int = colorCurveInsertAtValue(editor: editor, x: x)
+  colorCurveLink(editor: editor)
+  ret index
+}
+
+# Whether the active curve has a point at x
+func colorCurveHasPointAt(editor: view ColorCurveEditor, x: view Float) ret Bool {
   if let line: view ColorCurveLine = editor.lines.viewAt(index: editor.active) {
     loop let point: view ColorCurvePoint in line.points {
       if Math.abs(value: point.x - x) < 0.001 {
-        ret -1
+        ret true
       }
     }
+  }
+  ret false
+}
+
+# A point put on the active curve at x, at the curve's value there; its index
+func colorCurveInsertAtValue(editor: mod ColorCurveEditor, x: view Float) ret Int {
+  var y: Float = 0.0
+  if let line: view ColorCurveLine = editor.lines.viewAt(index: editor.active) {
     y = colorCurveLineAt(line: line, x: x)
   }
-  let at: Int = colorCurveInsert(editor: editor, point: { x: x, y: y })
-  colorCurveLink(editor: editor)
-  ret at
+  ret colorCurveInsert(editor: editor, point: { x: x, y: y })
 }
 
 func colorCurveDrawLine(

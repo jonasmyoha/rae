@@ -92,7 +92,8 @@ fn colorPrimariesFinish(
 }
 
 // The hue and luma curves' step (the curves' values already read at the color's hue and luma):
-// the hue turned by byHue.x, the saturation times byHue.y and lumaSaturation, the value times
+// the hue turned by byHue.x, the saturation times byHue.y and lumaSaturation (luma vs saturation's
+// factor times saturation vs saturation's, colorCurvesSaturationTable), the value times
 // 1 + (byHue.z - 1) * saturation; clamped
 fn colorCurvesHueStep(custom: vec3<f32>, byHue: vec4<f32>, lumaSaturation: f32) -> vec3<f32> {
   let hsv = colorRgbToHsv(custom);

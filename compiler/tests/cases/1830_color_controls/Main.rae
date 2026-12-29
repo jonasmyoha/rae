@@ -655,5 +655,10 @@ func main() {
       value: pointsOf(editor: curves, index: 4).copyAtDefault(index: picked).y
     )}; picked again: {colorCurvePick(editor: curves, color: Vec3.create(x: 0.0, y: 0.0, z: 1.0))}"
   )
+  var hues: List(String) = {}
+  loop let point: view ColorCurvePoint in pointsOf(editor: curves, index: 4) {
+    hues.add(value: "{shown(value: point.x)}")
+  }
+  log("  with its neighbours a twelfth either side: hues {hues.join(sep: ", ")}")
   pointerChecks()
 }

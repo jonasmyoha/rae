@@ -80,8 +80,11 @@ same result in any program (a video editor, a game's look, a tool baking a table
 - **The curves** (`ColorCurves`, `colorCurvesApply`):
   - luma, red, green and blue, as monotone cubics;
   - hue vs hue, hue vs saturation, hue vs luminance and luma vs saturation, the hue ones as
-    periodic cubics.
-  - `colorCurvesTables` gives the tables a shader samples them from.
+    periodic cubics;
+  - saturation vs saturation, a factor by the color's own saturation (a grey has none, so it
+    stays grey), joined to luma vs saturation's factor.
+  - `colorCurvesTables` gives the tables a shader samples them from, and
+    `colorCurvesSaturationTable` saturation vs saturation's (apart, so the first's layout stays).
 - **The GPU:** `lib/color_grading.wgsl` holds the same formulas. A shader lists it before its own
   file and calls them with its numbers, sampling the curves' tables where it binds them.
 
@@ -98,11 +101,12 @@ that draws it on a Gpu2d canvas in a box (a CustomPaint node's).
 - **The trackball:** a disc colored by the hue each place pushes toward, the point and its line,
   the master's bar, and its numbers. `colorTrackballOffsets` turns its point into channel offsets.
 - **The scrub field:** a labelled value dragged sideways.
-- **The curve editor:** the eight curves of `ColorCurves`.
+- **The curve editor:** the nine curves of `ColorCurves`.
   - A click adds a point and drags it; a double-click removes one.
   - Red, green and blue can be linked.
   - A hue curve has a strip of hues under it.
-  - `colorCurvePick` sets a point from a picked color.
+  - `colorCurvePick` sets a point from a picked color. On a hue curve it sets three: at its hue
+    and a twelfth of the turn either side, so dragging the middle one moves only those hues.
 
 The events are `changing` (each frame of a drag), `changed` (let go: one undo step), `reset`
 (a double-click) and `typing` (a click on a number that did not drag). The app turns them into

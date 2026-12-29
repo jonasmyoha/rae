@@ -61,7 +61,9 @@ type ColorCurvePoint {
 }
 
 # The curves: luma (Y), red, green and blue (each a value to a value), hue vs hue (a turn),
-# hue vs saturation, hue vs luminance and luma vs saturation (each a factor); each its points by x
+# hue vs saturation, hue vs luminance, luma vs saturation and saturation vs saturation (each a
+# factor; the last by the color's own saturation, so a grey, of none, stays grey); each its points
+# by x
 type ColorCurves {
   luma: List(ColorCurvePoint) = {}
   red: List(ColorCurvePoint) = {}
@@ -71,6 +73,7 @@ type ColorCurves {
   hueSaturation: List(ColorCurvePoint) = {}
   hueLuminance: List(ColorCurvePoint) = {}
   lumaSaturation: List(ColorCurvePoint) = {}
+  saturationSaturation: List(ColorCurvePoint) = {}
 }
 
 func colorGradingLuma(color: view Vec3) ret Float {
@@ -469,17 +472,18 @@ func colorCurvesApply(curves: view ColorCurves, color: view Vec3) ret Vec3 {
     )
     z: colorCurvesChannel(curves: curves, channel: curves.blue, x: colorGradingUnit(value: color.z))
   )
-  let hue: Float = colorRgbToHsv(color: custom).x
+  let hsv: Vec3 = colorRgbToHsv(color: custom)
+  # saturation vs saturation's factor joins luma vs saturation's (both scale the saturation)
   ret colorCurvesHueStep(
     color: custom
-    hueHue: colorCurvePeriodicAt(points: curves.hueHue, h: hue, empty: 0.0)
-    hueSaturation: colorCurvePeriodicAt(points: curves.hueSaturation, h: hue, empty: 1.0)
-    hueLuminance: colorCurvePeriodicAt(points: curves.hueLuminance, h: hue, empty: 1.0)
+    hueHue: colorCurvePeriodicAt(points: curves.hueHue, h: hsv.x, empty: 0.0)
+    hueSaturation: colorCurvePeriodicAt(points: curves.hueSaturation, h: hsv.x, empty: 1.0)
+    hueLuminance: colorCurvePeriodicAt(points: curves.hueLuminance, h: hsv.x, empty: 1.0)
     lumaSaturation: colorCurveMonotoneAt(
       points: curves.lumaSaturation
       x: colorGradingLuma(color: custom)
       empty: 1.0
-    )
+    ) * colorCurveMonotoneAt(points: curves.saturationSaturation, x: hsv.y, empty: 1.0)
   )
 }
 
@@ -504,6 +508,24 @@ func colorCurvesTables(curves: view ColorCurves, size: view Int) ret List(Float)
     values.add(value: colorCurvePeriodicAt(points: curves.hueLuminance, h: h, empty: 1.0))
     values.add(
       value: colorCurveMonotoneAt(points: curves.lumaSaturation, x: (i as Float) / top, empty: 1.0)
+    )
+  }
+  ret values
+}
+
+# Saturation vs saturation's table for a shader: `size` factors by saturation 0..1 (the shader
+# multiplies luma vs saturation's factor by it before colorCurvesHueStep); kept apart from
+# colorCurvesTables so its layout stays
+func colorCurvesSaturationTable(curves: view ColorCurves, size: view Int) ret List(Float) {
+  var values: List(Float) = List.create(Float, cap: size)
+  let top: Float = (size - 1) as Float
+  loop var i: Int = 0, i < size, ++i {
+    values.add(
+      value: colorCurveMonotoneAt(
+        points: curves.saturationSaturation
+        x: (i as Float) / top
+        empty: 1.0
+      )
     )
   }
   ret values
