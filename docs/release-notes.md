@@ -4,6 +4,13 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.376, 2026-12-29: a pinned Rae installs on Windows
+
+- `./rae` and `rae toolchain pin` check a Rae out with its own line endings. With Git for Windows'
+  default setting its files got CRLF, and every build with that Rae stopped (0.4.375 does).
+- `rae toolchain deps` works more than once on Windows (it no longer links the iOS and Android
+  builds there).
+
 ## 0.4.375, 2026-12-29: network and hosted apps on Windows
 
 - **Sockets, the poller and system connections work on Windows** (`lib/net`): TCP, UDP and

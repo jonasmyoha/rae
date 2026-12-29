@@ -84,7 +84,10 @@ write_deps() {
     echo "export ${variable}_CACHE=\"\${${variable}_CACHE:-$folder}\"" >> "$dir/.deps.tmp"
     echo "export $variable=\"\${$variable:-$folder/install}\"" >> "$dir/.deps.tmp"
   done
-  for dep in ios android; do
+  # Windows builds neither, and its shell's `ln -s` copies the folder, which fails the second time
+  devices="ios android"
+  case $(uname -s) in MINGW* | MSYS* | CLANG* | UCRT*) devices= ;; esac
+  for dep in $devices; do
     folder=$(dep_folder "$dep")
     [ -n "$folder" ] || continue
     mkdir -p "$folder"
@@ -153,6 +156,8 @@ take_lock "$home/repo.lock" 300 1 ""
 if [ ! -d "$repo/.git" ]; then
   git clone --quiet --no-checkout "$source" "$repo"
 fi
+# Files as they are in the repository: Git for Windows writes CRLF by default, which Rae refuses
+git -C "$repo" config core.autocrlf false
 # Offline, what the clone holds may be enough
 git -C "$repo" fetch --quiet --tags --force "$source" '+refs/heads/*:refs/remotes/source/*' || \
   echo "rae: could not fetch from $source; using what $repo has" >&2
