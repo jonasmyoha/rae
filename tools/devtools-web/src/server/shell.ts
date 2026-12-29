@@ -2,7 +2,7 @@
 //
 // The commands are POSIX shell text (`cd compiler && make`, `./compiler/bin/rae run ...`). On
 // Windows they run in MSYS2's sh, the one the compiler uses too: $RAE_MSYS2, else C:/msys64.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
@@ -42,6 +42,18 @@ export function shellPath(file: string): string {
 /** The compiler's file: rae, or rae.exe on Windows. */
 export function executablePath(file: string): string {
   return IS_WINDOWS && !file.endsWith(".exe") ? `${file}.exe` : file;
+}
+
+/** Windows: the processes listening on a TCP port (other systems ask lsof). */
+export function windowsPortListeners(port: number): number[] {
+  const result = spawnSync("netstat", ["-ano", "-p", "TCP"], { encoding: "utf8", windowsHide: true });
+  const listeners = new Set<number>();
+  for (const line of (result.stdout ?? "").split(/\r?\n/)) {
+    // the state's name is translated on some systems; a listener's remote address is always 0.0.0.0:0
+    const [, local, remote, , pid] = line.trim().split(/\s+/);
+    if (local?.endsWith(`:${port}`) && remote === "0.0.0.0:0" && Number(pid) > 0) listeners.add(Number(pid));
+  }
+  return [...listeners];
 }
 
 /** Windows: ends a process and everything it started. Without `force` a window is asked to

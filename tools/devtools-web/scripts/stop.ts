@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { IS_WINDOWS, windowsPortListeners } from "../src/server/shell";
 
 const CONFIG_FILES = ["config.json", "config.local.json"];
 
@@ -26,6 +27,7 @@ function resolvePort() {
 }
 
 function listPidsForPort(port: number) {
+  if (IS_WINDOWS) return windowsPortListeners(port);
   const lsofPath = Bun.which("lsof");
   if (!lsofPath) {
     console.error("Error: lsof not available; cannot find server PID.");

@@ -197,10 +197,10 @@ export class ExampleRunner {
 
     for (const line of lines) {
       if (!line.trim() && stream === "stdout") continue;
-      // Progress lines arrive twice a second; they are a display, not
-      // output, so they never reach the log.
-      if (!line.startsWith("@@RAE_BUILD_PROGRESS@@")) this.broadcastLine(run, stream, line);
+      // The compiler's machine lines become events, not output: the page
+      // shows the build timing as its own readable line.
       if (line.startsWith("@@RAE_")) this.handleSentinel(run, line);
+      else this.broadcastLine(run, stream, line);
     }
   }
 
@@ -208,8 +208,7 @@ export class ExampleRunner {
    * timing"): `@@RAE_BUILD_TIME@@ k=v ...` when the C compiler finishes and
    * `@@RAE_APP_START@@` when the built app is exec'd. Parsed here into typed
    * events (+ a stats record) so the client can budget build and run
-   * separately and show per-example build cost; the raw line still goes out
-   * as ordinary output above. */
+   * separately and show per-example build cost. */
   private handleSentinel(run: ActiveRun, line: string) {
     const fields: Record<string, string> = {};
     for (const part of line.split(/\s+/).slice(1)) {

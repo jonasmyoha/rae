@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, watch } from "node:fs";
 import path from "node:path";
+import { IS_WINDOWS, windowsPortListeners } from "../src/server/shell";
 
 const SERVER_ENTRY = "src/server/main.ts";
 const WATCH_TARGETS = ["src", "config.json", "config.local.json", "package.json"];
@@ -36,12 +37,7 @@ function resolveDevPort(): number {
  */
 async function freePort(port: number): Promise<void> {
   try {
-    const probe = Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]);
-    const output = probe.stdout ? new TextDecoder().decode(probe.stdout) : "";
-    const pids = output
-      .split("\n")
-      .map((line) => Number(line.trim()))
-      .filter((pid) => Number.isFinite(pid) && pid > 0 && pid !== process.pid);
+    const pids = listenersOn(port).filter((pid) => Number.isFinite(pid) && pid > 0 && pid !== process.pid);
     if (pids.length === 0) return;
     for (const pid of pids) {
       try {
@@ -56,6 +52,13 @@ async function freePort(port: number): Promise<void> {
   } catch (error) {
     console.warn(`[dev] Port ${port} pre-check failed (continuing):`, error);
   }
+}
+
+function listenersOn(port: number): number[] {
+  if (IS_WINDOWS) return windowsPortListeners(port);
+  const probe = Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]);
+  const output = probe.stdout ? new TextDecoder().decode(probe.stdout) : "";
+  return output.split("\n").map((line) => Number(line.trim()));
 }
 
 async function startServer() {
