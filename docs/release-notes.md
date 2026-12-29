@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.380, 2026-12-30: skinned meshes with pictures
+
+- **A skinned mesh can have a color picture and a normal and roughness one** (`lib/SkinnedPictures`):
+  `setSkinnedPictures` reads them for the renderer, `setSkinnedMeshPicture` (or
+  `skinnedPictureCode` a vertex) names a mesh's before it is uploaded. They multiply the vertex
+  colors and the draw's color, so one model can still be tinted a character. A mesh that names none
+  draws as it did (case 1835).
+
 ## 0.4.379, 2026-12-30 — custom lighting and post-processing
 
 - Open `RendererEffects` to set a `FullscreenShader` on a deferred renderer.

@@ -1,0 +1,62 @@
+# Pictures on skinned meshes (gbuffer_skinned.wgsl): one array of square pictures for the renderer,
+# and each mesh names its color picture, and a normal one if it has it, before it is uploaded. The
+# color multiplies the mesh's vertex colors and the draw's own color, so one model can still be
+# tinted a character. A mesh that names none draws as without pictures.
+open RendererDeferred
+open SurfaceImages
+open GltfSkin
+open gpu/GpuResources
+
+# The most pictures the vertex code can name
+const skinnedPictureMost: Int = 64
+
+# Read the renderer's skinned pictures, `side` x `side` pixels each. A color picture is sRGB; one
+# whose path starts with surfaceDataPrefix is data, as a normal picture is: red and green bend the
+# normal along u and v (0.5 flat), blue scales the roughness (0.5 as the mesh's own). False, with
+# the pictures there were kept, when one cannot be read
+func setSkinnedPictures(
+  renderer: mod DeferredRenderer
+  paths: view List(String)
+  side: view Int
+  anisotropy: view Int = 2
+) ret Bool {
+  if paths.length > skinnedPictureMost {
+    log("skinned meshes can name at most {skinnedPictureMost} pictures")
+    ret false
+  }
+  ensureRendererResources(renderer: renderer)
+  if let resources: mod GpuResources = renderer.gpuResources {
+    let images: mod SurfaceImages = renderer.passes.gbuffer.skinPictures
+    images.side = side
+    images.anisotropy = anisotropy
+    ret setSurfaceImages(images: images, resources: resources, paths: paths)
+  }
+  ret false
+}
+
+# The vertex alpha that names a mesh's pictures: 1 for none
+func skinnedPictureCode(colorLayer: view Int, normalLayer: view Int = -1) ret Float {
+  if colorLayer < 0 or colorLayer >= skinnedPictureMost or normalLayer >= skinnedPictureMost {
+    ret 1.0
+  }
+  var normal: Int = normalLayer
+  if normal < 0 {
+    normal = -1
+  }
+  ret (2 + colorLayer + skinnedPictureMost * (normal + 1)).toFloat()
+}
+
+# Name the pictures of a mesh loaded by GltfSkin, before uploadSkinnedMesh: layers of
+# setSkinnedPictures' paths
+func setSkinnedMeshPicture(
+  mesh: mod SkinnedMeshData
+  colorLayer: view Int
+  normalLayer: view Int = -1
+) {
+  let code: Float = skinnedPictureCode(colorLayer: colorLayer, normalLayer: normalLayer)
+  loop var vertex: Int = 0, vertex < mesh.vertCount, ++vertex {
+    if let alpha: mod Float = mesh.verts.modAt(index: vertex * 20 + 19) {
+      alpha = code
+    }
+  }
+}

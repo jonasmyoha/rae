@@ -52,6 +52,9 @@ func rendererRemakeIfNeeded(renderer: mod DeferredRenderer) {
     if not surfaceImagesAgain(images: renderer.passes.gbuffer.terrainPictures, resources: resources) {
       log("[renderer] some terrain pictures could not be read again: those layers stay empty")
     }
+    if not surfaceImagesAgain(images: renderer.passes.gbuffer.skinPictures, resources: resources) {
+      log("[renderer] some skinned pictures could not be read again: those layers stay empty")
+    }
     log("[renderer] on the new device: {meshes} meshes and {skins} skinned meshes written again")
   }
   canvasRemakeIfNeeded(canvas: renderer.canvas)

@@ -1,0 +1,34 @@
+# A skinned mesh names its pictures in its vertex colors' alpha (SkinnedPictures), as
+# gbuffer_skinned.wgsl reads them: 1 none, else 2 + color + 64 * (normal + 1)
+open SkinnedPictures
+open GltfSkin
+
+func say(colorLayer: view Int, normalLayer: view Int) {
+  let code: Float = skinnedPictureCode(colorLayer: colorLayer, normalLayer: normalLayer)
+  let read: Int = code.toInt() - 2
+  if read < 0 {
+    log("color {colorLayer} normal {normalLayer}: none")
+    ret
+  }
+  log("color {colorLayer} normal {normalLayer}: reads {read % 64} and {read / 64 - 1}")
+}
+
+func main() {
+  say(colorLayer: 0, normalLayer: -1)
+  say(colorLayer: 0, normalLayer: 1)
+  say(colorLayer: 63, normalLayer: 63)
+  say(colorLayer: -1, normalLayer: 2)
+  say(colorLayer: 64, normalLayer: 0)
+  var verts: List(Float) = {}
+  loop var index: Int = 0, index < 40, ++index {
+    verts.add(value: 1.0)
+  }
+  var mesh: SkinnedMeshData = { verts: own verts, indices: {}, vertCount: 2 }
+  setSkinnedMeshPicture(mesh: mesh, colorLayer: 2, normalLayer: 3)
+  log(
+    "alphas {mesh.verts.copyAtFallback(index: 19, fallback: 0.0)} {mesh.verts.copyAtFallback(
+      index: 39
+      fallback: 0.0
+    )}, blue {mesh.verts.copyAtFallback(index: 18, fallback: 0.0)}"
+  )
+}

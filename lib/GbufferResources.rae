@@ -279,7 +279,7 @@ func ensurePipelines(cache: mod GbufferCache, resources: mod GpuResources) {
     "lib/gbuffer_static.wgsl"
   ])
   let skinShader: Shader = shader(
-    files: ["lib/gbuffer_octahedral.wgsl", "lib/gbuffer_skinned.wgsl"]
+    files: ["lib/gbuffer_octahedral.wgsl", "lib/surface_bend.wgsl", "lib/gbuffer_skinned.wgsl"]
   )
   cache.staticPipeline = createGbufferPipeline(
     resources: resources

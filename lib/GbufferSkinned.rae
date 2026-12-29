@@ -22,13 +22,17 @@ open GbufferInstanced
 open GbufferIssue
 open GbufferResources
 open ForwardMaterial
+open SurfaceImages
 open gpu/DeviceFeatures
 
 # Skin bind group: frame uniform @0, draws @1, the joint palette @2 — all the
 # cache's manager buffers. The palette exists from the first upload on, so a
 # skinned draw before any palette write waits (draws nothing).
 func ensureSkinBind(cache: mod GbufferCache, resources: mod GpuResources) {
-  if bindGroupIsUsable(resources: resources, id: cache.skinBind) {
+  if cache.skinBindGen is cache.skinPictures.generation and bindGroupIsUsable(
+    resources: resources
+    id: cache.skinBind
+  ) {
     ret
   }
   if not isValidBuffer(resources: resources, id: cache.frameUniform) {
@@ -37,16 +41,19 @@ func ensureSkinBind(cache: mod GbufferCache, resources: mod GpuResources) {
   if not skinStorePaletteReady(store: cache.skins, resources: resources) {
     ret
   }
-  var entries: List(ResourceRef) = List.create(ResourceRef, cap: 3)
+  var entries: List(ResourceRef) = List.create(ResourceRef, cap: 5)
   entries.add(value: bufferRef(id: cache.frameUniform))
   entries.add(value: bufferRef(id: cache.draws))
   entries.add(value: bufferRef(id: cache.skins.palette))
+  surfaceImageEntries(images: cache.skinPictures, resources: resources, entries: entries)
   if let bind: BindGroupId = createRenderBindGroup(
     resources: resources
     pipeline: cache.skinPipeline
     entries: entries
   ) {
+    let retired: Bool = retireBindGroup(resources: resources, id: cache.skinBind)
     cache.skinBind = bind
+    cache.skinBindGen = cache.skinPictures.generation
   }
 }
 
@@ -72,6 +79,7 @@ func ensureSkinForward(cache: mod GbufferCache, resources: mod GpuResources) {
       "lib/deferred_shade.wgsl"
       "lib/ssao_upsample.wgsl"
       "lib/gbuffer_octahedral.wgsl"
+      "lib/surface_bend.wgsl"
       "lib/gbuffer_skinned.wgsl"
       "lib/forward_entry.wgsl"
     ])
@@ -83,6 +91,7 @@ func ensureSkinForward(cache: mod GbufferCache, resources: mod GpuResources) {
         "lib/deferred_shade.wgsl"
         "lib/ssao_upsample.wgsl"
         "lib/gbuffer_octahedral.wgsl"
+        "lib/surface_bend.wgsl"
         "lib/gbuffer_skinned.wgsl"
         "lib/forward_entry.wgsl"
       ])
@@ -108,7 +117,8 @@ func ensureSkinForward(cache: mod GbufferCache, resources: mod GpuResources) {
       materials.skinPipeline = pipeline
     }
   }
-  if materials.skinBindGen is materials.inputsGen and bindGroupIsUsable(
+  let picturesKey: Int = materials.inputsGen + 1000000 * cache.skinPictures.generation
+  if materials.skinBindGen is picturesKey and bindGroupIsUsable(
     resources: resources
     id: materials.skinBind
   ) {
@@ -123,6 +133,7 @@ func ensureSkinForward(cache: mod GbufferCache, resources: mod GpuResources) {
   entries.add(value: bufferRef(id: cache.frameUniform))
   entries.add(value: bufferRef(id: cache.draws))
   entries.add(value: bufferRef(id: cache.skins.palette))
+  surfaceImageEntries(images: cache.skinPictures, resources: resources, entries: entries)
   if not addForwardInputs(entries: entries, inputs: materials.inputs) {
     ret
   }
@@ -132,7 +143,8 @@ func ensureSkinForward(cache: mod GbufferCache, resources: mod GpuResources) {
     entries: entries
   ) {
     materials.skinBind = bind
-    materials.skinBindGen = materials.inputsGen
+    # (the pictures' white texel, when there are none, may just have been made)
+    materials.skinBindGen = materials.inputsGen + 1000000 * cache.skinPictures.generation
   }
 }
 

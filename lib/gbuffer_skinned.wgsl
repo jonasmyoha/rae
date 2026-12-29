@@ -13,6 +13,10 @@ struct DrawU {
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<storage, read> draws: array<DrawU>;
 @group(0) @binding(2) var<storage, read> palette: array<vec4<f32>>;
+// The skinned meshes' pictures (SkinnedPictures.rae): a mesh names its own in its vertex colors'
+// alpha, 1 for none, else 2 + color layer + 64 * (normal layer + 1)
+@group(0) @binding(3) var skinPictures: texture_2d_array<f32>;
+@group(0) @binding(4) var skinPictureSamp: sampler;
 fn jointMat(j: u32, base: u32) -> mat4x4<f32> {
   let r0 = palette[base + j * 3u + 0u];
   let r1 = palette[base + j * 3u + 1u];
@@ -30,6 +34,9 @@ struct VsOut {
   @location(2) clipNow: vec4<f32>,
   @location(3) clipPrev: vec4<f32>,
   @location(4) vcol: vec3<f32>,
+  @location(5) wpos: vec3<f32>,
+  @location(6) uv: vec2<f32>,
+  @location(7) @interpolate(flat) picture: i32,
 };
 @vertex
 fn vs(@builtin(instance_index) ii: u32,
@@ -45,7 +52,11 @@ fn vs(@builtin(instance_index) ii: u32,
   skin = skin + jointMat(j.w, pbase) * w.w;
   let sp = skin * vec4<f32>(p, 1.0);
   var o: VsOut;
-  o.pos = F.viewProj * (d.model * vec4<f32>(sp.xyz, 1.0));
+  let world = d.model * vec4<f32>(sp.xyz, 1.0);
+  o.pos = F.viewProj * world;
+  o.wpos = world.xyz;
+  o.uv = uv;
+  o.picture = i32(round(vc.a)) - 2;
   let sn = skin * vec4<f32>(n, 0.0);
   o.nrm = normalize((d.model * vec4<f32>(sn.xyz, 0.0)).xyz);
   o.inst = ii;
@@ -65,16 +76,31 @@ struct FsOut {
 // (forward_entry.wgsl) decodes and shades it.
 fn gbufferSurface(in: VsOut) -> FsOut {
   let d = draws[in.inst];
-  let n = normalize(in.nrm);
+  var n = normalize(in.nrm);
+  var albedo = d.albedoMetallic.rgb * in.vcol;
+  var roughFactor = 1.0;
+  if (in.picture >= 0) {
+    let dx = dpdx(in.uv);
+    let dy = dpdy(in.uv);
+    let last = i32(textureNumLayers(skinPictures)) - 1;
+    albedo = albedo * textureSampleGrad(skinPictures, skinPictureSamp, in.uv, min(in.picture % 64, last), dx, dy).rgb;
+    let normalLayer = in.picture / 64 - 1;
+    if (normalLayer >= 0) {
+      // (red and green bend the normal along u and v, 0.5 flat; blue scales the roughness, 0.5 as it is)
+      let packed = textureSampleGrad(skinPictures, skinPictureSamp, in.uv, min(normalLayer, last), dx, dy);
+      n = surfaceBendAlong(n, in.uv, in.wpos, packed.xy * 2.0 - vec2<f32>(1.0));
+      roughFactor = packed.z * 2.0;
+    }
+  }
   let oct = octEncode(n);
-  let rough = clamp(abs(d.params.x), 0.045, 1.0);
+  let rough = clamp(abs(d.params.x) * roughFactor, 0.045, 1.0);
   let now = in.clipNow.xy / in.clipNow.w;
   let prev = in.clipPrev.xy / in.clipPrev.w;
   let motion = (now - prev) * vec2<f32>(0.5, -0.5);
   let mEnc = clamp(motion, vec2<f32>(-0.5), vec2<f32>(0.5)) + vec2<f32>(0.50196078);
   var o: FsOut;
   o.gba = vec4<f32>(oct.x, oct.y, 0.5, d.params.z);
-  o.gbb = vec4<f32>(d.albedoMetallic.rgb * in.vcol, rough);
+  o.gbb = vec4<f32>(albedo, rough);
   o.gbc = vec4<f32>(mEnc.x, mEnc.y,
                      clamp(d.albedoMetallic.a, 0.0, 1.0), d.params.y);
   return o;
