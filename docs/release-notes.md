@@ -4,6 +4,16 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.373, 2026-12-29: Strings have an order
+
+- **`<`, `<=`, `>`, `>=` on two Strings compare their bytes**, the order `String.compare` gives
+  (upper case before lower case, a String before a longer one it starts). So `List(String).sort()`
+  and `sortDesc()` work, and `collections/MergeSort`'s `sortOrder` takes String keys. Before, they
+  passed Rae's type check and the C compiler refused the program (case 1832).
+- `<` and the other orderings on a struct, and `sort()`/`sortDesc()` on a list of structs, are an
+  error at Rae's type check that says what to do instead (compare a field; sort by a field with
+  `collections/MergeSort`). Before, the C compiler refused them (case 1833).
+
 ## 0.4.372, 2026-12-29: Rae on Windows (the windows-port branch merged)
 
 - The compiler and its runtime build and run on Windows (compiler/src/windows: a POSIX layer;

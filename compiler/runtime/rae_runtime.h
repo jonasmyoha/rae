@@ -839,6 +839,7 @@ rae_String rae_ext_rae_str_interp(int n, ...);
 rae_String rae_ext_rae_str_concat(rae_String a, rae_String b);
 rae_String rae_ext_rae_str_concat_cstr(rae_String a, rae_String b); // Legacy/helper name
 rae_Bool rae_ext_rae_str_eq(rae_String a, rae_String b);
+int64_t rae_ext_rae_str_order(rae_String a, rae_String b);
 /* The String byte primitives lib/String.rae builds its algorithms on
  * (docs/runtime-c-audit.md row 3). Inline, so a Rae loop over bytes compiles
  * to plain loads; each is one access or one C-library call (memcmp, memchr),

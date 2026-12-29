@@ -1,0 +1,13 @@
+# `<` and sort() on a struct are refused at Rae's type check, with what to do instead (C could not
+# compare two structs, and the program used to fail in the C compiler)
+type LutFile {
+  name: String
+}
+
+func main() {
+  let first: LutFile = { name: "a" }
+  let second: LutFile = { name: "b" }
+  log("{first < second}")
+  var files: List(LutFile) = {}
+  files.sort()
+}

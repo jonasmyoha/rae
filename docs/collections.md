@@ -103,13 +103,16 @@ scores.sortDesc()         # largest first
 
 It is an introsort, the algorithm of C++'s `std::sort`: a quicksort with a median-of-three pivot,
 insertion sort for ranges of 16 or fewer, and heap sort when the quicksort goes too deep, so every
-input is O(n log n), in place, with no allocation. It works for any type `<` orders (Int, Float and
-the other number types). It is not stable, which does not matter for plain numbers. Measured
+input is O(n log n), in place, with no allocation. It works for any type `<` orders: Int, Float and
+the other number types, Char, and String (byte order, the order `String.compare` gives: upper case
+before lower case, a String before a longer one it starts; since 0.4.373). A struct has no `<`, so
+`sort()` on a struct list is refused at the call. It is not stable, which does not matter for
+plain numbers. Measured
 (release build, Apple M-series): 20,000 random Floats in 2 ms, 2,000,000 in 156 ms; sorted or
 reversed input about ten times faster. (Until 0.4.235 it was an insertion sort: 169 ms for 20,000,
 and four times as long for each doubling.)
 
-**Anything else (structs, text, several keys): `collections/MergeSort`.** It sorts an ORDER, a list
+**Anything else (structs, several keys, text in a stable order): `collections/MergeSort`.** It sorts an ORDER, a list
 of indexes, by a list of keys you build from the things, then puts the things in that order. It is
 a stable merge sort, O(n log n), so equal keys keep their order and you can sort by several keys
 one after another, the least important first:

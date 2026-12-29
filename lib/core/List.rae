@@ -434,8 +434,9 @@ func swap(
 # reversed input stay fast) and whose Hoare partition splits equal values evenly; ranges of 16 or
 # fewer are insertion sorted; and when the quicksort goes deeper than 2 log2(n) (an input made to
 # defeat it) the range is heap sorted instead, so every input is O(n log n). Not stable: equal
-# values are not told apart, which is right for numbers. For text, structs or sorting by several
-# keys use collections/MergeSort (sortByKeys, sortOrder), which sorts by a list of keys.
+# values are not told apart, which is right for numbers. Any T `<` orders: the number types, Char
+# and String (byte order). For structs or sorting by several keys use collections/MergeSort
+# (sortOrder, sortOrderByText), which sorts by a list of keys.
 const sortSmallRange: Int = 16
 
 # Whether `first` goes before `second`
@@ -697,8 +698,8 @@ func sortList(T: type, this: mod List(T), descending: view Bool) {
   )
 }
 
-# Sort in place, ascending (introsort, O(n log n), above). Any T that `<` orders (Int, Float and
-# the other number types); for text, structs or several keys use collections/MergeSort.
+# Sort in place, ascending (introsort, O(n log n), above). Any T that `<` orders (the number
+# types, Char, String); for structs or several keys use collections/MergeSort.
 func sort(T: type, this: mod List(T)) {
   sortList(this, descending: false)
 }

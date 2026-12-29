@@ -1120,6 +1120,28 @@ bool emit_expr(CFuncContext* ctx, const AstExpr* expr, FILE* out, int parent_pre
               break;
           }
       }
+      // String order: `a < b` (<=, >, >=) on two Strings compares their bytes, the order
+      // String.compare gives (List(String).sort() orders its elements with `<`). A generic
+      // T resolves to its concrete type, as for `is` above.
+      if (expr->as.binary.op == AST_BIN_LT || expr->as.binary.op == AST_BIN_LE
+          || expr->as.binary.op == AST_BIN_GT || expr->as.binary.op == AST_BIN_GE) {
+          Str lhs_base = eff_base_name(ctx, expr->as.binary.lhs);
+          Str rhs_base = eff_base_name(ctx, expr->as.binary.rhs);
+          bool lhs_string = str_eq_cstr(lhs_base, "String") || str_eq_cstr(lhs_base, "rae_String")
+              || expr->as.binary.lhs->kind == AST_EXPR_STRING;
+          bool rhs_string = str_eq_cstr(rhs_base, "String") || str_eq_cstr(rhs_base, "rae_String")
+              || expr->as.binary.rhs->kind == AST_EXPR_STRING;
+          if (lhs_string && rhs_string) {
+              const char* op = expr->as.binary.op == AST_BIN_LT ? "<" : expr->as.binary.op == AST_BIN_LE ? "<="
+                             : expr->as.binary.op == AST_BIN_GT ? ">" : ">=";
+              fprintf(out, "(bool)(rae_ext_rae_str_order(");
+              emit_string_eq_operand(ctx, expr->as.binary.lhs, out);
+              fprintf(out, ", ");
+              emit_string_eq_operand(ctx, expr->as.binary.rhs, out);
+              fprintf(out, ") %s 0)", op);
+              break;
+          }
+      }
       // Struct value equality (#703): `a is b` / `a is not b` on a user value
       // struct is field-wise equality — C forbids `struct == struct`, so emit
       // the synthesized rae_eq_<T>. Only value-comparable structs (scalar/enum/

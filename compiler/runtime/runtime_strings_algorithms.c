@@ -39,6 +39,18 @@ rae_Bool rae_ext_rae_str_eq(rae_String a, rae_String b) {
   return memcmp(a.data, b.data, a.len) == 0;
 }
 
+/* `a < b` (and <=, >, >=) on two Strings: byte order, the order String.compare
+ * gives: < 0, 0 or > 0, the shorter first when one is the other's start. It is
+ * the String ABI that generated C calls, like rae_ext_rae_str_eq above. */
+int64_t rae_ext_rae_str_order(rae_String a, rae_String b) {
+  int64_t common = a.len < b.len ? a.len : b.len;
+  if (common > 0 && a.data && b.data) {
+    int order = memcmp(a.data, b.data, (size_t)common);
+    if (order != 0) return order < 0 ? -1 : 1;
+  }
+  return a.len < b.len ? -1 : (a.len > b.len ? 1 : 0);
+}
+
 /* Byte-indexed substring that never cuts a character (docs/strings.md): a
  * `start` inside a multi-byte UTF-8 sequence moves back to that character's
  * first byte, an end inside one moves forward past its last byte, so the

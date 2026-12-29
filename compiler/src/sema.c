@@ -8774,6 +8774,17 @@ static void sema_check_list_call(AstModule* module, SymbolTable* symbols, const 
         sema_report_task_copy(module, file, expr->line, expr->column, NULL,
                               "out of a List (use 'viewAt'/'modAt')");
     }
+    const TypeInfo* ordered = element;
+    while (ordered && ordered->kind == TYPE_REF) ordered = ordered->as.ref.base;
+    if (orders && ordered && (ordered->kind == TYPE_STRUCT || ordered->kind == TYPE_GENERIC_INST)) {
+        char message[300];
+        snprintf(message, sizeof message,
+                 "'%.*s' orders the elements with `<`, which a struct does not have: sort by a field "
+                 "with collections/MergeSort (sortOrder, sortOrderByText, applyOrder)",
+                 (int)name.len, name.data);
+        diag_error(file, (int)expr->line, (int)expr->column, message);
+        if (module) module->had_error = true;
+    }
     if (orders && element && element->kind == TYPE_OPT) {
         char message[240];
         snprintf(message, sizeof message,
@@ -9209,6 +9220,28 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
                                    ? "division by zero: the divisor is the constant 0"
                                    : "division by zero: the modulus is the constant 0");
                     module->had_error = true;
+                }
+            }
+            /* `<`, `<=`, `>`, `>=` order numbers, Chars and Strings (byte order, as
+             * String.compare); a struct has no order, and C cannot compare two of them. In a
+             * generic instance it is a follow-on when the program already has an error (a
+             * struct List's sort() is refused at its call, not in List.rae's sortBefore). */
+            if (!(s_instance_depth > 0 && module && module->had_error) && (expr->as.binary.op == AST_BIN_LT || expr->as.binary.op == AST_BIN_LE
+                || expr->as.binary.op == AST_BIN_GT || expr->as.binary.op == AST_BIN_GE)) {
+                const TypeInfo* sides[2] = { sema_strip_ref(expr->as.binary.lhs->resolved_type),
+                                             sema_strip_ref(expr->as.binary.rhs->resolved_type) };
+                for (int side = 0; side < 2; side++) {
+                    const TypeInfo* operand = sides[side];
+                    if (!operand || (operand->kind != TYPE_STRUCT && operand->kind != TYPE_GENERIC_INST)) continue;
+                    const char* op = expr->as.binary.op == AST_BIN_LT ? "<" : expr->as.binary.op == AST_BIN_LE ? "<="
+                                   : expr->as.binary.op == AST_BIN_GT ? ">" : ">=";
+                    char message[240];
+                    snprintf(message, sizeof message,
+                             "`%s` orders numbers, Chars and Strings, and a struct has no order: compare "
+                             "one of its fields", op);
+                    diag_error(sema_diag_file(module), (int)expr->line, (int)expr->column, message);
+                    if (module) module->had_error = true;
+                    break;
                 }
             }
             if (expr->as.binary.op >= AST_BIN_LT && expr->as.binary.op <= AST_BIN_OR) expr->resolved_type = type_get_bool(ctx->type_registry);

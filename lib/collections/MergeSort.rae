@@ -1,5 +1,6 @@
 # collections/MergeSort.rae — a stable sort of any number of things, O(n log n). (List.sort and
-# List.sortDesc, in the prelude, sort a list of numbers in place: an introsort, also O(n log n).)
+# List.sortDesc, in the prelude, sort a list of numbers or Strings in place: an introsort, also
+# O(n log n), not stable.)
 #
 # It sorts an ORDER (a list of indexes) by a list of keys, not the things themselves, as Rae has no
 # function values to compare them with. Being stable, it sorts by several keys one after the other,
@@ -20,7 +21,8 @@ func indexOrder(count: view Int) ret List(Int) {
   ret order
 }
 
-# Sort `order` by `keys` (numbers: anything `<` compares), keeping the order of equal ones
+# Sort `order` by `keys` (anything `<` compares: numbers, Chars, Strings), keeping the order of
+# equal ones
 func sortOrder(
   T: type
   order: mod List(Int)

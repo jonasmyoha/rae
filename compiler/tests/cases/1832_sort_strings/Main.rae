@@ -1,0 +1,42 @@
+# List(String).sort() and `<` on Strings: byte order, the order String.compare gives (upper case
+# before lower case, a String before a longer one it starts). A struct list sorted by a String
+# field with collections/MergeSort, whose sortOrder also takes String keys now.
+open collections/MergeSort
+
+type LutFile {
+  name: String
+  size: Int
+}
+
+func main() {
+  var names: List(String) = {
+    "beta"
+    "Alpha"
+    "alpha"
+    "Beta"
+    ""
+    "al"
+    "Zeta"
+    "a"
+  }
+  names.sort()
+  log("sort: {names.join(sep: ", ")}")
+  names.sortDesc()
+  log("sortDesc: {names.join(sep: ", ")}")
+  let word: String = "abc"
+  log("{word < "abd"} {word <= "abc"} {word > "ab"} {"b" >= word} {word < word}")
+  var files: List(LutFile) = {}
+  files.add(value: LutFile { name: "warm.cube", size: 3 })
+  files.add(value: LutFile { name: "Cold.cube", size: 1 })
+  files.add(value: LutFile { name: "amber.cube", size: 2 })
+  var keys: List(String) = {}
+  loop let file: view LutFile in files {
+    keys.add(value: copy file.name)
+  }
+  var order: List(Int) = indexOrder(count: files.length)
+  sortOrder(order: order, keys: keys, descending: false)
+  applyOrder(items: files, order: order)
+  loop let file: view LutFile in files {
+    log("{file.name} {file.size}")
+  }
+}
