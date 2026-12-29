@@ -4,6 +4,17 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.378, 2026-12-30: terrain kinds with pictures
+
+- **A terrain kind can carry a scanned picture** (`app3d/TerrainPatch` `TerrainKindLook`): a color
+  and height picture and a normal and roughness one, repeated over the ground, with their size,
+  strength and relief. They vary the kind's own color, so seasons, grass and the far ground match as
+  before. A look with no picture draws as it did (docs/open-world-tiles.md, case 1834).
+- **`setTerrainPictureDetail`** picks the cost at run time: `off`, `plain` (for phones) or `rich`
+  (repeats broken up, relief near the camera).
+- **Moved:** `setTerrainKindsShader` is in `app3d/TerrainPictures` now. An app that calls it adds
+  `open app3d/TerrainPictures`.
+
 ## 0.4.376, 2026-12-29: a pinned Rae installs on Windows
 
 - `./rae` and `rae toolchain pin` check a Rae out with its own line endings. With Git for Windows'

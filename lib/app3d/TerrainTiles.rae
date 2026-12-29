@@ -758,27 +758,3 @@ func uploadTerrainKinds(tiles: mod TerrainTiles) {
   )
   tiles.kindsChanged = false
 }
-
-# The kinds shader (terrain_kinds.wgsl) for an app's own terrain, its kinds looking as `looks`
-# say (app3d/TerrainPatch TerrainKindLook), its kind map's spacing the tiles'
-func setTerrainKindsShader(
-  renderer: mod DeferredRenderer
-  tiles: view TerrainTiles
-  looks: view List(TerrainKindLook)
-) {
-  var constants: List(ShaderConstant) = terrainKindConstants(looks: looks)
-  constants.add(
-    value: { name: "RAE_KINDS_SPACING", value: tiles.cellSize / tiles.segments.toFloat() }
-  )
-  RendererDeferred.rendererSetTerrainShaderWithConstants(
-    renderer: renderer
-    shader: shader(files: [
-      "lib/grass_field.wgsl"
-      "lib/wind.wgsl"
-      "lib/rain_ripples.wgsl"
-      "lib/snow.wgsl"
-      "lib/terrain_kinds.wgsl"
-    ])
-    constants: own constants
-  )
-}

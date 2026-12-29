@@ -39,9 +39,68 @@ type TerrainPatch {
 # How a ground kind looks: `style` 0 bare (its color), 1 grass (painted as the painted grass, the
 # frame's ground palette, so the blades and the ground are one color), 2 dry grass (the palette's
 # straw); `color` the bare kind's color, and a grass kind's base (1, 1, 1: the palette's own)
+#
+# `picture` and `normalPicture`, when given, are the kind's pictures (app3d/TerrainPictures: PNG
+# paths, a color with its mean at 0.5 and the height in alpha, and a normal with a roughness
+# factor), `pictureMeters` across, showing by `pictureStrength` (0 .. 1), their relief
+# `pictureRelief` m deep close to the camera
 type TerrainKindLook {
   color: Vec3
   style: Int = 0
+  picture: String = ""
+  normalPicture: String = ""
+  pictureMeters: Float = 2.0
+  pictureStrength: Float = 1.0
+  pictureRelief: Float = 0.0
+}
+
+# The pictures' paths in their array's order: a kind with both has its color at an even layer and
+# its normal at the next; kinds with the same pictures share them
+func terrainKindPicturePaths(looks: view List(TerrainKindLook)) ret List(String) {
+  var paths: List(String) = {}
+  loop let look: view TerrainKindLook in looks {
+    if terrainKindPictureLayer(paths: paths, look: look) < 0 and look.picture.length() > 0 and look.normalPicture.length() > 0 {
+      paths.add(value: look.picture)
+      paths.add(value: look.normalPicture)
+    }
+  }
+  ret paths
+}
+
+# The layer of a kind's color picture in `paths` (terrainKindPicturePaths); -1 when it has none
+func terrainKindPictureLayer(paths: view List(String), look: view TerrainKindLook) ret Int {
+  if look.picture.length() is 0 {
+    ret -1
+  }
+  var layer: Int = 0
+  loop layer + 1 < paths.length {
+    if paths.copyAtDefault(index: layer) is look.picture and paths.copyAtDefault(index: layer + 1) is look.normalPicture {
+      ret layer
+    }
+    layer = layer + 2
+  }
+  ret -1
+}
+
+# The kinds' pictures as the kinds shader's constants (terrain_kinds.wgsl RAE_KIND<n>_LAYER,
+# _METERS, _STRENGTH, _RELIEF)
+func terrainKindPictureConstants(looks: view List(TerrainKindLook)) ret List(ShaderConstant) {
+  let paths: List(String) = terrainKindPicturePaths(looks: looks)
+  var constants: List(ShaderConstant) = List.create(ShaderConstant, cap: terrainKindCount * 4)
+  loop var k: Int = 0, k < terrainKindCount, ++k {
+    var look: TerrainKindLook = { color: Vec3.create(x: 0.0, y: 0.0, z: 0.0) }
+    if let given: TerrainKindLook = looks.copyAt(index: k) {
+      look = given
+    }
+    let layer: Int = terrainKindPictureLayer(paths: paths, look: look)
+    constants.add(value: { name: "RAE_KIND{k}_LAYER", value: layer.toFloat() })
+    constants.add(
+      value: { name: "RAE_KIND{k}_METERS", value: Math.max(a: look.pictureMeters, b: 0.01) }
+    )
+    constants.add(value: { name: "RAE_KIND{k}_STRENGTH", value: look.pictureStrength })
+    constants.add(value: { name: "RAE_KIND{k}_RELIEF", value: look.pictureRelief })
+  }
+  ret constants
 }
 
 # A patch for cell (`cellX`, `cellY`) with every height 0 and every point of kind 0

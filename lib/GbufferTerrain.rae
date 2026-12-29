@@ -19,6 +19,7 @@ open gpu/GpuLifetime
 open gpu/GpuRender
 open gpu/GpuIds
 open ForwardMaterial
+open SurfaceImages
 
 # Force a terrain-pipeline rebuild on the next draw. The island radius is an
 # `override` set at pipeline creation (islandConstants), so growing the island
@@ -252,6 +253,7 @@ func terrainSetForwardShader(
 func terrainSetShader(cache: mod GbufferCache, resources: mod GpuResources, shader: own Shader) {
   cache.terrainShader = shader
   cache.terrainConstants = islandConstants()
+  cache.terrainPicturesRead = false
   cache.terrainShaderSet = true
   resetTerrainPipeline(cache: cache, resources: resources)
 }
@@ -268,6 +270,7 @@ func terrainSetShaderWithConstants(
 ) {
   cache.terrainShader = shader
   cache.terrainConstants = constants
+  cache.terrainPicturesRead = false
   cache.terrainShaderSet = true
   resetTerrainPipeline(cache: cache, resources: resources)
 }
@@ -300,7 +303,7 @@ func ensureTerrainPipeline(cache: mod GbufferCache, resources: mod GpuResources)
   # only when the tile generation changes (or the bind is not usable yet: the
   # first call can precede the frame buffers), so the steady state pays nothing.
   ensureTerrainTexDefaults(cache: cache, resources: resources)
-  let gen: Int = gbTerrainTexGen()
+  let gen: Int = gbTerrainTexGen() + 1000000 * cache.terrainPictures.generation
   if gen is cache.terrainBindGen and bindGroupIsUsable(resources: resources, id: cache.terrainBind) {
     ret
   }
@@ -313,7 +316,7 @@ func ensureTerrainPipeline(cache: mod GbufferCache, resources: mod GpuResources)
   if not isValidBuffer(resources: resources, id: cache.frameUniform) {
     ret
   }
-  var entries: List(ResourceRef) = List.create(ResourceRef, cap: 4)
+  var entries: List(ResourceRef) = List.create(ResourceRef, cap: 6)
   entries.add(value: bufferRef(id: cache.frameUniform))
   entries.add(value: bufferRef(id: cache.draws))
   unsafe {
@@ -326,6 +329,11 @@ func ensureTerrainPipeline(cache: mod GbufferCache, resources: mod GpuResources)
     )
   }
   entries.add(value: samplerRef(id: cache.terrainSampler))
+  if cache.terrainPicturesRead {
+    surfaceImageEntries(images: cache.terrainPictures, resources: resources, entries: entries)
+    # (its white texel, when it has no pictures, is made by the line above)
+    cache.terrainBindGen = gbTerrainTexGen() + 1000000 * cache.terrainPictures.generation
+  }
   var made: Bool = false
   if let bind: BindGroupId = createRenderBindGroup(
     resources: resources

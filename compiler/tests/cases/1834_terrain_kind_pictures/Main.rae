@@ -1,0 +1,44 @@
+# The terrain kinds' pictures (lib/app3d/TerrainPatch TerrainKindLook picture): a kind with both
+# pictures has its color at an even layer and its normal at the next, kinds with the same pictures
+# share them, a kind with one picture only or none has no layer, and the constants say so for every
+# kind, the ones past the list too.
+import Vec3
+open app3d/TerrainPatch
+
+func printConstant(constants: view List(ShaderConstant), index: view Int) {
+  if let constant: ShaderConstant = constants.copyAt(index: index) {
+    log("{constant.name} {constant.value}")
+  }
+}
+
+func main() {
+  let white: Vec3 = Vec3.create(x: 1.0, y: 1.0, z: 1.0)
+  var looks: List(TerrainKindLook) = {
+    { color: white, style: 1, picture: "grass.png", normalPicture: "grassNormal.png" }
+    { color: white }
+    {
+      color: white
+      picture: "rock.png"
+      normalPicture: "rockNormal.png"
+      pictureMeters: 4.0
+      pictureStrength: 0.5
+      pictureRelief: 0.25
+    }
+    { color: white, picture: "grass.png", normalPicture: "grassNormal.png", pictureMeters: 0.0 }
+    { color: white, picture: "sand.png" }
+  }
+  let paths: List(String) = terrainKindPicturePaths(looks: looks)
+  loop let path: view String in paths {
+    log("path {path}")
+  }
+  let constants: List(ShaderConstant) = terrainKindPictureConstants(looks: looks)
+  log("constants: {constants.length}")
+  loop var kind: Int = 0, kind < 6, ++kind {
+    printConstant(constants: constants, index: kind * 4)
+  }
+  printConstant(constants: constants, index: 9)
+  printConstant(constants: constants, index: 10)
+  printConstant(constants: constants, index: 11)
+  log("a repeat is never 0 m")
+  printConstant(constants: constants, index: 13)
+}

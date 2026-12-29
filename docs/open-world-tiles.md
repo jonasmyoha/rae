@@ -87,6 +87,16 @@ WorldBiome path as it was (heights computed in TerrainTiles, the biome splat), n
 system answering the events, so their pictures stay identical; they move onto the events with
 step 8, when their content does.
 
+**Built (the kinds' pictures):** a kind can carry two tiling pictures (TerrainKindLook `picture`: color
+with its mean at 0.5, height in alpha; `normalPicture`: the normal's bend and a roughness factor),
+read by setTerrainKindsShader (app3d/TerrainPictures) into a texture array of the terrain's own with
+mips (terrain_kinds.wgsl bindings 4 and 5). The color multiplies the kind's own at twice its value, so
+season, grass and the far ground's colors stay as they were. Where two kinds meet the higher picture
+covers; ground steeper than about 40 degrees takes its pictures from the side it faces.
+setTerrainPictureDetail chooses at run time: off (the colors alone), plain (a color and a normal read
+a kind; for phones) or rich (a second, turned read in patches so repeats do not line up, and relief
+within 12 m of the camera; for desktops). Case 1834.
+
 ## (c) Content per tile
 
 Each TileLoaded is answered by the app with what stands in the tile, from its own rules and seed:

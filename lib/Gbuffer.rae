@@ -151,6 +151,9 @@ type GbufferCache {
   # the large pictures (SurfaceImages surfaceLargeSide), layers from surfaceLargeLayerBase
   surfaceImagesLarge: SurfaceImages = { side: surfaceLargeSide }
   surfaceImagesBound: Int = -1
+  # the terrain kinds' pictures (app3d/TerrainPictures), and whether the terrain's shader reads them
+  terrainPictures: SurfaceImages = {}
+  terrainPicturesRead: Bool = false
   # The view's side planes this frame (ViewCull viewCullPlanes), whether instances are culled to
   # them (RAE_VIEW_CULL=0: not), how many were left out this frame, and the scratch the kept ones
   # are copied to (GbufferInstanced drawInstances)
@@ -896,6 +899,7 @@ func gbufferShutdown(cache: mod GbufferCache, resources: mod GpuResources) pub {
   hiZShutdown(cull: cache.hiZ, resources: resources)
   retireSurfaceImages(images: cache.surfaceImages, resources: resources)
   retireSurfaceImages(images: cache.surfaceImagesLarge, resources: resources)
+  retireSurfaceImages(images: cache.terrainPictures, resources: resources)
   retireFoliage(pass: cache.foliage, resources: resources)
   retireBindGroup(resources: resources, id: cache.staticBind)
   retireBindGroup(resources: resources, id: cache.skinBind)

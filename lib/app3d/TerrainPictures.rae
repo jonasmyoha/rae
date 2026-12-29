@@ -1,0 +1,106 @@
+# app3d/TerrainPictures — how an app's terrain kinds are painted (app3d/TerrainTiles
+# createAppTerrainTiles; terrain_kinds.wgsl): their looks as the shader's constants, and their
+# pictures (TerrainKindLook picture, normalPicture) in a texture array of their own, `side` pixels
+# a side with mips, read with `anisotropy` taps along a grazing footprint. About 1.4 MB of GPU
+# memory a picture at 512, 5.6 MB at 1024: a phone takes 512.
+#
+# How a picture is packed (all tile; the paths are PNGs of `side` x `side`):
+#   picture        the color, each channel's mean 0.5 in linear light (0.5 leaves the kind's own
+#                  color); alpha the height, 0.5 low to 1 high (never lower: SurfaceImages' mips
+#                  keep a cut-out's cover at 0.5)
+#   normalPicture  linear values: red and green the normal's bend along the picture's u and v (v
+#                  down; 0.5 flat), blue a roughness factor (0.5 as the material), alpha 1
+#
+# How much of them is drawn is the app's, at any time: setTerrainPictureDetail.
+import Sys
+open RendererDeferred
+open GbufferTerrain
+open SurfaceImages
+open gpu/GpuResources
+open app3d/TerrainPatch
+open app3d/TerrainTiles
+
+# off: the kinds' colors alone; plain: a color and a normal read a kind (for phones); rich: the
+# repeats broken up and relief near the camera too (for desktops)
+enum TerrainPictureDetail { off, plain, rich }
+
+func setTerrainPictureDetail(renderer: mod DeferredRenderer, detail: view TerrainPictureDetail) {
+  var blend: Float = 0.0
+  if detail is TerrainPictureDetail.plain {
+    blend = 1.0
+  } else if detail is TerrainPictureDetail.rich {
+    blend = 2.0
+  }
+  terrainSetBlend(cache: renderer.passes.gbuffer, blend: blend)
+}
+
+# Read the looks' pictures into the terrain's own array; false (and none drawn) when one is missing
+# or not `side` x `side`
+func loadTerrainKindPictures(
+  renderer: mod DeferredRenderer
+  looks: view List(TerrainKindLook)
+  side: view Int
+  anisotropy: view Int
+) ret Bool {
+  var paths: List(String) = {}
+  let given: List(String) = terrainKindPicturePaths(looks: looks)
+  loop var index: Int = 0, index < given.length, ++index {
+    var file: String = Sys.stdlibPath(path: given.copyAtDefault(index: index))
+    if index % 2 is 1 {
+      file = "{surfaceDataPrefix}{file}"
+    }
+    paths.add(value: file)
+  }
+  if paths.length is 0 {
+    ret true
+  }
+  if let resources: mod GpuResources = renderer.gpuResources {
+    let images: mod SurfaceImages = renderer.passes.gbuffer.terrainPictures
+    images.side = side
+    images.anisotropy = anisotropy
+    ret setSurfaceImages(images: images, resources: resources, paths: paths)
+  }
+  ret false
+}
+
+# The kinds shader (terrain_kinds.wgsl) for an app's own terrain, its kinds looking as `looks`
+# say (app3d/TerrainPatch TerrainKindLook), its kind map's spacing the tiles'
+# With pictures in the looks they are read here (`pictureSide` pixels a side each), once; a kind
+# whose picture cannot be read keeps its color alone, as all do then.
+func setTerrainKindsShader(
+  renderer: mod DeferredRenderer
+  tiles: view TerrainTiles
+  looks: view List(TerrainKindLook)
+  pictureSide: view Int = 512
+  pictureAnisotropy: view Int = 2
+) {
+  ensureRendererResources(renderer: renderer)
+  var constants: List(ShaderConstant) = terrainKindConstants(looks: looks)
+  if loadTerrainKindPictures(
+    renderer: renderer
+    looks: looks
+    side: pictureSide
+    anisotropy: pictureAnisotropy
+  ) {
+    loop let constant: ShaderConstant in terrainKindPictureConstants(looks: looks) {
+      constants.add(value: constant)
+    }
+  } else {
+    log("[terrain] the ground kinds' pictures could not be read: their colors alone")
+  }
+  constants.add(
+    value: { name: "RAE_KINDS_SPACING", value: tiles.cellSize / tiles.segments.toFloat() }
+  )
+  RendererDeferred.rendererSetTerrainShaderWithConstants(
+    renderer: renderer
+    shader: shader(files: [
+      "lib/grass_field.wgsl"
+      "lib/wind.wgsl"
+      "lib/rain_ripples.wgsl"
+      "lib/snow.wgsl"
+      "lib/terrain_kinds.wgsl"
+    ])
+    constants: own constants
+  )
+  renderer.passes.gbuffer.terrainPicturesRead = true
+}
