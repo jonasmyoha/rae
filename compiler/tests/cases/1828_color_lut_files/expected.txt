@@ -1,0 +1,39 @@
+a 1D table (luts/gamma_1d.cube):
+  ok true, title 'Gamma 2.2 sample', a 1D table of 256, 3D size 0
+  grey 0.5 (0.5 ^ (1/2.2) is 0.7297): 0.7297 0.7297 0.7297
+  black and white: 0 1 0
+  written and read again: ok true, the same true
+a shaper before a 3D table (luts/shaper_9.cube, its input 0..2):
+  ok true, a shaper of 64 over 0..2, 3D size 9
+  (2, 1, 0.5) halved: 1 0.5 0.25
+  folded into one 3D table of 17: 1 0.5 0.25
+  folded: no shaper true, its domain 0..2
+the .3dl form (luts/warm_9.3dl) and the same table as .cube (luts/warm_9.cube):
+  .3dl ok true, size 9; .cube ok true, size 9
+  .3dl grey 0.5: 0.56 0.5001 0.4501
+  .cube grey 0.5 (0.56, 0.5, 0.45): 0.56 0.5 0.45
+  .3dl (1, 0, 0.2): blue fastest read right: 1 0 0.18
+  the two agree within 1/1023: true
+  the .cube written as .3dl (12 bits) and read: ok true, within 1/1023 true
+  a 10-bit .3dl with no Mesh line: ok true, an identity returns its input true
+tetrahedral and trilinear:
+  on a linear table they agree: true
+  on the identity: true
+  on a table mixing the channels they differ, a little: 0.015
+a grade baked into a table (the colors inverted):
+  (0.2, 0.5, 0.9): 0.8 0.5 0.1
+  as .cube and read: ok true, title 'inverted', the same true
+  the wrong count of colors: an empty table true
+refused:
+  a 1D size of 1: ok false, line 1: LUT_1D_SIZE 1 is not from 2 to 65536
+  a 1D table short: ok false, line 4: 2 colors, LUT_1D_SIZE 3 needs 3
+  a shaper and a table short: ok false, line 6: 1 colors, LUT_3D_SIZE 2 needs 8
+  LUT_1D_SIZE twice: ok false, line 2: LUT_1D_SIZE given twice
+  a 1D range upside down: ok false, line 5: DOMAIN_MAX must be above DOMAIN_MIN
+  .3dl: no input line: ok false, line 2: no input line
+  .3dl: uneven input places: ok false, line 1: the input places are not evenly spaced
+  .3dl: an input line not from 0: ok false, line 1: the input line must run from 0 up
+  .3dl: a decimal number: ok false, line 2: '0.5' is not a whole number
+  .3dl: too few colors: ok false, line 3: 1 colors, an input line of 2 needs 8
+  .3dl: a color above its Mesh range: ok false, line 11: a color 2000 above the output's 1023
+  .3dl: a missing file: ok false, /nonexistent/look.3dl: no such file

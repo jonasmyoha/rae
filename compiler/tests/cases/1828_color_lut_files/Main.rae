@@ -1,0 +1,225 @@
+# Color tables beyond a plain .cube (lib/ColorLut, lib/ColorLutFiles), on small tables made by
+# luts/makeLuts.py: a 1D .cube, a 1D shaper before a 3D table (and folded into one), the .3dl
+# form read (its input line, its output range, blue fastest) and written, the same table as
+# .cube and .3dl agreeing within 1/1023, tetrahedral and trilinear lookups agreeing on a linear
+# table, a grade baked into a table, and bad files refused with their line.
+import Math
+import Vec3
+open ColorLut
+open ColorLutFiles
+
+func shown(value: view Float) ret Float {
+  ret Math.round(x: value * 10000.0) / 10000.0
+}
+
+func say(label: view String, color: view Vec3) {
+  log("{label}: {shown(value: color.x)} {shown(value: color.y)} {shown(value: color.z)}")
+}
+
+func refused(label: view String, read: view ColorLutRead) {
+  log("  {label}: ok {read.ok}, {read.error}")
+}
+
+# The largest difference of any channel between two tables' lookups over a grid of colors
+func largestDifference(a: view ColorLut, b: view ColorLut, tetrahedral: view Bool) ret Float {
+  var most: Float = 0.0
+  let steps: Int = 11
+  loop var i: Int = 0, i < steps * steps * steps, ++i {
+    let color: Vec3 = Vec3.create(
+      x: (i % steps) as Float / (steps - 1) as Float
+      y: ((i / steps) % steps) as Float / (steps - 1) as Float
+      z: (i / (steps * steps)) as Float / (steps - 1) as Float
+    )
+    var left: Vec3 = colorLutApply(lut: a, color: color)
+    var right: Vec3 = colorLutApply(lut: b, color: color)
+    if tetrahedral {
+      right = colorLutApplyTetrahedral(lut: b, color: color)
+    }
+    most = Math.max(a: most, b: Math.abs(value: left.x - right.x))
+    most = Math.max(a: most, b: Math.abs(value: left.y - right.y))
+    most = Math.max(a: most, b: Math.abs(value: left.z - right.z))
+  }
+  ret most
+}
+
+# A linear table (each output a sum of the inputs times numbers): any lookup is exact on it
+func linearTable(size: view Int) ret ColorLut {
+  var colors: List(Vec3) = {}
+  loop let point: view Vec3 in colorLutGridPoints(size: size) {
+    colors.add(
+      value: Vec3.create(
+        x: 0.7 * point.x + 0.2 * point.y + 0.1 * point.z
+        y: 0.1 * point.x + 0.8 * point.y
+        z: 0.3 * point.z + 0.5 * point.x
+      )
+    )
+  }
+  ret colorLutFromColors(size: size, colors: colors, title: "linear")
+}
+
+func main() {
+  log("a 1D table (luts/gamma_1d.cube):")
+  let gamma: ColorLutRead = readColorLutFile(
+    path: "tests/cases/1828_color_lut_files/luts/gamma_1d.cube"
+  )
+  log(
+    "  ok {gamma.ok}, title '{gamma.lut.title}', a 1D table of {gamma.lut.shaperSize}, 3D size {gamma.lut.size}"
+  )
+  say(
+    label: "  grey 0.5 (0.5 ^ (1/2.2) is 0.7297)"
+    color: colorLutApply(lut: gamma.lut, color: Vec3.create(x: 0.5, y: 0.5, z: 0.5))
+  )
+  say(
+    label: "  black and white"
+    color: colorLutApply(lut: gamma.lut, color: Vec3.create(x: 0.0, y: 1.0, z: 0.0))
+  )
+  let gammaAgain: ColorLutRead = parseColorLut(text: colorLutText(lut: gamma.lut))
+  log(
+    "  written and read again: ok {gammaAgain.ok}, the same {largestDifference(
+      a: gamma.lut
+      b: gammaAgain.lut
+      tetrahedral: false
+    ) < 0.000001}"
+  )
+
+  log("a shaper before a 3D table (luts/shaper_9.cube, its input 0..2):")
+  let shaper: ColorLutRead = readColorLutFile(
+    path: "tests/cases/1828_color_lut_files/luts/shaper_9.cube"
+  )
+  log(
+    "  ok {shaper.ok}, a shaper of {shaper.lut.shaperSize} over {shaper.lut.shaperMin.x}..{shaper.lut.shaperMax.x}, 3D size {shaper.lut.size}"
+  )
+  say(
+    label: "  (2, 1, 0.5) halved"
+    color: colorLutApply(lut: shaper.lut, color: Vec3.create(x: 2.0, y: 1.0, z: 0.5))
+  )
+  let folded: ColorLut = colorLutAs3d(lut: shaper.lut, size: 17)
+  say(
+    label: "  folded into one 3D table of 17"
+    color: colorLutApply(lut: folded, color: Vec3.create(x: 2.0, y: 1.0, z: 0.5))
+  )
+  log(
+    "  folded: no shaper {folded.shaperSize is 0}, its domain {folded.domainMin.x}..{folded.domainMax.x}"
+  )
+
+  log("the .3dl form (luts/warm_9.3dl) and the same table as .cube (luts/warm_9.cube):")
+  let warm3dl: ColorLutRead = readColorLutFile(
+    path: "tests/cases/1828_color_lut_files/luts/warm_9.3dl"
+  )
+  let warmCube: ColorLutRead = readColorLutFile(
+    path: "tests/cases/1828_color_lut_files/luts/warm_9.cube"
+  )
+  log(
+    "  .3dl ok {warm3dl.ok}, size {warm3dl.lut.size}; .cube ok {warmCube.ok}, size {warmCube.lut.size}"
+  )
+  say(
+    label: "  .3dl grey 0.5"
+    color: colorLutApply(lut: warm3dl.lut, color: Vec3.create(x: 0.5, y: 0.5, z: 0.5))
+  )
+  say(
+    label: "  .cube grey 0.5 (0.56, 0.5, 0.45)"
+    color: colorLutApply(lut: warmCube.lut, color: Vec3.create(x: 0.5, y: 0.5, z: 0.5))
+  )
+  say(
+    label: "  .3dl (1, 0, 0.2): blue fastest read right"
+    color: colorLutApply(lut: warm3dl.lut, color: Vec3.create(x: 1.0, y: 0.0, z: 0.2))
+  )
+  log(
+    "  the two agree within 1/1023: {largestDifference(
+      a: warm3dl.lut
+      b: warmCube.lut
+      tetrahedral: false
+    ) <= 1.0 / 1023.0}"
+  )
+  let written: ColorLutRead = parseColorLut3dl(
+    text: colorLut3dlText(lut: warmCube.lut, outputBits: 12)
+  )
+  log(
+    "  the .cube written as .3dl (12 bits) and read: ok {written.ok}, within 1/1023 {largestDifference(
+      a: written.lut
+      b: warmCube.lut
+      tetrahedral: false
+    ) <= 1.0 / 1023.0}"
+  )
+  let tenBits: ColorLutRead = parseColorLut3dl(
+    text: "# no Mesh line: the range from its numbers\n0 1023\n0 0 0\n0 0 1023\n0 1023 0\n0 1023 1023\n1023 0 0\n1023 0 1023\n1023 1023 0\n1023 1023 1023\n"
+  )
+  log(
+    "  a 10-bit .3dl with no Mesh line: ok {tenBits.ok}, an identity returns its input {largestDifference(
+      a: tenBits.lut
+      b: identityColorLut(size: 2)
+      tetrahedral: false
+    ) < 0.001}"
+  )
+
+  log("tetrahedral and trilinear:")
+  let linear: ColorLut = linearTable(size: 9)
+  log(
+    "  on a linear table they agree: {largestDifference(a: linear, b: linear, tetrahedral: true) < 0.00001}"
+  )
+  log(
+    "  on the identity: {largestDifference(
+      a: identityColorLut(size: 5)
+      b: identityColorLut(size: 5)
+      tetrahedral: true
+    ) < 0.00001}"
+  )
+  # a table that mixes the channels (each a product of two): the two lookups part there
+  var mixed: List(Vec3) = {}
+  loop let point: view Vec3 in colorLutGridPoints(size: 5) {
+    mixed.add(value: Vec3.create(x: point.x * point.y, y: point.y * point.z, z: point.z * point.x))
+  }
+  let curved: ColorLut = colorLutFromColors(size: 5, colors: mixed, title: "mixed")
+  log(
+    "  on a table mixing the channels they differ, a little: {shown(
+      value: largestDifference(a: curved, b: curved, tetrahedral: true)
+    )}"
+  )
+
+  log("a grade baked into a table (the colors inverted):")
+  var inverted: List(Vec3) = {}
+  loop let point: view Vec3 in colorLutGridPoints(size: 5) {
+    inverted.add(value: Vec3.create(x: 1.0 - point.x, y: 1.0 - point.y, z: 1.0 - point.z))
+  }
+  let baked: ColorLut = colorLutFromColors(size: 5, colors: inverted, title: "inverted")
+  say(
+    label: "  (0.2, 0.5, 0.9)"
+    color: colorLutApply(lut: baked, color: Vec3.create(x: 0.2, y: 0.5, z: 0.9))
+  )
+  let bakedRead: ColorLutRead = parseColorLut(text: colorLutText(lut: baked))
+  log(
+    "  as .cube and read: ok {bakedRead.ok}, title '{bakedRead.lut.title}', the same {largestDifference(
+      a: baked
+      b: bakedRead.lut
+      tetrahedral: false
+    ) < 0.000001}"
+  )
+  log(
+    "  the wrong count of colors: an empty table {colorLutFromColors(size: 5, colors: {}, title: "").size is 0}"
+  )
+
+  log("refused:")
+  refused(label: "a 1D size of 1", read: parseColorLut(text: "LUT_1D_SIZE 1\n0 0 0\n"))
+  refused(label: "a 1D table short", read: parseColorLut(text: "LUT_1D_SIZE 3\n0 0 0\n1 1 1\n"))
+  refused(
+    label: "a shaper and a table short"
+    read: parseColorLut(text: "LUT_1D_SIZE 2\nLUT_3D_SIZE 2\n0 0 0\n1 1 1\n0 0 0\n")
+  )
+  refused(label: "LUT_1D_SIZE twice", read: parseColorLut(text: "LUT_1D_SIZE 2\nLUT_1D_SIZE 2\n"))
+  refused(
+    label: "a 1D range upside down"
+    read: parseColorLut(text: "LUT_1D_SIZE 2\nLUT_1D_INPUT_RANGE 1 0\n0 0 0\n1 1 1\n")
+  )
+  refused(label: ".3dl: no input line", read: parseColorLut3dl(text: "# nothing\n"))
+  refused(label: ".3dl: uneven input places", read: parseColorLut3dl(text: "0 100 1023\n"))
+  refused(label: ".3dl: an input line not from 0", read: parseColorLut3dl(text: "5 512 1023\n"))
+  refused(label: ".3dl: a decimal number", read: parseColorLut3dl(text: "0 1023\n0 0 0.5\n"))
+  refused(label: ".3dl: too few colors", read: parseColorLut3dl(text: "0 1023\n0 0 0\n"))
+  refused(
+    label: ".3dl: a color above its Mesh range"
+    read: parseColorLut3dl(
+      text: "Mesh 10 10\n0 1023\n0 0 0\n0 0 1023\n0 1023 0\n0 1023 1023\n1023 0 0\n1023 0 1023\n1023 1023 0\n1023 1023 2000\n"
+    )
+  )
+  refused(label: ".3dl: a missing file", read: readColorLutFile(path: "/nonexistent/look.3dl"))
+}

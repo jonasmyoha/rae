@@ -1,0 +1,242 @@
+# Color lookup tables beside .cube (lib/ColorLut): the .3dl text format, read and written, and a
+# grade baked into a table.
+#
+# The .3dl format (Autodesk's and Nuke's integer form): lines starting with # are comments; an
+# optional "3DMESH" line and an optional "Mesh <input bits> <output bits>" line; then the input
+# line, the grid's places along each channel as integers (n of them, evenly spaced from 0: its
+# last number is the input range's top, as 1023 for 10 bits), then n*n*n lines of three integers,
+# blue changing fastest, then green, then red (the other way from .cube). The output's range is
+# the Mesh line's output bits, or else the smallest of 10, 12, 14 and 16 bits that holds every
+# number. Read into the same ColorLut, red fastest, its colors 0..1.
+#
+# Baking: Rae has no function values, so a grade is baked in two steps: colorLutGridPoints gives
+# the table's grid colors, the caller runs its grade on each, and colorLutFromColors makes the
+# table of what came out (colorLutText writes it as .cube, colorLut3dlText as .3dl).
+import Math
+import Sys
+import Vec3
+open ColorLut
+
+func colorLut3dlFailed(line: view Int, reason: view String) ret ColorLutRead {
+  ret ColorLutRead { ok: false, error: "line {line}: {reason}" }
+}
+
+# Is `word` a whole number (digits, an optional sign)
+func colorLutIsWhole(word: view String) ret Bool {
+  ret colorLutIsNumber(word: word) and not word.contains(sub: ".") and not word.contains(sub: "e") and not word.contains(
+    sub: "E"
+  )
+}
+
+# The output's top value for a .3dl's largest number (no Mesh line): 10, 12, 14 or 16 bits
+func colorLut3dlTop(largest: view Int) ret Int {
+  if largest <= 1023 {
+    ret 1023
+  }
+  if largest <= 4095 {
+    ret 4095
+  }
+  if largest <= 16383 {
+    ret 16383
+  }
+  ret 65535
+}
+
+# The .3dl text read into a table, or the first thing wrong with it (its line, from 1)
+func parseColorLut3dl(text: view String) ret ColorLutRead {
+  var size: Int = 0
+  var top: Int = 0
+  var places: List(Int) = {}
+  # the colors as read: blue fastest, integers
+  var raw: List(Int) = {}
+  var lineNumber: Int = 0
+  loop let line: view String in text.split(sep: "\n") {
+    lineNumber = lineNumber + 1
+    let words: List(String) = colorLutWords(line: line)
+    if words.length is 0 {
+      continue
+    }
+    let first: String = words.copyAtFallback(index: 0, fallback: "")
+    if first is "3DMESH" {
+      continue
+    }
+    if first is "Mesh" {
+      if size > 0 or words.length is not 3 or not colorLutIsWhole(
+        word: words.copyAtFallback(index: 2, fallback: "")
+      ) {
+        ret colorLut3dlFailed(line: lineNumber, reason: "Mesh needs its input and output bits")
+      }
+      let bits: Int = words.copyAtFallback(index: 2, fallback: "").toInt()
+      if bits < 8 or bits > 16 {
+        ret colorLut3dlFailed(line: lineNumber, reason: "output bits {bits} are not from 8 to 16")
+      }
+      top = Math.pow(base: 2.0, exp: bits as Float) as Int - 1
+      continue
+    }
+    loop let word: view String in words {
+      if not colorLutIsWhole(word: word) {
+        ret colorLut3dlFailed(line: lineNumber, reason: "'{word}' is not a whole number")
+      }
+    }
+    if size is 0 {
+      # the input line: the grid's places, evenly spaced from 0
+      if words.length < colorLutLeastSize or words.length > colorLutMostSize {
+        ret colorLut3dlFailed(
+          line: lineNumber
+          reason: "an input line of {words.length} places: from 2 to 65"
+        )
+      }
+      loop let word: view String in words {
+        places.add(value: word.toInt())
+      }
+      let last: Int = places.copyAtFallback(index: places.length - 1, fallback: 0)
+      if places.copyAtFallback(index: 0, fallback: -1) is not 0 or last <= 0 {
+        ret colorLut3dlFailed(line: lineNumber, reason: "the input line must run from 0 up")
+      }
+      let step: Float = last as Float / (places.length - 1) as Float
+      loop var i: Int = 0, i < places.length, ++i {
+        if Math.abs(
+          value: places.copyAtFallback(index: i, fallback: 0) as Float - step * i as Float
+        ) > step * 0.5 {
+          ret colorLut3dlFailed(line: lineNumber, reason: "the input places are not evenly spaced")
+        }
+      }
+      size = places.length
+      continue
+    }
+    if words.length is not 3 {
+      ret colorLut3dlFailed(line: lineNumber, reason: "a color needs three numbers")
+    }
+    if raw.length >= size * size * size * 3 {
+      ret colorLut3dlFailed(line: lineNumber, reason: "more than {size * size * size} colors")
+    }
+    loop let word: view String in words {
+      let value: Int = word.toInt()
+      if value < 0 {
+        ret colorLut3dlFailed(line: lineNumber, reason: "a color below 0")
+      }
+      raw.add(value: value)
+    }
+  }
+  if size is 0 {
+    ret colorLut3dlFailed(line: lineNumber, reason: "no input line")
+  }
+  if raw.length is not size * size * size * 3 {
+    ret colorLut3dlFailed(
+      line: lineNumber
+      reason: "{raw.length / 3} colors, an input line of {size} needs {size * size * size}"
+    )
+  }
+  var largest: Int = 0
+  loop let value: Int in raw {
+    largest = Math.max(a: largest, b: value)
+  }
+  if top is 0 {
+    top = colorLut3dlTop(largest: largest)
+  }
+  if largest > top {
+    ret colorLut3dlFailed(line: lineNumber, reason: "a color {largest} above the output's {top}")
+  }
+  # blue fastest as read, red fastest as kept
+  var lut: ColorLut = { size: size }
+  loop var b: Int = 0, b < size, ++b {
+    loop var g: Int = 0, g < size, ++g {
+      loop var r: Int = 0, r < size, ++r {
+        let at: Int = (b + size * (g + size * r)) * 3
+        lut.values.add(value: raw.copyAtFallback(index: at, fallback: 0) as Float / top as Float)
+        lut.values.add(
+          value: raw.copyAtFallback(index: at + 1, fallback: 0) as Float / top as Float
+        )
+        lut.values.add(
+          value: raw.copyAtFallback(index: at + 2, fallback: 0) as Float / top as Float
+        )
+      }
+    }
+  }
+  ret ColorLutRead { ok: true, lut: own lut }
+}
+
+# The table as .3dl text: a 10-bit input line, its colors as integers of `outputBits` (10 to 16),
+# blue fastest; a shaper is folded in first (colorLutAs3d), the table's domain taken as 0..1
+func colorLut3dlText(lut: view ColorLut, outputBits: view Int) ret String {
+  var table: ColorLut = colorLutAs3d(lut: lut, size: Math.max(a: lut.size, b: 17))
+  let size: Int = table.size
+  let top: Float = Math.pow(base: 2.0, exp: outputBits as Float) - 1.0
+  var lines: List(String) = {}
+  if lut.title.length() > 0 {
+    lines.add(value: "# {lut.title}")
+  }
+  lines.add(value: "Mesh 10 {outputBits}")
+  var places: List(String) = {}
+  loop var i: Int = 0, i < size, ++i {
+    places.add(value: "{Math.round(x: 1023.0 * i as Float / (size - 1) as Float) as Int}")
+  }
+  lines.add(value: places.join(sep: " "))
+  loop var r: Int = 0, r < size, ++r {
+    loop var g: Int = 0, g < size, ++g {
+      loop var b: Int = 0, b < size, ++b {
+        let color: Vec3 = colorLutAt(
+          lut: table
+          r: r
+          g: g
+          b: b
+        )
+        lines.add(
+          value: "{Math.round(x: Math.clamp(val: color.x, low: 0.0, high: 1.0) * top) as Int} {Math.round(
+            x: Math.clamp(val: color.y, low: 0.0, high: 1.0) * top
+          ) as Int} {Math.round(x: Math.clamp(val: color.z, low: 0.0, high: 1.0) * top) as Int}"
+        )
+      }
+    }
+  }
+  ret "{lines.join(sep: "\n")}\n"
+}
+
+# A table file read by its kind (.3dl, else .cube): none on disk is an error too
+func readColorLutFile(path: view String) ret ColorLutRead {
+  if not path.endsWith(suffix: ".3dl") {
+    ret readColorLut(path: path)
+  }
+  if let text: String = Sys.readFile(path: path) {
+    var read: ColorLutRead = parseColorLut3dl(text: text)
+    if not read.ok {
+      read.error = "{path}, {read.error}"
+    }
+    ret read
+  }
+  ret ColorLutRead { ok: false, error: "{path}: no such file" }
+}
+
+# ----- baking --------------------------------------------------------------------------------
+
+# The grid colors of a table of `size` over 0..1, red fastest: what a grade baked into it is run
+# on (colorLutFromColors makes the table of the results)
+func colorLutGridPoints(size: view Int) ret List(Vec3) {
+  var points: List(Vec3) = List.create(Vec3, cap: size * size * size)
+  let last: Float = (size - 1) as Float
+  loop var b: Int = 0, b < size, ++b {
+    loop var g: Int = 0, g < size, ++g {
+      loop var r: Int = 0, r < size, ++r {
+        points.add(
+          value: Vec3.create(x: r as Float / last, y: g as Float / last, z: b as Float / last)
+        )
+      }
+    }
+  }
+  ret points
+}
+
+# A table of `size` whose grid colors are `colors` (colorLutGridPoints' order: a grade's results
+# on them), titled `title`; an empty table when the count is not size cubed
+func colorLutFromColors(size: view Int, colors: view List(Vec3), title: view String) ret ColorLut {
+  if size < colorLutLeastSize or size > colorLutMostSize or colors.length is not size * size * size {
+    ret ColorLut {}
+  }
+  var lut: ColorLut = { size: size, title: title }
+  loop let color: view Vec3 in colors {
+    lut.values.add(value: color.x)
+    lut.values.add(value: color.y)
+    lut.values.add(value: color.z)
+  }
+  ret lut
+}

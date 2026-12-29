@@ -48,3 +48,23 @@ A look can also be made from a few numbers instead of in a photo tool: a `.look`
 ramp, a gain per channel, protection of vivid colors, a yellow shift) baked into a `.cube` by
 `tools/colorLook` (lib/ColorLook). Both stay in git, and the look is changed by editing a line.
 Example 158 shows two such looks, its README the settings. Case 1775 checks the tool.
+
+## Other table files, and baking (lib/ColorLutFiles)
+
+- **A 1D table** (`LUT_1D_SIZE`, 2 to 65536 points, its range from `DOMAIN_MIN` / `DOMAIN_MAX`
+  or `LUT_1D_INPUT_RANGE`) is read as each channel's curve. A file with both sizes is a 1D
+  shaper before the 3D table: the shaper's lines first. `colorLutAs3d` folds either into one
+  3D table, which is what the renderer uploads.
+- **A .3dl** (Autodesk's and Nuke's integer form) is read by `parseColorLut3dl`. Its input line
+  gives the grid's places, evenly spaced from 0. Its output range is the `Mesh` line's bits, or
+  the smallest of 10, 12, 14 and 16 bits holding every number. Blue changes fastest in the
+  file, so it is reordered to red fastest. `colorLut3dlText` writes one, and
+  `readColorLutFile` reads a file by its extension; the renderer uses it.
+- **Tetrahedral lookup** (`colorLutApplyTetrahedral`, as grading tools sample) sits beside the
+  trilinear one, which is the GPU's. On a linear table the two agree.
+- **Baking a grade:** Rae has no function values, so `colorLutGridPoints(size)` gives the grid's
+  colors. The caller runs its grade on each, and `colorLutFromColors` makes the table, written
+  by `colorLutText` or `colorLut3dlText`.
+
+Case 1828 checks all of it on small tables made by its `luts/makeLuts.py` from plain math. No
+table there is copied from a product.

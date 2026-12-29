@@ -16,14 +16,14 @@ domains:
 refused:
   size 1: ok false, line 1: LUT_3D_SIZE 1 is not from 2 to 65
   size 66: ok false, line 1: LUT_3D_SIZE 66 is not from 2 to 65
-  no size: ok false, line 2: no LUT_3D_SIZE
-  colors before the size: ok false, line 1: colors before LUT_3D_SIZE
+  no size: ok false, line 2: no LUT_3D_SIZE or LUT_1D_SIZE
+  colors before the size: ok false, line 1: colors before LUT_3D_SIZE or LUT_1D_SIZE
   too few colors: ok false, line 4: 2 colors, LUT_3D_SIZE 2 needs 8
   too many colors: ok false, line 10: more than 8 colors
   a word for a number: ok false, line 2: a color needs three numbers
   two numbers: ok false, line 2: a color needs three numbers
   an unknown keyword: ok false, line 2: an unknown keyword GAMMA
-  a 1D table: ok false, line 1: a 1D table: only 3D tables are read
+  a 1D table: ok false, line 2: 0 colors, LUT_1D_SIZE 16 needs 16
   a keyword after the colors: ok false, line 3: a keyword after the colors
   an empty domain: ok false, line 12: DOMAIN_MAX must be above DOMAIN_MIN
   the size twice: ok false, line 2: LUT_3D_SIZE given twice

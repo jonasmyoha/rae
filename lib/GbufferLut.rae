@@ -5,6 +5,7 @@
 import Math
 import Vec3
 open ColorLut
+open ColorLutFiles
 open webgpu/WebgpuEnums
 open gpu/GpuResources
 open gpu/GpuLifetime
@@ -116,13 +117,16 @@ func ensureColorLutGpu(
   if path.length() is 0 {
     ret true
   }
-  let read: ColorLutRead = readColorLut(path: path)
+  # a .cube or a .3dl (lib/ColorLutFiles); a 1D table or a shaper folded into one 3D table, the
+  # one lookup the GPU makes
+  let read: ColorLutRead = readColorLutFile(path: path)
   if not read.ok {
     log("[grade] the color lookup table is not used: {read.error}")
     ret true
   }
-  if uploadColorLut(lutGpu: lutGpu, resources: resources, lut: read.lut) {
-    log("[grade] color lookup table {path} ({read.lut.title}, {read.lut.size} per side)")
+  let table: ColorLut = colorLutAs3d(lut: read.lut, size: 33)
+  if uploadColorLut(lutGpu: lutGpu, resources: resources, lut: table) {
+    log("[grade] color lookup table {path} ({read.lut.title}, {table.size} per side)")
   } else {
     log("[grade] the color lookup table {path} could not be put on the GPU")
   }
