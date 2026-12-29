@@ -557,6 +557,8 @@ static int64_t rae_malloc_size_safe(void* p) {
    * it the browser answered 0, and every size-checked copy into a Rae List
    * (rae_wgpu_read_copy: a GPU readback's bytes) was refused. */
   return (int64_t)malloc_usable_size(p);
+#elif defined(_WIN32)
+  return (int64_t)_msize(p);
 #else
   return 0;
 #endif

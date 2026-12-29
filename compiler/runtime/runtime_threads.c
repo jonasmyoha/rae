@@ -1119,7 +1119,11 @@ static int rae_pool_start(void) {
        * tasks each waiting on the next nests as deep as the chain. A thread
        * per spawn gave every level a stack; the pool's threads get a large
        * one instead (address space only: untouched pages cost nothing). */
+#if !defined(_WIN32)
+      /* (Windows takes all of a size asked for here from memory at once, 64 MB a worker: there it
+       * is the program file's stack size, which a thread only reserves, main.c's --stack) */
       pthread_attr_setstacksize(&attributes, (size_t)64 * 1024 * 1024);
+#endif
 #if defined(__APPLE__)
       qos_class_t launcher_qos = qos_class_self();
       if (launcher_qos != QOS_CLASS_UNSPECIFIED) pthread_attr_set_qos_class_np(&attributes, launcher_qos, 0);

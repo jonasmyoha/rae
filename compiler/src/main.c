@@ -3512,8 +3512,8 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
   const char* wgpu_system_flags =
       "-framework Metal -framework QuartzCore -framework CoreFoundation -framework Foundation -framework ImageIO -framework CoreGraphics";
 #elif defined(_WIN32)
-  /* (Winsock and avrt, a real-time thread's priority; and the 8 MB main stack other systems give a program, not Windows' 1 MB) */
-  const char* system_flags = "-Wl,--stack,8388608";
+  /* (Winsock and avrt, a real-time thread's priority; and every thread's stack: 64 MB of address space, what a pool worker needs, runtime_threads.c; only its used pages take memory) */
+  const char* system_flags = "-Wl,--stack,67108864";
   const char* system_libraries = " -lm -lpthread -lws2_32 -lavrt";
   const char* wgpu_system_flags = "";
 #else
