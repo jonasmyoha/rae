@@ -23,9 +23,9 @@
  * Tier 0 slice: window + clear-color present.
  * ============================================================ */
 /* The surface comes from a Metal layer on Apple, from the window's
- * ANativeWindow on Android (Vulkan, tools/android) and from the page's
- * canvas in the browser */
-#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+ * ANativeWindow on Android (Vulkan, tools/android), from the window's HWND on
+ * Windows and from the page's canvas in the browser */
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !defined(_WIN32)
 #define RAE_G2D_METAL 1
 #endif
 #ifdef RAE_G2D_METAL
@@ -679,6 +679,11 @@ void rae_ext_Gpu2d_initWindow(int64_t width, int64_t height, rae_String title) {
 #elif defined(__ANDROID__)
     /* SDL's surface view is up (SDL_CreateWindow waits for it), so the
      * window has its ANativeWindow */
+#elif defined(_WIN32)
+    WGPUSurfaceSourceWindowsHWND ms; memset(&ms, 0, sizeof(ms));
+    ms.chain.sType = WGPUSType_SurfaceSourceWindowsHWND;
+    ms.hinstance = GetModuleHandleW(NULL);
+    ms.hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(g_sdl_win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
 #else
     WGPUSurfaceSourceMetalLayer ms; memset(&ms, 0, sizeof(ms));
     ms.chain.sType = WGPUSType_SurfaceSourceMetalLayer;

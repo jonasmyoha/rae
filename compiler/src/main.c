@@ -3537,14 +3537,20 @@ static bool gcc_link_c_to_binary(const char* entry_rae_file,
       wg = wgbuf;
     }
 #ifdef _WIN32
-    /* No rpath on Windows: the program finds wgpu_native.dll beside itself or on PATH, so the one
-     * `rae run` starts gets the folder on its PATH */
-    snprintf(wgpu_flags, sizeof(wgpu_flags), "-DRAE_HAS_WEBGPU -I%s/include -L%s/lib -lwgpu_native %s",
-             wg, wg, wgpu_system_flags);
-    const char* old_path = getenv("PATH");
-    static char new_path[32768];
-    if (snprintf(new_path, sizeof new_path, "%s/lib;%s", wg, old_path ? old_path : "") < (int)sizeof new_path)
-      setenv("PATH", new_path, 1);
+    struct stat wgpu_folder;
+    if (stat(wg, &wgpu_folder) != 0) {
+      /* none there: MSYS2's package (mingw-w64-clang-x86_64-wgpu-native), which clang finds itself */
+      snprintf(wgpu_flags, sizeof(wgpu_flags), "-DRAE_HAS_WEBGPU -lwgpu_native %s", wgpu_system_flags);
+    } else {
+      /* No rpath on Windows: the program finds wgpu_native.dll beside itself or on PATH, so the one
+       * `rae run` starts gets the folder on its PATH */
+      snprintf(wgpu_flags, sizeof(wgpu_flags), "-DRAE_HAS_WEBGPU -I%s/include -L%s/lib -lwgpu_native %s",
+               wg, wg, wgpu_system_flags);
+      const char* old_path = getenv("PATH");
+      static char new_path[32768];
+      if (snprintf(new_path, sizeof new_path, "%s/lib;%s", wg, old_path ? old_path : "") < (int)sizeof new_path)
+        setenv("PATH", new_path, 1);
+    }
 #else
     snprintf(wgpu_flags, sizeof(wgpu_flags),
              "-DRAE_HAS_WEBGPU -I%s/include -L%s/lib -lwgpu_native -Wl,-rpath,%s/lib %s",
@@ -7113,6 +7119,9 @@ static int cmd_tree(const char* mode) {
 }
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+  rae_win_forward_slashes(argc, argv);
+#endif
   g_main_argc = argc;
   g_main_argv = argv;
   /* The program under `rae run` reports its own memory stats; the driver's

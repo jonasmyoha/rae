@@ -37,6 +37,8 @@
 #endif
 
 /* ---- files and paths ---- */
+/* rae's own arguments, up to `--`, with `/` for a backslash: the compiler splits every path at `/` */
+void rae_win_forward_slashes(int argc, char** argv);
 char* rae_win_realpath(const char* path, char* resolved);
 char* rae_win_getcwd(char* buffer, size_t size);
 int rae_win_mkdir(const char* path);

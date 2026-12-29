@@ -25,6 +25,10 @@ static void slashes_forward(char* path) {
 
 /* ---- files and paths ---- */
 
+void rae_win_forward_slashes(int argc, char** argv) {
+  for (int i = 1; i < argc && strcmp(argv[i], "--") != 0; i++) slashes_forward(argv[i]);
+}
+
 char* rae_win_realpath(const char* path, char* resolved) {
   if (!path || !path[0]) { errno = ENOENT; return NULL; }
   HANDLE file = CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
