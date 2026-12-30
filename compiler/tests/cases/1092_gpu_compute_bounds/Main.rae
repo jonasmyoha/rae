@@ -3,7 +3,9 @@
 # 65 and 1000 elements in workgroups of 64 writes exactly `count` results and
 # nothing past them. The buffer holds 1088 words pre-filled with a sentinel,
 # more than any of these dispatches has invocations, and is read back after
-# each. The same kernel without the guard does write past the count.
+# each. The same kernel without the guard does write past the count. A dispatch
+# of more workgroups than one dimension takes (65535 + 1000, of one invocation)
+# goes in two rows, its elements numbered on through them.
 open webgpu/Context
 open webgpu/WebgpuEnums
 open webgpu/ReadRequest
@@ -118,6 +120,59 @@ func runOnce(
     }
   }
   ret false
+}
+
+# 65535 + 1000 workgroups of one invocation: the second row's 1000 elements
+func secondRow(resources: mod GpuResources, storage: view BufferId, readback: view BufferId) {
+  let rows: Shader = shader(files: ["lib/gpu/computeBounds.wgsl", "assets/secondRow.wgsl"])
+  var storageList: List(BufferId) = {}
+  storageList.add(value: storage)
+  let noViews: List(TextureViewId) = {}
+  let noSamplers: List(SamplerId) = {}
+  if let bounds: ComputeBounds = createComputeBounds(resources: resources, workgroupSize: 1) {
+    if let pipeline: PipelineId = createBoundedComputePipeline(
+      resources: resources
+      wgsl: rows.text
+      entryPoint: "main"
+      bounds: bounds
+    ) {
+      if let bindGroup: BindGroupId = createBoundedBindGroup(
+        resources: resources
+        pipeline: pipeline
+        bounds: bounds
+        buffers: storageList
+        textureViews: noViews
+        samplers: noSamplers
+      ) {
+        var words: List(Int) = {}
+        if runOnce(
+          resources: resources
+          pipeline: pipeline
+          bindGroup: bindGroup
+          bounds: bounds
+          storage: storage
+          readback: readback
+          count: maxWorkgroupsPerDimension + 1000
+          words: words
+        ) {
+          var written: Int = 0
+          var past: Int = 0
+          loop var i: Int = 0, i < wordCount, ++i {
+            let value: Int = words.copyAtDefault(index: i)
+            if i < 1000 and value is maxWorkgroupsPerDimension + i {
+              written = written + 1
+            }
+            if i >= 1000 and value is not sentinel {
+              past = past + 1
+            }
+          }
+          log(
+            "66535 workgroups, two rows: {written} of the second row's 1000 written, {past} past the count"
+          )
+        }
+      }
+    }
+  }
 }
 
 func main() ret Int {
@@ -238,6 +293,7 @@ func main() ret Int {
               }
             }
           }
+          secondRow(resources: resources, storage: storage, readback: readback)
         }
       }
       log("count 0 records nothing: {workgroupCountFor(elementCount: 0, workgroupSize: 64) is 0}")

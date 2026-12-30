@@ -28,13 +28,17 @@ struct ComputeBounds {
 
 override computeWorkgroupSize: u32 = 64u;
 
+// The workgroups in one row of the dispatch, the most a dimension may have
+// (GpuCompute.rae maxWorkgroupsPerDimension): more of them go in more rows
+const computeRowWorkgroups: u32 = 65535u;
+
 // The element this invocation computes
 fn computeElementIndex(globalId: vec3<u32>) -> u32 {
-  return globalId.x;
+  return globalId.x + globalId.y * computeRowWorkgroups * computeWorkgroupSize;
 }
 
 // Whether that element exists: false for the invocations of the last,
-// partial workgroup that lie past `count`
+// partial workgroup (or of the last row's empty ones) that lie past `count`
 fn computeElementInRange(globalId: vec3<u32>) -> bool {
-  return globalId.x < computeBounds.count;
+  return computeElementIndex(globalId) < computeBounds.count;
 }

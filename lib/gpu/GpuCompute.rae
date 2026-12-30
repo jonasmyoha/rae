@@ -14,7 +14,8 @@
 #     the override to the same workgroup size; createBoundedBindGroup puts the
 #     uniform at binding 0 before the kernel's own buffers;
 #   - recordBoundedCompute writes the count and dispatches the groups it
-#     needs. A count of 0 dispatches nothing.
+#     needs, in rows of 65535 when there are more (an 8K picture, a pixel an
+#     element). A count of 0 dispatches nothing.
 #
 # One ComputeBounds per dispatch in a submission: the count is written to its
 # buffer before the work runs, so two dispatches recorded with different
@@ -126,6 +127,19 @@ func createBoundedBindGroup(
   )
 }
 
+# The rows a dispatch of `workgroups` takes, each of at most maxWorkgroupsPerDimension
+func workgroupRowsFor(workgroups: view Int) ret Int {
+  ret workgroupCountFor(elementCount: workgroups, workgroupSize: maxWorkgroupsPerDimension)
+}
+
+# The workgroups in each row of that dispatch: all of them when they fit in one
+func workgroupsPerRowFor(workgroups: view Int) ret Int {
+  if workgroups > maxWorkgroupsPerDimension {
+    ret maxWorkgroupsPerDimension
+  }
+  ret workgroups
+}
+
 # The bounds uniform's bytes: count, workgroup count, two reserved words
 func boundsBytes(elementCount: view Int, workgroups: view Int) ret List(UInt8) {
   var bytes: List(UInt8) = List.create(UInt8, cap: 16)
@@ -141,8 +155,8 @@ func boundsBytes(elementCount: view Int, workgroups: view Int) ret List(UInt8) {
 
 # Writes `elementCount` to the bounds and records the dispatch of the
 # workgroups it needs: true when recorded (or, for 0 elements, when there
-# was nothing to do). False when the count needs more than one dimension's
-# 65 535 workgroups, or when writing or recording fails.
+# was nothing to do). False when writing or recording
+# fails.
 func recordBoundedCompute(
   recording: mod Recording
   resources: view GpuResources
@@ -158,9 +172,6 @@ func recordBoundedCompute(
   if workgroups is 0 {
     ret true
   }
-  if workgroups > maxWorkgroupsPerDimension {
-    ret false
-  }
   if writeBuffer(
     resources: resources
     id: bounds.buffer
@@ -174,8 +185,8 @@ func recordBoundedCompute(
     resources: resources
     pipeline: pipeline
     bindGroup: bindGroup
-    workgroupsX: workgroups
-    workgroupsY: 1
+    workgroupsX: workgroupsPerRowFor(workgroups: workgroups)
+    workgroupsY: workgroupRowsFor(workgroups: workgroups)
     workgroupsZ: 1
   )
 }
