@@ -1,10 +1,11 @@
 # audio/AacPlatform — the platform's AAC decoder behind audio/AacDecoder
 # (docs/audio-design.md §7.3): AudioToolbox's AudioConverter on Apple, the
-# NDK's AMediaCodec on Android, WebCodecs' AudioDecoder in the browser, none
-# elsewhere (until the FFmpeg package). Through native/rae_audio_glue.c (the
+# NDK's AMediaCodec on Android, WebCodecs' AudioDecoder in the browser, Media
+# Foundation's decoder on Windows, none on Linux (until the FFmpeg package). Through
+# native/rae_audio_glue.c (the
 # browser's native/rae_audio_web.c), one platform call per shim; the loops are
 # here. The browser's decoder answers each packet like AudioConverter (it
-# decodes, then waits for flush), so it takes Apple's path.
+# decodes, then waits for flush), and so does Windows', so they take Apple's path.
 #
 # The two differ in one way that matters: AudioConverter answers each packet
 # with its frames, AMediaCodec may hold frames back and give them with a later
@@ -69,14 +70,14 @@ func setCodecInt(format: view Int, key: view String, value: view Int) {
   }
 }
 
-# Apple's AudioConverter and the browser's WebCodecs sit behind the same
+# Apple's AudioConverter, the browser's WebCodecs and Windows' decoder sit behind the same
 # per-packet C calls (rae_audio_aac_*)
 # (not a hosted guest, which has no C: its sounds are its host's)
-const usesAacConverterCalls: Bool = (Target.isApple or Target.os is Os.web) and not Target.hostedGuest
+const usesAacConverterCalls: Bool = (Target.isApple or Target.os is Os.web or Target.os is Os.windows) and not Target.hostedGuest
 
 # A decoder for the track: Apple's takes the esds payload as its cookie,
-# Android's the AudioSpecificConfig as csd-0, the browser's it as its
-# description
+# Android's the AudioSpecificConfig as csd-0, the browser's and Windows' it as
+# their description
 func openAacCodec(track: view Mp4Track, sampleRate: view Int) ret AacCodec {
   var codec: AacCodec = noAacCodec()
   codec.channels = track.channels
@@ -92,9 +93,9 @@ func openAacCodec(track: view Mp4Track, sampleRate: view Int) ret AacCodec {
       }
     }
     codec.floats.addDefaults(count: aacConverterMaxFrames * max(a: 1, b: track.channels))
-  } else when Target.os is Os.web {
-    # WebCodecs' AudioDecoder (native/rae_audio_web.c), configured with the
-    # AudioSpecificConfig
+  } else when Target.os is Os.web or Target.os is Os.windows {
+    # WebCodecs' AudioDecoder (native/rae_audio_web.c) and Media Foundation's
+    # (native/rae_audio_windows_aac.h), configured with the AudioSpecificConfig
     unsafe {
       codec.handle = rae_audio_aac_open(sampleRate: sampleRate, channels: track.channels)
       if codec.handle is not 0 and track.codecConfig.length() > 0 {

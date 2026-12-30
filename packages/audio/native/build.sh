@@ -24,7 +24,7 @@ start=$(date +%s)
 rm -rf "${INSTALL:?}"
 mkdir -p "$INSTALL/include" "$INSTALL/lib" "$INSTALL/src/miniaudio"
 cp "$HERE/rae_audio.h" "$INSTALL/include/"
-cp "$HERE/rae_audio.h" "$HERE/rae_audio_glue.c" "$INSTALL/src/"
+cp "$HERE/rae_audio.h" "$HERE/rae_audio_glue.c" "$HERE/rae_audio_windows_aac.h" "$INSTALL/src/"
 # a device build compiles the glue as Objective-C (miniaudio's iOS code and the
 # AVAudioSession calls are Objective-C); the same text under a .m name
 cp "$HERE/rae_audio_glue.c" "$INSTALL/src/rae_audio_glue.m"

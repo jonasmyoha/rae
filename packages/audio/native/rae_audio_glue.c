@@ -406,7 +406,11 @@ int64_t rae_audio_file_size(uint8_t* path_z) {
   FILE* file = fopen((const char*)path_z, "rb");
   if (!file) return -1;
   int64_t size = -1;
+#if defined(_WIN32)
+  if (_fseeki64(file, 0, SEEK_END) == 0) size = (int64_t)_ftelli64(file); /* a long is 32 bits here */
+#else
   if (fseek(file, 0, SEEK_END) == 0) size = (int64_t)ftell(file);
+#endif
   fclose(file);
   return size;
 }
@@ -707,11 +711,28 @@ int64_t rae_audio_file_read_at(int64_t file, uint8_t* into, int64_t count, int64
 
 void rae_audio_file_close(int64_t file) { close((int)file); }
 #else
-int64_t rae_audio_file_open(uint8_t* path_z) { (void)path_z; return -1; }
-int64_t rae_audio_file_read_at(int64_t file, uint8_t* into, int64_t count, int64_t offset) {
-  (void)file; (void)into; (void)count; (void)offset; return -1;
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+/* A file's handle; the read names its place, so two threads may read one file */
+int64_t rae_audio_file_open(uint8_t* path_z) {
+  wchar_t path[1024];
+  if (!MultiByteToWideChar(CP_UTF8, 0, (const char*)path_z, -1, path, 1024)) return -1;
+  HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  return file != INVALID_HANDLE_VALUE ? (int64_t)(intptr_t)file : -(int64_t)GetLastError();
 }
-void rae_audio_file_close(int64_t file) { (void)file; }
+int64_t rae_audio_file_read_at(int64_t file, uint8_t* into, int64_t count, int64_t offset) {
+  OVERLAPPED at = {0};
+  at.Offset = (DWORD)(offset & 0xffffffff);
+  at.OffsetHigh = (DWORD)(offset >> 32);
+  DWORD got = 0;
+  if (ReadFile((HANDLE)(intptr_t)file, into, (DWORD)count, &got, &at)) return (int64_t)got;
+  return GetLastError() == ERROR_HANDLE_EOF ? 0 : -(int64_t)GetLastError();
+}
+void rae_audio_file_close(int64_t file) { CloseHandle((HANDLE)(intptr_t)file); }
 #endif
 
 /* ---- AAC through AudioToolbox's AudioConverter ----------------------------
@@ -835,6 +856,8 @@ void rae_audio_aac_reset(int64_t converter) {
 void rae_audio_aac_close(int64_t converter) {
   if (converter && g_rae_aac.dispose) g_rae_aac.dispose((AudioConverterRef)(intptr_t)converter);
 }
+#elif defined(_WIN32)
+#include "rae_audio_windows_aac.h"
 #elif !defined(__EMSCRIPTEN__)
 int64_t rae_audio_aac_open(int64_t sample_rate, int64_t channels) {
   (void)sample_rate; (void)channels; return 0;

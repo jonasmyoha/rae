@@ -4,6 +4,14 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.382, 2026-12-30: big files and big pictures
+
+- A bounded compute pass may take more than 65,535 workgroups, in rows (`computeRowWorkgroups` and
+  `workgroupRowsFor`), so an 8K picture converts in one pass. Case 1092.
+- 0.4.381: the SHA-256 of a file of any size, read in pieces instead of whole.
+- packages/audio 0.34.0: AAC (M4A, MP4) decodes on Windows, with the decoder built into Windows; no
+  new library.
+
 ## 0.4.380, 2026-12-30: skinned meshes with pictures
 
 - **A skinned mesh can have a color picture and a normal and roughness one** (`lib/SkinnedPictures`):

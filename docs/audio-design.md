@@ -1426,6 +1426,14 @@ or now that repository's.
    a stream. `compiler/tools/wasm_audio_check.sh` (`make -C compiler
    wasm-audio-check`, not in the full run) builds and runs both checks.
 
+   **AAC on Windows: Media Foundation's decoder** (packages/audio 0.34.0),
+   behind the same per-packet C calls (`native/rae_audio_windows_aac.h`): one
+   packet in, its samples out, a drain at the end, a flush for a seek. mfplat
+   and ole32 are loaded at run time, so a program links nothing new, and an
+   edition of Windows without them says AAC is not supported. The file
+   is read at an offset there with ReadFile, also past 2 GB. Case 1414 gives the Mac's output: every
+   M4A within 16-bit rounding of the Mac's own decode, seeks and gapless too.
+
    **The shared-memory build, opt-in per program (2026-11-14, Rae 0.3.120,
    `packages/audio` 0.12.15).** A program's pack says `web: { sharedMemory:
    true }`; no other program's web build changes. Its browser build links with
