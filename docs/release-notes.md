@@ -5,6 +5,20 @@ MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
 
+## 0.4.385, 2026-12-30: an app's own knockdown, and small lines over a world label
+
+- `WalkerPhysics knockdownSpeed`: how hard a bump between two walkers must be to knock one over
+  (the speed they close at, m/s; 3.5 by default, `knockdownClosingSpeed`). `knockdownOf`,
+  `resolveCharacterContact`, `resolveRemoteContact`, `bumpLocalWithCopy` and `bumpMovers` take it
+  as `knockSpeed`, the default as before.
+- `WalkerPhysics crowdDownSeconds`: how long a walker not driven by this player lies, knocked
+  over, before it gets up (15 s by default, `walkerCrowdDownSeconds`, which moves to
+  app3d/WalkerPhysics).
+- `WorldLabel captions`: small lines over a label's text (a role, a state: "Leader" over a name),
+  the first nearest it, each `worldLabelCaptionScale` (0.62) of its size and in its own color
+  (`WorldLabelCaption`). `captionsAbove` says how far over the text's baseline the first one is,
+  in the text's size (0.95), so an app can leave room for what it draws just over the text.
+
 ## 0.4.384, 2026-12-30: a module's own const, and the copy warning per package
 
 - **A module's own const is not taken over by another module's function of the same name.** A

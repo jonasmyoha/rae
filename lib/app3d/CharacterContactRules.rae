@@ -14,7 +14,9 @@ const characterBounce: Float = 0.3
 
 # How hard a bump has to be to knock someone over: the speed the two close at
 # along the line between them (m/s). Walking (1.4) or brushing past a runner
-# beside you does not; a jog (3-4) or anything faster into someone does.
+# beside you does not; a jog (3-4) or anything faster into someone does. The
+# default: an app sets its own (WalkerPhysics knockdownSpeed), each rule below
+# takes it as `knockSpeed`.
 const knockdownClosingSpeed: Float = 3.5
 
 # When both push within this of each other (m/s), a hard bump floors both.
@@ -25,8 +27,12 @@ enum Knockdown { none, aFalls, bFalls, bothFall }
 
 # The one doing less of the pushing falls: each one's push is its own speed
 # toward the other along the line between them.
-func knockdownOf(pushA: view Float, pushB: view Float) ret Knockdown {
-  if pushA + pushB < knockdownClosingSpeed {
+func knockdownOf(
+  pushA: view Float
+  pushB: view Float
+  knockSpeed: view Float = knockdownClosingSpeed
+) ret Knockdown {
+  if pushA + pushB < knockSpeed {
     ret Knockdown.none
   }
   if Math.abs(value: pushA - pushB) < bothFallMargin {
@@ -70,6 +76,7 @@ func resolveCharacterContact(
   velocityA: view Vec3
   positionB: view Vec3
   velocityB: view Vec3
+  knockSpeed: view Float = knockdownClosingSpeed
 ) ret CharacterContact {
   let apart: CharacterContact = {
     touching: false
@@ -107,7 +114,7 @@ func resolveCharacterContact(
   let pushB: Float = 0.0 - (velocityB.x * normalX + velocityB.y * normalY)
   ret CharacterContact {
     touching: true
-    knockdown: knockdownOf(pushA: pushA, pushB: pushB)
+    knockdown: knockdownOf(pushA: pushA, pushB: pushB, knockSpeed: knockSpeed)
     positionA: Vec3.create(
       x: positionA.x - normalX * halfPush
       y: positionA.y - normalY * halfPush
@@ -174,6 +181,7 @@ func resolveRemoteContact(
   remoteSpeed: view Float
   remotePeakSpeed: view Float
   localYields: view Bool
+  knockSpeed: view Float = knockdownClosingSpeed
 ) ret CharacterContact {
   let apart: CharacterContact = {
     touching: false
@@ -233,7 +241,7 @@ func resolveRemoteContact(
     let copySpeed: Float = Math.sqrt(x: velocityB.x * velocityB.x + velocityB.y * velocityB.y)
     hitB = Math.max(a: pushB, b: remotePeakSpeed * pushB / copySpeed)
   }
-  let both: Knockdown = knockdownOf(pushA: pushA, pushB: hitB)
+  let both: Knockdown = knockdownOf(pushA: pushA, pushB: hitB, knockSpeed: knockSpeed)
   var knockdown: Knockdown = Knockdown.none
   if both is Knockdown.aFalls or both is Knockdown.bothFall {
     knockdown = Knockdown.aFalls

@@ -21,7 +21,40 @@ func labelColor(rgb: view Int, alpha: view Float, opacity: view Float) ret Int {
   ret (a shl 24) bitor rgb
 }
 
-# Draw `text` centered on world point `at` for `label`'s sizes and color
+# One line of a label: `text` centered on `x`, its baseline at `y` (pt), `size` pt tall, in `rgb`,
+# outlined and shadowed in dark
+func drawLabelLine(
+  canvas: mod Gpu2dCanvas
+  font: view SdfFont
+  text: view String
+  x: view Float
+  y: view Float
+  size: view Float
+  rgb: view Int
+  alpha: view Float
+) {
+  if text.length() is 0 {
+    ret
+  }
+  let textWidth: Float = Gpu2dText.measureText(font: font, text: text, sizePx: size)
+  let unusedAdvance: Float = Gpu2dText.drawText(
+    canvas: canvas
+    font: font
+    text: text
+    x: x - textWidth * 0.5
+    y: y
+    sizePx: size
+    color: labelColor(rgb: rgb, alpha: alpha, opacity: 1.0)
+    outlineColor: labelColor(rgb: 1118481, alpha: alpha, opacity: 0.85)
+    outlineWidth: Math.max(a: 1.5, b: size * 0.08)
+    shadowColor: labelColor(rgb: 0, alpha: alpha, opacity: 0.45)
+    shadowOffX: 0.0
+    shadowOffY: Math.max(a: 1.5, b: size * 0.08)
+    shadowSoftness: 3.0
+  )
+}
+
+# Draw `text` centered on world point `at` for `label`'s sizes and color, its captions over it
 func drawLabelAt(
   canvas: mod Gpu2dCanvas
   font: view SdfFont
@@ -54,22 +87,34 @@ func drawLabelAt(
       smallest: label.smallest
       largest: label.largest
     )
-    let textWidth: Float = Gpu2dText.measureText(font: font, text: label.text, sizePx: size)
-    let advance: Float = Gpu2dText.drawText(
+    let x: Float = point.x * width
+    let y: Float = point.y * height
+    drawLabelLine(
       canvas: canvas
       font: font
       text: label.text
-      x: point.x * width - textWidth * 0.5
-      y: point.y * height
-      sizePx: size
-      color: labelColor(rgb: label.color, alpha: alpha, opacity: 1.0)
-      outlineColor: labelColor(rgb: 1118481, alpha: alpha, opacity: 0.85)
-      outlineWidth: Math.max(a: 1.5, b: size * 0.08)
-      shadowColor: labelColor(rgb: 0, alpha: alpha, opacity: 0.45)
-      shadowOffX: 0.0
-      shadowOffY: Math.max(a: 1.5, b: size * 0.08)
-      shadowSoftness: 3.0
+      x: x
+      y: y
+      size: size
+      rgb: label.color
+      alpha: alpha
     )
+    # Its captions over it, the first nearest, each a little apart
+    let captionSize: Float = size * worldLabelCaptionScale
+    var captionY: Float = y - size * label.captionsAbove
+    loop let caption: view WorldLabelCaption in label.captions {
+      drawLabelLine(
+        canvas: canvas
+        font: font
+        text: caption.text
+        x: x
+        y: captionY
+        size: captionSize
+        rgb: caption.color
+        alpha: alpha
+      )
+      captionY = captionY - captionSize * 1.15
+    }
   }
 }
 

@@ -314,4 +314,14 @@ func main() {
     condition: walkFallen is 0 and componentView(this: characters, entityId: stander).mover.velocity.x > 0.0
     message: "a walk into someone standing shoves them, and nobody falls"
   )
+  # An app's own knockdown speed (WalkerPhysics knockdownSpeed): a 5 m/s bump floors at the
+  # default, not where it takes 6
+  check(
+    condition: knockdownOf(pushA: 5.0, pushB: 0.0) is Knockdown.bFalls and knockdownOf(
+      pushA: 5.0
+      pushB: 0.0
+      knockSpeed: 6.0
+    ) is Knockdown.none
+    message: "a 5 m/s bump knocks over at the default speed, not at an app's 6 m/s"
+  )
 }

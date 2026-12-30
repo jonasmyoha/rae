@@ -56,6 +56,7 @@ open app3d/PropBodyPool
 open app3d/ClimbRules
 open app3d/Climbing
 open app3d/CharacterContact
+open app3d/CharacterContactRules
 open app3d/Wander
 open app3d/Characters
 open water/WaterIce
@@ -82,6 +83,12 @@ type PhysicsCube {
   # Material3d.colorTextureLayer), -1 for none
   textureLayer: Int = -1
 }
+
+# A crowd member knocked over lies there this long before it gets up (s): it
+# stays down long enough to be seen lying, where the driven one gets up as
+# soon as its player moves (after walkerDownSeconds). The default of
+# WalkerPhysics crowdDownSeconds, which an app may set
+const walkerCrowdDownSeconds: Float = 15.0
 
 type WalkerPhysics {
   # Frame time not yet stepped
@@ -115,6 +122,11 @@ type WalkerPhysics {
   # Knocked over by a bump this step (app3d/CharacterContact: the one doing
   # less of the pushing), the ragdoll not made yet: the knockdown trips them
   knocks: ComponentTable(KnockRequest)
+  # How hard a bump knocks someone over (the speed the two close at, m/s;
+  # app3d/CharacterContactRules), and how long one not driven by this player
+  # lies before it gets up (s; app3d/WalkerKnockdown): an app's own
+  knockdownSpeed: Float = knockdownClosingSpeed
+  crowdDownSeconds: Float = walkerCrowdDownSeconds
   # The copies of other clients' walkers in a networked session
   # (app3d/remoteWalkerSystem, app3d/CharacterContact)
   remoteMovers: ComponentTable(RemoteMover)
@@ -423,6 +435,7 @@ func moveCharacters(
     parked: physicsSystem.moverParked
     remotes: physicsSystem.remoteMovers
     knocks: physicsSystem.knocks
+    knockSpeed: physicsSystem.knockdownSpeed
   )
   # The climbers on their walls (app3d/Climbing), before the rest are read back
   stepClimbers(

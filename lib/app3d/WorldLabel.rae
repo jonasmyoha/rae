@@ -36,7 +36,24 @@ type WorldLabel {
   opacity: Float = 1.0
   # The text's color, 0xRRGGBB; it is outlined and shadowed in dark
   color: Int = 16777215
+  # Small lines over the text (a role, a state: "Leader" over a name), the
+  # first nearest it, each worldLabelCaptionScale of its size and in its own
+  # color
+  captions: List(WorldLabelCaption) = {}
+  # How far over the text's baseline the first caption's is, in the text's
+  # size: more leaves room for what the app draws just over the text (a health
+  # bar)
+  captionsAbove: Float = 0.95
 }
+
+# One small line over a label's text: its words and its color, 0xRRGGBB
+type WorldLabelCaption {
+  text: String
+  color: Int = 16777215
+}
+
+# A caption's size, of its label's text
+const worldLabelCaptionScale: Float = 0.62
 
 # A world point on the screen: x, y from the window's top left, 0..1 across
 # it; depth, how far in front of the eye along the view (m)

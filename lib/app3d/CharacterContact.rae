@@ -112,6 +112,7 @@ func bumpLocalWithCopy(
   copyId: view EntityId
   remote: view RemoteMover
   knocks: mod ComponentTable(KnockRequest)
+  knockSpeed: view Float = knockdownClosingSpeed
 ) ret Int {
   let walker: view CharacterBody = componentView(this: characters, entityId: localId)
   let copied: view CharacterBody = componentView(this: characters, entityId: copyId)
@@ -125,6 +126,7 @@ func bumpLocalWithCopy(
     remoteSpeed: remote.speed
     remotePeakSpeed: remote.peakSpeed
     localYields: remote.localYields
+    knockSpeed: knockSpeed
   )
   if contact.touching is false {
     ret 0
@@ -153,12 +155,14 @@ func bumpLocalWithCopy(
 # each overlapping pair pushed apart and shoved; whoever a bump knocks over
 # gets a KnockRequest in `knocks` with the velocity it falls at (a little
 # upward, so the body leaves the ground). A copy in `remotes` is met as
-# bumpLocalWithCopy says. The number knocked over.
+# bumpLocalWithCopy says. A bump knocks over from `knockSpeed` (m/s, closing).
+# The number knocked over.
 func bumpMovers(
   characters: mod ComponentTable(CharacterBody)
   parked: view ComponentTable(MoverParked)
   remotes: view ComponentTable(RemoteMover)
   knocks: mod ComponentTable(KnockRequest)
+  knockSpeed: view Float = knockdownClosingSpeed
 ) ret Int {
   var fallen: Int = 0
   let count: Int = componentCount(this: characters)
@@ -185,6 +189,7 @@ func bumpMovers(
           copyId: idA
           remote: componentView(this: remotes, entityId: idA)
           knocks: knocks
+          knockSpeed: knockSpeed
         )
         continue
       }
@@ -195,6 +200,7 @@ func bumpMovers(
           copyId: idB
           remote: componentView(this: remotes, entityId: idB)
           knocks: knocks
+          knockSpeed: knockSpeed
         )
         continue
       }
@@ -209,6 +215,7 @@ func bumpMovers(
         velocityA: moverVelocity(character: a)
         positionB: moverPosition(character: b)
         velocityB: moverVelocity(character: b)
+        knockSpeed: knockSpeed
       )
       if contact.touching is false {
         continue
