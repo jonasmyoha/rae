@@ -39,10 +39,7 @@ if ! "$CC" -fsanitize=address,undefined "$TMP/probe.c" -o "$TMP/probe" >/dev/nul
   exit 0
 fi
 
-FRAMEWORKS=""
-if [ "$(uname)" = "Darwin" ]; then
-  FRAMEWORKS="-framework Foundation -framework ImageIO -framework CoreGraphics"
-fi
+. tools/c-link-flags.sh
 
 trim() { grep -v '^@@RAE_' "$1" | perl -0pe 's/\n+\z/\n/'; }
 passed=0; failed=0
@@ -60,7 +57,7 @@ for name in $CASES; do
   # shellcheck disable=SC2086
   if ! perl -e 'alarm shift; exec @ARGV' 300 "$CC" -std=c11 -O1 -g -fno-omit-frame-pointer \
       -fsanitize=address,undefined -fno-sanitize-recover=all -ffp-contract=off -w $defines \
-      "$work/out.c" "$work/rae_runtime.c" -I"$work" -I/opt/homebrew/include $FRAMEWORKS -lm -lpthread \
+      "$work/out.c" "$work/rae_runtime.c" -I"$work" -I/opt/homebrew/include $C_LINK_FLAGS \
       -o "$work/app" > "$work/cc.log" 2>&1; then
     echo "FAIL: asan $name (ASan build failed)"; tail -5 "$work/cc.log" | sed 's/^/    /'
     failed=$((failed + 1)); continue

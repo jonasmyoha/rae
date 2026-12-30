@@ -177,8 +177,21 @@ void rae_ext_EventLoop_wake(void) {}
 #if !defined(RAE_HAS_WEBGPU) || !defined(RAE_HAS_SDL3)
 void* rae_gpu2d_host_layer(void) { return 0; }
 #endif
+/* A program without a window may still hold a function that asks for these and is never called (a
+ * text field's, a font's). Apple's linker drops it; Windows' and Linux' want the names. */
+#ifndef RAE_HAS_WEBGPU
+rae_String rae_ext_Gpu2d_textInput(void) { return (rae_String){(uint8_t*)"", 0, 0, RAE_STRING_STATIC}; }
+int64_t rae_ext_Gpu2d_editMenuChoice(void) { return 0; }
+#endif
+#if !defined(RAE_HAS_SDL3) && !defined(RAE_HOSTED_GUEST)
+int64_t rae_ext_SdfText_loadAtlas(rae_String path, int64_t w, int64_t h) { (void)path; (void)w; (void)h; return 0; }
+#endif
 #ifdef RAE_HOSTED_GUEST
 #include "runtime_hosted.c"
+#endif
+#ifdef _WIN32
+#include "runtime_device_info_windows.c"
+#include "runtime_emoji_windows.c"
 #endif
 #include "runtime_app_lifecycle.c"
 #include "runtime_applinks.c"

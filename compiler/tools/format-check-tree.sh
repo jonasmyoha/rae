@@ -28,10 +28,21 @@ FILES=$({
   [ -n "${RAE_FORMAT_TREE_ROOT:-}" ] || find tests/cases tests/checkTargets -name '*.rae' -type f -not -path '*/.rae/*'
   find "$ROOT/docs" "$ROOT/stress" \( -name '*.rae' -o -name '*.raepack' \) -type f 2>/dev/null
 } | grep -vE 'tests/cases/(006_|015_|019_|20[0-8]_|345_|346_|348_|568_|786_|81[0-3]_|829_|830_|1055_|1091_|1171_|1267_)' | sort)
-JSON=$("$BIN" format --json --check $FILES 2>/dev/null)
+# a few hundred files at a time: a command line has a limit (32 KB on Windows)
+JSON=$(mktemp)
+trap 'rm -f "$JSON"' EXIT
+printf '%s\n' "$FILES" | xargs -n 200 "$BIN" format --json --check > "$JSON" 2>/dev/null
 python3 - "$JSON" <<'PY'
 import json, sys
-r = json.loads(sys.argv[1])
+text = open(sys.argv[1], encoding="utf-8").read().strip()
+r = []
+while text:
+    part, end = json.JSONDecoder().raw_decode(text)
+    r += part
+    text = text[end:].lstrip()
+if not r:
+    print("FAIL: format-check-tree: rae format answered nothing")
+    sys.exit(1)
 bad = []
 for x in r:
     p = x["path"]

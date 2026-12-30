@@ -284,7 +284,7 @@ class Program:
             parts[part] = parts.get(part, "open collections/StringMap\n") + "\n" + self.functions[name]
             owner.setdefault(part, []).append((parts[part].count("\n"), name))
         for part, text in parts.items():
-            with open(os.path.join(folder, part + ".rae"), "w") as file:
+            with open(os.path.join(folder, part + ".rae"), "w", encoding="utf-8", newline="\n") as file:
                 file.write(text)
         return owner
 
@@ -299,6 +299,8 @@ class Runner:
         self.libraries = ["-lm", "-lpthread"]
         if sys.platform == "darwin":
             self.libraries += ["-framework", "Foundation", "-framework", "ImageIO", "-framework", "CoreGraphics"]
+        elif sys.platform == "win32":
+            self.libraries += ["-lws2_32", "-lavrt", "-Wl,--stack,67108864"]
         probe = os.path.join(folder, "probe.c")
         with open(probe, "w") as file:
             file.write("int main(void) { return 0; }\n")
@@ -311,7 +313,8 @@ class Runner:
         start = time.time()
         try:
             done = subprocess.run(arguments, env=getattr(self, "environment", None), cwd=cwd, timeout=timeout,
-                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace")
             code, output = done.returncode, done.stdout + done.stderr
         except subprocess.TimeoutExpired:
             code, output = 124, f"no end after {timeout} s"
@@ -368,7 +371,7 @@ class Runner:
 
     def functions_of(self, c_file, output, names):
         """The matrix functions in whose C the compiler reported an error."""
-        with open(c_file) as file:
+        with open(c_file, encoding="utf-8") as file:
             lines = file.read().split("\n")
         starts, current = [], None
         known = set(names)
@@ -385,7 +388,7 @@ def read_known():
     known = []
     if not os.path.exists(KNOWN_FILE):
         return known
-    with open(KNOWN_FILE) as file:
+    with open(KNOWN_FILE, encoding="utf-8") as file:
         for number, line in enumerate(file, 1):
             words = line.split("#")[0].split()
             if not words:

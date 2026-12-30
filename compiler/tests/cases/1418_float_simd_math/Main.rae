@@ -122,11 +122,19 @@ func lanes4(value: view Float4) ret List(Float) {
   ret List(Float) { value.x, value.y, value.z, value.w }
 }
 
+# A number's bits; every NaN as the plain one (its sign is the CPU's choice)
+func shownBits(value: view Float) ret Int {
+  if value is not value {
+    ret 0x7FC00000
+  }
+  ret Math.floatBits(value: value)
+}
+
 func show(name: view String, value: view Float4) {
   log(
-    "{name}: {Math.floatBits(value: value.x)} {Math.floatBits(value: value.y)} {Math.floatBits(
-      value: value.z
-    )} {Math.floatBits(value: value.w)}"
+    "{name}: {shownBits(value: value.x)} {shownBits(value: value.y)} {shownBits(value: value.z)} {shownBits(
+      value: value.w
+    )}"
   )
 }
 

@@ -214,9 +214,15 @@ func roundTripFolder(folder: view String, root: view String) ret Int {
   var failures: Int = 0
   var count: Int = 0
   let entries: List(File) = Files.listDirByExt(folder: folder, ext: "raescene")
+  # by name: a folder's own order is the disk's
+  var names: List(String) = {}
   loop let entry: view File in entries {
-    let path: String = "{folder}/{entry.name}"
-    let saved: String = "{getEnv(name: "TMPDIR")}/rae_roundtrip_{entry.name}"
+    names.add(value: copy entry.name)
+  }
+  names.sort()
+  loop let name: view String in names {
+    let path: String = "{folder}/{name}"
+    let saved: String = "{getEnv(name: "TMPDIR")}/rae_roundtrip_{name}"
     let problems: Int = roundTrip(path: path, root: root, savedPath: saved)
     if problems > 0 {
       failures = failures + 1

@@ -29,8 +29,7 @@ case "$(uname -m)" in
       echo "SKIP: float8-lowerings-check (no x86-64 cross compiler on $(uname -s) $(uname -m))"; exit 0; fi ;;
   *) echo "SKIP: float8-lowerings-check (no x86-64 toolchain for $(uname -m))"; exit 0 ;;
 esac
-FRAMEWORKS=""
-[ "$(uname)" = "Darwin" ] && FRAMEWORKS="-framework Foundation -framework ImageIO -framework CoreGraphics"
+. tools/c-link-flags.sh
 
 if ! perl -e 'alarm shift; exec @ARGV' 300 "$RAE" build --emit-c --out "$TMP/emit/out.c" --entry "$CASE/Main.rae" \
     > "$TMP/emit.log" 2>&1; then
@@ -66,13 +65,14 @@ for variant in sse2 avx2; do
       -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
       -Wno-unused-but-set-variable -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-label \
       -Wno-unused-value -Wno-incompatible-pointer-types-discards-qualifiers \
-      "$TMP/emit/out.c" "$TMP/emit/rae_runtime.c" -I"$TMP/emit" -I/opt/homebrew/include $FRAMEWORKS -lm \
+      "$TMP/emit/out.c" "$TMP/emit/rae_runtime.c" -I"$TMP/emit" -I/opt/homebrew/include $C_LINK_FLAGS \
       -o "$TMP/app-$variant" > "$TMP/cc-$variant.log" 2>&1; then
     echo "FAIL: float8-lowerings-check ($variant does not compile)"; grep -E "error|warning" "$TMP/cc-$variant.log" | head -5 | sed 's/^/    /'
     failed=1; continue
   fi
   if [ "$variant" = avx2 ] && command -v objdump >/dev/null 2>&1; then
-    if ! objdump -d "$TMP/app-avx2" 2>/dev/null | grep -q ymm; then
+    built="$TMP/app-avx2"; [ -f "$built.exe" ] && built="$built.exe"
+    if ! objdump -d "$built" 2>/dev/null | grep -q ymm; then
       echo "FAIL: float8-lowerings-check (the AVX2 build uses no ymm register)"; failed=1; continue
     fi
   fi

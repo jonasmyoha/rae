@@ -50,8 +50,13 @@ when Target.isNative {
 func main() {
   log("platform: {platformName()}")
   log("hash: {hashName()}")
-  let frame: Frame = { backend: Backend.metal, pixels: 4 }
-  log("frame: {frame.backend} {frame.pixels}")
+  when Target.isApple {
+    let frame: Frame = { backend: Backend.metal, pixels: 4 }
+    log("frame: {frame.backend} {frame.pixels}")
+  } else {
+    let frame: Frame = { backend: Backend.vulkan, pixels: 4 }
+    log("frame: {frame.backend} {frame.pixels}")
+  }
   var clockRuns: Bool = false
   when Target.isNative {
     unsafe {

@@ -21,7 +21,9 @@
 #   device's name.
 # - Linux and the BSDs: /sys/devices/virtual/dmi/id/product_name, sysconf, /etc/os-release's
 #   VERSION_ID, and LC_ALL / LC_MESSAGES / LANG ("en_US.UTF-8" is "en-US").
-# - The browser and Windows: "" and -1 for now.
+# - Windows: the registry (the PC's or its mainboard's name, and the build: "10.0.22631", where
+#   Windows 11 starts at 10.0.22000), GlobalMemoryStatusEx and GetUserDefaultLocaleName.
+# - The browser: "" and -1 for now.
 # The C side is runtime_device_info.h, one platform call per function.
 import Sys
 import String
@@ -34,6 +36,8 @@ const hasSystemProperties: Bool = Target.os is Os.android
 const hasSysconf: Bool = Target.isUnix
 
 const hasDmiFiles: Bool = Target.os is Os.linux or Target.isBsd
+
+const hasRegistry: Bool = Target.os is Os.windows
 
 const bytesPerMb: Int = 1048576
 
@@ -55,6 +59,17 @@ when hasSysconf {
   func rae_ext_DeviceInfo_physicalPages() unsafe extern("rae_ext_DeviceInfo_physicalPages") ret Int
 
   func rae_ext_DeviceInfo_pageSize() unsafe extern("rae_ext_DeviceInfo_pageSize") ret Int
+}
+
+when hasRegistry {
+  func rae_ext_DeviceInfo_registryText(
+    key: String
+    name: String
+  ) unsafe extern("rae_ext_DeviceInfo_registryText") ret String
+
+  func rae_ext_DeviceInfo_memoryBytes() unsafe extern("rae_ext_DeviceInfo_memoryBytes") ret Int
+
+  func rae_ext_DeviceInfo_userLocale() unsafe extern("rae_ext_DeviceInfo_userLocale") ret String
 }
 
 when hasSystemProperties {
@@ -92,6 +107,13 @@ func deviceModel() ret String {
     }
   } else when hasDmiFiles {
     ret firstLineOf(path: "/sys/devices/virtual/dmi/id/product_name")
+  } else when hasRegistry {
+    unsafe {
+      ret rae_ext_DeviceInfo_registryText(
+        key: "HARDWARE\\DESCRIPTION\\System\\BIOS"
+        name: "SystemProductName"
+      ).trim()
+    }
   } else {
     ret ""
   }
@@ -115,6 +137,14 @@ func physicalMemoryMb() ret Int {
         ret -1
       }
       ret pages / (bytesPerMb / pageSize)
+    }
+  } else when hasRegistry {
+    unsafe {
+      let bytes: Int = rae_ext_DeviceInfo_memoryBytes()
+      if bytes <= 0 {
+        ret -1
+      }
+      ret bytes / bytesPerMb
     }
   } else {
     ret -1
@@ -149,6 +179,17 @@ func osVersion() ret String {
       ret osReleaseValue(text: text, key: "VERSION_ID")
     }
     ret ""
+  } else when hasRegistry {
+    unsafe {
+      let build: String = rae_ext_DeviceInfo_registryText(
+        key: "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
+        name: "CurrentBuildNumber"
+      )
+      if build.length() is 0 {
+        ret ""
+      }
+      ret "10.0.{build}"
+    }
   } else {
     ret ""
   }
@@ -164,6 +205,10 @@ func locale() ret String {
   } else when hasSystemProperties {
     unsafe {
       ret rae_ext_DeviceInfo_sdlLocale()
+    }
+  } else when hasRegistry {
+    unsafe {
+      ret rae_ext_DeviceInfo_userLocale()
     }
   } else {
     var value: String = Sys.getEnv(name: "LC_ALL")

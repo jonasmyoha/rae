@@ -43,11 +43,34 @@ func checkName(name: view String) ret NameError {
   ret NameError.none
 }
 
-# The folder a path is in ("/" for a name in the root), and its last name
+# How much of an absolute path is its root: 1 for "/", 3 for a drive on Windows ("C:/"), 0 for a
+# path
+# that is not absolute
+func rootLength(path: view String) ret Int {
+  if path.startsWith(prefix: "/") {
+    ret 1
+  }
+  when Target.os is Os.windows {
+    if path.length() >= 3 and path.byteAt(index: 1) is 58 and path.byteAt(index: 2) is 47 {
+      let letter: Int = path.byteAt(index: 0)
+      if (letter >= 65 and letter <= 90) or (letter >= 97 and letter <= 122) {
+        ret 3
+      }
+    }
+  }
+  ret 0
+}
+
+func isRootPath(path: view String) ret Bool {
+  ret path.length() > 0 and rootLength(path: path) is path.length()
+}
+
+# The folder a path is in ("/" or "C:/" for a name in the root), and its last name
 func folderOf(path: view String) ret String {
   if let slash: Int = path.lastIndexOf(sub: "/") {
-    if slash is 0 {
-      ret "/"
+    let root: Int = rootLength(path: path)
+    if slash < root {
+      ret path.sub(start: 0, len: root)
     }
     ret path.sub(start: 0, len: slash)
   }
@@ -63,11 +86,12 @@ func nameOf(path: view String) ret String {
 
 # A path the operations take: absolute, without ".", ".." or an empty part, and no trailing slash
 func isPlainPath(path: view String) ret Bool {
-  if path.startsWith(prefix: "/") is false {
+  let root: Int = rootLength(path: path)
+  if root is 0 {
     ret false
   }
-  let parts: List(String) = path.split(sep: "/")
-  loop var i: Int = 1, i < parts.length, ++i {
+  let parts: List(String) = path.sub(start: root, len: path.length() - root).split(sep: "/")
+  loop var i: Int = 0, i < parts.length, ++i {
     let part: String = parts.copyAtDefault(index: i)
     if part.length() is 0 or part is "." or part is ".." {
       ret false
@@ -177,7 +201,7 @@ func isInside(folder: view String, ancestor: view String) ret Bool {
     if sameThing(a: pathStatus(path: at, follow: false), b: wanted) {
       ret true
     }
-    if at is "/" {
+    if isRootPath(path: at) {
       ret false
     }
     at = folderOf(path: at)
@@ -196,9 +220,9 @@ func realPath(path: view String) ret String {
 func isProtected(path: view String) ret Bool {
   let status: PathStatus = pathStatus(path: path, follow: false)
   if status.kind is not EntryKind.folder {
-    ret path is "/"
+    ret isRootPath(path: path)
   }
-  if path is "/" or pathStatus(path: folderOf(path: path), follow: true).device is not status.device {
+  if isRootPath(path: path) or pathStatus(path: folderOf(path: path), follow: true).device is not status.device {
     ret true
   }
   let home: String = Sys.getEnv(name: "HOME")
@@ -212,5 +236,5 @@ func isWithin(path: view String, root: view String) ret Bool {
   if realRoot.length() is 0 or folder.length() is 0 {
     ret false
   }
-  ret folder is realRoot or folder.startsWith(prefix: "{realRoot}/")
+  ret folder is realRoot or folder.startsWith(prefix: joinPath(folder: realRoot, name: ""))
 }

@@ -13,9 +13,16 @@ type Volume {
 }
 
 # Where this OS mounts disks, with a name in it per disk (Linux also a user's name before it)
-const hasVolumes: Bool = Target.os is Os.macos or Target.os is Os.linux
+const hasVolumes: Bool = Target.os is Os.macos or Target.os is Os.linux or Target.os is Os.windows
 
 func nativeVolumeFlags(path: String) unsafe extern("rae_ext_Files_volumeFlags") ret Int
+
+when Target.os is Os.windows {
+  # the drives there are, a bit per letter from A
+  func nativeDriveLetters() unsafe extern("rae_ext_Files_driveLetters") ret Int
+
+  func nativeVolumeLabel(path: String) unsafe extern("rae_ext_Files_volumeLabel") ret String
+}
 
 func volumeFlags(path: view String) ret Int {
   var flags: Int = 0
@@ -81,6 +88,31 @@ func mountedVolumes() ret List(Volume) {
       loop let entry: view FileEntry in listing.entries {
         if entry.kind is EntryKind.folder {
           addMountsIn(volumes: volumes, parent: joinPath(folder: parent, name: entry.name))
+        }
+      }
+    }
+  } else when Target.os is Os.windows {
+    unsafe {
+      let drives: Int = nativeDriveLetters()
+      # C first, the disk Windows is nearly always on, then the rest from A
+      loop var i: Int = -1, i < 26, ++i {
+        var letter: Int = i
+        if i is -1 {
+          letter = 2
+        }
+        if (i is not 2) and (drives shr letter) % 2 is 1 {
+          let drive: String = "{"ABCDEFGHIJKLMNOPQRSTUVWXYZ".sub(start: letter, len: 1)}:"
+          let path: String = "{drive}/"
+          var name: String = copy drive
+          let label: String = nativeVolumeLabel(path: path)
+          if label.length() > 0 {
+            name = "{label} ({drive})"
+          }
+          let volume: Volume = volumeAt(name: name, path: path, flags: volumeFlags(path: path))
+          # a card reader without a card has no size
+          if volume.freeBytes >= 0 {
+            volumes.add(value: copy volume)
+          }
         }
       }
     }

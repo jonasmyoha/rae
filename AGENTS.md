@@ -1295,6 +1295,23 @@ the `naga` CLI at build time, and `run_tests.sh` / `run_examples.sh` set
 fixture instead of silently skipping. `make setup` installs it
 (`cargo install naga-cli`); `rae toolchain status` shows which one is found.
 
+**Python 3 is a test-suite dependency.** The tree format check, the type matrix, the stress cases,
+the server checks and the screenshot checks are Python scripts that use only its standard library
+(web builds use one too). macOS has it with the Xcode command line tools; on Windows it is MSYS2's
+`mingw-w64-clang-x86_64-python`. `make setup` says when it is missing. A script that writes a file
+Rae reads writes it with `encoding="utf-8", newline="\n"`.
+
+**The suite on Windows** runs in an MSYS2 CLANG64 shell with the same command. Two files in a
+case's folder are read there only:
+
+- `expected.windows.txt`: the output where Windows answers differently by design (its paths, its
+  GPU backend, a part Rae does not have there yet). The plain `expected.txt` passes too.
+- `notOnWindows.txt`: one line naming what Rae has no Windows part for (the WASM engine, ONNX
+  Runtime, whisper.cpp). The case is skipped with that reason; delete the file when the part exists.
+
+Never use either for a bug. A case that runs longer than `RAE_TEST_CASE_SECONDS` is ended and fails.
+A check that compiles generated C itself takes its link flags from `compiler/tools/c-link-flags.sh`.
+
 **Only ONE test run at a time IN A CHECKOUT.** Concurrent `make test` /
 `watch-tests.sh` processes in one checkout corrupt each other's build files and
 interleave its live log, which shows up as spurious failures. Runs in DIFFERENT

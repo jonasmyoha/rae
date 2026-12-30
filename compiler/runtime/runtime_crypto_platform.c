@@ -62,14 +62,14 @@ static struct {
 static void rae_cng_load(void) {
   HMODULE library = LoadLibraryExW(L"bcrypt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (!library) return;
-  NTSTATUS (WINAPI *open)(BCRYPT_ALG_HANDLE*, LPCWSTR, LPCWSTR, ULONG);
-  *(void**)&open = (void*)GetProcAddress(library, "BCryptOpenAlgorithmProvider");
+  NTSTATUS (WINAPI *openProvider)(BCRYPT_ALG_HANDLE*, LPCWSTR, LPCWSTR, ULONG);
+  *(void**)&openProvider = (void*)GetProcAddress(library, "BCryptOpenAlgorithmProvider");
   *(void**)&g_rae_cng.create = (void*)GetProcAddress(library, "BCryptCreateHash");
   *(void**)&g_rae_cng.add = (void*)GetProcAddress(library, "BCryptHashData");
   *(void**)&g_rae_cng.finish = (void*)GetProcAddress(library, "BCryptFinishHash");
   *(void**)&g_rae_cng.destroy = (void*)GetProcAddress(library, "BCryptDestroyHash");
-  if (!open || !g_rae_cng.create || !g_rae_cng.add || !g_rae_cng.finish || !g_rae_cng.destroy) return;
-  if (open(&g_rae_cng.sha256, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0) g_rae_cng.sha256 = NULL;
+  if (!openProvider || !g_rae_cng.create || !g_rae_cng.add || !g_rae_cng.finish || !g_rae_cng.destroy) return;
+  if (openProvider(&g_rae_cng.sha256, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0) g_rae_cng.sha256 = NULL;
 }
 
 int64_t rae_ext_Sha256_begin(void) {

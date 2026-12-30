@@ -32,6 +32,10 @@ if [ $RC -ne 0 ] && echo "$MSG" | grep -q "exists but is not a directory"; then 
 
 # 3. A folder that cannot be written: an error that names the path.
 mkdir "$WORK/locked" && chmod 555 "$WORK/locked"
+# Windows' own rule for a folder: a mode says nothing there
+if command -v cygpath >/dev/null 2>&1; then
+  MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$WORK/locked")" /deny "$(whoami):(WD,AD)" >/dev/null 2>&1
+fi
 MSG=$("$BIN" build --emit-c --out "$WORK/locked/out.c" --entry "$WORK/Main.rae" 2>&1)
 RC=$?
 if [ "$(id -u)" = "0" ]; then

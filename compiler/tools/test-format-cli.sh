@@ -15,6 +15,8 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: format-cli/$1 — $2"; }
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
+# a folder's real path, as the compiler writes it (C:/... on Windows)
+folderPath() { (cd "$1" && { pwd -W 2>/dev/null || pwd -P; }); }
 canon() { printf 'func %s(a: Int, b: Int) ret Int {\n  ret a + b\n}\n' "$1"; }
 messy() { printf 'func %s(a: Int,b: Int)ret Int{\nret a+b\n}\n' "$1"; }
 
@@ -27,6 +29,8 @@ printf 'func bad(\n' > "$WORK/tree/.git/Skip.rae"
 printf 'func bad(\n' > "$WORK/tree/.rae/Skip.rae"
 printf 'func bad(\n' > "$WORK/tree/build/Skip.rae"
 ln -s "$WORK/tree/a/Nested.rae" "$WORK/tree/Link.rae"
+# (MSYS2 makes a copy where Windows allows no symlink)
+[ -L "$WORK/tree/Link.rae" ] || rm -f "$WORK/tree/Link.rae"
 ORDER=$("$BIN" format --json "$WORK/tree" 2>/dev/null | grep -o '"path": "[^"]*"' | sed "s#\"path\": \"$WORK/tree/##;s/\"//")
 EXPECT=$(printf 'A.rae\na/Nested.rae\nb/Deep.rae')
 if [ "$ORDER" = "$EXPECT" ]; then ok traversal_order; else bad traversal_order "got [$ORDER]"; fi
@@ -46,16 +50,18 @@ echo "$J" | grep -q '"changed": false' && echo "$J" | grep -q '"ok": true' && ok
 # 4. unchanged file: mtime NOT touched, no rewrite.
 canon keep > "$WORK/Keep.rae"
 touch -t 202001010000 "$WORK/Keep.rae"
-BEFORE=$(stat -f %m "$WORK/Keep.rae" 2>/dev/null || stat -c %Y "$WORK/Keep.rae")
+BEFORE=$(stat -c %Y "$WORK/Keep.rae" 2>/dev/null || stat -f %m "$WORK/Keep.rae")
 "$BIN" format "$WORK/Keep.rae" >/dev/null 2>&1
-AFTER=$(stat -f %m "$WORK/Keep.rae" 2>/dev/null || stat -c %Y "$WORK/Keep.rae")
+AFTER=$(stat -c %Y "$WORK/Keep.rae" 2>/dev/null || stat -f %m "$WORK/Keep.rae")
 [ "$BEFORE" = "$AFTER" ] && ok unchanged_mtime || bad unchanged_mtime "$BEFORE -> $AFTER"
 
 # 5. permissions preserved on rewrite.
 messy perm > "$WORK/Perm.rae"; chmod 640 "$WORK/Perm.rae"
+modeOf() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+SET=$(modeOf "$WORK/Perm.rae")  # (640, but on Windows)
 "$BIN" format "$WORK/Perm.rae" >/dev/null 2>&1
-MODE=$(stat -f %Lp "$WORK/Perm.rae" 2>/dev/null || stat -c %a "$WORK/Perm.rae")
-[ "$MODE" = "640" ] && ok permissions_preserved || bad permissions_preserved "mode=$MODE"
+MODE=$(modeOf "$WORK/Perm.rae")
+[ "$MODE" = "$SET" ] && ok permissions_preserved || bad permissions_preserved "mode=$MODE"
 
 # 6. atomic write leaves no stray temp file.
 ls "$WORK"/*.raefmt.tmp >/dev/null 2>&1 && bad atomic_no_tmp "temp file left behind" || ok atomic_no_tmp
@@ -100,7 +106,7 @@ fi
 OUT=$(RAE_FORMAT=check "$BIN" build --target compiled --emit-c --out "$WORK/proj.c" "$WORK/proj/Main.rae" 2>&1); RC=$?
 [ $RC -ne 0 ] && echo "$OUT" | grep -q "not canonically formatted" && ok preflight_env_check_rejects || bad preflight_env_check_rejects "rc=$RC"
 env -u RAE_FORMAT "$BIN" build --target compiled --emit-c --out "$WORK/proj.c" "$WORK/proj/Main.rae" >/dev/null 2>&1; RC=$?
-if [ $RC -eq 0 ] && ! cmp -s "$WORK/proj/Main.rae" "$WORK/proj/Main.bak" && grep -q "^func add(a: copy Int, b: copy Int) ret Int {" "$WORK/proj/Main.rae" && grep -qx "$(cd "$WORK/proj" && pwd -P)/Main.rae" "$WORK/proj.c.formatted"; then
+if [ $RC -eq 0 ] && ! cmp -s "$WORK/proj/Main.rae" "$WORK/proj/Main.bak" && grep -q "^func add(a: copy Int, b: copy Int) ret Int {" "$WORK/proj/Main.rae" && grep -qx "$(folderPath "$WORK/proj")/Main.rae" "$WORK/proj.c.formatted"; then
   ok preflight_formats_then_builds
 else
   bad preflight_formats_then_builds "rc=$RC"

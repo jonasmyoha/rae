@@ -228,7 +228,7 @@ func main() {
   let volumes: List(Volume) = Files.mountedVolumes()
   var rootVolume: Bool = not Files.hasVolumes
   if let first: view Volume = volumes.viewAt(index: 0) {
-    rootVolume = first.path is "/" and first.name.length() > 0 and first.freeBytes > 0
+    rootVolume = Files.isRootPath(path: first.path) and first.name.length() > 0 and first.freeBytes > 0
   }
   log("the system's volume first: {rootVolume}")
   removeTree(folder: root)

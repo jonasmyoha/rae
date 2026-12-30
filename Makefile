@@ -45,6 +45,11 @@ setup:
 	  echo "warning: Bun is not installed; skipping Devtools Web dependencies (install Bun, then: make devtools-install)" >&2; \
 	fi
 	@$(MAKE) -C compiler build
+	@if python3 -c "" >/dev/null 2>&1; then \
+	  echo "python3 found: the test suite's checks can run"; \
+	else \
+	  echo "warning: python3 is not installed; the test suite, the screenshot checks and web builds need it (macOS: xcode-select --install; Windows, in MSYS2: pacman -S mingw-w64-clang-x86_64-python)" >&2; \
+	fi
 	@if command -v naga >/dev/null 2>&1 || [ -x "$$HOME/.cargo/bin/naga" ]; then \
 	  echo "naga found: declared shaders are validated at build time"; \
 	elif command -v cargo >/dev/null 2>&1; then \

@@ -1,4 +1,5 @@
 # Paths of the file browser, as text.
+import Files
 import Sys
 
 # `path` without "." and "..", doubled slashes and one at its end
@@ -18,6 +19,10 @@ func cleanPath(path: view String) ret String {
   if path.startsWith(prefix: "/") {
     ret "/{joined}"
   }
+  # a drive's root on Windows keeps its slash: "C:" is the folder the drive is at
+  if Files.isRootPath(path: "{joined}/") {
+    ret "{joined}/"
+  }
   ret joined
 }
 
@@ -26,7 +31,7 @@ func pathInside(folder: view String, path: view String) ret Bool {
   if folder is "/" or folder is path {
     ret true
   }
-  ret path.startsWith(prefix: "{folder}/")
+  ret path.startsWith(prefix: pathIn(folder: folder, name: ""))
 }
 
 # `folder` with `name` in it
@@ -40,7 +45,7 @@ func pathIn(folder: view String, name: view String) ret String {
 func parentPath(path: view String) ret String {
   if let slash: Int = path.lastIndexOf(sub: "/") {
     if slash > 0 {
-      ret path.sub(start: 0, len: slash)
+      ret Files.folderOf(path: path)
     }
   }
   ret "/"
@@ -60,10 +65,7 @@ func partsBelow(folder: view String, path: view String) ret List(String) {
   if pathInside(folder: folder, path: path) is false or folder is path {
     ret List(String) {}
   }
-  var start: Int = folder.length() + 1
-  if folder is "/" {
-    start = 1
-  }
+  let start: Int = pathIn(folder: folder, name: "").length()
   ret path.sub(start: start, len: path.length() - start).split(sep: "/")
 }
 

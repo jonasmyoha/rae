@@ -622,6 +622,10 @@ func takeSearchAnswers(
     search.running = answer.finished is false
     search.capped = answer.capped
     let column: EntityId = search.column
+    if answer.modified >= 0 {
+      # what a look at the folder is compared with (WatchSystem takeStamps)
+      componentMod(this: systems.columns, entityId: column).modified = answer.modified
+    }
     if answer.outside {
       componentMod(this: systems.columns, entityId: column).state = ColumnState.outside
       continue

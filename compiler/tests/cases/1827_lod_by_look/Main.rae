@@ -245,12 +245,16 @@ func checkLook() {
   )
 }
 
-func searched(mesh: view LodMesh, mostTriangles: view Int) ret List(FoundLevel) {
+func searched(mesh: view LodMesh, mostTriangles: view Int, limit: view Float) ret List(FoundLevel) {
   ret foundLevels(
     mesh: mesh
     builder: createLodBuilder(mesh: mesh)
     surfaces: List(LookSurface) { plainSurface(gray: 0.6) }
-    settings: LodSearchSettings { sides: List(Int) { 240, 60 }, mostTriangles: mostTriangles }
+    settings: LodSearchSettings {
+      sides: List(Int) { 240, 60 }
+      mostTriangles: mostTriangles
+      limit: limit
+    }
   )
 }
 
@@ -270,8 +274,8 @@ func checkSearch() {
     rows: 40
     group: 0
   )
-  let boxes: List(FoundLevel) = searched(mesh: box, mostTriangles: 1500)
-  let balls: List(FoundLevel) = searched(mesh: ball, mostTriangles: 1500)
+  let boxes: List(FoundLevel) = searched(mesh: box, mostTriangles: 1500, limit: 0.35)
+  let balls: List(FoundLevel) = searched(mesh: ball, mostTriangles: 1500, limit: 0.35)
   let boxCount: Int = boxes.viewAtDefault(index: 0).triangles
   let ballCount: Int = balls.viewAtDefault(index: 0).triangles
   check(
@@ -291,7 +295,7 @@ func checkSearch() {
       index: 0
     ).difference.outline} color {balls.viewAtDefault(index: 0).difference.color}"
   )
-  let few: List(FoundLevel) = searched(mesh: ball, mostTriangles: 30)
+  let few: List(FoundLevel) = searched(mesh: ball, mostTriangles: 30, limit: 0.1)
   check(
     name: "a level that cannot be good says so"
     passed: not few.viewAtDefault(index: 0).good
@@ -310,7 +314,7 @@ func checkDense() {
     rows: 90
     group: 0
   )
-  let found: List(FoundLevel) = searched(mesh: ball, mostTriangles: 1200)
+  let found: List(FoundLevel) = searched(mesh: ball, mostTriangles: 1200, limit: 0.35)
   let level: view LodLevel = found.viewAtDefault(index: 0).level
   var wrong: Int = 0
   loop var i: Int = 0, i < level.sources.length * 3, ++i {

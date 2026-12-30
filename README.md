@@ -562,7 +562,9 @@ func createRenderer(
 ```
 
 Run the test suite with `bash compiler/tools/watch-tests.sh` (it wraps
-`make -C compiler test` and streams the run to the dashboard) — about 850 cases.
+`make -C compiler test` and streams the run to the dashboard). It needs Python 3 (its
+standard library only) and [naga](https://crates.io/crates/naga-cli); `make setup` says when
+one is missing. On Windows, run it in an MSYS2 CLANG64 shell.
 
 ## Devtools Web: the best way to see this
 

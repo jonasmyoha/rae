@@ -311,9 +311,21 @@ func columnCount(app: view App) ret Int {
   ret componentView(this: app.files.entries, entityId: column).entries.length
 }
 
+# Is nothing searched again while nothing changes on the disk? (Asked where folders are looked at
+# every 2 s; a watched one may still get a late notice of an earlier change.)
+func searchedOnce(app: mod App) ret Bool {
+  let generation: Int = app.files.search.nextGeneration
+  loop var i: Int = 0, i < 400, ++i {
+    sleep(ms: 2)
+    idle(app: app)
+  }
+  ret app.files.search.nextGeneration is generation or componentCount(this: app.files.watches) > 0
+}
+
 func onDisk(app: mod App) {
   find(app: app, text: "new")
   shown(app: app, step: "new")
+  log("searched once: {searchedOnce(app: app)}")
   writeFile(path: "{app.base}/root/new thing.txt", text: "a")
   loop var i: Int = 0, i < 4000 and columnCount(app: app) is 0, ++i {
     sleep(ms: 5)

@@ -1269,6 +1269,7 @@ const char* c_return_type(CFuncContext* ctx, const AstFuncDecl* func) {
           else if (str_eq_cstr(base, "Bool")) primitive = "rae_Bool";
           else if (str_eq_cstr(base, "Char") || str_eq_cstr(base, "Char32")) primitive = "uint32_t";
           else if (str_eq_cstr(base, "String")) primitive = "rae_String";
+          else if (str_eq_cstr(base, "Any") || str_eq_cstr(base, "RaeAny")) primitive = "RaeAny";
           else if (!str_eq_cstr(base, "Int") && !str_eq_cstr(base, "Int64") && is_scalar_primitive_type(base))
             primitive = map_rae_type_to_c(base);  /* a fixed-width integer */
           char* pointer_type = malloc(strlen(const_prefix) + strlen(primitive) + 2);
@@ -4969,7 +4970,7 @@ static bool c_backend_emit_module_inner(CompilerContext* ctx, const AstModule* m
       // uses `RaeTask** data`), not a `rae_Task_<T>` struct — mirror that here
       // so List(Task(T))'s deep-copy allocates/copies pointers, not a
       // nonexistent element struct (#238).
-      else if (str_eq_cstr(ebase, "Task")) elem_c_type = "RaeTask*";
+      else if (!elem_is_opt && str_eq_cstr(ebase, "Task")) elem_c_type = "RaeTask*";
     }
 
     fprintf(out, "RAE_UNUSED static void rae_deep_copy_%s(%s* dst, const %s* src) {\n",

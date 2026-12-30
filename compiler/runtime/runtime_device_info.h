@@ -14,6 +14,9 @@
  * instance): Vulkan has no single call for it, and it has no choices in it. It
  * costs a few milliseconds, so it is read once (pthread_once) and kept.
  *
+ * Windows' part is in runtime_device_info_windows.c: windows.h defines too many plain names to be
+ * included by a program's own C.
+ *
  * Header-only: included (`cheader`) by a program whose Rae imports lib/DeviceInfo. */
 #ifndef RAE_RUNTIME_DEVICE_INFO_H
 #define RAE_RUNTIME_DEVICE_INFO_H

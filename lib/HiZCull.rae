@@ -22,6 +22,7 @@ open gpu/GpuLifetime
 open gpu/GpuRender
 open gpu/GpuRenderTransfer
 open gpu/GpuReadback
+open gpu/GpuTextures
 open gpu/DeviceFeatures
 open webgpu/WebgpuEnums
 
@@ -306,7 +307,9 @@ func hiZBind(cull: mod HiZCull, resources: mod GpuResources, draws: view BufferI
   cull.bind = noBindGroupId()
   let viewRetired: Bool = retireTextureView(resources: resources, id: cull.pyramidView)
   cull.pyramidView = noTextureViewId()
-  if let whole: TextureViewId = createTextureView(resources: resources, texture: cull.pyramid) {
+  # (every level: createTextureView's view has level 0 alone, and what a level past it reads as is
+  # the GPU's choice)
+  if let whole: TextureViewId = createTextureViewMips(resources: resources, texture: cull.pyramid) {
     cull.pyramidView = whole
   }
   if not isValidTextureView(resources: resources, id: cull.pyramidView) {

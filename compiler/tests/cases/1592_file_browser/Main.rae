@@ -683,7 +683,9 @@ func limits(app: mod App) {
   settle(app: app)
   show(app: app, browser: browser, step: "only pictures, from the end, above the root allowed")
   focusFileBrowser(systems: app.files, world: app.world, browser: browser)
-  loop var i: Int = 0, i < 3, ++i {
+  # (one column fewer where the system lets nobody make the symlink)
+  let columns: Int = browserColumns(systems: app.files, browser: browser).length
+  loop var i: Int = 0, i < columns, ++i {
     browserKey(app: app, keys: BrowserKeys { parent: true })
   }
   settle(app: app)

@@ -49,7 +49,7 @@ text, the shadow's color, or 0).
 | Android | the system's emoji font (Noto Color Emoji, or the maker's) | Java's text stack draws it (`tools/android/java/org/rae/app/RaeEmoji.java`), reached through JNI |
 | the browser | the page's emoji font (Apple Color Emoji, Segoe UI Emoji or Noto Color Emoji) | a 2D canvas's `fillText` (an OffscreenCanvas where there is one), read back with `getImageData` (an EM_JS shim in `runtime_emoji.h`; its bytes are straight alpha) |
 | Linux, the BSDs | Noto Color Emoji's file (`RAE_EMOJI_FONT`, else the distributions' usual places) | Rae reads the font itself (`lib/text/ColorEmojiFont`): the code points to glyphs through its cmap (format 12), a sequence to one glyph through its GSUB ligatures (type 4, also inside a type 7 extension), the glyph's PNG through CBLC / CBDT (index formats 1 and 3, image formats 17, 18, 19), decoded by `lib/Png` and fitted by `lib/ImageScale`. The font's tables are read once onto the canvas, a few tens of KB, and each glyph's PNG when it is first drawn; the file is never read whole |
-| Windows | none yet | the emoji keeps its place in the line and shows nothing |
+| Windows | Segoe UI Emoji | DirectWrite and Direct2D draw the cluster into a bitmap in memory (`compiler/runtime/runtime_emoji_windows.c`; both are loaded at run time). The font has no flags: a flag shows its two letters |
 
 `RAE_EMOJI_FONT=<a CBDT font file>` makes every platform draw from that file instead (how the Linux
 path is checked on a Mac). A sequence the font has no ligature for shows its first picture.

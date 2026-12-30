@@ -517,6 +517,13 @@ void rae_ext_rae_sys_dir_close(void* dir) {
 
 double rae_ext_rae_sys_file_mtime(rae_String path){
     if (!path.data) return 0.0;
+#if defined(_WIN32)
+    /* stat's time is whole seconds there */
+    WIN32_FILE_ATTRIBUTE_DATA found;
+    if (!GetFileAttributesExA(RAE_GUEST_PATH(path.data), GetFileExInfoStandard, &found)) return 0.0;
+    uint64_t ticks = ((uint64_t)found.ftLastWriteTime.dwHighDateTime << 32) | found.ftLastWriteTime.dwLowDateTime;
+    return (double)((int64_t)ticks - 116444736000000000LL) / 1.0e7;
+#else
     struct stat st;
     if (stat(RAE_GUEST_PATH(path.data), &st) != 0) return 0.0;
 #if defined(__APPLE__)
@@ -525,6 +532,7 @@ double rae_ext_rae_sys_file_mtime(rae_String path){
     return (double)st.st_mtim.tv_sec + (double)st.st_mtim.tv_nsec / 1.0e9;
 #else
     return (double)st.st_mtime;
+#endif
 #endif
 }
 

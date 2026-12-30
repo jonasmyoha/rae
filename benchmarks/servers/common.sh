@@ -26,8 +26,10 @@ build_rae() {
     cat "$out/build.log" >&2
     return 1
   }
+  . "$HERE/../../compiler/tools/c-link-flags.sh"
+  # shellcheck disable=SC2086
   run_with_timeout 300 cc -std=c11 -O2 -DNDEBUG "$out/server.c" "$out/rae_runtime.c" -I"$out" \
-    -framework Foundation -framework ImageIO -framework CoreGraphics -o "$out/server" \
+    $C_LINK_FLAGS -o "$out/server" \
     >>"$out/build.log" 2>&1 || {
     cat "$out/build.log" >&2
     return 1

@@ -11,7 +11,7 @@ command -v git >/dev/null 2>&1 || { echo "SKIP: version-tags (git unavailable)";
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-git init -q --bare "$WORK/remote.git"
+git init -q --bare -b main "$WORK/remote.git"
 git init -q -b main "$WORK/repo"
 cd "$WORK/repo" || exit 1
 git config user.email t@t; git config user.name t; git config tag.gpgsign false

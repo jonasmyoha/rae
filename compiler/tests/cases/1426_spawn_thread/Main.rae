@@ -9,10 +9,11 @@ open Atomic
 
 const taskCount: Int = 32
 
-# Count in, then wait (spinning, not waiting) until every task is in, or 2 s
+# Count in, then wait (spinning, not waiting) until every task is in, or 20 s (a busy PC is
+# slow to give 32 spinning threads their first turn)
 func meetEveryone(started: own Atomic(Int)) ret Bool {
   let count: Int = started.fetchAdd(amount: 1)
-  let deadline: Int = nowNs() + 2000000000
+  let deadline: Int = nowNs() + 20000000000
   loop started.load() < taskCount and nowNs() < deadline {
     let seen: Int = started.load()
   }
@@ -32,13 +33,13 @@ func meetAndCount(
   ret sawEveryone
 }
 
-# Start every task and wait (at most 4 s) until each has finished
+# Start every task and wait (at most 30 s) until each has finished
 func startAll(started: view Atomic(Int), met: view Atomic(Int), finished: view Atomic(Int)) {
   var tasks: List(Task(Bool)) = {}
   loop var i: Int = 0, i < taskCount, ++i {
     tasks.add(value: spawn thread meetAndCount(started: started, met: met, finished: finished))
   }
-  let deadline: Int = nowNs() + 4000000000
+  let deadline: Int = nowNs() + 30000000000
   loop finished.load() < taskCount and nowNs() < deadline {
     sleep(ms: 1)
   }

@@ -3,9 +3,10 @@
  *
  * Platform reason: the emoji font and its drawing are the platform's: on Apple CoreText draws
  * Apple Color Emoji's bitmaps, sequences and ligatures; on Android the Java text stack draws the
- * system's emoji font (tools/android/java/org/rae/app/RaeEmoji.java), reached through JNI; in
- * the browser the page's 2D canvas. Those fonts are not ours to parse. The C draws the cluster centered in the square and returns; the
- * raster size, the cache, the straight alpha and every fallback are Rae's.
+ * system's emoji font (tools/android/java/org/rae/app/RaeEmoji.java), reached through JNI; on
+ * Windows DirectWrite draws Segoe UI Emoji (runtime_emoji_windows.c); in the browser the page's 2D
+ * canvas. Those fonts are not ours to parse. The C draws the cluster centered in the square and
+ * returns; the raster size, the cache, the straight alpha and every fallback are Rae's.
  *
  * CoreText is loaded when first needed (dlopen), so a program links no new framework: its few
  * functions are looked up once.
@@ -221,6 +222,10 @@ int64_t rae_ext_Gpu2dEmoji_rasterize(rae_String text, int64_t pixels, uint8_t* o
   free(utf8);
   return (int64_t)drawn;
 }
+#elif defined(_WIN32)
+/* DirectWrite draws it, premultiplied as on Apple: runtime_emoji_windows.c, in rae_runtime.c, since
+ * windows.h defines too many plain names to be included beside a program's own C */
+int64_t rae_ext_Gpu2dEmoji_rasterize(rae_String text, int64_t pixels, uint8_t* out);
 #else
 int64_t rae_ext_Gpu2dEmoji_rasterize(rae_String text, int64_t pixels, uint8_t* out) {
   (void)text; (void)pixels; (void)out;

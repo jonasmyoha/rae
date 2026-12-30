@@ -21,13 +21,13 @@ program runs: read them once at the start and keep them on the app's state.
 
 ## Where each value comes from
 
-| | iOS | macOS | Android | Linux, BSD | browser, Windows |
-|---|---|---|---|---|---|
-| `deviceModel` | sysctl `hw.machine` ("iPhone16,1"); in the simulator `SIMULATOR_MODEL_IDENTIFIER` | sysctl `hw.model` ("Mac15,9") | `ro.product.model` ("Pixel 8"), Java's `Build.MODEL` | `/sys/devices/virtual/dmi/id/product_name` | "" |
-| `physicalMemoryMb` | sysctl `hw.memsize` | sysctl `hw.memsize` | sysconf pages x page size (`MemTotal`, Java's `ActivityManager.totalMem`) | sysconf | -1 |
-| `gpuName` | "" | "" | the first Vulkan device's `deviceName` | "" | "" |
-| `osVersion` | sysctl `kern.osproductversion` ("18.1") | the same ("26.1") | `ro.build.version.release` ("15"), Java's `Build.VERSION.RELEASE` | `/etc/os-release` `VERSION_ID` ("24.04") | "" |
-| `locale` | CoreFoundation's first preferred language ("en-FI") | the same | SDL's first preferred locale, Java's `Locale.getDefault()` ("en-FI") | `LC_ALL`, `LC_MESSAGES` or `LANG` ("en_US.UTF-8" is "en-US") | "" |
+| | iOS | macOS | Android | Linux, BSD | Windows | browser |
+|---|---|---|---|---|---|---|
+| `deviceModel` | sysctl `hw.machine` ("iPhone16,1"); in the simulator `SIMULATOR_MODEL_IDENTIFIER` | sysctl `hw.model` ("Mac15,9") | `ro.product.model` ("Pixel 8"), Java's `Build.MODEL` | `/sys/devices/virtual/dmi/id/product_name` | the registry's `SystemProductName` (the PC's or its mainboard's) | "" |
+| `physicalMemoryMb` | sysctl `hw.memsize` | sysctl `hw.memsize` | sysconf pages x page size (`MemTotal`, Java's `ActivityManager.totalMem`) | sysconf | `GlobalMemoryStatusEx` | -1 |
+| `gpuName` | "" | "" | the first Vulkan device's `deviceName` | "" | "" | "" |
+| `osVersion` | sysctl `kern.osproductversion` ("18.1") | the same ("26.1") | `ro.build.version.release` ("15"), Java's `Build.VERSION.RELEASE` | `/etc/os-release` `VERSION_ID` ("24.04") | the build ("10.0.22631"; Windows 11 starts at 10.0.22000) | "" |
+| `locale` | CoreFoundation's first preferred language ("en-FI") | the same | SDL's first preferred locale, Java's `Locale.getDefault()` ("en-FI") | `LC_ALL`, `LC_MESSAGES` or `LANG` ("en_US.UTF-8" is "en-US") | `GetUserDefaultLocaleName` | "" |
 
 On Android the GPU's name is the Vulkan device's: "Adreno (TM) 740" or "Mali-G57" on a phone. An
 emulator reports the host's GPU through its Vulkan pass-through ("Apple M1 Max" on a Mac). A phone

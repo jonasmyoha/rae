@@ -207,9 +207,25 @@ int64_t rae_ext_Time_localOffsetSeconds(int64_t epochSeconds) {
 #endif
 }
 
+#ifdef _WIN32
+/* a thread's function has another type there: the call is handed over */
+typedef struct { void* (*func)(void*); void* data; } RaeSpawnCall;
+static DWORD WINAPI rae_spawn_call(LPVOID given) {
+    RaeSpawnCall call = *(RaeSpawnCall*)given;
+    free(given);
+    call.func(call.data);
+    return 0;
+}
+#endif
+
 void rae_spawn(void* (*func)(void*), void* data) {
 #ifdef _WIN32
-    CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)func, data, 0, NULL);
+    RaeSpawnCall* call = malloc(sizeof *call);
+    if (!call) return;
+    *call = (RaeSpawnCall){func, data};
+    HANDLE thread = CreateThread(NULL, 0, rae_spawn_call, call, 0, NULL);
+    if (thread) CloseHandle(thread);
+    else free(call);
 #elif defined(__wasm__) && !defined(RAE_WASM_THREADS)
     (void)func; (void)data;  /* single-threaded wasip1: no OS threads */
 #else

@@ -46,8 +46,8 @@ RAE
 run() { "$BIN" run "$WORK/Main.rae" 2>&1 | grep -Ev '^@@RAE_|warning: module-level'; }
 
 # 1. A forced result is delivered once, and the second poll is empty.
-OUT=$(RAE_SDL_FILE_DIALOG_RESULT="/tmp/foo.raepack" run)
-EXPECT=$(printf 'picked=/tmp/foo.raepack\nagain-empty=true')
+OUT=$(RAE_SDL_FILE_DIALOG_RESULT="picked/foo.raepack" run)
+EXPECT=$(printf 'picked=picked/foo.raepack\nagain-empty=true')
 if [ "$OUT" = "$EXPECT" ]; then ok forced_result_once; else bad forced_result_once "got [$OUT]"; fi
 
 # 2. No window and no override => cancel, not a real dialog.

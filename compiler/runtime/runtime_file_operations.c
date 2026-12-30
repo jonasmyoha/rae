@@ -8,6 +8,9 @@
  * given, and none overwrites: a new file, a new folder, a link and
  * renameExclusive all fail when the name is taken.
  */
+#ifdef _WIN32
+#include "runtime_file_operations_windows.c"
+#else
 #if defined(__APPLE__)
 #include <copyfile.h>
 #include <sys/clonefile.h>
@@ -19,7 +22,7 @@
 #include <sys/syscall.h>
 #endif
 
-#if defined(__wasm__) || defined(_WIN32)
+#if defined(__wasm__)
 #define RAE_NO_FILE_OPERATIONS 1
 #endif
 
@@ -33,10 +36,7 @@
 
 /* Open a file to read: never a link, never waiting for a pipe's writer */
 int64_t rae_ext_Files_openRead(rae_String path) {
-#if defined(_WIN32)
-  int fd = open(RAE_FILES_PATH(path), O_RDONLY | O_BINARY | O_NOINHERIT);
-  return fd >= 0 ? (int64_t)fd : -(int64_t)errno;
-#elif defined(RAE_NO_FILE_OPERATIONS)
+#if defined(RAE_NO_FILE_OPERATIONS)
   (void)path; return -ENOSYS;
 #else
   int fd = open(RAE_FILES_PATH(path), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -212,3 +212,4 @@ rae_String rae_ext_Files_systemTrash(rae_String path) {
   return result;
 }
 #endif
+#endif /* _WIN32 */

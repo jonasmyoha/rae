@@ -33,10 +33,10 @@ fi
 # it no longer walks all ~850 cases for one, which cost ~5 s per case when the
 # parallel runner calls this script once per case.
 if [ -n "$TEST_NAME_FILTER" ]; then
-  TEST_FILES=$(find "$TEST_DIR" \( -path "*/$TEST_NAME_FILTER/Main.rae" -o -path "*/$TEST_NAME_FILTER/main.rae" \
-    -o -path "*/${TEST_NAME_FILTER}_*/Main.rae" -o -path "*/${TEST_NAME_FILTER}_*/main.rae" \) | sort)
+  TEST_FILES=$(find "$TEST_DIR" -name .rae -prune -o \( -path "*/$TEST_NAME_FILTER/Main.rae" -o -path "*/$TEST_NAME_FILTER/main.rae" \
+    -o -path "*/${TEST_NAME_FILTER}_*/Main.rae" -o -path "*/${TEST_NAME_FILTER}_*/main.rae" \) -print | sort)
 else
-  TEST_FILES=$(find "$TEST_DIR" \( -name "Main.rae" -o -name "main.rae" \) | sort)
+  TEST_FILES=$(find "$TEST_DIR" -name .rae -prune -o \( -name "Main.rae" -o -name "main.rae" \) -print | sort)
 fi
 
 if [ -z "$TEST_FILES" ]; then
@@ -58,6 +58,22 @@ if [ "$TARGET_FILTER" = "live" ] || [ "$TARGET_FILTER" = "hybrid" ]; then
   exit 1
 fi
 TARGETS=("compiled")
+
+# MSYS2's grep drops the carriage return of a line it keeps, unless it reads bytes (-U)
+ON_WINDOWS=0
+case "$(uname -s)" in MSYS*|MINGW*|CLANG*|CYGWIN*|UCRT*) ON_WINDOWS=1 ;; esac
+keepLines() {
+  if [ "$ON_WINDOWS" = "1" ]; then grep -U "$@"; else grep "$@"; fi
+}
+
+# A case that never ends fails after this many seconds instead of holding the run open.
+# macOS has no `timeout`: perl's alarm there.
+CASE_SECONDS="${RAE_TEST_CASE_SECONDS:-600}"
+if command -v timeout >/dev/null 2>&1; then
+  CASE_LIMIT=(timeout -k 10 "$CASE_SECONDS")
+else
+  CASE_LIMIT=(perl -e 'alarm shift; exec @ARGV' "$CASE_SECONDS")
+fi
 
 # #919: on a full run, `rae format --check` over the whole active tree comes
 # BEFORE the compiler suite — an unformatted lib/example/fixture file fails
@@ -238,7 +254,21 @@ for TARGET in "${TARGETS[@]}"; do
       continue
     fi
     
+    # A case for something Rae has no Windows part for yet: notOnWindows.txt says what is missing
+    if [ "$ON_WINDOWS" = "1" ] && [ -f "$TEST_DIRNAME/notOnWindows.txt" ]; then
+      if [ "$TARGET" = "${TARGETS[0]}" ]; then
+        echo "SKIP: $TEST_NAME (not on Windows: $(head -n 1 "$TEST_DIRNAME/notOnWindows.txt" | tr -d '\r'))"
+      fi
+      continue
+    fi
+
+    # Where a platform answers differently by design (its paths, its GPU backend, what it has no
+    # part for), expected.windows.txt says what that is there; the usual answer is right too (a PC in
+    # Developer Mode makes symlinks)
     EXPECT_FILE="$TEST_DIRNAME/expected.txt"
+    if [ "$ON_WINDOWS" = "1" ] && [ -f "$TEST_DIRNAME/expected.windows.txt" ]; then
+      EXPECT_FILE="$TEST_DIRNAME/expected.windows.txt"
+    fi
     if [ ! -f "$EXPECT_FILE" ]; then
       if [ "$TARGET" = "${TARGETS[0]}" ]; then
         echo "SKIP: $TEST_NAME (no expected.txt file)"
@@ -505,13 +535,14 @@ for TARGET in "${TARGETS[@]}"; do
             esac
         fi
         LEAK_MSG=""
+        CASE_START=$SECONDS
         CMD_RAW=""
         APP_EXIT_CODE=""
         # For parse/lex/format, we want to capture both stdout and stderr to see errors + any partial results
         if [[ "${CMD_ARGS[0]}" =~ ^(parse|lex|format)$ ]]; then
-            CMD_STDOUT=$(env ${CASE_ENV[@]+"${CASE_ENV[@]}"} "$BIN" "${CMD_RUN_ARGS[@]}" 2>&1 || true)
+            CMD_STDOUT=$("${CASE_LIMIT[@]}" env ${CASE_ENV[@]+"${CASE_ENV[@]}"} "$BIN" "${CMD_RUN_ARGS[@]}" 2>&1 || true)
         elif [ $ENABLE_MEM_STATS -eq 1 ]; then
-            CMD_RAW=$(env ${CASE_ENV[@]+"${CASE_ENV[@]}"} RAE_MEM_STATS=1 "$BIN" "${CMD_RUN_ARGS[@]}" 2>&1 || true)
+            CMD_RAW=$("${CASE_LIMIT[@]}" env ${CASE_ENV[@]+"${CASE_ENV[@]}"} RAE_MEM_STATS=1 "$BIN" "${CMD_RUN_ARGS[@]}" 2>&1 || true)
             # Leak-check only a program that ran to its normal end: one that
             # stops itself on purpose (a fatal report, exit code != 0) still
             # holds its live World, which is not a leak. The driver's
@@ -526,9 +557,9 @@ for TARGET in "${TARGETS[@]}"; do
                     LEAK_MSG="leak at exit: ${LEAK_STRINGS:-0} strings, ${LEAK_BUFFERS:-0} buffers outstanding"
                 fi
             fi
-            CMD_STDOUT=$(printf '%s\n' "$CMD_RAW" | grep -Ev '^\[rae (vm )?mem-stats\]|^  \[(mem|vm):' || true)
+            CMD_STDOUT=$(printf '%s\n' "$CMD_RAW" | keepLines -Ev '^\[rae (vm )?mem-stats\]|^  \[(mem|vm):' || true)
         else
-            CMD_STDOUT=$(env ${CASE_ENV[@]+"${CASE_ENV[@]}"} "$BIN" "${CMD_RUN_ARGS[@]}" 2>&1 || true)
+            CMD_STDOUT=$("${CASE_LIMIT[@]}" env ${CASE_ENV[@]+"${CASE_ENV[@]}"} "$BIN" "${CMD_RUN_ARGS[@]}" 2>&1 || true)
         fi
         ACTUAL_OUTPUT="$CMD_STDOUT"
         
@@ -550,13 +581,13 @@ for TARGET in "${TARGETS[@]}"; do
         # asserts them. Removed by #766 when the warning becomes a hard error.
         case "$TEST_NAME" in
             708_no_globals_error) ;;
-            *) ACTUAL_OUTPUT=$(printf '%s' "$ACTUAL_OUTPUT" | grep -Ev 'warning: module-level `(var|let)`' || true) ;;
+            *) ACTUAL_OUTPUT=$(printf '%s' "$ACTUAL_OUTPUT" | keepLines -Ev 'warning: module-level `(var|let)`' || true) ;;
         esac
         # Build/run timing sentinels (`@@RAE_BUILD_TIME@@`, `@@RAE_APP_START@@`,
         # `@@RAE_APP_EXIT@@`): the compiler prints them to stderr on EVERY
         # compiled build/run for the devtools and other log parsers. They carry
         # wall-clock numbers, so they can never be part of an expected output.
-        ACTUAL_OUTPUT=$(printf '%s' "$ACTUAL_OUTPUT" | grep -Ev '^@@RAE_(BUILD_TIME|BUILD_PROGRESS|APP_START|APP_EXIT)@@' || true)
+        ACTUAL_OUTPUT=$(printf '%s' "$ACTUAL_OUTPUT" | keepLines -Ev '^@@RAE_(BUILD_TIME|BUILD_PROGRESS|APP_START|APP_EXIT)@@' || true)
     fi
 
     if [ -n "$TMP_OUTPUT_DIR" ]; then
@@ -601,6 +632,10 @@ for TARGET in "${TARGETS[@]}"; do
 
     IS_MATCH=0
     [ "${SKIP_EXEC:-0}" -eq 0 ] || LEAK_MSG=""
+    # (its output may be complete and right: it never ended by itself all the same)
+    if [ "${SKIP_EXEC:-0}" -eq 0 ] && [ $((SECONDS - CASE_START)) -ge "$CASE_SECONDS" ]; then
+      LEAK_MSG="ended after its time limit of $CASE_SECONDS s"
+    fi
     if [ "${EXPECTED_OUTPUT:0:6}" = "REGEX:" ]; then
         PATTERN="${EXPECTED_OUTPUT:6}"
         # Use python for robust regex matching including multiline/newlines
@@ -608,6 +643,8 @@ for TARGET in "${TARGETS[@]}"; do
             IS_MATCH=1
         fi
     elif [ "$ACTUAL_OUTPUT" = "$EXPECTED_OUTPUT" ]; then
+        IS_MATCH=1
+    elif [ "$EXPECT_FILE" != "$TEST_DIRNAME/expected.txt" ] && [ "$ACTUAL_OUTPUT" = "$(cat "$TEST_DIRNAME/expected.txt")" ]; then
         IS_MATCH=1
     elif [ "$(head -n 1 "$EXPECT_FILE" | tr -d '\r')" = "BINARY_SKIP_MATCH" ]; then
         IS_MATCH=1

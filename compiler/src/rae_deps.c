@@ -208,7 +208,7 @@ static bool resolve_git_dep(ResolvedDep* dep, const RaePackDep* spec, const char
                "git -C \"%s\" checkout --quiet 2>&1",
                url, clone, clone, dep->subdir, clone);
     } else {
-      snprintf(command, sizeof(command), "git clone --quiet \"%s\" \"%s\" 2>&1", url, clone);
+      snprintf(command, sizeof(command), "git clone " CLONE_OPTIONS "--quiet \"%s\" \"%s\" 2>&1", url, clone);
     }
     if (system(command) != 0) {
       fprintf(stderr, "error: dependency '%s': could not clone %s\n", dep->name, url);

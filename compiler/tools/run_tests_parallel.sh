@@ -53,7 +53,7 @@ stage_time() {
   ${seconds}s $1"
   echo "[stage time] $1: ${seconds}s"
 }
-NAMES=$(find "$TEST_DIR" \( -name "Main.rae" -o -name "main.rae" \) | sort | while read -r f; do
+NAMES=$(find "$TEST_DIR" -name .rae -prune -o \( -name "Main.rae" -o -name "main.rae" \) -print | sort | while read -r f; do
   d=$(dirname "$f"); [[ "$d" == */helpers/* ]] && continue
   [ -f "$d/.raetesthelper" ] && continue
   basename "$d"

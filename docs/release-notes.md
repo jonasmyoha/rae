@@ -6,6 +6,25 @@ between. Each milestone gets a section here, newest first.
 
 
 
+## 0.4.387, 2026-12-30: files on Windows, and the full test suite there
+
+- **File names, arguments and environment variables are UTF-8 on Windows**, as on other systems.
+  "Kesä.txt" was written to the disk under another name.
+- **A file that is open can be renamed, moved or deleted on Windows**, as on other systems. A move
+  answered `noPermission` while the file browser was reading the file.
+- lib/Files works on Windows: copying, moving, links, volumes and drive letters. It has no Trash
+  there yet, and folders are looked at every 2 s instead of watched. lib/DeviceInfo answers on
+  Windows, and text draws color emoji there (Segoe UI Emoji).
+- **A file browser's search is not run again every 2 s where its folder is not watched** (Windows,
+  or more than 32 folders shown): what was found never had its folder's time, so each look at the
+  folder took it as changed (case 1628).
+- **`HiZCull` (off by default, `RAE_HIZ=1`) is given every level of its depth pyramid.** It was given
+  only the first: on Windows the levels above read as 0 and nothing was culled. On macOS it culled
+  all the same.
+- A list of optional tasks and a function returning an optional Any compile to valid C.
+- **The test suite runs to its end on Windows** (AGENTS.md "Testing"), and on every system a case
+  that runs over its time limit now fails: it was counted as passed. The suite needs Python 3.
+
 ## 0.4.386, 2026-12-30: free space on an external disk
 
 - **`Sys.freeSpace` gives the free space of an external exFAT disk on macOS**, not 0. Apple's
