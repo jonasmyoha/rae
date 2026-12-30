@@ -1,0 +1,40 @@
+# The SHA-256 of a file, read in pieces: a 100 GB file takes the memory of one
+# piece (a megabyte).
+open Files
+open crypto/Sha256
+
+const fileHashPiece: Int = 1048576
+
+# The 32-byte SHA-256 of the file at `path` (through a link, the file it
+# names); empty when it cannot be read to its end
+func sha256OfFile(path: view String) ret List(UInt8) {
+  var file: String = realPath(path: path)
+  if file is "" {
+    file = "{path}"
+  }
+  var descriptor: Int = -1
+  unsafe {
+    descriptor = nativeOpenRead(path: file)
+  }
+  if descriptor < 0 {
+    ret List(UInt8) {}
+  }
+  var stream: Sha256Stream = createSha256Stream()
+  var piece: List(UInt8) = List.create(UInt8, cap: fileHashPiece)
+  piece.addDefaults(count: fileHashPiece)
+  var got: Int = 1
+  loop got > 0 {
+    unsafe {
+      got = nativeReadChunk(fd: descriptor, bytes: piece.data, count: fileHashPiece)
+    }
+    addToSha256(stream: stream, bytes: piece, count: got)
+  }
+  unsafe {
+    let unusedClosed: Int = nativeCloseFile(fd: descriptor)
+  }
+  let digest: List(UInt8) = finishSha256(stream: stream)
+  if got < 0 {
+    ret List(UInt8) {}
+  }
+  ret digest
+}

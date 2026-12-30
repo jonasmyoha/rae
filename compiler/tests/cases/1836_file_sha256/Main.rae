@@ -1,0 +1,88 @@
+# lib/crypto/Sha256's stream and lib/crypto/FileHash: a message in pieces of any size, the system's
+# hash and the Rae one alike, and a file read in pieces
+open crypto/FileHash
+open crypto/Sha256
+import Sys
+
+func hexOf(digest: view List(UInt8)) ret String {
+  var parts: List(String) = {}
+  loop let byte: UInt8 in digest {
+    let value: Int = byte as Int
+    parts.add(value: "0123456789abcdef".sub(start: value / 16, len: 1))
+    parts.add(value: "0123456789abcdef".sub(start: value % 16, len: 1))
+  }
+  ret parts.join(sep: "")
+}
+
+func inPieces(bytes: view List(UInt8), piece: view Int, portable: view Bool) ret String {
+  var stream: Sha256Stream = createSha256Stream()
+  if portable {
+    # the first stream is finished too: the system's hash is freed there
+    let unusedDigest: List(UInt8) = finishSha256(stream: stream)
+    stream = portableSha256Stream()
+  }
+  var at: Int = 0
+  loop at < bytes.length {
+    var part: List(UInt8) = {}
+    loop var i: Int = at, i < min(a: bytes.length, b: at + piece), ++i {
+      part.add(value: bytes.copyAtFallback(index: i, fallback: 0))
+    }
+    addToSha256(stream: stream, bytes: part, count: part.length)
+    at = at + piece
+  }
+  ret hexOf(digest: finishSha256(stream: stream))
+}
+
+func main() ret Int {
+  var letters: List(UInt8) = {}
+  letters.add(value: 97)
+  letters.add(value: 98)
+  letters.add(value: 99)
+  log("abc: {inPieces(bytes: letters, piece: 1, portable: false)}")
+  log("nothing: {inPieces(bytes: List(UInt8) {}, piece: 1, portable: false)}")
+  var wrong: Int = 0
+  loop var length: Int = 0, length < 200, length += 1 {
+    var bytes: List(UInt8) = {}
+    loop var i: Int = 0, i < length, ++i {
+      bytes.add(value: ((i * 7 + length) % 256) as UInt8)
+    }
+    let whole: String = hexOf(digest: sha256(bytes: bytes))
+    loop let piece: Int in List(Int) {
+      1
+      63
+      64
+      65
+      200
+    } {
+      if inPieces(bytes: bytes, piece: piece, portable: false) is not whole {
+        wrong = wrong + 1
+      }
+      if inPieces(bytes: bytes, piece: piece, portable: true) is not whole {
+        wrong = wrong + 1
+      }
+    }
+  }
+  log("0 to 199 bytes in pieces of 1, 63, 64, 65 and 200: {wrong} differ from sha256")
+  let path: String = "fileSha256.tmp"
+  # line ends and a Ctrl-Z stay as they are, on Windows too
+  let raw: List(UInt8) = List(UInt8) {
+    97
+    13
+    10
+    98
+    10
+    26
+    99
+    13
+  }
+  let unusedWritten: Bool = Sys.writeFileBytes(path: path, bytes: raw)
+  var stream: Sha256Stream = createSha256Stream()
+  addToSha256(stream: stream, bytes: raw, count: raw.length)
+  let same: Bool = hexOf(digest: finishSha256(stream: stream)) is hexOf(
+    digest: sha256OfFile(path: path)
+  )
+  log("a file of {raw.length} bytes, read in pieces: the same {same}")
+  let unusedRemoved: Bool = Sys.delete(path: path)
+  log("a file that is not there: {sha256OfFile(path: path).length} bytes")
+  ret 0
+}

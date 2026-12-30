@@ -1044,6 +1044,13 @@ int64_t rae_ext_NetSys_sendText(int64_t fd, rae_String text, int64_t flags);
 #if defined(__APPLE__) && !defined(__wasm__) && !defined(__EMSCRIPTEN__)
 int64_t rae_ext_Sha1_commonCrypto(uint8_t* bytes, int64_t offset, int64_t count, uint8_t* digest);
 #endif
+/* The system's SHA-256 in pieces, Apple and Windows (lib/crypto/Sha256.rae
+ * declares it under `when hasSystemSha256`) */
+#if (defined(__APPLE__) && !defined(__wasm__) && !defined(__EMSCRIPTEN__)) || defined(_WIN32)
+int64_t rae_ext_Sha256_begin(void);
+int64_t rae_ext_Sha256_add(int64_t context, uint8_t* bytes, int64_t offset, int64_t count);
+int64_t rae_ext_Sha256_finish(int64_t context, uint8_t* digest);
+#endif
 #if !defined(_WIN32)
 #endif
 int64_t rae_ext_NetSys_pollOne(int64_t fd, int64_t events, int64_t timeoutMs);

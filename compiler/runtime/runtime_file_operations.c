@@ -33,7 +33,10 @@
 
 /* Open a file to read: never a link, never waiting for a pipe's writer */
 int64_t rae_ext_Files_openRead(rae_String path) {
-#ifdef RAE_NO_FILE_OPERATIONS
+#if defined(_WIN32)
+  int fd = open(RAE_FILES_PATH(path), O_RDONLY | O_BINARY | O_NOINHERIT);
+  return fd >= 0 ? (int64_t)fd : -(int64_t)errno;
+#elif defined(RAE_NO_FILE_OPERATIONS)
   (void)path; return -ENOSYS;
 #else
   int fd = open(RAE_FILES_PATH(path), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);

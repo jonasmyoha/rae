@@ -1,7 +1,8 @@
 # SHA-256 (FIPS 180-4), HMAC-SHA256 (RFC 2104) and HKDF-SHA256 (RFC 5869),
 # in Rae. lib/net uses them to turn an X25519 shared secret into a
-# connection's keys: once per connection, so this is the plain reference
-# code with no platform fast path.
+# connection's keys: once per connection, so sha256, HMAC and HKDF are the
+# plain reference code. A long message (a file) goes through Sha256Stream, in
+# pieces, over the system's SHA-256 where there is one.
 #
 # The 32-bit words live in Int and are masked back to 32 bits after every
 # operation that can overflow them.
@@ -215,6 +216,143 @@ func sha256Range(bytes: view List(UInt8), start: view Int, count: view Int) ret 
   loop var block: Int = 0, block < padded / 64, ++block {
     sha256Block(state: state, bytes: message, offset: block * 64)
   }
+  ret sha256Digest(state: state)
+}
+
+func sha256(bytes: view List(UInt8)) ret List(UInt8) {
+  ret sha256Range(bytes: bytes, start: 0, count: bytes.length)
+}
+
+# The system's own SHA-256: CommonCrypto on Apple, CNG on Windows
+const hasSystemSha256: Bool = Target.isApple or Target.os is Os.windows
+
+when hasSystemSha256 {
+  func systemSha256Begin() unsafe extern("rae_ext_Sha256_begin") ret Int
+
+  func systemSha256Add(
+    context: Int
+    bytes: Buffer(UInt8)
+    offset: Int
+    count: Int
+  ) unsafe extern("rae_ext_Sha256_add") ret Int
+
+  func systemSha256Finish(
+    context: Int
+    digest: Buffer(UInt8)
+  ) unsafe extern("rae_ext_Sha256_finish") ret Int
+}
+
+# A message hashed in pieces, in the memory of one block however long it is:
+# createSha256Stream, addToSha256 for each piece, finishSha256 once
+type Sha256Stream {
+  state: Sha256State
+  # the bytes of a block not whole yet (the Rae path)
+  waiting: List(UInt8)
+  total: Int
+  # the system's hash, 0 on the Rae path
+  context: Int
+  failed: Bool
+}
+
+func createSha256Stream() ret Sha256Stream {
+  var context: Int = 0
+  when hasSystemSha256 {
+    unsafe {
+      context = systemSha256Begin()
+    }
+  }
+  ret portableSha256Stream(context: context)
+}
+
+# The stream computed in Rae (`context` 0), the fallback on every platform
+func portableSha256Stream(context: view Int = 0) ret Sha256Stream {
+  ret Sha256Stream {
+    state: createSha256State()
+    waiting: List.create(UInt8, cap: 128)
+    total: 0
+    context: context
+    failed: false
+  }
+}
+
+# The first `count` bytes of `bytes`, after what was added before
+func addToSha256(stream: mod Sha256Stream, bytes: view List(UInt8), count: view Int) {
+  let length: Int = max(a: 0, b: min(a: count, b: bytes.length))
+  if length is 0 {
+    ret
+  }
+  stream.total = stream.total + length
+  when hasSystemSha256 {
+    if stream.context is not 0 {
+      unsafe {
+        if systemSha256Add(
+          context: stream.context
+          bytes: bytes.data
+          offset: 0
+          count: length
+        ) < 0 {
+          stream.failed = true
+        }
+      }
+      ret
+    }
+  }
+  var at: Int = 0
+  if stream.waiting.length > 0 {
+    loop at < length and stream.waiting.length < 64 {
+      stream.waiting.add(value: bytes.copyAtFallback(index: at, fallback: 0))
+      at = at + 1
+    }
+    if stream.waiting.length < 64 {
+      ret
+    }
+    sha256Block(state: stream.state, bytes: stream.waiting, offset: 0)
+    stream.waiting.clear()
+  }
+  loop at + 64 <= length {
+    sha256Block(state: stream.state, bytes: bytes, offset: at)
+    at = at + 64
+  }
+  loop at < length {
+    stream.waiting.add(value: bytes.copyAtFallback(index: at, fallback: 0))
+    at = at + 1
+  }
+}
+
+# The 32-byte digest of everything added; empty when the system's hash failed.
+# The stream is done: make a new one for another message.
+func finishSha256(stream: mod Sha256Stream) ret List(UInt8) {
+  when hasSystemSha256 {
+    if stream.context is not 0 {
+      var digest: List(UInt8) = List.create(UInt8, cap: 32)
+      digest.addDefaults(count: 32)
+      var answered: Int = -1
+      unsafe {
+        answered = systemSha256Finish(context: stream.context, digest: digest.data)
+      }
+      stream.context = 0
+      if answered < 0 or stream.failed {
+        ret List(UInt8) {}
+      }
+      ret digest
+    }
+  }
+  # a 1 bit, zeros, and the bit length: one more block or two
+  let bits: Int = stream.total * 8
+  stream.waiting.add(value: 128)
+  loop stream.waiting.length % 64 is not 56 {
+    stream.waiting.add(value: 0)
+  }
+  loop var i: Int = 0, i < 8, ++i {
+    stream.waiting.add(value: ((bits shr ((7 - i) * 8)) bitand 255) as UInt8)
+  }
+  loop var offset: Int = 0, offset < stream.waiting.length, offset += 64 {
+    sha256Block(state: stream.state, bytes: stream.waiting, offset: offset)
+  }
+  ret sha256Digest(state: stream.state)
+}
+
+func sha256Digest(state: view Sha256State) ret List(UInt8) {
   var digest: List(UInt8) = List.create(UInt8, cap: 32)
   loop var i: Int = 0, i < 8, ++i {
     let word: Int = wordAt(values: state.hash, index: i)
@@ -224,10 +362,6 @@ func sha256Range(bytes: view List(UInt8), start: view Int, count: view Int) ret 
     digest.add(value: (word bitand 255) as UInt8)
   }
   ret digest
-}
-
-func sha256(bytes: view List(UInt8)) ret List(UInt8) {
-  ret sha256Range(bytes: bytes, start: 0, count: bytes.length)
 }
 
 # HMAC-SHA256 of `message` under `key` (RFC 2104): 32 bytes

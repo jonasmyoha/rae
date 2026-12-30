@@ -60,11 +60,13 @@ int64_t rae_ext_Files_entryKind(void* entry) {
  * is set, the device, the inode, the permission bits. 0, or -errno. */
 int64_t rae_ext_Files_status(rae_String path, rae_Bool follow, void* words) {
   if (!path.data || !words) return -EINVAL;
-  struct stat st;
 #if defined(_WIN32)
+  /* the plain stat has a 32-bit size and fails on a file over 2 GB */
+  struct _stat64 st;
   (void)follow;
-  if (stat(RAE_GUEST_PATH(path.data), &st) != 0) return -(int64_t)errno;
+  if (_stat64(RAE_GUEST_PATH(path.data), &st) != 0) return -(int64_t)errno;
 #else
+  struct stat st;
   int failed = follow ? stat(RAE_GUEST_PATH(path.data), &st) : lstat(RAE_GUEST_PATH(path.data), &st);
   if (failed) return -(int64_t)errno;
 #endif
