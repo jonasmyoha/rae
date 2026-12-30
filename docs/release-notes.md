@@ -4,6 +4,20 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+
+## 0.4.384, 2026-12-30: a module's own const, and the copy warning per package
+
+- **A module's own const is not taken over by another module's function of the same name.** A
+  program declaring `func peekBytes(...)` made lib/ui/fileBrowser/TextPeekThread's own
+  `const peekBytes` unreadable ("'peekBytes' names a function, not a value"): a module-level
+  const whose name a function already had was never registered. It is now kept beside the
+  function, and a name read as a value finds the const visible there (case 1834).
+- The warning that a function has the same name and parameters as a lib function ("an old copy of
+  the lib's") is given only when a file of the declaring package (the project, or the one
+  dependency it is in) imports that lib module. A package that never imports it was warned
+  because another package loaded the module (`sizeText` of ui/fileBrowser/FileBrowserPaths;
+  case 1835).
+
 ## 0.4.383, 2026-12-30: every UI world follows a window's resize
 
 - `resizeUiToWindow` (`app3d/UiShell`): each world remembers the window it was fitted to. Before,

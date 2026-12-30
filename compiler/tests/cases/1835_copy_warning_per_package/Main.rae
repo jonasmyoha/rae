@@ -1,0 +1,11 @@
+# The warning about a copy of a lib function is for the package that imports the lib module: the
+# project's copy is warned, a dependency's function of the same name and parameters is not (the
+# dependency never imports that module, so it cannot be calling the lib's instead).
+import tools/Tools
+import ui/fileBrowser/FileBrowserPaths
+
+func main() {
+  log("project: {sizeText(bytes: 3)}")
+  log("package: {Tools.sizeText(bytes: 3)}")
+  log("lib: {FileBrowserPaths.sizeText(bytes: 3)}")
+}

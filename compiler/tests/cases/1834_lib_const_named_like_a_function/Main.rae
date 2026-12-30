@@ -1,0 +1,16 @@
+# A module's own const wins over another module's function of the same name, which it never opens:
+# lib's file browser reads its `peekBytes` const although this program declares `func peekBytes`
+# (it failed with "'peekBytes' names a function, not a value"), and a project const and function
+# of one name in two modules each keep their meaning, whichever module is loaded first.
+open Bytes
+open Limit
+open Scale
+open ui/fileBrowser/FileBrowser
+open ui/fileBrowser/TextPeekThread
+
+func main() {
+  log("the program's function: {peekBytes(a: 1)}")
+  log("the file browser's const: {peekText(path: "no such file", bytes: 0).length()}")
+  log("a const and a function of one name: {limitPlusOne()} {limit(a: 2)}")
+  log("the program's sizeText: {sizeText(bytes: 3)}")
+}

@@ -9104,6 +9104,15 @@ static void sema_analyze_expr_inner(CompilerContext* ctx, AstModule* module, Sym
     switch (expr->kind) {
         case AST_EXPR_IDENT: {
             Symbol* sym = symbol_table_lookup(symbols, expr->as.ident);
+            /* A function is never a value: a name read as one that finds a function first
+             * (another module's, one this file never opens) means the module-level const
+             * of that name visible here, when there is one (lib/ui/fileBrowser's
+             * `peekBytes` const in a program declaring `func peekBytes`). */
+            if (is_value_pos && sym && sym->decl && sym->decl->kind == AST_DECL_FUNC) {
+                Symbol* global = sema_resolve_bare_global(symbols, expr->as.ident, s_current_decl_origin,
+                                                          module, expr->line, expr->column);
+                if (global) sym = global;
+            }
             if (sym && sym->decl && sym->decl->kind == AST_DECL_GLOBAL_LET) {
                 // A module global (not a local shadowing it): pick it by
                 // visibility, not by symbol-table order, and bind it so the
@@ -12617,9 +12626,24 @@ static void sema_report_duplicate_functions(CompilerContext* ctx, AstModule* mod
  * only imports the module is the project's, `Module.name` the lib's), but in
  * practice it is usually an old copy of the lib's code that no longer gets
  * the lib's fixes. One warning per project declaration, at its definition,
- * unless the declaring file opens that module (an override in plain view),
+ * unless the declaring file opens that module (an override in plain view)
+ * or no file of its package imports it (loaded for another package's sake),
  * naming the lib module and the qualified spelling of the lib's. A warning
  * only: there is no way to mark a copy as deliberate, and no new syntax. */
+/* Does a file of the package that declares `d` (the project, or the one dependency `d` is in)
+ * import or open the module of `lib`? Only such a package can call the lib's version instead
+ * (`Module.name(...)`); a lib module loaded for another package's sake is not one it copies. */
+static bool sema_declaring_package_imports(const AstDecl* d, const AstDecl* lib) {
+    int owner = rae_deps_owner_of(d->origin_file);
+    for (SemaFileScope* scope = s_file_scopes; scope; scope = scope->next) {
+        if (!scope->file) continue;
+        char pkg[256]; sema_package_token(scope->file, pkg, sizeof pkg);
+        if (pkg[0] != '\0' || rae_deps_owner_of(scope->file) != owner) continue;
+        if (sema_file_declares_package(scope->file, lib, /*require_open=*/false)) return true;
+    }
+    return false;
+}
+
 static void sema_warn_project_copies(CompilerContext* ctx, AstModule* module, SymbolTable* symbols) {
     for (const AstDecl* d = module->decls; d; d = d->next) {
         bool is_func = d->kind == AST_DECL_FUNC;
@@ -12638,6 +12662,8 @@ static void sema_warn_project_copies(CompilerContext* ctx, AstModule* module, Sy
             /* A file that OPENS the module and declares the name again
              * overrides it in plain view (its own name wins there) */
             if (sema_file_declares_package(d->origin_file, lib, /*require_open=*/true)) continue;
+            /* a package that never imports the lib module cannot be copying it for a call */
+            if (!sema_declaring_package_imports(d, lib)) continue;
             if (is_func) {
                 if (lib->as.func_decl.specialization_args || lib->as.func_decl.is_extern) continue;
                 const AstParam* a = d->as.func_decl.params;
@@ -12736,12 +12762,16 @@ bool sema_analyze_module(CompilerContext* ctx, AstModule* module) {
             Symbol* existing = symbol_table_lookup(&symbols, name);
             if (!existing || (existing->decl && existing->decl->kind == AST_DECL_FUNC && d->kind == AST_DECL_FUNC)) {
                 symbol_table_define(&symbols, ctx->ast_arena, name, d, t, false);
-            } else if (existing->decl && existing->decl->kind == AST_DECL_GLOBAL_LET
-                       && d->kind == AST_DECL_GLOBAL_LET && existing->decl != d) {
+            } else if (existing->decl && existing->decl != d
+                       && ((existing->decl->kind == AST_DECL_GLOBAL_LET && d->kind == AST_DECL_GLOBAL_LET)
+                           || (existing->decl->kind == AST_DECL_FUNC && d->kind == AST_DECL_GLOBAL_LET))) {
                 // A second module's global of the same name gets its own
                 // symbol, placed after the first so a plain lookup still finds
                 // the first; a bare read picks between them by visibility
-                // (sema_resolve_bare_global).
+                // (sema_resolve_bare_global). So does a global named like
+                // another module's function (lib/ui/fileBrowser's `peekBytes`
+                // const in a program with `func peekBytes`): it was dropped,
+                // and its own module's reads found the function.
                 Symbol* second = symbol_table_define(&symbols, ctx->ast_arena, name, d, t, false);
                 symbols.head = second->next;
                 second->next = existing->next;

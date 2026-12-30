@@ -1,0 +1,11 @@
+# Named like lib/ui/fileBrowser/TextPeekThread's own `const peekBytes`, which this program never
+# opens: that module still reads its const, and this program calls this function
+func peekBytes(a: view Int) ret Int {
+  ret a + 1
+}
+
+# The same name and parameters as lib/ui/fileBrowser/FileBrowserPaths' sizeText, a module no file
+# of this program imports (the file browser loads it): not a copy to warn about
+func sizeText(bytes: view Int) ret String {
+  ret "{bytes} bytes"
+}
