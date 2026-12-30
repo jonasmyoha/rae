@@ -186,6 +186,27 @@ void* rae_presentation_layer(void* sdlLayer, int width, int height) {
   return layer;
 }
 #endif  /* TARGET_OS_OSX */
+/* The app in front before a window of ours came over it (Gpu2d.setWindowOverAll), and it put in
+ * front again after; none when it was this app */
+#if TARGET_OS_OSX
+static void* g_rae_front_app = NULL;
+__attribute__((unused)) static void rae_front_app_remember(void) {
+  if (g_rae_front_app) { ((void (*)(void*, SEL))objc_msgSend)(g_rae_front_app, sel_registerName("release")); g_rae_front_app = NULL; }
+  void* workspace = ((void* (*)(void*, SEL))objc_msgSend)((void*)objc_getClass("NSWorkspace"), sel_registerName("sharedWorkspace"));
+  void* front = workspace ? ((void* (*)(void*, SEL))objc_msgSend)(workspace, sel_registerName("frontmostApplication")) : NULL;
+  if (!front) return;
+  int pid = ((int (*)(void*, SEL))objc_msgSend)(front, sel_registerName("processIdentifier"));
+  if (pid == (int)getpid()) return;
+  g_rae_front_app = ((void* (*)(void*, SEL))objc_msgSend)(front, sel_registerName("retain"));
+}
+__attribute__((unused)) static void rae_front_app_restore(void) {
+  if (!g_rae_front_app) return;
+  ((signed char (*)(void*, SEL, unsigned long))objc_msgSend)(g_rae_front_app, sel_registerName("activateWithOptions:"), 0UL);
+  ((void (*)(void*, SEL))objc_msgSend)(g_rae_front_app, sel_registerName("release"));
+  g_rae_front_app = NULL;
+}
+#endif
+
 /* Whether the person asked for reduced motion: the system setting's one call
  * (UIKit's C function on iOS, NSWorkspace through objc_msgSend on macOS). */
 #if TARGET_OS_IPHONE

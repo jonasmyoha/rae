@@ -40,6 +40,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 #include "runtime_windows.h"
 #else
 /* pthread.h includes cleanly under wasi-sdk (provides pthread_t for the task

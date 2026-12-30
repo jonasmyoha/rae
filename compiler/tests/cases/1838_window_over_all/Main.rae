@@ -1,0 +1,14 @@
+# The window over every other app and back (Gpu2d setWindowOverAll), headless: a headless window
+# is hidden on purpose and covers nothing under the suite, so the call only keeps the flag, the
+# window does not go fullscreen, and the computer's idle time is not known.
+import Gpu2d
+
+func main() {
+  Gpu2d.initWindow(width: 320, height: 200, title: "over all")
+  log("start: over all={Gpu2d.isWindowOverAll()}, idle known={Gpu2d.systemIdleSeconds() >= 0.0}")
+  Gpu2d.setWindowOverAll(on: true)
+  log("on: over all={Gpu2d.isWindowOverAll()}, fullscreen={Gpu2d.isWindowFullscreen()}")
+  Gpu2d.setWindowOverAll(on: false)
+  log("off: over all={Gpu2d.isWindowOverAll()}, fullscreen={Gpu2d.isWindowFullscreen()}")
+  Gpu2d.closeWindow()
+}

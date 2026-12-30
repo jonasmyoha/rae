@@ -1,0 +1,76 @@
+# One window resize reaches every UI world of a program (app3d/UiShell resizeUiToWindow), also one
+# that asks frames later, as a screensaver's does when it comes. Before, the first world to ask
+# cleared the window's resized flag and the others kept their old size. A world made shorter than
+# the window by hand (above an on-screen keyboard) is not fitted again while the window is still.
+import Gpu2d
+import Math
+import SdfText
+open ui/Ecs
+open ui/Scene
+open ui/SceneLoader
+open ui/ThemeParse
+open ui/Theme
+open ui/UiSystems
+open app3d/UiShell
+
+const assets: String = "../examples/104_ui_hello/assets/"
+
+func fits(world: view UiWorld) ret Bool {
+  # Within half a point: a display at 150% has no whole pixel for every point
+  ret Math.abs(value: world.layoutW - windowExtentW()) < 0.5 and Math.abs(
+    value: world.layoutH - windowExtentH()
+  ) < 0.5
+}
+
+func main() {
+  Gpu2d.initWindow(width: 393, height: 852, title: "resize")
+  let empty: Scene = parseScene(source: "\{\"type\":\"Scene\",\"version\":2,\"nodes\":\{\}\}")
+  let resources: Gpu2dUi = {
+    textFont: SdfText.loadSdfFont(
+      jsonPath: "{assets}Roboto-Regular.mtsdf.json"
+      rawAtlasPath: "{assets}Roboto-Regular.mtsdf.raw"
+    )
+    iconFont: SdfText.loadSdfFont(
+      jsonPath: "{assets}Roboto-Regular.mtsdf.json"
+      rawAtlasPath: "{assets}Roboto-Regular.mtsdf.raw"
+    )
+    theme: parseTheme(scene: empty)
+    activeTheme: lightTheme()
+  }
+  var screen: UiWorld = createUiWorld()
+  var bar: UiWorld = createUiWorld()
+  var saver: UiWorld = createUiWorld()
+  var screenSystems: UiSystems = createUiSystems()
+  var barSystems: UiSystems = createUiSystems()
+  var saverSystems: UiSystems = createUiSystems()
+  let closedAtStart: Bool = Gpu2d.pollClose()
+  let first: Bool = resizeUiToWindow(world: screen, uiSystems: screenSystems, res: resources)
+  let second: Bool = resizeUiToWindow(world: bar, uiSystems: barSystems, res: resources)
+  let third: Bool = resizeUiToWindow(world: saver, uiSystems: saverSystems, res: resources)
+  log("at the start: {fits(world: screen)} {fits(world: bar)} {fits(world: saver)}")
+
+  let before: Int = Gpu2d.windowWidth()
+  Gpu2d.setWindowSize(w: 900, h: 600)
+  loop var i: Int = 0, i < 100 and Gpu2d.windowWidth() is before, ++i {
+    let closed: Bool = Gpu2d.pollClose()
+    sleep(ms: 10)
+  }
+  log("the window grew: {Gpu2d.windowWidth() > before}")
+  let screenFitted: Bool = resizeUiToWindow(world: screen, uiSystems: screenSystems, res: resources)
+  let barFitted: Bool = resizeUiToWindow(world: bar, uiSystems: barSystems, res: resources)
+  log("the screen: {screenFitted}, fits {fits(world: screen)}")
+  log("the bar, second to ask: {barFitted}, fits {fits(world: bar)}")
+  let closedLater: Bool = Gpu2d.pollClose()
+  let saverFitted: Bool = resizeUiToWindow(world: saver, uiSystems: saverSystems, res: resources)
+  log("the screensaver, a frame later: {saverFitted}, fits {fits(world: saver)}")
+
+  # Above a keyboard: shorter on purpose
+  screen.layoutH = screen.layoutH - 300.0
+  log(
+    "above a keyboard, fitted again: {resizeUiToWindow(
+      world: screen
+      uiSystems: screenSystems
+      res: resources
+    )}; the bar again: {resizeUiToWindow(world: bar, uiSystems: barSystems, res: resources)}"
+  )
+}

@@ -22,6 +22,7 @@
 # font is too small" rather than like a unit bug, which is why the
 # conversion lives in one place.
 import Gpu2d
+import Math
 open Gpu2dCanvasImage
 open SdfText
 open ui/MaterialIconFont
@@ -465,6 +466,7 @@ func mountSceneOnPage(
   # and the default size of a new world is not the window's.
   world.layoutW = windowExtentW()
   world.layoutH = windowExtentH()
+  noteWindowFit(world: world)
   let path: String = sceneRootsFile(roots: roots, sceneId: sceneId)
   let scene: Scene = loadScenePackageFile(path: path, sceneId: sceneId)
   if scene.ok is false {
@@ -584,6 +586,7 @@ func mountUiScene(
 ) ret EntityId {
   world.layoutW = windowExtentW()
   world.layoutH = windowExtentH()
+  noteWindowFit(world: world)
   let scene: Scene = loadSceneFile(path: path)
   let root: EntityId = loadScene(world: world, uiSystems: uiSystems, scene: scene)
   runUiSystems(world: world, uiSystems: uiSystems, res: res)
@@ -696,11 +699,35 @@ func runScheduledUiSystems(
   let unusedBars: Bool = scrollBarPlaceSystem(world: world, uiSystems: uiSystems)
 }
 
+# The window as it is now is the one this world is fitted to
+func noteWindowFit(world: mod UiWorld) {
+  world.fittedWindowW = Gpu2d.windowWidth()
+  world.fittedWindowH = Gpu2d.windowHeight()
+  world.fittedWindowDpr = windowDpr()
+}
+
+# Has the window another size than the one this world was last fitted to? A world never fitted (its
+# maker set its layout by hand) is asked by its layout.
+func windowFitChanged(world: view UiWorld) ret Bool {
+  if world.fittedWindowW is 0 or world.fittedWindowH is 0 {
+    ret Math.abs(value: world.layoutW - layoutExtentW(world: world)) > 0.5 or Math.abs(
+      value: world.layoutH - layoutExtentH(world: world)
+    ) > 0.5
+  }
+  ret world.fittedWindowW is not Gpu2d.windowWidth() or world.fittedWindowH is not Gpu2d.windowHeight() or world.fittedWindowDpr is not windowDpr()
+}
+
 # Re-fit the world to the window after a resize. Returns whether anything
 # changed, which the caller feeds into its redraw decision. The layout is the
 # window in points / the world's user zoom (ui/UiZoom).
+# Each world knows the window it was fitted to, so a program with several worlds calls this for each
+# of them, in the resize's frame or later: Gpu2d.windowResized() alone is cleared by its first
+# reader, and the other worlds kept their old size.
 func resizeUiToWindow(world: mod UiWorld, uiSystems: mod UiSystems, res: view Gpu2dUi) ret Bool {
-  if Gpu2d.windowResized() is false {
+  # Read first, always: also true when the surface was made again at the same size
+  let resized: Bool = Gpu2d.windowResized()
+  if resized is false and windowFitChanged(world: world) is false {
+    noteWindowFit(world: world)
     ret false
   }
   ret fitUiToWindow(world: world, uiSystems: uiSystems, res: res)
@@ -717,6 +744,7 @@ func fitUiToWindow(world: mod UiWorld, uiSystems: mod UiSystems, res: view Gpu2d
   Gpu2d.setDesignResolution(width: w, height: h, fit: 0)
   world.layoutW = w
   world.layoutH = h
+  noteWindowFit(world: world)
   runUiSystems(world: world, uiSystems: uiSystems, res: res)
   ret true
 }

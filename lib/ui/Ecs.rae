@@ -290,6 +290,13 @@ type UiWorld {
   # resource: one per world, not a per-entity component.
   layoutW: Float
   layoutH: Float
+  # The window this world was last fitted to: its framebuffer pixels and its pixels per point
+  # (app3d/UiShell noteWindowFit; 0: not yet). Not the layout's size, which may be smaller than the
+  # window (above an on-screen keyboard).
+  # resource: one per world, runtime only.
+  fittedWindowW: Int = 0
+  fittedWindowH: Int = 0
+  fittedWindowDpr: Float = 0.0
   # The user zoom (ui/UiZoom, `1.25x`): the layout is the window in points / uiZoom
   uiZoom: Float = 1.0
   # The next change of the layout's size is the on-screen keyboard's, not a window's: nodes with

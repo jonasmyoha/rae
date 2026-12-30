@@ -4,6 +4,19 @@ A release is a git tag (docs/versioning-and-toolchain.md §1). Before 1.0 the
 MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
+## 0.4.383, 2026-12-30: every UI world follows a window's resize
+
+- `resizeUiToWindow` (`app3d/UiShell`): each world remembers the window it was fitted to. Before,
+  the first world to ask cleared `Gpu2d.windowResized()`, and a program's other worlds (a top bar, a
+  screensaver) kept their old size after the window was maximized. A world made shorter by hand
+  (above an on-screen keyboard) stays so until the window changes. Case 1837.
+- On Windows a host finds the shader check's `naga.exe` in `~/.cargo/bin` by itself
+  (`hosted/HostGpu`); before, an app that draws with its own shader showed nothing there.
+- `Gpu2d.setWindowOverAll` puts the window over every other app, fullscreen and with no pointer, as a
+  screensaver has it, and gives everything back as it was. `Gpu2d.systemIdleSeconds` is how long the
+  whole computer has been left alone (Windows, macOS; -1 elsewhere), and `Gpu2d.screenTaken` says
+  that another app has the whole screen (Windows). Case 1838.
+
 ## 0.4.382, 2026-12-30: big files and big pictures
 
 - A bounded compute pass may take more than 65,535 workgroups, in rows (`computeRowWorkgroups` and

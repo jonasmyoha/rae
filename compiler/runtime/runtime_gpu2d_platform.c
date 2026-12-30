@@ -1688,6 +1688,105 @@ rae_Bool rae_ext_Gpu2d_isWindowFullscreen(void) {
     if (!g_sdl_win || rae_g2d_headless_requested()) return (rae_Bool)g_g2d_fullscreen;
     return (SDL_GetWindowFlags(g_sdl_win) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
 }
+/* The window over every other app, as a screensaver has it (Gpu2d.setWindowOverAll): in front,
+ * always on top, fullscreen and with no pointer; off gives everything back as it was: windowed or
+ * maximized, minimized if it was, in its place among the other windows, and the app that was in
+ * front in front again. Headless it only keeps the flag. Platform reason: the order of the windows
+ * and the app in front are the OS's. */
+static int g_g2d_over_all = 0, g_g2d_over_was_fullscreen = 0;
+#ifdef _WIN32
+static HWND g_g2d_over_front = NULL, g_g2d_over_above = NULL;
+static int g_g2d_over_was_minimized = 0;
+/* The nearest window of another app that can be seen above `window` and is not always on top; NULL
+ * when there is none. The one right above it is often a hidden one of its own (an input method's),
+ * which goes wherever `window` goes. */
+static HWND rae_g2d_windows_above(HWND window) {
+    DWORD own = GetCurrentProcessId();
+    for (HWND above = GetWindow(window, GW_HWNDPREV); above; above = GetWindow(above, GW_HWNDPREV)) {
+        DWORD process = 0;
+        GetWindowThreadProcessId(above, &process);
+        if (process != own && IsWindowVisible(above) && !IsIconic(above) && !(GetWindowLongPtrW(above, GWL_EXSTYLE) & WS_EX_TOPMOST)) return above;
+    }
+    return NULL;
+}
+static HWND rae_g2d_windows_handle(void) {
+    return (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(g_sdl_win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+}
+#endif
+void rae_ext_Gpu2d_setWindowOverAll(rae_Bool on) {
+    if ((on ? 1 : 0) == g_g2d_over_all) return;
+    g_g2d_over_all = on ? 1 : 0;
+    if (!g_sdl_win || rae_g2d_headless_requested()) return;
+    if (on) {
+        g_g2d_over_was_fullscreen = rae_ext_Gpu2d_isWindowFullscreen() ? 1 : 0;
+#ifdef _WIN32
+        HWND window = rae_g2d_windows_handle();
+        g_g2d_over_front = GetForegroundWindow();
+        g_g2d_over_above = rae_g2d_windows_above(window);
+        g_g2d_over_was_minimized = IsIconic(window) ? 1 : 0;
+        if (g_g2d_over_was_minimized) { SDL_RestoreWindow(g_sdl_win); SDL_SyncWindow(g_sdl_win); }
+#elif defined(__APPLE__) && TARGET_OS_OSX
+        rae_front_app_remember();
+#endif
+        SDL_SetWindowAlwaysOnTop(g_sdl_win, true);
+        SDL_RaiseWindow(g_sdl_win);
+        rae_ext_Gpu2d_setWindowFullscreen(1);
+        SDL_HideCursor();
+        return;
+    }
+    SDL_ShowCursor();
+    if (!g_g2d_over_was_fullscreen) rae_ext_Gpu2d_setWindowFullscreen(0);
+    SDL_SetWindowAlwaysOnTop(g_sdl_win, false);
+#ifdef _WIN32
+    HWND window = rae_g2d_windows_handle();
+    if (g_g2d_over_was_minimized) {
+        SDL_MinimizeWindow(g_sdl_win);
+    } else if (g_g2d_over_front && g_g2d_over_front != window) {
+        /* under the window it was under, placed by hand: the app in front may never have lost the
+         * keyboard, and then making it the one in front again raises nothing. A window that is
+         * always on top would make this one so too. NOOWNERZORDER: without it the hidden windows this
+         * one owns (an input method's) stay above, and Windows leaves it there, saying it worked. */
+        HWND above = g_g2d_over_above && IsWindow(g_g2d_over_above) ? g_g2d_over_above : g_g2d_over_front;
+        if (IsWindow(above) && !(GetWindowLongPtrW(above, GWL_EXSTYLE) & WS_EX_TOPMOST))
+            SetWindowPos(window, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+    if (g_g2d_over_front && g_g2d_over_front != window && IsWindow(g_g2d_over_front)) SetForegroundWindow(g_g2d_over_front);
+#elif defined(__APPLE__) && TARGET_OS_OSX
+    rae_front_app_restore();
+#endif
+}
+rae_Bool rae_ext_Gpu2d_isWindowOverAll(void) { return (rae_Bool)g_g2d_over_all; }
+
+/* Seconds since the last key, click or pointer move anywhere on the computer, whichever app had it
+ * (Gpu2d.systemIdleSeconds); -1 where it is not known (a phone, Linux, headless).
+ * Platform reason: another app's input is only the OS's to count. */
+float rae_ext_Gpu2d_systemIdleSeconds(void) {
+    if (rae_g2d_headless_requested()) return -1.0f;
+#ifdef _WIN32
+    LASTINPUTINFO last; memset(&last, 0, sizeof(last));
+    last.cbSize = sizeof(last);
+    if (!GetLastInputInfo(&last)) return -1.0f;
+    return (float)(GetTickCount() - last.dwTime) / 1000.0f;
+#elif defined(__APPLE__) && TARGET_OS_OSX
+    /* kCGEventSourceStateHIDSystemState, kCGAnyInputEventType */
+    extern double CGEventSourceSecondsSinceLastEventType(int32_t state, uint32_t type);
+    return (float)CGEventSourceSecondsSinceLastEventType(1, 0xFFFFFFFFu);
+#else
+    return -1.0f;
+#endif
+}
+
+/* Another app has the whole screen (a film, a game, a presentation), or nobody is there to see it
+ * (locked, another user's session): Gpu2d.screenTaken. Windows only; false elsewhere.
+ * Platform reason: a system call. */
+rae_Bool rae_ext_Gpu2d_screenTaken(void) {
+#ifdef _WIN32
+    QUERY_USER_NOTIFICATION_STATE state;
+    if (SUCCEEDED(SHQueryUserNotificationState(&state)))
+        return state == QUNS_NOT_PRESENT || state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE;
+#endif
+    return 0;
+}
 int64_t rae_ext_Gpu2d_windowPositionX(void) {
     int x = 0, y = 0;
     if (g_sdl_win) SDL_GetWindowPosition(g_sdl_win, &x, &y);

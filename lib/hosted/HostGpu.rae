@@ -150,17 +150,26 @@ func hostedGpuStop(gpu: mod HostedGpu, why: view String) {
 
 # ----- the shader check (naga) -----
 
-# naga: RAE_NAGA, else ~/.cargo/bin/naga (cargo install naga-cli), else "naga" on PATH
+# naga: RAE_NAGA, else ~/.cargo/bin/naga (cargo install naga-cli), else "naga" on PATH. On Windows
+# the program is naga.exe, and the home folder is USERPROFILE where no shell set HOME
 func hostedNagaPath() ret String {
   let configured: String = Sys.getEnv(name: "RAE_NAGA")
   if configured.length() > 0 {
     ret configured
   }
-  let home: String = "{Sys.getEnv(name: "HOME")}/.cargo/bin/naga"
-  if Sys.exists(path: home) {
-    ret home
+  var program: String = "naga"
+  var home: String = Sys.getEnv(name: "HOME")
+  if Target.os is Os.windows {
+    program = "naga.exe"
+    if home.length() is 0 {
+      home = Sys.getEnv(name: "USERPROFILE").replace(old: "\\", new: "/")
+    }
   }
-  ret "naga"
+  let installed: String = "{home}/.cargo/bin/{program}"
+  if Sys.exists(path: installed) {
+    ret installed
+  }
+  ret program
 }
 
 # "" when naga takes the WGSL, else what it says

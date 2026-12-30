@@ -1,0 +1,42 @@
+# The window over every other app, as a screensaver has it, and what an app asks before it does so:
+# how long the computer has been left alone, and whether another app has the screen.
+
+# Seconds since the last key, click or pointer move anywhere on the computer, whichever app had it;
+# -1 where it is not known (a phone, Linux, the web, headless)
+func nativeSystemIdleSeconds() mainThread unsafe extern("rae_ext_Gpu2d_systemIdleSeconds") ret Float
+
+func systemIdleSeconds() ret Float {
+  unsafe {
+    ret nativeSystemIdleSeconds()
+  }
+}
+
+# Another app has the whole screen (a film, a game, a presentation), or the computer is locked:
+# known on Windows, false elsewhere
+func nativeScreenTaken() mainThread unsafe extern("rae_ext_Gpu2d_screenTaken") ret Bool
+
+func screenTaken() ret Bool {
+  unsafe {
+    ret nativeScreenTaken()
+  }
+}
+
+# On: the window in front of every other, fullscreen, with no pointer. Off: all as it was: its size
+# and place (or maximized, or minimized), under the windows it was under, the app that was in front
+# in front again. The size comes with the usual resize, as with setWindowFullscreen. Headless it
+# only keeps a flag.
+func nativeSetWindowOverAll(on: Bool) mainThread unsafe extern("rae_ext_Gpu2d_setWindowOverAll")
+
+func setWindowOverAll(on: copy Bool) {
+  unsafe {
+    nativeSetWindowOverAll(on: on)
+  }
+}
+
+func nativeIsWindowOverAll() mainThread unsafe extern("rae_ext_Gpu2d_isWindowOverAll") ret Bool
+
+func isWindowOverAll() ret Bool {
+  unsafe {
+    ret nativeIsWindowOverAll()
+  }
+}
