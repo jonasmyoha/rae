@@ -693,6 +693,11 @@ if [ -z "$TEST_NAME_FILTER" ] && [ -f "tools/test-files-io.sh" ]; then
   echo
   if ! bash tools/test-files-io.sh; then FAILED=$((FAILED+1)); fi
 fi
+# Sys.freeSpace on an exFAT disk image (macOS: hdiutil). Full run only.
+if [ -z "$TEST_NAME_FILTER" ] && [ -f "tools/test-free-space-exfat.sh" ]; then
+  echo
+  if ! bash tools/test-free-space-exfat.sh; then FAILED=$((FAILED+1)); fi
+fi
 if [ -z "$TEST_NAME_FILTER" ] && [ -f "tools/test-build-out.sh" ]; then
   echo
   if ! bash tools/test-build-out.sh; then FAILED=$((FAILED+1)); fi

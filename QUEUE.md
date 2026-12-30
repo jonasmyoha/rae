@@ -851,6 +851,7 @@ A line of its own reading `<!-- SUMU: start queue -->` or `<!-- SUMU: stop queue
 - [x] #58563048 [audio: measure lib/Float4 for the EQ and the reverb] docs/audio-design.md §5.3 (its Landed note: "Not yet: lib/Float4"). Done before: packages/audio 0.12.16's eq, compressor and Freeverb nodes in scalar Rae (audio/GraphEffects), fixture 1445 (Freeverb bit for bit against a Python reference). Measure (benchmarks/audioKernels) a 200-band EQ and 16 reverbs in a block, scalar against lib/Float4 (the reverb's 8 combs as two Float4 lanes, or the two channels of a biquad); keep whichever is faster, and if the Float4 reverb no longer matches the reference bit for bit, say how far (it sums in another order). An audio release. — DONE (packages/audio 0.12.19, tag audio/v0.12.19): measured in benchmarks/audioKernels (new EffectBench.rae + EffectKernels.rae: the inner loops scalar and with Float4, written as audio/GraphEffects writes them, 256-frame blocks, best of five, this Mac): 200-band EQ 466 us a block scalar vs 233 us with the two channels in a Float4's lanes; 16 Freeverbs 138 us scalar vs 74 us with the combs four at a time (delayed samples gathered, lowpass and feedback in the lanes, lines written back one by one). Float4 kept for both in audio/GraphEffects. Bit for bit: each lane does the scalar operations in scalar order (Float4 has no fused multiply-add) and the reverb still sums its combs one by one (0 to 7), so the outputs are the scalar ones exactly: Freeverb still equals the Python reference bit for bit (1445 unchanged); summing lane by lane was not taken. Through a graph the package's nodes went 471 -> 251 us (200 EQ bands) and 145 -> 81 us (16 reverbs) a block. docs/audio-design.md §5.3. Checked: the 15 audio cases unchanged against the local package before the release; run_cases --grep audio/ 15 of 15; benchmarks-compile-check 16; the audio checks build; audioSine stages B and A; make realtime-check; wasm_audio_check.sh PASS (Float4 as wasm SIMD); the TSan gate for 1447.
 - [postponed] #52911871 [audio 2d/7: with a person at the iPhone, run only when someone says they are there] An agent cannot hear the phone or touch it; run this when a person is holding it. Done before: checks/audioSession (packages/audio 0.3.0) and its run on the iPhone (RAE_IOS_TEAM=J44HX74U4S RAE_IOS_FOCUS_USAGE="<words>" [RAE_IOS_COMMUNICATION_NOTIFICATIONS=1] sh tools/ios/run-ios.sh checks/audioSession; the log is Documents/rae.log of com.rae.audioSession); Focus access is allowed and the capability signs (docs/audio-design.md §9.2). With the person: (1) silent switch on: the ambient tone is silent and the alert chime is heard; with Music playing, the alert ducks it and it comes back; (2) during the 20 s of music, unplug headphones (routeLost, music pauses) and take a call or ask Siri (interruptionBegan/Ended, music resumes); (3) switch a Focus on and run it with and without RAE_IOS_COMMUNICATION_NOTIFICATIONS=1: does isFocused read true, and only with the capability? Write the answers into §9.2 (decision D7) and onto SUMU's alarm-sound task (#95547710 in SUMU's own QUEUE.md). — POSTPONED 2026-11-12: needs a person at the iPhone/Mac, and nobody is there tonight; run it again (set it back to open) when someone is.
 - [postponed] #20186304 [audio 3d/7: with a person: the lock screen's and the Mac's media buttons, run only when someone says they are there] Done before: packages/audio 0.7.0 shows Now Playing and turns on the remote commands; checks/audioNowPlaying logs each button press. iPhone: RAE_IOS_TEAM=J44HX74U4S RAE_IOS_BACKGROUND_AUDIO=1 sh tools/ios/run-ios.sh checks/audioNowPlaying (the frameworks: link tools/ios/frameworks from the main checkout in a lane); while the 90 s run plays, lock the phone and press pause, play, scrub the position, next and previous on the lock screen and in Control Center, then read Documents/rae.log (xcrun devicectl device copy from --domain-type appDataContainer --domain-identifier com.rae.audioNowPlaying --source Documents/rae.log): each press should log "button <kind> ... done true" and the song's place should follow; check the title, artist and the moving position on the lock screen. Mac: RAE_CHECK_SECONDS=30 bash checks/run.sh with RAE_CHECK_FILTER=audioNowPlaying, press the keyboard's play/pause key and use Control Center's Now Playing (an agent's scripted media key did not reach it). — POSTPONED 2026-11-12: needs a person at the iPhone/Mac, and nobody is there tonight; run it again (set it back to open) when someone is.
+- [x] #71669411 [Sys.freeSpace says 0 on an external disk on macOS] lib/Sys.rae freeSpace (compiler/runtime/runtime_filesystem.c rae_ext_rae_sys_free_space) asks for kCFURLVolumeAvailableCapacityForImportantUsageKey, which macOS gives as 0 for an external exFAT disk with 223 GB free (kCFURLVolumeAvailableCapacityKey and statfs both give 223,667,290,112 bytes; checked 2026-12-30 with a Swift snippet). A program that checks for room before writing a large file then refuses on a disk with plenty. Fix: when the important-use value is 0 or missing (or the volume is not the boot volume), fall back to kCFURLVolumeAvailableCapacityKey, then statfs f_bavail * f_bsize; a case on a disk image formatted exFAT (hdiutil create -fs ExFAT) checks it. — Done (0.4.386): Sys.freeSpace asks the important-use capacity, then (when it is 0 or missing) kCFURLVolumeAvailableCapacityKey, then statvfs f_bavail * f_frsize; the order is Rae in lib/Sys.rae over one-call shims (rae_ext_rae_sys_volume_capacity for the two Apple keys; rae_ext_rae_sys_free_space is statvfs on Apple too). A 64 MB exFAT disk image reproduces it (important use 0, available 66,957,312 = df); compiler/tools/test-free-space-exfat.sh checks it (both runners; SKIP off macOS) and passes; lib/Sys is now in checkTargets. Checks: the exFAT script, case 1404, check-targets (17 targets, the runtime for Android). The full suite was stopped at about 420 cases with no failure, by request: the tests run on Windows next.
 - [ ] #38994411 [audio 5d/7: Windows, needs a Windows machine] docs/audio-design.md §11 step 3. Done before: packages/audio 0.9.0 on macOS, iOS and Android; miniaudio has a WASAPI backend, so the device part should build with no new C. Needs a Windows PC with MSVC or clang and a sound card (none on this Mac). Then: the package and checks/audioSine built and run there; the clock's latency from IAudioClient (GetStreamLatency) and its QPC timestamps (IAudioClock::GetPosition); SMTC (SystemMediaTransportControls) for audio/NowPlaying; AAC through Media Foundation for audio/AacDecoder. Run only when a Windows machine is available. — POSTPONED 2026-11-12: no Windows machine here; set it back to open when one is available. — PART DONE (packages/audio 0.34.0): the package builds and AAC decodes on Windows through Media Foundation (case 1414 gives the Mac's output). Left: the clock's latency (GetStreamLatency, IAudioClock), SMTC for audio/NowPlaying, and checks/audioSine on the device.
 - [postponed] #44288927 [audio 5e/7: Linux, needs a Linux machine or a working container] docs/audio-design.md §11 step 3. Done before: packages/audio 0.9.0 on macOS, iOS and Android; miniaudio talks to PipeWire through its PulseAudio and JACK interfaces and to ALSA. Docker Desktop on this Mac is a 2020 Intel build whose daemon does not start, so nothing was run; a current Docker Desktop or OrbStack (a PulseAudio null sink in the container is enough for the device check) or a Linux PC unblocks it. Then: the package's C and the audio fixtures (1401-1416) built and passing on Linux, checks/audioSine on PulseAudio, MPRIS over D-Bus for audio/NowPlaying, the clock's latency from pa_stream_get_latency, AAC through the FFmpeg package when it exists. — POSTPONED 2026-11-12: the Docker daemon still does not start (checked again: `docker info` cannot connect), and there is no OrbStack, Colima or Linux PC; set it back to open after installing OrbStack or a current Docker Desktop.
 - [postponed] #11779268 [audio 6c/7: with a person: the Apogee Duet, a MIDI keyboard, the echo test, run only when someone says they are there] Done before: packages/audio 0.11.0; checks/audioInput and checks/audioMidi pass on the Mac with the built-in microphone and virtual MIDI ports. With the Apogee Duet plugged in (USB) and chosen as the input: RAE_CHECK_FILTER=audioInput bash checks/run.sh (its channels, its latencies and round trip), then RAE_AUDIO_ECHO_TEST=1 with a cable from the Duet's output to its input (or a microphone near the speakers): the clicks should sit within a few frames of their output sample after the round-trip cut. With a MIDI keyboard: RAE_AUDIO_MIDI_LISTEN=1 RAE_CHECK_SECONDS=20 runs checks/audioMidi; play and hear the synth, note the keyboard in the sources list. — POSTPONED 2026-11-12: needs a person with the Duet and a MIDI keyboard; set it back to open when someone is there.
@@ -1169,6 +1170,7 @@ A line of its own reading `<!-- SUMU: start queue -->` or `<!-- SUMU: stop queue
 - [x] #79344237 [android: a release AAB signed with an upload key] Found by game proto4 (2026-12-04, Rae 0.4.230): its Android build must update an app already in Google Play, so it needs Play's format and its signing: tools/android/gen-android.sh builds an APK only, signed by apksigner with a keystore whose store and key passwords are fixed to "android" (the debug key's). Add: an Android App Bundle (.aab) for upload (bundletool from the APK's parts: the base module's manifest, dex, resources (aapt2 --proto-format), native libs and assets), signed with an upload keystore given by path, alias and passwords from the environment (never on a command line a process listing shows; jarsigner or apksigner for the bundle), the versionCode and versionName from RAE_ANDROID_BUILD / RAE_ANDROID_VERSION, and the same signing options for a release APK. A check: bundletool build-apks --local-testing from the .aab installs and runs on an emulator, and `bundletool validate` passes. When this is done: tag a release, push with its tags, and add a task to game proto4's QUEUE.md to pin it and build its Play upload. DONE (Rae 0.4.231): gen-android.sh signs with RAE_ANDROID_KEYSTORE / RAE_ANDROID_KEY_ALIAS and the passwords RAE_ANDROID_STORE_PASSWORD / RAE_ANDROID_KEY_PASSWORD, which apksigner and jarsigner read from the environment by name (env:NAME), never a command line; defaults as before (the debug key, 'android'); a named keystore that is missing stops the build. RAE_ANDROID_BUNDLE=1 also writes <name>.aab: aapt2 link --proto-format, the base module (manifest/, dex/, res/, resources.pb, assets/, lib/), bundletool build-bundle (brew install bundletool, 1.18.3), signed with jarsigner SHA256withRSA; versionCode/versionName from RAE_ANDROID_BUILD/RAE_ANDROID_VERSION. Checked with 102_gpu2d_animated and a throwaway upload key: bundletool validate passes; the .aab and the APK carry the upload key's certificate; the bundle's manifest says versionCode 42 / versionName 1.2.3; build-apks --local-testing + install-apks put base + arm64 split on the API 35 emulator, where it starts and draws (screenshot); the default debug build is unchanged. tools/android/README.md 'A release for Google Play'. Tagged v0.4.231 and pushed. game proto4 already had the task this is for ([migrate 3b/6: the Play build ...], #54527917): a note there says how to use it, rather than another pin task (left uncommitted: its agent is running).
 - [x] #42202181 [keychain: Android, the Keystore] Found by game proto4 (2026-12-04): lib/Keychain is Apple's only (compiler/runtime/runtime_keychain_apple.h); on Android an app keeps its install id and session tokens in a plain file. Add the Android half of keychainStore / keychainRead / keychainDelete: a secret encrypted with a key that lives in the Android Keystore (AES-GCM, not exportable, made once per service), kept in the app's private storage (or Jetpack's EncryptedSharedPreferences, if the build already has AndroidX), the same service/account API; Android's auto-backup excluded for it or not, said in docs (a Keystore key does not move to a new phone, so a backed-up secret could not be decrypted there: back up nothing). A check on an emulator: store, read back, delete, survive an app restart. When this is done: tag a release, push with its tags, and add a task to game proto4's QUEUE.md to pin it and keep its install id and tokens there. DONE (Rae 0.4.232): lib/Keychain works on Android with the same calls: tools/android/java/org/rae/app/RaeKeychain.java keeps one AES-256-GCM key a service in the Android Keystore (not exportable, made on the first store) and each secret encrypted (format byte, IV, ciphertext and tag; the account authenticated with it) in a file of the app's no-backup folder, written then renamed; compiler/runtime/runtime_keychain_android.h makes one JNI call per function (the same four functions and status codes as the Apple header, so lib/Keychain's logic is shared; hasKeychain includes Android). Backup: nothing (the no-backup folder is never in auto-backup or device transfer; a Keystore key does not move, so a restored secret could not be decrypted), said in docs/keychain.md. requireUserPresence answers unsupported on Android (errSecUnimplemented -4). checks/keychainRestart, run twice on the API 35 emulator: stored and read back, then in a new process found, deleted, gone; also passes on the Mac; case 1291 and check-targets pass. Tagged v0.4.232 and pushed. game proto4 already had the task this is for ([migrate 3c/6: Android's Keystore for the install id and the tokens], #37876697): a note there says how to use it (left uncommitted: its agent is running).
 - [x] #15558739 [Android: local notifications scheduled for later] Found by game proto4 (2026-12-04, Rae 0.4.230): lib/LocalNotification schedules and cancels only on iOS; on Android only the permission works (runtime_local_notification_android.h), so an Android app cannot remind its player at a later moment (the game's "your chest is ready" at the chest's unlock time, which its older app gave on Android). Add the Android half of localNotificationSchedule / localNotificationCancel / localNotificationCancelAll: an exact or inexact AlarmManager alarm (setExactAndAllowWhileIdle where SCHEDULE_EXACT_ALARM is granted, else setAndAllowWhileIdle) whose PendingIntent (keyed by the id) reaches a receiver of the app's own that posts the notification on the app's channel, the same id replacing the one before; alarms re-armed after a reboot (a BOOT_COMPLETED receiver with what is still to come kept in the app's private storage). A check on an emulator: one scheduled 10 s ahead posts with the app in the background, a cancelled one does not. When this is done: tag a release, push with its tags, and add a task to game proto4's QUEUE.md to pin it and check its chest notifications on Android. DONE (Rae 0.4.233): localNotificationSchedule / Cancel / CancelAll / ClearDelivered work on Android: tools/android/java RaeLocalNotifications keeps each one (id, moment, title, body) in the app's private preferences and sets an AlarmManager alarm (setExactAndAllowWhileIdle where the app may, else setAndAllowWhileIdle), its PendingIntent keyed by the id; RaeNotificationReceiver posts it on the app's channel (tag rae:<id>, so the same id replaces) and on BOOT_COMPLETED / MY_PACKAGE_REPLACED arms the kept ones again; runtime_local_notification_android.h makes one JNI call a function (texts as UTF-8 bytes); gen-android.sh declares the receiver and RECEIVE_BOOT_COMPLETED for an app using the shim; exact alarms stay opt-in (RAE_ANDROID_PERMISSIONS=SCHEDULE_EXACT_ALARM, Play restricts it). checks/localNotification runs on Android too: on the API 35 emulator, app in the background, 'closed' and the replacing one posted within 14 s, the cancelled and the past one not; with RAE_CHECK_DELAY_SECONDS=90 and a reboot at once, both rang after the boot from the re-armed alarms. Cases 1352/1353 and check-targets pass. docs/local-notifications.md 'Android'. Tagged v0.4.233 and pushed; the task '[android: the chest notifications through Rae 0.4.233]' is in game proto4's QUEUE.md after its running task (migrate 4/6 was already done; left uncommitted: its agent is running).
+
 - [postponed] #54684750 [playBilling: the purchase check on a device with Play] packages/playBilling 1.0.0 (Rae 0.4.234) is built and checked without an account (it connects; on a google_apis emulator it reports billing unavailable). The purchase check needs Play itself, set up once by the user (docs/play-billing.md 'Checks'): (1) the Play Console app with active one-time products (game proto4's app, whose gem products exist; build the check with RAE_ANDROID_PACKAGE=<that app's id>); (2) an AAB of it on the internal testing track (RAE_ANDROID_BUNDLE=1, signed with the upload key), the tester's Google account in the track's testers and opted in through its link; (3) the same account as a licence tester (Play Console, Settings, License testing); (4) a device with the real Play Store signed in with that account: the Redmi, or an emulator from a google_apis_playstore image (sdkmanager "system-images;android-35;google_apis_playstore;arm64-v8a"; this machine has only google_apis images). Then build checks/playBilling with that package name and a versionCode no higher than the uploaded build's, install it, start it with `--es raeEnv "'RAE_PLAY_PRODUCTS=<ids> RAE_PLAY_BUY=<one id>'"`, buy with a test card, and check its log: the products with prices, the purchases held, the update with the token, the consume's answer. If the setup is not there yet, mark this [postponed] naming what is missing. POSTPONED (2026-12-05): the setup is not there yet; nothing was built or changed. Missing: a device with the real Play Store signed in with the licence-tester account: no phone attached (`adb devices` empty) and no google_apis_playstore emulator image on this machine (only google_apis); whether the Play Console part is done (the gem products active, an AAB on the internal testing track with the tester opted in, the licence tester) cannot be seen from here. Present: the upload key's keystore.properties beside game proto4's older app. Reopen when the Redmi (or a Play Store emulator signed in to the tester account) is ready and the Play Console steps are done.
 
 - [x] #19026287 [scene decode: say so when an authored value is dropped] Found by game proto4's boot (2026-11-23), two silent decodes that each cost a layout bug: (1) `SafeArea.apply` is an Insets of weights, and a scene writing booleans (`"apply": {"t": true}`, the older scene format's spelling) decodes every edge as 0 with no diagnostic, so no safe inset is applied; a JSON bool in a Float field should be a scene diagnostic (or accepted as 1.0/0.0 for this field). (2) `Constraints` clamps only when `hasMinW`/`hasMaxW`/`hasMinH`/`hasMaxH` is set, and the decoder does not set them from the presence of `minW`/`maxW`/...; a scene that authors `"maxW": 430` gets no clamp and no diagnostic. Derive each `has*` flag from its field being authored (patch in ui/Registry's authored-shape arms), and keep explicit `has*` working. Add a scene fixture for both. The game converts around both for now, so nothing waits on this. Done in 0.4.32: a number field written as true/false, a list or an object is a wrongValueKind diagnostic (ui/RegistryOpt, every component); Constraints sets each has* from its bound being written unless the has* key is written (ui/Registry); case 1561.
@@ -1177,98 +1179,97 @@ A line of its own reading `<!-- SUMU: start queue -->` or `<!-- SUMU: stop queue
 
 - [x] #59871204 [app3d/UiShell: run fitSystem] Found by game proto4's match table (2026-11-23): `runUiSystems` and `runScheduledUiSystems` (lib/app3d/UiShell.rae) run layout, animation, camera, transform and visual bounds but never `fitSystem`, though ui/Pipeline registers it (uiSystemFit) and example 106 runs it in its own pipeline. So in any app on UiShell, and in the 121 viewer, a ScaleToFit stage (fitHeight included), Aspect and Overflow scaleToFitY do nothing: a 1080x2280 stage draws unscaled. Run fitSystem between layout and the animation step in both (106's order), with a fixture: a ScaleToFit FitHeight stage in a 393x852 window lays out 1080x2280 at scale 852/2280 after runUiSystems. The game runs its own copy with the fit step for now. Done in 0.4.34: runUiSystems and runScheduledUiSystems run fitSystem between layout and the animation step; case 1563 (FitHeight 1080x2280 in 393x852: 403.6x852 after both; 1080x2280 without the fix).
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 - [x] #24676515 [codegen: a List of List that is set drops an undeclared struct] Found by game proto4 (2026-11-23) on Rae 0.4.31: `var groups: List(List(Card)) = {}` with `groups.set(index: i, value: aList)` (Card a struct with String fields) fails at the C step: the generated set calls `rae_drop_struct_rae_List_rae_Card`, which is never declared (only `rae_drop_rae_opt_rae_List_rae_Card` exists). add() of a List(Card) into the outer list compiles; set() and a removeAt/swap pattern do not. Emit (or call the existing) drop for a List element of a List, with a case: a List(List(Card)) built, set and sorted by swapping. The game works around it with flat lists (its src/rules/AttackFormation.rae). Done in 0.4.35: buf_drop_at (List set, remove, swapRemove...) drops a List, StringMap or IntMap element through its container drop specialization (c_call.c, find_container_drop shared from c_backend.c); case 1564 builds, sets, swaps, sorts by swapping, removes and inserts a List(List(Card)), leak-checked.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 - [postponed] #92830141 [release: the profiler's capture options for game proto4] Found by game proto4 (2026-12-09, Rae 0.4.234): it is about to take a performance baseline before moving its per-thing lists into component tables, and needs what main has since 0.4.234 but no tag does: lib/Profile.rae's RAE_PROFILE_AFTER and RAE_PROFILE_ALLOC_SITES (compiler/runtime/runtime_alloc_sites.c) and tools/perf-frames.py. Nothing to build: check that main is in a releasable state (the release checks as for any tag), tag a release with them, push to GitHub with its tags, and add a task to game proto4's QUEUE.md to pin it (its [perf: a baseline before the ECS moves] waits for it). — Postponed (2026-12-09): waits behind the ECS refactor; the [ecs: ...] tasks after it run first.
 - [postponed] #11279694 [ios/android: a launch image, and the app's own version at run time] Found by game proto4 (2026-12-08, Rae 0.4.234), getting ready for its store release. (1) The launch screen: tools/ios/Info.plist.in has an empty UILaunchScreen dict (a blank screen while the app starts) and tools/android/gen-android.sh uses Theme.NoTitleBar.Fullscreen (no splash). Let a project name a launch image and a background colour (e.g. pack fields `launchImage: "assets/.../splash.png"`, `launchBackground: "#0B0B12"`): on iOS a UILaunchScreen with UIImageName (the image staged in the bundle's asset catalog or as a file) and UIColorName, on Android 12+ a Theme.SplashScreen-style theme (windowSplashScreenBackground, the icon) and a windowBackground drawable below 12, so the first frame the player sees is the game's own art, not black. The game's older app shows an aspect-filled splash image on iOS and its icon on #0B0B12 on Android. (2) The app's version and build: a game shows "1.21 (2)" in its settings and on its splash; Rae has no way to read the bundle's version at run time. Add to lib (e.g. lib/DeviceInfo or a new lib/AppInfo) appVersion() and appBuild(): CFBundleShortVersionString and CFBundleVersion on iOS, versionName and versionCode on Android (PackageManager), "" elsewhere (or the pack's version on desktop). Checks: gen-ios-smoke and the Android stager's check cover the launch image (in the bundle, named in Info.plist / the theme); a case or check reads the version back from a built app (Simulator, emulator). When this is done: tag a release, push to GitHub with its tags, and add a task to game proto4's QUEUE.md to pin it and use both (its launch image and colour, and its settings' and splash's version label). — Postponed (2026-12-09): waits behind the ECS refactor; the [ecs: ...] tasks after it run first.
 - [x] #84650841 [ui: ListView rows of their own heights] Found by game proto4 (2026-12-08, Rae 0.4.234): its chat list has rows of different heights (a message that wraps, one with a link button, one of one to three emoji drawn large), and its rows give each its height in a row cell, named by the scene's `ListView.itemHeightField` ("rowHeight", points). lib/ui's ListView has no such field: the key is dropped and every row is `itemHeight` tall, so a tall row overlaps the next (the game's link button over the next message, its large emoji cut). Add `itemHeightField` (a row cell parsed as a Float; missing or 0: `itemHeight`) to the virtual mode: the rows' offsets a running sum (with `itemGap`), the visible window found by binary search on them, the scroll extent their total, ScrollToRow and an anchor at the end (a chat's newest) on the summed offsets, overscan in rows as now; flow mode may ignore it. Check: a case with 1000 rows of mixed heights (40/90/150) scrolled to the top, the middle and the end, each row's top equal to the sum before it, only the visible rows mounted; a headless shot. The game's SocialChat.raescene already authors the field. — Reopened (2026-12-10) by the user, first in the queue: game proto4 ships soon and its chat needs it (a message that wraps, one with a link button, one to three emoji drawn large, each row at its own height). When this is done: tag a release, push to GitHub with its tags (`git push origin main --tags`), and add a task to game proto4's QUEUE.md to pin that version and reopen its [chat: jumbo emoji drawn, and rows of their own heights]. — Done (0.4.251, d4c437fff): ListView.itemHeightField (a row cell, points; missing or 0: itemHeight) in virtual mode. ui/ListRowHeights keeps each such list's row tops (uiSystems.listRows.rowTops, made again by listViewSystem when the data or ListView stamp changes; a reader before that sums the heights itself): rows placed at the summed tops and laid out at their own heights, the visible window found by binary search (overscan in rows), the scroll extent, requestScrollToRow, an end-anchored root and a hugging list's height on the same sums. Flow and ListWindow lists ignore it; list motion and ListReorder still use itemHeight (docs/ui-scene-format.md section 66, release notes). Case 1752 (1000 rows of 40/90/150 at the top, middle and end; an end-anchored chat that grows; the field read from a scene and written back); checks/uiListRowHeights (laid out and painted at the top, row 100 and the end; pictures by RAE_ROW_HEIGHTS_STAGE); full suite 1456 passed, 0 failed. uiFileBrowser fails on its old reference picture (no sidebar): queued below. Released: v0.4.249 to v0.4.251 tagged and pushed with git push --follow-tags (origin was not ahead). The task '[rae 0.4.251: pin it and reopen the chat's rows of their own heights]' was added to game proto4's QUEUE.md just before its postponed chat-rows task, committed there (QUEUE.md only, not pushed). This marker's commit follows the pushed one and is not pushed.

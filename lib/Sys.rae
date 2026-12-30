@@ -25,6 +25,8 @@ func rae_sys_errno_constant(which: Int) unsafe extern ret Int
 
 func rae_sys_free_space(path: String) blocking unsafe extern ret Int
 
+func rae_sys_volume_capacity(path: String, which: Int) blocking unsafe extern ret Int
+
 func rae_sys_open_private(path: String) blocking unsafe extern ret Int
 
 func rae_sys_write_fd(
@@ -527,10 +529,33 @@ func errnoConstant(which: view Int) ret Int {
 # The bytes free for this program on the volume `path` is on (a file or a folder on it), or -1
 # when it cannot be read (the web; a path on no volume). On Apple systems it is the space free for
 # important use, which counts what the OS would clear to make room, as Settings' "available" does
-# (so a little more than the disk's raw free space); elsewhere the blocks free to a normal user.
+# (so a little more than the disk's raw free space). A volume that gives that as 0 or not at all
+# (an external exFAT disk says 0 with 223 GB free) gives its available capacity, then the blocks
+# free to a normal user, which is what other systems give.
 func freeSpace(path: view String) ret Int {
+  when Target.isApple {
+    let important: Int = volumeCapacity(path: path, which: volumeImportantUse)
+    if important > 0 {
+      ret important
+    }
+    let available: Int = volumeCapacity(path: path, which: volumeAvailable)
+    if available > 0 {
+      ret available
+    }
+  }
   unsafe {
     ret rae_sys_free_space(path: path)
+  }
+}
+
+# Which of an Apple volume's capacity values rae_sys_volume_capacity reads
+const volumeImportantUse: Int = 0
+
+const volumeAvailable: Int = 1
+
+func volumeCapacity(path: view String, which: view Int) ret Int {
+  unsafe {
+    ret rae_sys_volume_capacity(path: path, which: which)
   }
 }
 

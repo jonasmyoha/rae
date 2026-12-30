@@ -253,33 +253,20 @@ rae_Bool rae_ext_rae_sys_delete(rae_String path) {
 #if defined(__wasm__) || defined(__EMSCRIPTEN__) || defined(_WIN32)
 #elif defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
+#include <sys/statvfs.h>
 #else
 #include <sys/statvfs.h>
 #endif
 
 /* The bytes free for this program on the volume `path` is on, or -1 when it
- * cannot be read. Platform reason: one OS call per platform. Apple: the
- * capacity for important use (NSURLVolumeAvailableCapacityForImportantUsageKey,
- * which counts what the OS would purge for it, as Settings' "available" does);
- * Windows: GetDiskFreeSpaceExW's bytes free to the caller; other POSIX:
- * statvfs f_bavail * f_frsize; the web: -1. */
+ * cannot be read. Platform reason: one OS call per platform. Windows:
+ * GetDiskFreeSpaceExW's bytes free to the caller; POSIX (Apple too):
+ * statvfs f_bavail * f_frsize; the web: -1. lib/Sys.rae freeSpace asks the
+ * Apple volume keys first (rae_ext_rae_sys_volume_capacity). */
 int64_t rae_ext_rae_sys_free_space(rae_String path) {
     if (!path.data) return -1;
 #if defined(__wasm__) || defined(__EMSCRIPTEN__)
     return -1;
-#elif defined(__APPLE__)
-    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
-        NULL, (const UInt8*)path.data, (CFIndex)path.len, true);
-    if (!url) return -1;
-    int64_t bytes = -1;
-    CFNumberRef number = NULL;
-    if (CFURLCopyResourcePropertyForKey(url, kCFURLVolumeAvailableCapacityForImportantUsageKey,
-                                        &number, NULL) && number) {
-        if (!CFNumberGetValue(number, kCFNumberSInt64Type, &bytes)) bytes = -1;
-    }
-    if (number) CFRelease(number);
-    CFRelease(url);
-    return bytes;
 #elif defined(_WIN32)
     int wide = MultiByteToWideChar(CP_UTF8, 0, (const char*)path.data, (int)path.len, NULL, 0);
     if (wide <= 0) return -1;
@@ -294,6 +281,35 @@ int64_t rae_ext_rae_sys_free_space(rae_String path) {
     struct statvfs volume;
     if (statvfs(RAE_GUEST_PATH(path.data), &volume) != 0) return -1;
     return (int64_t)volume.f_bavail * (int64_t)volume.f_frsize;
+#endif
+}
+
+/* One of an Apple volume's capacity values for `path`, in bytes, or -1 when
+ * the volume does not give it (and on every other system). Platform reason:
+ * one CFURLCopyResourcePropertyForKey call. `which` 0: the capacity for
+ * important use (NSURLVolumeAvailableCapacityForImportantUsageKey: it counts
+ * what the OS would purge, as Settings' "available" does; an external exFAT
+ * disk gives 0 for it); 1: the available capacity
+ * (NSURLVolumeAvailableCapacityKey). The order of asking is lib/Sys.rae's. */
+int64_t rae_ext_rae_sys_volume_capacity(rae_String path, int64_t which) {
+    if (!path.data) return -1;
+#if defined(__APPLE__) && !defined(__wasm__)
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        NULL, (const UInt8*)path.data, (CFIndex)path.len, true);
+    if (!url) return -1;
+    int64_t bytes = -1;
+    CFNumberRef number = NULL;
+    CFStringRef key = which == 0 ? kCFURLVolumeAvailableCapacityForImportantUsageKey
+                                 : kCFURLVolumeAvailableCapacityKey;
+    if (CFURLCopyResourcePropertyForKey(url, key, &number, NULL) && number) {
+        if (!CFNumberGetValue(number, kCFNumberSInt64Type, &bytes)) bytes = -1;
+    }
+    if (number) CFRelease(number);
+    CFRelease(url);
+    return bytes;
+#else
+    (void)which;
+    return -1;
 #endif
 }
 

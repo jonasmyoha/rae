@@ -352,6 +352,13 @@ if [ -f tools/test-files-io.sh ]; then
   if bash tools/test-files-io.sh; then PASSED=$((PASSED+1)); else FAILED=$((FAILED+1)); fi
   stage_time "tools/test-files-io.sh" "$stage_start"
 fi
+# Sys.freeSpace on an exFAT disk image (macOS: hdiutil; SKIP elsewhere)
+if [ -f tools/test-free-space-exfat.sh ]; then
+  echo
+  stage_start=$(date +%s)
+  if bash tools/test-free-space-exfat.sh; then PASSED=$((PASSED+1)); else FAILED=$((FAILED+1)); fi
+  stage_time "tools/test-free-space-exfat.sh" "$stage_start"
+fi
 # Where `rae build --emit-c --out` writes: new folders, and errors that say why
 if [ -f tools/test-build-out.sh ]; then
   echo

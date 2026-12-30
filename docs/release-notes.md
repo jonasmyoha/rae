@@ -5,6 +5,17 @@ MINOR number is a named milestone; PATCH counts the work in
 between. Each milestone gets a section here, newest first.
 
 
+
+## 0.4.386, 2026-12-30: free space on an external disk
+
+- **`Sys.freeSpace` gives the free space of an external exFAT disk on macOS**, not 0. Apple's
+  capacity for important use, which it read, is 0 on such a volume (223 GB free said 0), so a
+  program checking for room before a large write refused. When that value is 0 or missing it now
+  takes the volume's available capacity, then statfs' free blocks. The fallback order is Rae
+  (lib/Sys.rae); the runtime has one call per value (rae_ext_rae_sys_volume_capacity, and
+  rae_ext_rae_sys_free_space is statvfs on Apple too). compiler/tools/test-free-space-exfat.sh
+  checks it on a 64 MB exFAT disk image (hdiutil), in every full run on macOS.
+
 ## 0.4.385, 2026-12-30: an app's own knockdown, and small lines over a world label
 
 - `WalkerPhysics knockdownSpeed`: how hard a bump between two walkers must be to knock one over
